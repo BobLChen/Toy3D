@@ -2,6 +2,11 @@
 
 layout(location = 0) out vec3 vertexColor;
 
+layout(push_constant, std430) uniform DrawConstants
+{
+    vec2 positionScale;
+} drawConstants;
+
 const vec2 positions[] = vec2[](
     vec2(0.00, -0.69),
     vec2(0.71, 0.54),
@@ -16,6 +21,6 @@ const vec3 colors[] = vec3[](
 
 void main()
 {
-    gl_Position = vec4(positions[gl_VertexIndex], 0.0, 1.0);
+    gl_Position = vec4(positions[gl_VertexIndex] * drawConstants.positionScale, 0.0, 1.0);
     vertexColor = colors[gl_VertexIndex];
 }

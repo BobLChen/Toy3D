@@ -196,10 +196,16 @@ internal sealed unsafe class TriangleRenderer : IDisposable
                 continue;
             }
 
-            var vulkan13 = new PhysicalDeviceVulkan13Features { SType = StructureType.PhysicalDeviceVulkan13Features };
+            var vulkan14 = new PhysicalDeviceVulkan14Features { SType = StructureType.PhysicalDeviceVulkan14Features };
+            var vulkan13 = new PhysicalDeviceVulkan13Features
+            {
+                SType = StructureType.PhysicalDeviceVulkan13Features,
+                PNext = &vulkan14,
+            };
             var features = new PhysicalDeviceFeatures2 { SType = StructureType.PhysicalDeviceFeatures2, PNext = &vulkan13 };
             _vk.GetPhysicalDeviceFeatures2(device, &features);
             if (!vulkan13.DynamicRendering || !vulkan13.Synchronization2 ||
+                !vulkan14.Maintenance5 || !vulkan14.Maintenance6 ||
                 !SupportsSwapchain(device) || !TryFindQueues(device, out var graphicsFamily, out var presentFamily))
             {
                 continue;
@@ -230,7 +236,7 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         if (_physicalDevice.Handle == 0)
         {
             throw new InvalidOperationException(
-                "A Vulkan 1.4 device with presentation, dynamic rendering, and synchronization2 is required.");
+                "A Vulkan 1.4 device with presentation, dynamic rendering, synchronization2, maintenance5, and maintenance6 is required.");
         }
     }
 
@@ -308,9 +314,16 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         };
         queues[1] = queues[0];
         queues[1].QueueFamilyIndex = _presentFamily;
+        var vulkan14 = new PhysicalDeviceVulkan14Features
+        {
+            SType = StructureType.PhysicalDeviceVulkan14Features,
+            Maintenance5 = true,
+            Maintenance6 = true,
+        };
         var features = new PhysicalDeviceVulkan13Features
         {
             SType = StructureType.PhysicalDeviceVulkan13Features,
+            PNext = &vulkan14,
             DynamicRendering = true,
             Synchronization2 = true,
         };
@@ -363,7 +376,17 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         };
         Check(_vk.CreateFence(_device, in fenceInfo, null, out _submissionFence), "vkCreateFence");
 
-        var layoutInfo = new PipelineLayoutCreateInfo { SType = StructureType.PipelineLayoutCreateInfo };
+        var pushConstantRange = new PushConstantRange
+        {
+            StageFlags = ShaderStageFlags.VertexBit,
+            Size = (uint)sizeof(Vector2D<float>),
+        };
+        var layoutInfo = new PipelineLayoutCreateInfo
+        {
+            SType = StructureType.PipelineLayoutCreateInfo,
+            PushConstantRangeCount = 1,
+            PPushConstantRanges = &pushConstantRange,
+        };
         Check(_vk.CreatePipelineLayout(_device, in layoutInfo, null, out _pipelineLayout), "vkCreatePipelineLayout");
     }
 
@@ -509,24 +532,34 @@ internal sealed unsafe class TriangleRenderer : IDisposable
 
     private Pipeline CreatePipeline(Format format)
     {
-        var vertexShader = LoadShader("Toy3D.triangle.vert.spv");
-        ShaderModule fragmentShader = default;
-        try
+        var vertexWords = LoadShaderCode("Toy3D.triangle.vert.spv");
+        var fragmentWords = LoadShaderCode("Toy3D.triangle.frag.spv");
+        fixed (uint* vertexCode = vertexWords, fragmentCode = fragmentWords)
         {
-            fragmentShader = LoadShader("Toy3D.triangle.frag.spv");
+            var vertexShader = new ShaderModuleCreateInfo
+            {
+                SType = StructureType.ShaderModuleCreateInfo,
+                CodeSize = (nuint)vertexWords.Length * sizeof(uint),
+                PCode = vertexCode,
+            };
+            var fragmentShader = vertexShader;
+            fragmentShader.CodeSize = (nuint)fragmentWords.Length * sizeof(uint);
+            fragmentShader.PCode = fragmentCode;
+
             fixed (byte* entry = "main\0"u8)
             {
                 PipelineShaderStageCreateInfo* stages = stackalloc PipelineShaderStageCreateInfo[2];
+                // Maintenance5 supplies SPIR-V through the shader stage's pNext chain.
                 stages[0] = new PipelineShaderStageCreateInfo
                 {
                     SType = StructureType.PipelineShaderStageCreateInfo,
+                    PNext = &vertexShader,
                     Stage = ShaderStageFlags.VertexBit,
-                    Module = vertexShader,
                     PName = entry,
                 };
                 stages[1] = stages[0];
                 stages[1].Stage = ShaderStageFlags.FragmentBit;
-                stages[1].Module = fragmentShader;
+                stages[1].PNext = &fragmentShader;
 
                 var vertexInput = new PipelineVertexInputStateCreateInfo
                 {
@@ -599,17 +632,9 @@ internal sealed unsafe class TriangleRenderer : IDisposable
                 return pipeline;
             }
         }
-        finally
-        {
-            if (fragmentShader.Handle != 0)
-            {
-                _vk.DestroyShaderModule(_device, fragmentShader, null);
-            }
-            _vk.DestroyShaderModule(_device, vertexShader, null);
-        }
     }
 
-    private ShaderModule LoadShader(string name)
+    private static uint[] LoadShaderCode(string name)
     {
         using var stream = typeof(TriangleRenderer).Assembly.GetManifestResourceStream(name)
             ?? throw new InvalidOperationException($"Shader resource {name} is missing.");
@@ -621,17 +646,7 @@ internal sealed unsafe class TriangleRenderer : IDisposable
 
         var words = new uint[length / sizeof(uint)];
         stream.ReadExactly(MemoryMarshal.AsBytes(words.AsSpan()));
-        fixed (uint* code = words)
-        {
-            var info = new ShaderModuleCreateInfo
-            {
-                SType = StructureType.ShaderModuleCreateInfo,
-                CodeSize = (nuint)length,
-                PCode = code,
-            };
-            Check(_vk.CreateShaderModule(_device, in info, null, out var shader), "vkCreateShaderModule");
-            return shader;
-        }
+        return words;
     }
 
     private void RecordCommands(SwapchainImage image)
@@ -685,18 +700,27 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         };
         _vk.CmdBeginRendering(_commandBuffer, &rendering);
 
-        var side = Math.Min(_extent.Width, _extent.Height);
         var viewport = new Viewport
         {
-            X = (_extent.Width - side) / 2f,
-            Y = (_extent.Height - side) / 2f,
-            Width = side,
-            Height = side,
+            Width = _extent.Width,
+            Height = _extent.Height,
             MaxDepth = 1,
         };
         _vk.CmdSetViewport(_commandBuffer, 0, 1, &viewport);
         _vk.CmdSetScissor(_commandBuffer, 0, 1, &scissor);
         _vk.CmdBindPipeline(_commandBuffer, PipelineBindPoint.Graphics, _pipeline);
+
+        var side = (float)Math.Min(_extent.Width, _extent.Height);
+        var positionScale = new Vector2D<float>(side / _extent.Width, side / _extent.Height);
+        var pushConstants = new PushConstantsInfo
+        {
+            SType = StructureType.PushConstantsInfo,
+            Layout = _pipelineLayout,
+            StageFlags = ShaderStageFlags.VertexBit,
+            Size = (uint)sizeof(Vector2D<float>),
+            PValues = &positionScale,
+        };
+        _vk.CmdPushConstants2(_commandBuffer, &pushConstants);
         _vk.CmdDraw(_commandBuffer, 3, 1, 0, 0);
         _vk.CmdEndRendering(_commandBuffer);
 
