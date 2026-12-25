@@ -42,10 +42,28 @@ internal sealed unsafe partial class TriangleRenderer : IDisposable
 
     public string DeviceName { get; private set; } = string.Empty;
 
-    public TriangleRenderer(IWindow window)
+    public static TriangleRenderer Create(IWindow window)
+    {
+#if DEBUG
+        try
+        {
+            return new TriangleRenderer(window, enableDiagnostics: true);
+        }
+        catch (DebugInitializationException exception)
+        {
+            Console.Error.WriteLine($"[Vulkan diagnostics] {exception.Message} Retrying with the base rendering configuration.");
+        }
+#endif
+        return new TriangleRenderer(window, enableDiagnostics: false);
+    }
+
+    private TriangleRenderer(IWindow window, bool enableDiagnostics)
     {
         _window = window;
         _vk = Vk.GetApi();
+#if DEBUG
+        _enableDiagnostics = enableDiagnostics;
+#endif
 
         try
         {
@@ -165,11 +183,21 @@ internal sealed unsafe partial class TriangleRenderer : IDisposable
             EnabledExtensionCount = extensionCount,
             PpEnabledExtensionNames = extensions,
         };
+        Instance instance;
 #if DEBUG
-        Check(CreateDebugInstance(in createInfo), "vkCreateInstance (Vulkan 1.4)");
-        CreateDebugMessenger();
+        var result = _enableDiagnostics
+            ? CreateDebugInstance(in createInfo, out instance)
+            : _vk.CreateInstance(in createInfo, null, out instance);
+        CheckDebugInitialization(result, "vkCreateInstance (Vulkan 1.4)", _instanceDiagnosticsActive);
 #else
-        Check(_vk.CreateInstance(in createInfo, null, out _instance), "vkCreateInstance (Vulkan 1.4)");
+        Check(_vk.CreateInstance(in createInfo, null, out instance), "vkCreateInstance (Vulkan 1.4)");
+#endif
+        _instance = instance;
+#if DEBUG
+        if (_enableDiagnostics)
+        {
+            CreateDebugMessenger();
+        }
 #endif
         if (!_vk.TryGetInstanceExtension(_instance, out _surfaceApi))
         {
@@ -355,11 +383,16 @@ internal sealed unsafe partial class TriangleRenderer : IDisposable
                 EnabledExtensionCount = 1,
                 PpEnabledExtensionNames = &extension,
             };
+            Device device;
 #if DEBUG
-            Check(CreateDebugDevice(in createInfo, extensions), "vkCreateDevice");
+            var result = _enableDiagnostics
+                ? CreateDebugDevice(in createInfo, extensions, out device)
+                : _vk.CreateDevice(_physicalDevice, in createInfo, null, out device);
+            CheckDebugInitialization(result, "vkCreateDevice", _instanceDiagnosticsActive || _deviceDiagnosticsActive);
 #else
-            Check(_vk.CreateDevice(_physicalDevice, in createInfo, null, out _device), "vkCreateDevice");
+            Check(_vk.CreateDevice(_physicalDevice, in createInfo, null, out device), "vkCreateDevice");
 #endif
+            _device = device;
         }
 
         if (!_vk.TryGetDeviceExtension(_instance, _device, out _swapchainApi))

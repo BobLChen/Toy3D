@@ -14,7 +14,7 @@ try
     using var window = Window.Create(options);
     window.Initialize();
 
-    using var renderer = new TriangleRenderer(window);
+    using var renderer = TriangleRenderer.Create(window);
     window.Render += renderer.Render;
     window.FramebufferResize += renderer.FramebufferResized;
     window.Closing += renderer.Dispose;

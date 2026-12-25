@@ -28,6 +28,9 @@ internal sealed unsafe partial class TriangleRenderer
     ];
     private static readonly string[] ValidationReportFlags = ["info", "warn", "error"];
 
+    private readonly bool _enableDiagnostics;
+    private bool _instanceDiagnosticsActive;
+    private bool _deviceDiagnosticsActive;
     private ExtDebugUtils? _debugUtils;
     private DebugUtilsMessengerEXT _debugMessenger;
     private DebugUtilsMessengerEXT _addressMessenger;
@@ -35,7 +38,7 @@ internal sealed unsafe partial class TriangleRenderer
     private PfnDeviceMemoryReportCallbackEXT _memoryCallback;
     private bool _memoryBudgetEnabled;
 
-    private Result CreateDebugInstance(in InstanceCreateInfo original)
+    private Result CreateDebugInstance(in InstanceCreateInfo original, out Instance instance)
     {
         var validationAvailable = HasValidationLayer();
         fixed (byte* validationLayer = "VK_LAYER_KHRONOS_validation\0"u8)
@@ -48,6 +51,8 @@ internal sealed unsafe partial class TriangleRenderer
                 extensions.UnionWith(GetInstanceExtensions(validationLayer));
             }
             var useLayerSettings = validationAvailable && extensions.Contains(LayerSettingsExtension);
+            var useDebugUtils = extensions.Contains(ExtDebugUtils.ExtensionName);
+            _instanceDiagnosticsActive = validationAvailable || useDebugUtils;
 
             var info = original;
             var extensionCount = checked((int)info.EnabledExtensionCount);
@@ -56,7 +61,7 @@ internal sealed unsafe partial class TriangleRenderer
                 .CopyTo(new Span<nint>(extensionNames, extensionCount));
 
             var messengerInfo = default(DebugUtilsMessengerCreateInfoEXT);
-            if (extensions.Contains(ExtDebugUtils.ExtensionName))
+            if (useDebugUtils)
             {
                 extensionNames[extensionCount++] = (nint)debugUtilsName;
                 _debugCallback = new PfnDebugUtilsMessengerCallbackEXT(WriteDebugMessage);
@@ -80,17 +85,18 @@ internal sealed unsafe partial class TriangleRenderer
 
             if (useLayerSettings)
             {
-                return CreateInstanceWithValidationSettings(in info, layerName);
+                return CreateInstanceWithValidationSettings(in info, layerName, out instance);
             }
 
             Console.Error.WriteLine(validationAvailable
                 ? "[Vulkan diagnostics] Using the installed validation layer's default settings."
-                : "[Vulkan diagnostics] Install the Vulkan SDK to enable VK_LAYER_KHRONOS_validation.");
-            return _vk.CreateInstance(in info, null, out _instance);
+                : "[Vulkan diagnostics] Vulkan 1.4 validation layer unavailable. Using available driver diagnostics.");
+            return _vk.CreateInstance(in info, null, out instance);
         }
     }
 
-    private Result CreateInstanceWithValidationSettings(in InstanceCreateInfo original, byte* layerName)
+    private Result CreateInstanceWithValidationSettings(in InstanceCreateInfo original, byte* layerName,
+        out Instance instance)
     {
         var nativeNames = SilkMarshal.StringArrayToPtr(ValidationSettings, NativeStringEncoding.UTF8);
         nint reportFlags = 0;
@@ -130,7 +136,7 @@ internal sealed unsafe partial class TriangleRenderer
                     PSettings = settings,
                 };
                 info.PNext = &layerSettings;
-                return _vk.CreateInstance(in info, null, out _instance);
+                return _vk.CreateInstance(in info, null, out instance);
             }
         }
         finally
@@ -146,14 +152,22 @@ internal sealed unsafe partial class TriangleRenderer
     private bool HasValidationLayer()
     {
         uint count = 0;
-        Check(_vk.EnumerateInstanceLayerProperties(&count, null), "vkEnumerateInstanceLayerProperties");
+        if (_vk.EnumerateInstanceLayerProperties(&count, null) != Result.Success || count == 0)
+        {
+            return false;
+        }
         var layers = new LayerProperties[count];
         fixed (LayerProperties* list = layers)
         {
-            Check(_vk.EnumerateInstanceLayerProperties(&count, list), "vkEnumerateInstanceLayerProperties");
+            var result = _vk.EnumerateInstanceLayerProperties(&count, list);
+            if (result is not (Result.Success or Result.Incomplete))
+            {
+                return false;
+            }
             for (var i = 0; i < count; i++)
             {
-                if (Marshal.PtrToStringUTF8((nint)list[i].LayerName) == ValidationLayer)
+                if (list[i].SpecVersion >= MinimumApiVersion &&
+                    Marshal.PtrToStringUTF8((nint)list[i].LayerName) == ValidationLayer)
                 {
                     return true;
                 }
@@ -165,14 +179,15 @@ internal sealed unsafe partial class TriangleRenderer
     private HashSet<string> GetInstanceExtensions(byte* layerName)
     {
         uint count = 0;
-        Check(_vk.EnumerateInstanceExtensionProperties(layerName, &count, null),
-            "vkEnumerateInstanceExtensionProperties");
+        if (_vk.EnumerateInstanceExtensionProperties(layerName, &count, null) != Result.Success || count == 0)
+        {
+            return [];
+        }
         var extensions = new ExtensionProperties[count];
         fixed (ExtensionProperties* list = extensions)
         {
-            Check(_vk.EnumerateInstanceExtensionProperties(layerName, &count, list),
-                "vkEnumerateInstanceExtensionProperties");
-            return ReadExtensionNames(list, count);
+            var result = _vk.EnumerateInstanceExtensionProperties(layerName, &count, list);
+            return result is Result.Success or Result.Incomplete ? ReadExtensionNames(list, count) : [];
         }
     }
 
@@ -195,17 +210,33 @@ internal sealed unsafe partial class TriangleRenderer
         {
             return;
         }
-        if (!_vk.TryGetInstanceExtension(_instance, out ExtDebugUtils debugUtils))
+        if ((nint)_vk.GetInstanceProcAddr(_instance, "vkCreateDebugUtilsMessengerEXT") == 0 ||
+            (nint)_vk.GetInstanceProcAddr(_instance, "vkDestroyDebugUtilsMessengerEXT") == 0 ||
+            !_vk.TryGetInstanceExtension(_instance, out ExtDebugUtils debugUtils))
         {
-            throw new InvalidOperationException("Failed to load VK_EXT_debug_utils.");
+            Console.Error.WriteLine("[Vulkan diagnostics] Debug messenger entry points unavailable.");
+            return;
         }
         _debugUtils = debugUtils;
         var info = DebugMessengerInfo();
-        Check(debugUtils.CreateDebugUtilsMessenger(_instance, in info, null, out _debugMessenger),
-            "vkCreateDebugUtilsMessengerEXT");
+        TryRegisterDebugMessenger(in info, out _debugMessenger);
     }
 
-    private Result CreateDebugDevice(in DeviceCreateInfo original, IReadOnlySet<string> extensions)
+    private bool TryRegisterDebugMessenger(in DebugUtilsMessengerCreateInfoEXT info,
+        out DebugUtilsMessengerEXT messenger)
+    {
+        var result = _debugUtils!.CreateDebugUtilsMessenger(_instance, in info, null, out var created);
+        if (result == Result.Success && created.Handle != 0)
+        {
+            messenger = created;
+            return true;
+        }
+        messenger = default;
+        Console.Error.WriteLine($"[Vulkan diagnostics] Messenger for {info.MessageType} unavailable ({result}).");
+        return false;
+    }
+
+    private Result CreateDebugDevice(in DeviceCreateInfo original, IReadOnlySet<string> extensions, out Device device)
     {
         var memory = new PhysicalDeviceDeviceMemoryReportFeaturesEXT
         {
@@ -254,15 +285,18 @@ internal sealed unsafe partial class TriangleRenderer
                 memory.PNext = &memoryInfo;
                 info.PNext = &memory;
             }
+            var addressBindingEnabled = false;
             if (addresses.ReportAddressBinding)
             {
                 var addressMessengerInfo = DebugMessengerInfo();
                 addressMessengerInfo.MessageType = DebugUtilsMessageTypeFlagsEXT.DeviceAddressBindingBitExt;
-                Check(_debugUtils!.CreateDebugUtilsMessenger(_instance, in addressMessengerInfo, null, out _addressMessenger),
-                    "vkCreateDebugUtilsMessengerEXT (address bindings)");
-                extensionNames[extensionCount++] = (nint)addressName;
-                addresses.PNext = info.PNext;
-                info.PNext = &addresses;
+                addressBindingEnabled = TryRegisterDebugMessenger(in addressMessengerInfo, out _addressMessenger);
+                if (addressBindingEnabled)
+                {
+                    extensionNames[extensionCount++] = (nint)addressName;
+                    addresses.PNext = info.PNext;
+                    info.PNext = &addresses;
+                }
             }
             _memoryBudgetEnabled = extensions.Contains(MemoryBudgetExtension);
             if (_memoryBudgetEnabled)
@@ -271,13 +305,14 @@ internal sealed unsafe partial class TriangleRenderer
             }
             info.EnabledExtensionCount = (uint)extensionCount;
             info.PpEnabledExtensionNames = (byte**)extensionNames;
+            _deviceDiagnosticsActive = info.EnabledExtensionCount > original.EnabledExtensionCount;
 
-            var result = _vk.CreateDevice(_physicalDevice, in info, null, out _device);
+            var result = _vk.CreateDevice(_physicalDevice, in info, null, out device);
             if (result == Result.Success)
             {
                 Console.Error.WriteLine(
                     $"[Vulkan diagnostics] Device memory report={(bool)memory.DeviceMemoryReport}, " +
-                    $"address bindings={(bool)addresses.ReportAddressBinding}, heap budget={_memoryBudgetEnabled}");
+                    $"address bindings={addressBindingEnabled}, heap budget={_memoryBudgetEnabled}");
             }
             return result;
         }
@@ -373,6 +408,22 @@ internal sealed unsafe partial class TriangleRenderer
         {
             _debugCallback.Dispose();
         }
+    }
+
+    private static void CheckDebugInitialization(Result result, string operation, bool diagnosticsActive)
+    {
+        // The Windows loader can report host memory exhaustion when a layer DLL fails to load.
+        if (diagnosticsActive && result is (Result.ErrorLayerNotPresent or Result.ErrorExtensionNotPresent or
+                Result.ErrorFeatureNotPresent or Result.ErrorIncompatibleDriver or Result.ErrorInitializationFailed or
+                Result.ErrorOutOfHostMemory))
+        {
+            throw new DebugInitializationException($"{operation} returned {result} with optional diagnostics.");
+        }
+        Check(result, operation);
+    }
+
+    private sealed class DebugInitializationException(string message) : InvalidOperationException(message)
+    {
     }
 }
 #endif
