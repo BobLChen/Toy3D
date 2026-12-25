@@ -3,15 +3,15 @@
   "profileOrder": ["desktopSm6", "triangle"],
   "profiles": {
     "triangle": ["triangle"],
-    "desktopSm6": ["triangle", "unrealSm6"],
-    "desktopSm6Rt": ["triangle", "unrealSm6", "unrealRayTracing"]
+    "desktopSm6": ["triangle", "sm6"],
+    "desktopSm6Rt": ["triangle", "sm6", "rayTracing"]
   },
   "capabilities": {
     "triangle": {
       "extensions": ["VK_KHR_swapchain"],
       "features": ["dynamicRendering", "synchronization2", "maintenance5", "maintenance6"]
     },
-    "unrealSm6": {
+    "sm6": {
       "extensions": [
         "VK_EXT_calibrated_timestamps",
         "VK_KHR_compute_shader_derivatives",
@@ -50,7 +50,7 @@
         "maxPushDescriptors": 32
       }
     },
-    "unrealRayTracing": {
+    "rayTracing": {
       "extensions": [
         "VK_KHR_acceleration_structure",
         "VK_KHR_deferred_host_operations",
