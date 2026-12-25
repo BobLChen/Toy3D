@@ -11,6 +11,8 @@ namespace Toy3D;
 
 internal sealed unsafe class TriangleRenderer : IDisposable
 {
+    private static readonly Version32 MinimumApiVersion = Vk.MakeVersion(1, 4);
+
     private readonly IWindow _window;
     private readonly Vk _vk;
     private Instance _instance;
@@ -154,7 +156,7 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         var appInfo = new ApplicationInfo
         {
             SType = StructureType.ApplicationInfo,
-            ApiVersion = Vk.Version13,
+            ApiVersion = MinimumApiVersion,
         };
         var createInfo = new InstanceCreateInfo
         {
@@ -163,7 +165,7 @@ internal sealed unsafe class TriangleRenderer : IDisposable
             EnabledExtensionCount = extensionCount,
             PpEnabledExtensionNames = extensions,
         };
-        Check(_vk.CreateInstance(in createInfo, null, out _instance), "vkCreateInstance (Vulkan 1.3)");
+        Check(_vk.CreateInstance(in createInfo, null, out _instance), "vkCreateInstance (Vulkan 1.4)");
         if (!_vk.TryGetInstanceExtension(_instance, out _surfaceApi))
         {
             throw new InvalidOperationException("VK_KHR_surface is required.");
@@ -189,7 +191,7 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         foreach (var device in devices.AsSpan(0, (int)count))
         {
             _vk.GetPhysicalDeviceProperties(device, out var properties);
-            if (properties.ApiVersion < Vk.Version13)
+            if (properties.ApiVersion < MinimumApiVersion)
             {
                 continue;
             }
@@ -228,7 +230,7 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         if (_physicalDevice.Handle == 0)
         {
             throw new InvalidOperationException(
-                "A Vulkan 1.3 device with presentation, dynamic rendering, and synchronization2 is required.");
+                "A Vulkan 1.4 device with presentation, dynamic rendering, and synchronization2 is required.");
         }
     }
 

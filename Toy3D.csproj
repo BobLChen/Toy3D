@@ -25,7 +25,7 @@
           Inputs="%(VulkanShader.FullPath);$(MSBuildProjectFullPath)"
           Outputs="$(IntermediateOutputPath)Shaders/%(VulkanShader.Filename)%(VulkanShader.Extension).spv">
     <MakeDir Directories="$(IntermediateOutputPath)Shaders" />
-    <Exec Command="&quot;$(VulkanShaderCompiler)&quot; --target-env=vulkan1.3 -O &quot;%(VulkanShader.FullPath)&quot; -o &quot;$(IntermediateOutputPath)Shaders/%(VulkanShader.Filename)%(VulkanShader.Extension).spv&quot;"
+    <Exec Command="&quot;$(VulkanShaderCompiler)&quot; --target-env=vulkan1.4 -O &quot;%(VulkanShader.FullPath)&quot; -o &quot;$(IntermediateOutputPath)Shaders/%(VulkanShader.Filename)%(VulkanShader.Extension).spv&quot;"
           WorkingDirectory="$(MSBuildProjectDirectory)" />
     <ItemGroup>
       <EmbeddedResource Include="$(IntermediateOutputPath)Shaders/%(VulkanShader.Filename)%(VulkanShader.Extension).spv"

@@ -3,7 +3,7 @@
 
 ## Vulkan Triangle
 
-构建需要 .NET 11 SDK 和 PATH 上的 `glslc`（Vulkan SDK 提供）。运行需要支持 `dynamicRendering`、`synchronization2` 及 `VK_KHR_swapchain` 的 Vulkan 1.3 桌面驱动。项目使用 Silk.NET 2.23.0。
+构建需要 .NET 11 SDK 和 PATH 上支持 Vulkan 1.4 的 `glslc`（Vulkan SDK 提供）。运行需要支持 `dynamicRendering`、`synchronization2` 及 `VK_KHR_swapchain` 的 Vulkan 1.4 桌面驱动。项目使用 Silk.NET 2.23.0。
 
 ```powershell
 dotnet run -c Release
