@@ -9,7 +9,7 @@ using Semaphore = Silk.NET.Vulkan.Semaphore;
 
 namespace Toy3D;
 
-internal sealed unsafe class TriangleRenderer : IDisposable
+internal sealed unsafe partial class TriangleRenderer : IDisposable
 {
     private static readonly Version32 MinimumApiVersion = Vk.MakeVersion(1, 4);
 
@@ -50,8 +50,8 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         try
         {
             CreateInstanceAndSurface();
-            SelectPhysicalDevice();
-            CreateDevice();
+            var deviceExtensions = SelectPhysicalDevice();
+            CreateDevice(deviceExtensions);
             CreateFrameResources();
         }
         catch
@@ -165,7 +165,12 @@ internal sealed unsafe class TriangleRenderer : IDisposable
             EnabledExtensionCount = extensionCount,
             PpEnabledExtensionNames = extensions,
         };
+#if DEBUG
+        Check(CreateDebugInstance(in createInfo), "vkCreateInstance (Vulkan 1.4)");
+        CreateDebugMessenger();
+#else
         Check(_vk.CreateInstance(in createInfo, null, out _instance), "vkCreateInstance (Vulkan 1.4)");
+#endif
         if (!_vk.TryGetInstanceExtension(_instance, out _surfaceApi))
         {
             throw new InvalidOperationException("VK_KHR_surface is required.");
@@ -178,7 +183,7 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         }
     }
 
-    private void SelectPhysicalDevice()
+    private HashSet<string> SelectPhysicalDevice()
     {
         uint count = 0;
         Check(_vk.EnumeratePhysicalDevices(_instance, &count, null), "vkEnumeratePhysicalDevices");
@@ -188,6 +193,7 @@ internal sealed unsafe class TriangleRenderer : IDisposable
             Check(_vk.EnumeratePhysicalDevices(_instance, &count, deviceList), "vkEnumeratePhysicalDevices");
         }
 
+        HashSet<string>? selectedExtensions = null;
         foreach (var device in devices.AsSpan(0, (int)count))
         {
             _vk.GetPhysicalDeviceProperties(device, out var properties);
@@ -205,8 +211,14 @@ internal sealed unsafe class TriangleRenderer : IDisposable
             var features = new PhysicalDeviceFeatures2 { SType = StructureType.PhysicalDeviceFeatures2, PNext = &vulkan13 };
             _vk.GetPhysicalDeviceFeatures2(device, &features);
             if (!vulkan13.DynamicRendering || !vulkan13.Synchronization2 ||
-                !vulkan14.Maintenance5 || !vulkan14.Maintenance6 ||
-                !SupportsSwapchain(device) || !TryFindQueues(device, out var graphicsFamily, out var presentFamily))
+                !vulkan14.Maintenance5 || !vulkan14.Maintenance6)
+            {
+                continue;
+            }
+
+            var extensions = GetDeviceExtensions(device);
+            if (!extensions.Contains(KhrSwapchain.ExtensionName) ||
+                !TryFindQueues(device, out var graphicsFamily, out var presentFamily))
             {
                 continue;
             }
@@ -226,6 +238,7 @@ internal sealed unsafe class TriangleRenderer : IDisposable
                 _graphicsFamily = graphicsFamily;
                 _presentFamily = presentFamily;
                 DeviceName = Marshal.PtrToStringUTF8((nint)properties.DeviceName) ?? "Vulkan GPU";
+                selectedExtensions = extensions;
             }
             if (discrete)
             {
@@ -233,14 +246,11 @@ internal sealed unsafe class TriangleRenderer : IDisposable
             }
         }
 
-        if (_physicalDevice.Handle == 0)
-        {
-            throw new InvalidOperationException(
-                "A Vulkan 1.4 device with presentation, dynamic rendering, synchronization2, maintenance5, and maintenance6 is required.");
-        }
+        return selectedExtensions ?? throw new InvalidOperationException(
+            "A Vulkan 1.4 device with presentation, dynamic rendering, synchronization2, maintenance5, and maintenance6 is required.");
     }
 
-    private bool SupportsSwapchain(PhysicalDevice device)
+    private HashSet<string> GetDeviceExtensions(PhysicalDevice device)
     {
         uint count = 0;
         Check(_vk.EnumerateDeviceExtensionProperties(device, (byte*)null, &count, null),
@@ -250,16 +260,22 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         {
             Check(_vk.EnumerateDeviceExtensionProperties(device, (byte*)null, &count, extensionList),
                 "vkEnumerateDeviceExtensionProperties");
-            for (var i = 0; i < count; i++)
+            return ReadExtensionNames(extensionList, count);
+        }
+    }
+
+    private static HashSet<string> ReadExtensionNames(ExtensionProperties* extensions, uint count)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < count; i++)
+        {
+            var name = Marshal.PtrToStringUTF8((nint)extensions[i].ExtensionName);
+            if (name is not null)
             {
-                if (Marshal.PtrToStringUTF8((nint)extensionList[i].ExtensionName) == KhrSwapchain.ExtensionName)
-                {
-                    return true;
-                }
+                names.Add(name);
             }
         }
-
-        return false;
+        return names;
     }
 
     private bool TryFindQueues(PhysicalDevice device, out uint graphics, out uint present)
@@ -301,7 +317,7 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         return graphics != Vk.QueueFamilyIgnored && present != Vk.QueueFamilyIgnored;
     }
 
-    private void CreateDevice()
+    private void CreateDevice(IReadOnlySet<string> extensions)
     {
         float priority = 1;
         DeviceQueueCreateInfo* queues = stackalloc DeviceQueueCreateInfo[2];
@@ -339,7 +355,11 @@ internal sealed unsafe class TriangleRenderer : IDisposable
                 EnabledExtensionCount = 1,
                 PpEnabledExtensionNames = &extension,
             };
+#if DEBUG
+            Check(CreateDebugDevice(in createInfo, extensions), "vkCreateDevice");
+#else
             Check(_vk.CreateDevice(_physicalDevice, in createInfo, null, out _device), "vkCreateDevice");
+#endif
         }
 
         if (!_vk.TryGetDeviceExtension(_instance, _device, out _swapchainApi))
@@ -468,6 +488,9 @@ internal sealed unsafe class TriangleRenderer : IDisposable
 
         _extent = extent;
         _resizePending = false;
+#if DEBUG
+        ReportMemoryBudget();
+#endif
         return true;
     }
 
@@ -805,8 +828,14 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         _surfaceApi?.Dispose();
         if (_instance.Handle != 0)
         {
+#if DEBUG
+            DestroyDebugMessenger();
+#endif
             _vk.DestroyInstance(_instance, null);
         }
+#if DEBUG
+        ReleaseDebugCallbacks();
+#endif
         _vk.Dispose();
     }
 
