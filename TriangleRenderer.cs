@@ -1,0 +1,808 @@
+using System.Runtime.InteropServices;
+using Silk.NET.Core;
+using Silk.NET.Core.Native;
+using Silk.NET.Maths;
+using Silk.NET.Vulkan;
+using Silk.NET.Vulkan.Extensions.KHR;
+using Silk.NET.Windowing;
+using Semaphore = Silk.NET.Vulkan.Semaphore;
+
+namespace Toy3D;
+
+internal sealed unsafe class TriangleRenderer : IDisposable
+{
+    private readonly IWindow _window;
+    private readonly Vk _vk;
+    private Instance _instance;
+    private KhrSurface _surfaceApi = null!;
+    private SurfaceKHR _surface;
+    private PhysicalDevice _physicalDevice;
+    private uint _graphicsFamily;
+    private uint _presentFamily;
+    private Device _device;
+    private KhrSwapchain _swapchainApi = null!;
+    private Queue _graphicsQueue;
+    private Queue _presentQueue;
+
+    private CommandPool _commandPool;
+    private CommandBuffer _commandBuffer;
+    private Semaphore _imageAvailable;
+    private Fence _submissionFence;
+    private PipelineLayout _pipelineLayout;
+    private Pipeline _pipeline;
+    private Format _pipelineFormat;
+
+    private SwapchainKHR _swapchain;
+    private Extent2D _extent;
+    private SwapchainImage[] _images = [];
+    private bool _resizePending = true;
+    private bool _disposed;
+
+    public string DeviceName { get; private set; } = string.Empty;
+
+    public TriangleRenderer(IWindow window)
+    {
+        _window = window;
+        _vk = Vk.GetApi();
+
+        try
+        {
+            CreateInstanceAndSurface();
+            SelectPhysicalDevice();
+            CreateDevice();
+            CreateFrameResources();
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+    }
+
+    public void FramebufferResized(Vector2D<int> _) => _resizePending = true;
+
+    public void Render(double _)
+    {
+        var size = _window.FramebufferSize;
+        if (_disposed || _window.WindowState == WindowState.Minimized || size.X <= 0 || size.Y <= 0)
+        {
+            return;
+        }
+
+        if (_resizePending && !RecreateSwapchain(size))
+        {
+            return;
+        }
+
+        var fence = _submissionFence;
+        Check(_vk.WaitForFences(_device, 1, &fence, true, ulong.MaxValue), "vkWaitForFences");
+
+        uint imageIndex = 0;
+        var acquired = _swapchainApi.AcquireNextImage(
+            _device, _swapchain, ulong.MaxValue, _imageAvailable, default, &imageIndex);
+        if (acquired == Result.ErrorOutOfDateKhr)
+        {
+            _resizePending = true;
+            return;
+        }
+        if (acquired != Result.SuboptimalKhr)
+        {
+            Check(acquired, "vkAcquireNextImageKHR");
+        }
+
+        var image = _images[imageIndex];
+        RecordCommands(image);
+        Check(_vk.ResetFences(_device, 1, &fence), "vkResetFences");
+
+        var wait = new SemaphoreSubmitInfo
+        {
+            SType = StructureType.SemaphoreSubmitInfo,
+            Semaphore = _imageAvailable,
+            StageMask = PipelineStageFlags2.ColorAttachmentOutputBit,
+        };
+        var command = new CommandBufferSubmitInfo
+        {
+            SType = StructureType.CommandBufferSubmitInfo,
+            CommandBuffer = _commandBuffer,
+        };
+        // A present semaphore can be reused when its swapchain image is acquired again.
+        var signal = new SemaphoreSubmitInfo
+        {
+            SType = StructureType.SemaphoreSubmitInfo,
+            Semaphore = image.ReadyToPresent,
+            StageMask = PipelineStageFlags2.AllCommandsBit,
+        };
+        var submit = new SubmitInfo2
+        {
+            SType = StructureType.SubmitInfo2,
+            WaitSemaphoreInfoCount = 1,
+            PWaitSemaphoreInfos = &wait,
+            CommandBufferInfoCount = 1,
+            PCommandBufferInfos = &command,
+            SignalSemaphoreInfoCount = 1,
+            PSignalSemaphoreInfos = &signal,
+        };
+        Check(_vk.QueueSubmit2(_graphicsQueue, 1, &submit, fence), "vkQueueSubmit2");
+
+        var swapchain = _swapchain;
+        var readyToPresent = image.ReadyToPresent;
+        var present = new PresentInfoKHR
+        {
+            SType = StructureType.PresentInfoKhr,
+            WaitSemaphoreCount = 1,
+            PWaitSemaphores = &readyToPresent,
+            SwapchainCount = 1,
+            PSwapchains = &swapchain,
+            PImageIndices = &imageIndex,
+        };
+        var presented = _swapchainApi.QueuePresent(_presentQueue, in present);
+        if (presented is Result.ErrorOutOfDateKhr or Result.SuboptimalKhr)
+        {
+            _resizePending = true;
+        }
+        else
+        {
+            Check(presented, "vkQueuePresentKHR");
+            _resizePending |= acquired == Result.SuboptimalKhr;
+        }
+    }
+
+    private void CreateInstanceAndSurface()
+    {
+        var provider = _window.VkSurface ?? throw new InvalidOperationException("The window has no Vulkan surface provider.");
+        var extensions = provider.GetRequiredExtensions(out var extensionCount);
+        var appInfo = new ApplicationInfo
+        {
+            SType = StructureType.ApplicationInfo,
+            ApiVersion = Vk.Version13,
+        };
+        var createInfo = new InstanceCreateInfo
+        {
+            SType = StructureType.InstanceCreateInfo,
+            PApplicationInfo = &appInfo,
+            EnabledExtensionCount = extensionCount,
+            PpEnabledExtensionNames = extensions,
+        };
+        Check(_vk.CreateInstance(in createInfo, null, out _instance), "vkCreateInstance (Vulkan 1.3)");
+        if (!_vk.TryGetInstanceExtension(_instance, out _surfaceApi))
+        {
+            throw new InvalidOperationException("VK_KHR_surface is required.");
+        }
+
+        _surface = provider.Create<AllocationCallbacks>(_instance.ToHandle(), null).ToSurface();
+        if (_surface.Handle == 0)
+        {
+            throw new InvalidOperationException("Failed to create the window's Vulkan surface.");
+        }
+    }
+
+    private void SelectPhysicalDevice()
+    {
+        uint count = 0;
+        Check(_vk.EnumeratePhysicalDevices(_instance, &count, null), "vkEnumeratePhysicalDevices");
+        var devices = new PhysicalDevice[count];
+        fixed (PhysicalDevice* deviceList = devices)
+        {
+            Check(_vk.EnumeratePhysicalDevices(_instance, &count, deviceList), "vkEnumeratePhysicalDevices");
+        }
+
+        foreach (var device in devices.AsSpan(0, (int)count))
+        {
+            _vk.GetPhysicalDeviceProperties(device, out var properties);
+            if (properties.ApiVersion < Vk.Version13)
+            {
+                continue;
+            }
+
+            var vulkan13 = new PhysicalDeviceVulkan13Features { SType = StructureType.PhysicalDeviceVulkan13Features };
+            var features = new PhysicalDeviceFeatures2 { SType = StructureType.PhysicalDeviceFeatures2, PNext = &vulkan13 };
+            _vk.GetPhysicalDeviceFeatures2(device, &features);
+            if (!vulkan13.DynamicRendering || !vulkan13.Synchronization2 ||
+                !SupportsSwapchain(device) || !TryFindQueues(device, out var graphicsFamily, out var presentFamily))
+            {
+                continue;
+            }
+
+            uint formatCount = 0;
+            Check(_surfaceApi.GetPhysicalDeviceSurfaceFormats(device, _surface, ref formatCount, null),
+                "vkGetPhysicalDeviceSurfaceFormatsKHR");
+            if (formatCount == 0)
+            {
+                continue;
+            }
+
+            var discrete = properties.DeviceType == PhysicalDeviceType.DiscreteGpu;
+            if (_physicalDevice.Handle == 0 || discrete)
+            {
+                _physicalDevice = device;
+                _graphicsFamily = graphicsFamily;
+                _presentFamily = presentFamily;
+                DeviceName = Marshal.PtrToStringUTF8((nint)properties.DeviceName) ?? "Vulkan GPU";
+            }
+            if (discrete)
+            {
+                break;
+            }
+        }
+
+        if (_physicalDevice.Handle == 0)
+        {
+            throw new InvalidOperationException(
+                "A Vulkan 1.3 device with presentation, dynamic rendering, and synchronization2 is required.");
+        }
+    }
+
+    private bool SupportsSwapchain(PhysicalDevice device)
+    {
+        uint count = 0;
+        Check(_vk.EnumerateDeviceExtensionProperties(device, (byte*)null, &count, null),
+            "vkEnumerateDeviceExtensionProperties");
+        var extensions = new ExtensionProperties[count];
+        fixed (ExtensionProperties* extensionList = extensions)
+        {
+            Check(_vk.EnumerateDeviceExtensionProperties(device, (byte*)null, &count, extensionList),
+                "vkEnumerateDeviceExtensionProperties");
+            for (var i = 0; i < count; i++)
+            {
+                if (Marshal.PtrToStringUTF8((nint)extensionList[i].ExtensionName) == KhrSwapchain.ExtensionName)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private bool TryFindQueues(PhysicalDevice device, out uint graphics, out uint present)
+    {
+        graphics = present = Vk.QueueFamilyIgnored;
+        uint count = 0;
+        _vk.GetPhysicalDeviceQueueFamilyProperties(device, &count, null);
+        var families = new QueueFamilyProperties[count];
+        fixed (QueueFamilyProperties* properties = families)
+        {
+            _vk.GetPhysicalDeviceQueueFamilyProperties(device, &count, properties);
+        }
+
+        for (uint i = 0; i < count; i++)
+        {
+            if (families[i].QueueCount == 0)
+            {
+                continue;
+            }
+
+            Check(_surfaceApi.GetPhysicalDeviceSurfaceSupport(device, i, _surface, out var canPresent),
+                "vkGetPhysicalDeviceSurfaceSupportKHR");
+            var canDraw = (families[i].QueueFlags & QueueFlags.GraphicsBit) != 0;
+            if (canDraw && canPresent)
+            {
+                graphics = present = i;
+                return true;
+            }
+            if (canDraw && graphics == Vk.QueueFamilyIgnored)
+            {
+                graphics = i;
+            }
+            if (canPresent && present == Vk.QueueFamilyIgnored)
+            {
+                present = i;
+            }
+        }
+
+        return graphics != Vk.QueueFamilyIgnored && present != Vk.QueueFamilyIgnored;
+    }
+
+    private void CreateDevice()
+    {
+        float priority = 1;
+        DeviceQueueCreateInfo* queues = stackalloc DeviceQueueCreateInfo[2];
+        queues[0] = new DeviceQueueCreateInfo
+        {
+            SType = StructureType.DeviceQueueCreateInfo,
+            QueueFamilyIndex = _graphicsFamily,
+            QueueCount = 1,
+            PQueuePriorities = &priority,
+        };
+        queues[1] = queues[0];
+        queues[1].QueueFamilyIndex = _presentFamily;
+        var features = new PhysicalDeviceVulkan13Features
+        {
+            SType = StructureType.PhysicalDeviceVulkan13Features,
+            DynamicRendering = true,
+            Synchronization2 = true,
+        };
+        fixed (byte* extensionName = "VK_KHR_swapchain\0"u8)
+        {
+            var extension = extensionName;
+            var createInfo = new DeviceCreateInfo
+            {
+                SType = StructureType.DeviceCreateInfo,
+                PNext = &features,
+                QueueCreateInfoCount = _graphicsFamily == _presentFamily ? 1u : 2u,
+                PQueueCreateInfos = queues,
+                EnabledExtensionCount = 1,
+                PpEnabledExtensionNames = &extension,
+            };
+            Check(_vk.CreateDevice(_physicalDevice, in createInfo, null, out _device), "vkCreateDevice");
+        }
+
+        if (!_vk.TryGetDeviceExtension(_instance, _device, out _swapchainApi))
+        {
+            throw new InvalidOperationException("Failed to load VK_KHR_swapchain.");
+        }
+        _vk.GetDeviceQueue(_device, _graphicsFamily, 0, out _graphicsQueue);
+        _vk.GetDeviceQueue(_device, _presentFamily, 0, out _presentQueue);
+    }
+
+    private void CreateFrameResources()
+    {
+        var poolInfo = new CommandPoolCreateInfo
+        {
+            SType = StructureType.CommandPoolCreateInfo,
+            Flags = CommandPoolCreateFlags.ResetCommandBufferBit,
+            QueueFamilyIndex = _graphicsFamily,
+        };
+        Check(_vk.CreateCommandPool(_device, in poolInfo, null, out _commandPool), "vkCreateCommandPool");
+        var allocation = new CommandBufferAllocateInfo
+        {
+            SType = StructureType.CommandBufferAllocateInfo,
+            CommandPool = _commandPool,
+            Level = CommandBufferLevel.Primary,
+            CommandBufferCount = 1,
+        };
+        Check(_vk.AllocateCommandBuffers(_device, in allocation, out _commandBuffer), "vkAllocateCommandBuffers");
+        _imageAvailable = CreateSemaphore();
+
+        var fenceInfo = new FenceCreateInfo
+        {
+            SType = StructureType.FenceCreateInfo,
+            Flags = FenceCreateFlags.SignaledBit,
+        };
+        Check(_vk.CreateFence(_device, in fenceInfo, null, out _submissionFence), "vkCreateFence");
+
+        var layoutInfo = new PipelineLayoutCreateInfo { SType = StructureType.PipelineLayoutCreateInfo };
+        Check(_vk.CreatePipelineLayout(_device, in layoutInfo, null, out _pipelineLayout), "vkCreatePipelineLayout");
+    }
+
+    private bool RecreateSwapchain(Vector2D<int> size)
+    {
+        Check(_surfaceApi.GetPhysicalDeviceSurfaceCapabilities(_physicalDevice, _surface, out var capabilities),
+            "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+        var extent = capabilities.CurrentExtent;
+        if (extent.Width == uint.MaxValue)
+        {
+            extent.Width = Math.Clamp((uint)size.X, capabilities.MinImageExtent.Width, capabilities.MaxImageExtent.Width);
+            extent.Height = Math.Clamp((uint)size.Y, capabilities.MinImageExtent.Height, capabilities.MaxImageExtent.Height);
+        }
+        if (extent.Width == 0 || extent.Height == 0)
+        {
+            return false;
+        }
+
+        var format = ChooseSurfaceFormat();
+        var imageCount = capabilities.MinImageCount + 1;
+        if (capabilities.MaxImageCount != 0)
+        {
+            imageCount = Math.Min(imageCount, capabilities.MaxImageCount);
+        }
+
+        CompositeAlphaFlagsKHR[] alphaModes =
+        [
+            CompositeAlphaFlagsKHR.OpaqueBitKhr,
+            CompositeAlphaFlagsKHR.PreMultipliedBitKhr,
+            CompositeAlphaFlagsKHR.PostMultipliedBitKhr,
+            CompositeAlphaFlagsKHR.InheritBitKhr,
+        ];
+        var alpha = alphaModes.First(mode => (capabilities.SupportedCompositeAlpha & mode) != 0);
+        uint* queueFamilies = stackalloc uint[] { _graphicsFamily, _presentFamily };
+        var shared = _graphicsFamily != _presentFamily;
+        var createInfo = new SwapchainCreateInfoKHR
+        {
+            SType = StructureType.SwapchainCreateInfoKhr,
+            Surface = _surface,
+            MinImageCount = imageCount,
+            ImageFormat = format.Format,
+            ImageColorSpace = format.ColorSpace,
+            ImageExtent = extent,
+            ImageArrayLayers = 1,
+            ImageUsage = ImageUsageFlags.ColorAttachmentBit,
+            ImageSharingMode = shared ? SharingMode.Concurrent : SharingMode.Exclusive,
+            QueueFamilyIndexCount = shared ? 2u : 0u,
+            PQueueFamilyIndices = shared ? queueFamilies : null,
+            PreTransform = capabilities.CurrentTransform,
+            CompositeAlpha = alpha,
+            PresentMode = PresentModeKHR.FifoKhr,
+            Clipped = true,
+        };
+
+        if (_swapchain.Handle != 0)
+        {
+            Check(_vk.DeviceWaitIdle(_device), "vkDeviceWaitIdle");
+            DestroySwapchain();
+        }
+        var created = _swapchainApi.CreateSwapchain(_device, in createInfo, null, out _swapchain);
+        if (created == Result.ErrorOutOfDateKhr)
+        {
+            _swapchain = default;
+            return false;
+        }
+        Check(created, "vkCreateSwapchainKHR");
+
+        CreateSwapchainImages(format.Format);
+        if (_pipeline.Handle == 0 || _pipelineFormat != format.Format)
+        {
+            var pipeline = CreatePipeline(format.Format);
+            if (_pipeline.Handle != 0)
+            {
+                _vk.DestroyPipeline(_device, _pipeline, null);
+            }
+            _pipeline = pipeline;
+            _pipelineFormat = format.Format;
+        }
+
+        _extent = extent;
+        _resizePending = false;
+        return true;
+    }
+
+    private SurfaceFormatKHR ChooseSurfaceFormat()
+    {
+        uint count = 0;
+        Check(_surfaceApi.GetPhysicalDeviceSurfaceFormats(_physicalDevice, _surface, ref count, null),
+            "vkGetPhysicalDeviceSurfaceFormatsKHR");
+        var formats = new SurfaceFormatKHR[count];
+        fixed (SurfaceFormatKHR* formatList = formats)
+        {
+            Check(_surfaceApi.GetPhysicalDeviceSurfaceFormats(_physicalDevice, _surface, ref count, formatList),
+                "vkGetPhysicalDeviceSurfaceFormatsKHR");
+        }
+        if (count == 0)
+        {
+            throw new InvalidOperationException("The surface has no supported Vulkan formats.");
+        }
+
+        foreach (var format in formats.AsSpan(0, (int)count))
+        {
+            if (format.Format == Format.B8G8R8A8Srgb && format.ColorSpace == ColorSpaceKHR.SpaceSrgbNonlinearKhr)
+            {
+                return format;
+            }
+        }
+        var fallback = formats[0];
+        if (fallback.Format == Format.Undefined)
+        {
+            fallback.Format = Format.B8G8R8A8Srgb;
+        }
+        return fallback;
+    }
+
+    private void CreateSwapchainImages(Format format)
+    {
+        uint count = 0;
+        Check(_swapchainApi.GetSwapchainImages(_device, _swapchain, ref count, null), "vkGetSwapchainImagesKHR");
+        var images = new Image[count];
+        fixed (Image* list = images)
+        {
+            Check(_swapchainApi.GetSwapchainImages(_device, _swapchain, ref count, list), "vkGetSwapchainImagesKHR");
+        }
+
+        _images = new SwapchainImage[count];
+        for (var i = 0; i < count; i++)
+        {
+            ref var image = ref _images[i];
+            image.Handle = images[i];
+            var info = new ImageViewCreateInfo
+            {
+                SType = StructureType.ImageViewCreateInfo,
+                Image = image.Handle,
+                ViewType = ImageViewType.Type2D,
+                Format = format,
+                SubresourceRange = ColorRange,
+            };
+            Check(_vk.CreateImageView(_device, in info, null, out image.View), "vkCreateImageView");
+            image.ReadyToPresent = CreateSemaphore();
+        }
+    }
+
+    private Pipeline CreatePipeline(Format format)
+    {
+        var vertexShader = LoadShader("Toy3D.triangle.vert.spv");
+        ShaderModule fragmentShader = default;
+        try
+        {
+            fragmentShader = LoadShader("Toy3D.triangle.frag.spv");
+            fixed (byte* entry = "main\0"u8)
+            {
+                PipelineShaderStageCreateInfo* stages = stackalloc PipelineShaderStageCreateInfo[2];
+                stages[0] = new PipelineShaderStageCreateInfo
+                {
+                    SType = StructureType.PipelineShaderStageCreateInfo,
+                    Stage = ShaderStageFlags.VertexBit,
+                    Module = vertexShader,
+                    PName = entry,
+                };
+                stages[1] = stages[0];
+                stages[1].Stage = ShaderStageFlags.FragmentBit;
+                stages[1].Module = fragmentShader;
+
+                var vertexInput = new PipelineVertexInputStateCreateInfo
+                {
+                    SType = StructureType.PipelineVertexInputStateCreateInfo,
+                };
+                var assembly = new PipelineInputAssemblyStateCreateInfo
+                {
+                    SType = StructureType.PipelineInputAssemblyStateCreateInfo,
+                    Topology = PrimitiveTopology.TriangleList,
+                };
+                var viewportState = new PipelineViewportStateCreateInfo
+                {
+                    SType = StructureType.PipelineViewportStateCreateInfo,
+                    ViewportCount = 1,
+                    ScissorCount = 1,
+                };
+                var rasterization = new PipelineRasterizationStateCreateInfo
+                {
+                    SType = StructureType.PipelineRasterizationStateCreateInfo,
+                    PolygonMode = PolygonMode.Fill,
+                    LineWidth = 1,
+                };
+                var multisample = new PipelineMultisampleStateCreateInfo
+                {
+                    SType = StructureType.PipelineMultisampleStateCreateInfo,
+                    RasterizationSamples = SampleCountFlags.Count1Bit,
+                };
+                var color = new PipelineColorBlendAttachmentState
+                {
+                    ColorWriteMask = ColorComponentFlags.RBit | ColorComponentFlags.GBit |
+                                     ColorComponentFlags.BBit | ColorComponentFlags.ABit,
+                };
+                var blend = new PipelineColorBlendStateCreateInfo
+                {
+                    SType = StructureType.PipelineColorBlendStateCreateInfo,
+                    AttachmentCount = 1,
+                    PAttachments = &color,
+                };
+                DynamicState* states = stackalloc DynamicState[] { DynamicState.Viewport, DynamicState.Scissor };
+                var dynamicState = new PipelineDynamicStateCreateInfo
+                {
+                    SType = StructureType.PipelineDynamicStateCreateInfo,
+                    DynamicStateCount = 2,
+                    PDynamicStates = states,
+                };
+                var rendering = new PipelineRenderingCreateInfo
+                {
+                    SType = StructureType.PipelineRenderingCreateInfo,
+                    ColorAttachmentCount = 1,
+                    PColorAttachmentFormats = &format,
+                };
+                var info = new GraphicsPipelineCreateInfo
+                {
+                    SType = StructureType.GraphicsPipelineCreateInfo,
+                    PNext = &rendering,
+                    StageCount = 2,
+                    PStages = stages,
+                    PVertexInputState = &vertexInput,
+                    PInputAssemblyState = &assembly,
+                    PViewportState = &viewportState,
+                    PRasterizationState = &rasterization,
+                    PMultisampleState = &multisample,
+                    PColorBlendState = &blend,
+                    PDynamicState = &dynamicState,
+                    Layout = _pipelineLayout,
+                    BasePipelineIndex = -1,
+                };
+                Check(_vk.CreateGraphicsPipelines(_device, default, 1, in info, null, out var pipeline),
+                    "vkCreateGraphicsPipelines");
+                return pipeline;
+            }
+        }
+        finally
+        {
+            if (fragmentShader.Handle != 0)
+            {
+                _vk.DestroyShaderModule(_device, fragmentShader, null);
+            }
+            _vk.DestroyShaderModule(_device, vertexShader, null);
+        }
+    }
+
+    private ShaderModule LoadShader(string name)
+    {
+        using var stream = typeof(TriangleRenderer).Assembly.GetManifestResourceStream(name)
+            ?? throw new InvalidOperationException($"Shader resource {name} is missing.");
+        var length = checked((int)stream.Length);
+        if (length == 0 || length % sizeof(uint) != 0)
+        {
+            throw new InvalidOperationException($"Shader resource {name} has an invalid SPIR-V size.");
+        }
+
+        var words = new uint[length / sizeof(uint)];
+        stream.ReadExactly(MemoryMarshal.AsBytes(words.AsSpan()));
+        fixed (uint* code = words)
+        {
+            var info = new ShaderModuleCreateInfo
+            {
+                SType = StructureType.ShaderModuleCreateInfo,
+                CodeSize = (nuint)length,
+                PCode = code,
+            };
+            Check(_vk.CreateShaderModule(_device, in info, null, out var shader), "vkCreateShaderModule");
+            return shader;
+        }
+    }
+
+    private void RecordCommands(SwapchainImage image)
+    {
+        Check(_vk.ResetCommandBuffer(_commandBuffer, 0), "vkResetCommandBuffer");
+        var beginInfo = new CommandBufferBeginInfo
+        {
+            SType = StructureType.CommandBufferBeginInfo,
+            Flags = CommandBufferUsageFlags.OneTimeSubmitBit,
+        };
+        Check(_vk.BeginCommandBuffer(_commandBuffer, in beginInfo), "vkBeginCommandBuffer");
+
+        var barrier = new ImageMemoryBarrier2
+        {
+            SType = StructureType.ImageMemoryBarrier2,
+            SrcStageMask = PipelineStageFlags2.ColorAttachmentOutputBit,
+            DstStageMask = PipelineStageFlags2.ColorAttachmentOutputBit,
+            DstAccessMask = AccessFlags2.ColorAttachmentWriteBit,
+            OldLayout = ImageLayout.Undefined,
+            NewLayout = ImageLayout.ColorAttachmentOptimal,
+            SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+            DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+            Image = image.Handle,
+            SubresourceRange = ColorRange,
+        };
+        var dependency = new DependencyInfo
+        {
+            SType = StructureType.DependencyInfo,
+            ImageMemoryBarrierCount = 1,
+            PImageMemoryBarriers = &barrier,
+        };
+        _vk.CmdPipelineBarrier2(_commandBuffer, &dependency);
+
+        var color = new RenderingAttachmentInfo
+        {
+            SType = StructureType.RenderingAttachmentInfo,
+            ImageView = image.View,
+            ImageLayout = ImageLayout.ColorAttachmentOptimal,
+            LoadOp = AttachmentLoadOp.Clear,
+            StoreOp = AttachmentStoreOp.Store,
+            ClearValue = new ClearValue { Color = new ClearColorValue(0.012f, 0.020f, 0.033f, 1) },
+        };
+        var scissor = new Rect2D { Extent = _extent };
+        var rendering = new RenderingInfo
+        {
+            SType = StructureType.RenderingInfo,
+            RenderArea = scissor,
+            LayerCount = 1,
+            ColorAttachmentCount = 1,
+            PColorAttachments = &color,
+        };
+        _vk.CmdBeginRendering(_commandBuffer, &rendering);
+
+        var side = Math.Min(_extent.Width, _extent.Height);
+        var viewport = new Viewport
+        {
+            X = (_extent.Width - side) / 2f,
+            Y = (_extent.Height - side) / 2f,
+            Width = side,
+            Height = side,
+            MaxDepth = 1,
+        };
+        _vk.CmdSetViewport(_commandBuffer, 0, 1, &viewport);
+        _vk.CmdSetScissor(_commandBuffer, 0, 1, &scissor);
+        _vk.CmdBindPipeline(_commandBuffer, PipelineBindPoint.Graphics, _pipeline);
+        _vk.CmdDraw(_commandBuffer, 3, 1, 0, 0);
+        _vk.CmdEndRendering(_commandBuffer);
+
+        barrier.SrcAccessMask = AccessFlags2.ColorAttachmentWriteBit;
+        barrier.DstStageMask = PipelineStageFlags2.None;
+        barrier.DstAccessMask = AccessFlags2.None;
+        barrier.OldLayout = ImageLayout.ColorAttachmentOptimal;
+        barrier.NewLayout = ImageLayout.PresentSrcKhr;
+        _vk.CmdPipelineBarrier2(_commandBuffer, &dependency);
+        Check(_vk.EndCommandBuffer(_commandBuffer), "vkEndCommandBuffer");
+    }
+
+    private Semaphore CreateSemaphore()
+    {
+        var info = new SemaphoreCreateInfo { SType = StructureType.SemaphoreCreateInfo };
+        Check(_vk.CreateSemaphore(_device, in info, null, out var semaphore), "vkCreateSemaphore");
+        return semaphore;
+    }
+
+    private void DestroySwapchain()
+    {
+        foreach (var image in _images)
+        {
+            if (image.ReadyToPresent.Handle != 0)
+            {
+                _vk.DestroySemaphore(_device, image.ReadyToPresent, null);
+            }
+            if (image.View.Handle != 0)
+            {
+                _vk.DestroyImageView(_device, image.View, null);
+            }
+        }
+        _images = [];
+
+        if (_swapchain.Handle != 0)
+        {
+            _swapchainApi.DestroySwapchain(_device, _swapchain, null);
+            _swapchain = default;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        _disposed = true;
+
+        if (_device.Handle != 0)
+        {
+            _vk.DeviceWaitIdle(_device);
+            DestroySwapchain();
+            if (_pipeline.Handle != 0)
+            {
+                _vk.DestroyPipeline(_device, _pipeline, null);
+            }
+            if (_pipelineLayout.Handle != 0)
+            {
+                _vk.DestroyPipelineLayout(_device, _pipelineLayout, null);
+            }
+            if (_commandPool.Handle != 0)
+            {
+                _vk.DestroyCommandPool(_device, _commandPool, null);
+            }
+            if (_imageAvailable.Handle != 0)
+            {
+                _vk.DestroySemaphore(_device, _imageAvailable, null);
+            }
+            if (_submissionFence.Handle != 0)
+            {
+                _vk.DestroyFence(_device, _submissionFence, null);
+            }
+            _swapchainApi?.Dispose();
+            _vk.DestroyDevice(_device, null);
+        }
+
+        if (_surface.Handle != 0)
+        {
+            _surfaceApi.DestroySurface(_instance, _surface, null);
+        }
+        _surfaceApi?.Dispose();
+        if (_instance.Handle != 0)
+        {
+            _vk.DestroyInstance(_instance, null);
+        }
+        _vk.Dispose();
+    }
+
+    private static ImageSubresourceRange ColorRange => new()
+    {
+        AspectMask = ImageAspectFlags.ColorBit,
+        LevelCount = 1,
+        LayerCount = 1,
+    };
+
+    private static void Check(Result result, string operation)
+    {
+        if (result != Result.Success)
+        {
+            throw new InvalidOperationException($"{operation} returned {result}.");
+        }
+    }
+
+    private struct SwapchainImage
+    {
+        public Image Handle;
+        public ImageView View;
+        public Semaphore ReadyToPresent;
+    }
+}
