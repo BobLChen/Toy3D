@@ -1,5 +1,5 @@
 using System.Runtime.InteropServices;
-using Silk.NET.Core;
+using System.Text.Json;
 using Silk.NET.Core.Native;
 using Silk.NET.Maths;
 using Silk.NET.Vulkan;
@@ -11,10 +11,9 @@ namespace Toy3D;
 
 internal sealed unsafe partial class TriangleRenderer : IDisposable
 {
-    private static readonly Version32 MinimumApiVersion = Vk.MakeVersion(1, 4);
-
     private readonly IWindow _window;
     private readonly Vk _vk;
+    private readonly VulkanProfileConfiguration _profileConfiguration;
     private Instance _instance;
     private KhrSurface _surfaceApi = null!;
     private SurfaceKHR _surface;
@@ -44,22 +43,24 @@ internal sealed unsafe partial class TriangleRenderer : IDisposable
 
     public static TriangleRenderer Create(IWindow window)
     {
+        var profileConfiguration = VulkanProfileConfiguration.Load();
 #if DEBUG
         try
         {
-            return new TriangleRenderer(window, enableDiagnostics: true);
+            return new TriangleRenderer(window, profileConfiguration, enableDiagnostics: true);
         }
         catch (DebugInitializationException exception)
         {
-            Console.Error.WriteLine($"[Vulkan diagnostics] {exception.Message} Retrying with the base rendering configuration.");
+            Console.Error.WriteLine($"[Vulkan diagnostics] {exception.Message} Retrying with diagnostics disabled.");
         }
 #endif
-        return new TriangleRenderer(window, enableDiagnostics: false);
+        return new TriangleRenderer(window, profileConfiguration, enableDiagnostics: false);
     }
 
-    private TriangleRenderer(IWindow window, bool enableDiagnostics)
+    private TriangleRenderer(IWindow window, VulkanProfileConfiguration profileConfiguration, bool enableDiagnostics)
     {
         _window = window;
+        _profileConfiguration = profileConfiguration;
         _vk = Vk.GetApi();
 #if DEBUG
         _enableDiagnostics = enableDiagnostics;
@@ -68,8 +69,8 @@ internal sealed unsafe partial class TriangleRenderer : IDisposable
         try
         {
             CreateInstanceAndSurface();
-            var deviceExtensions = SelectPhysicalDevice();
-            CreateDevice(deviceExtensions);
+            var (profile, availableExtensions) = SelectPhysicalDevice();
+            CreateDevice(profile, availableExtensions);
             CreateFrameResources();
         }
         catch
@@ -174,7 +175,7 @@ internal sealed unsafe partial class TriangleRenderer : IDisposable
         var appInfo = new ApplicationInfo
         {
             SType = StructureType.ApplicationInfo,
-            ApiVersion = MinimumApiVersion,
+            ApiVersion = _profileConfiguration.ApiVersion,
         };
         var createInfo = new InstanceCreateInfo
         {
@@ -188,9 +189,9 @@ internal sealed unsafe partial class TriangleRenderer : IDisposable
         var result = _enableDiagnostics
             ? CreateDebugInstance(in createInfo, out instance)
             : _vk.CreateInstance(in createInfo, null, out instance);
-        CheckDebugInitialization(result, "vkCreateInstance (Vulkan 1.4)", _instanceDiagnosticsActive);
+        CheckDebugInitialization(result, $"vkCreateInstance (Vulkan {_profileConfiguration.ApiVersionText})", _instanceDiagnosticsActive);
 #else
-        Check(_vk.CreateInstance(in createInfo, null, out instance), "vkCreateInstance (Vulkan 1.4)");
+        Check(_vk.CreateInstance(in createInfo, null, out instance), $"vkCreateInstance (Vulkan {_profileConfiguration.ApiVersionText})");
 #endif
         _instance = instance;
 #if DEBUG
@@ -211,7 +212,7 @@ internal sealed unsafe partial class TriangleRenderer : IDisposable
         }
     }
 
-    private HashSet<string> SelectPhysicalDevice()
+    private (VulkanDeviceProfile Profile, HashSet<string> Extensions) SelectPhysicalDevice()
     {
         uint count = 0;
         Check(_vk.EnumeratePhysicalDevices(_instance, &count, null), "vkEnumeratePhysicalDevices");
@@ -221,32 +222,19 @@ internal sealed unsafe partial class TriangleRenderer : IDisposable
             Check(_vk.EnumeratePhysicalDevices(_instance, &count, deviceList), "vkEnumeratePhysicalDevices");
         }
 
-        HashSet<string>? selectedExtensions = null;
+        (VulkanDeviceProfile, HashSet<string>)? selected = null;
         foreach (var device in devices.AsSpan(0, (int)count))
         {
             _vk.GetPhysicalDeviceProperties(device, out var properties);
-            if (properties.ApiVersion < MinimumApiVersion)
-            {
-                continue;
-            }
-
-            var vulkan14 = new PhysicalDeviceVulkan14Features { SType = StructureType.PhysicalDeviceVulkan14Features };
-            var vulkan13 = new PhysicalDeviceVulkan13Features
-            {
-                SType = StructureType.PhysicalDeviceVulkan13Features,
-                PNext = &vulkan14,
-            };
-            var features = new PhysicalDeviceFeatures2 { SType = StructureType.PhysicalDeviceFeatures2, PNext = &vulkan13 };
-            _vk.GetPhysicalDeviceFeatures2(device, &features);
-            if (!vulkan13.DynamicRendering || !vulkan13.Synchronization2 ||
-                !vulkan14.Maintenance5 || !vulkan14.Maintenance6)
+            if (properties.ApiVersion < _profileConfiguration.ApiVersion)
             {
                 continue;
             }
 
             var extensions = GetDeviceExtensions(device);
-            if (!extensions.Contains(KhrSwapchain.ExtensionName) ||
-                !TryFindQueues(device, out var graphicsFamily, out var presentFamily))
+            var name = Marshal.PtrToStringUTF8((nint)properties.DeviceName) ?? "Vulkan GPU";
+            var profile = SelectDeviceProfile(device, name, extensions);
+            if (profile is null || !TryFindQueues(device, out var graphicsFamily, out var presentFamily))
             {
                 continue;
             }
@@ -265,8 +253,8 @@ internal sealed unsafe partial class TriangleRenderer : IDisposable
                 _physicalDevice = device;
                 _graphicsFamily = graphicsFamily;
                 _presentFamily = presentFamily;
-                DeviceName = Marshal.PtrToStringUTF8((nint)properties.DeviceName) ?? "Vulkan GPU";
-                selectedExtensions = extensions;
+                DeviceName = name;
+                selected = (profile, extensions);
             }
             if (discrete)
             {
@@ -274,8 +262,37 @@ internal sealed unsafe partial class TriangleRenderer : IDisposable
             }
         }
 
-        return selectedExtensions ?? throw new InvalidOperationException(
-            "A Vulkan 1.4 device with presentation, dynamic rendering, synchronization2, maintenance5, and maintenance6 is required.");
+        return selected ?? throw new InvalidOperationException(
+            $"A Vulkan {_profileConfiguration.ApiVersionText} device with presentation and a configured profile is required.");
+    }
+
+    private VulkanDeviceProfile? SelectDeviceProfile(PhysicalDevice device, string name, IReadOnlySet<string> extensions)
+    {
+        var features = default(VulkanFeatureChain);
+        VulkanFeatureChain.Link(&features, extensions);
+        _vk.GetPhysicalDeviceFeatures2(device, &features.Core);
+
+        var mesh = new PhysicalDeviceMeshShaderPropertiesEXT { SType = StructureType.PhysicalDeviceMeshShaderPropertiesExt };
+        var vulkan14 = new PhysicalDeviceVulkan14Properties
+        {
+            SType = StructureType.PhysicalDeviceVulkan14Properties,
+            PNext = extensions.Contains(VulkanFeatureChain.MeshShaderExtension) ? &mesh : null,
+        };
+        var properties = new PhysicalDeviceProperties2 { SType = StructureType.PhysicalDeviceProperties2, PNext = &vulkan14 };
+        _vk.GetPhysicalDeviceProperties2(device, &properties);
+        var limits = new VulkanLimits(properties.Properties.Limits.MaxBoundDescriptorSets,
+            properties.Properties.Limits.TimestampComputeAndGraphics, mesh.MaxMeshWorkGroupInvocations, vulkan14.MaxPushDescriptors);
+
+        foreach (var profile in _profileConfiguration.Profiles)
+        {
+            var missing = profile.MissingRequirement(extensions, &features, limits);
+            if (missing is null)
+            {
+                return profile;
+            }
+            Console.WriteLine($"[Vulkan profiles] {name} does not satisfy {profile.Name}: {missing}.");
+        }
+        return null;
     }
 
     private HashSet<string> GetDeviceExtensions(PhysicalDevice device)
@@ -345,7 +362,7 @@ internal sealed unsafe partial class TriangleRenderer : IDisposable
         return graphics != Vk.QueueFamilyIgnored && present != Vk.QueueFamilyIgnored;
     }
 
-    private void CreateDevice(IReadOnlySet<string> extensions)
+    private void CreateDevice(VulkanDeviceProfile profile, IReadOnlySet<string> availableExtensions)
     {
         float priority = 1;
         DeviceQueueCreateInfo* queues = stackalloc DeviceQueueCreateInfo[2];
@@ -358,41 +375,40 @@ internal sealed unsafe partial class TriangleRenderer : IDisposable
         };
         queues[1] = queues[0];
         queues[1].QueueFamilyIndex = _presentFamily;
-        var vulkan14 = new PhysicalDeviceVulkan14Features
+        var features = default(VulkanFeatureChain);
+        VulkanFeatureChain.Link(&features, profile.Extensions);
+        foreach (var feature in profile.Features)
         {
-            SType = StructureType.PhysicalDeviceVulkan14Features,
-            Maintenance5 = true,
-            Maintenance6 = true,
-        };
-        var features = new PhysicalDeviceVulkan13Features
+            VulkanFeatureChain.Get(&features, feature) = true;
+        }
+
+        var extensions = profile.Extensions.ToArray();
+        var nativeExtensions = SilkMarshal.StringArrayToPtr(extensions, NativeStringEncoding.UTF8);
+        try
         {
-            SType = StructureType.PhysicalDeviceVulkan13Features,
-            PNext = &vulkan14,
-            DynamicRendering = true,
-            Synchronization2 = true,
-        };
-        fixed (byte* extensionName = "VK_KHR_swapchain\0"u8)
-        {
-            var extension = extensionName;
             var createInfo = new DeviceCreateInfo
             {
                 SType = StructureType.DeviceCreateInfo,
-                PNext = &features,
+                PNext = &features.Core,
                 QueueCreateInfoCount = _graphicsFamily == _presentFamily ? 1u : 2u,
                 PQueueCreateInfos = queues,
-                EnabledExtensionCount = 1,
-                PpEnabledExtensionNames = &extension,
+                EnabledExtensionCount = (uint)extensions.Length,
+                PpEnabledExtensionNames = (byte**)nativeExtensions,
             };
             Device device;
 #if DEBUG
             var result = _enableDiagnostics
-                ? CreateDebugDevice(in createInfo, extensions, out device)
+                ? CreateDebugDevice(in createInfo, availableExtensions, out device)
                 : _vk.CreateDevice(_physicalDevice, in createInfo, null, out device);
             CheckDebugInitialization(result, "vkCreateDevice", _instanceDiagnosticsActive || _deviceDiagnosticsActive);
 #else
             Check(_vk.CreateDevice(_physicalDevice, in createInfo, null, out device), "vkCreateDevice");
 #endif
             _device = device;
+        }
+        finally
+        {
+            SilkMarshal.Free(nativeExtensions);
         }
 
         if (!_vk.TryGetDeviceExtension(_instance, _device, out _swapchainApi))
@@ -401,6 +417,11 @@ internal sealed unsafe partial class TriangleRenderer : IDisposable
         }
         _vk.GetDeviceQueue(_device, _graphicsFamily, 0, out _graphicsQueue);
         _vk.GetDeviceQueue(_device, _presentFamily, 0, out _presentQueue);
+
+        Console.WriteLine($"[Vulkan profiles] Using {profile.Name} (Vulkan {_profileConfiguration.ApiVersionText}) on {DeviceName}.");
+        Console.WriteLine($"[Vulkan profiles] Enabled features: {string.Join(", ",
+            profile.Features.Select(feature => JsonNamingPolicy.CamelCase.ConvertName(feature.ToString())))}");
+        Console.WriteLine($"[Vulkan profiles] Enabled extensions: {string.Join(", ", extensions)}");
     }
 
     private void CreateFrameResources()

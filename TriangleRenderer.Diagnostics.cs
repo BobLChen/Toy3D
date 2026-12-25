@@ -166,7 +166,7 @@ internal sealed unsafe partial class TriangleRenderer
             }
             for (var i = 0; i < count; i++)
             {
-                if (list[i].SpecVersion >= MinimumApiVersion &&
+                if (list[i].SpecVersion >= _profileConfiguration.ApiVersion &&
                     Marshal.PtrToStringUTF8((nint)list[i].LayerName) == ValidationLayer)
                 {
                     return true;

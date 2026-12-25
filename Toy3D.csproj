@@ -18,7 +18,7 @@
 
   <ItemGroup>
     <VulkanShader Include="resources/triangle.vert;resources/triangle.frag" />
-    <None Update="@(VulkanShader)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="@(VulkanShader);resources/vulkan-profiles.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <Target Name="CompileVulkanShaders"

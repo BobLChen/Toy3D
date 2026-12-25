@@ -1,0 +1,75 @@
+{
+  "apiVersion": "1.4.0",
+  "profileOrder": ["desktopSm6", "triangle"],
+  "profiles": {
+    "triangle": ["triangle"],
+    "desktopSm6": ["triangle", "unrealSm6"],
+    "desktopSm6Rt": ["triangle", "unrealSm6", "unrealRayTracing"]
+  },
+  "capabilities": {
+    "triangle": {
+      "extensions": ["VK_KHR_swapchain"],
+      "features": ["dynamicRendering", "synchronization2", "maintenance5", "maintenance6"]
+    },
+    "unrealSm6": {
+      "extensions": [
+        "VK_EXT_calibrated_timestamps",
+        "VK_KHR_compute_shader_derivatives",
+        "VK_EXT_descriptor_buffer",
+        "VK_EXT_mesh_shader",
+        "VK_EXT_mutable_descriptor_type",
+        "VK_KHR_pipeline_library",
+        "VK_EXT_shader_image_atomic_int64"
+      ],
+      "features": [
+        "fragmentStoresAndAtomics",
+        "shaderInt64",
+        "bufferDeviceAddress",
+        "computeDerivativeGroupLinear",
+        "descriptorBuffer",
+        "descriptorIndexing",
+        "runtimeDescriptorArray",
+        "descriptorBindingPartiallyBound",
+        "descriptorBindingUpdateUnusedWhilePending",
+        "descriptorBindingVariableDescriptorCount",
+        "maintenance4",
+        "meshShader",
+        "taskShader",
+        "mutableDescriptorType",
+        "scalarBlockLayout",
+        "separateDepthStencilLayouts",
+        "shaderBufferInt64Atomics",
+        "shaderImageInt64Atomics",
+        "timelineSemaphore",
+        "pushDescriptor"
+      ],
+      "limits": {
+        "maxBoundDescriptorSets": 4,
+        "timestampComputeAndGraphics": true,
+        "maxMeshWorkGroupInvocations": 128,
+        "maxPushDescriptors": 32
+      }
+    },
+    "unrealRayTracing": {
+      "extensions": [
+        "VK_KHR_acceleration_structure",
+        "VK_KHR_deferred_host_operations",
+        "VK_KHR_ray_query",
+        "VK_KHR_ray_tracing_pipeline",
+        "VK_KHR_ray_tracing_position_fetch"
+      ],
+      "features": [
+        "accelerationStructure",
+        "descriptorBindingAccelerationStructureUpdateAfterBind",
+        "hostQueryReset",
+        "rayQuery",
+        "rayTracingPipeline",
+        "rayTraversalPrimitiveCulling",
+        "rayTracingPositionFetch"
+      ],
+      "limits": {
+        "maxBoundDescriptorSets": 9
+      }
+    }
+  }
+}
