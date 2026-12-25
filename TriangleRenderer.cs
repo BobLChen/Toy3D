@@ -588,8 +588,8 @@ internal sealed unsafe partial class TriangleRenderer : IDisposable
 
     private Pipeline CreatePipeline(Format format)
     {
-        var vertexWords = LoadShaderCode("Toy3D.triangle.vert.spv");
-        var fragmentWords = LoadShaderCode("Toy3D.triangle.frag.spv");
+        var vertexWords = LoadShaderCode("triangle.vert.spv");
+        var fragmentWords = LoadShaderCode("triangle.frag.spv");
         fixed (uint* vertexCode = vertexWords, fragmentCode = fragmentWords)
         {
             var vertexShader = new ShaderModuleCreateInfo
@@ -690,18 +690,24 @@ internal sealed unsafe partial class TriangleRenderer : IDisposable
         }
     }
 
-    private static uint[] LoadShaderCode(string name)
+    private static uint[] LoadShaderCode(string fileName)
     {
-        using var stream = typeof(TriangleRenderer).Assembly.GetManifestResourceStream(name)
-            ?? throw new InvalidOperationException($"Shader resource {name} is missing.");
-        var length = checked((int)stream.Length);
-        if (length == 0 || length % sizeof(uint) != 0)
+        const int spirvHeaderSize = 5 * sizeof(uint);
+        const uint spirvMagicNumber = 0x07230203;
+        var path = Path.Combine(AppContext.BaseDirectory, "resources", fileName);
+        using var stream = File.OpenRead(path);
+        var length = stream.Length;
+        if (length < spirvHeaderSize || length > int.MaxValue || length % sizeof(uint) != 0)
         {
-            throw new InvalidOperationException($"Shader resource {name} has an invalid SPIR-V size.");
+            throw new InvalidDataException($"Shader file '{path}' has an invalid SPIR-V size.");
         }
 
-        var words = new uint[length / sizeof(uint)];
+        var words = new uint[(int)length / sizeof(uint)];
         stream.ReadExactly(MemoryMarshal.AsBytes(words.AsSpan()));
+        if (words[0] != spirvMagicNumber)
+        {
+            throw new InvalidDataException($"Shader file '{path}' has an invalid SPIR-V header.");
+        }
         return words;
     }
 

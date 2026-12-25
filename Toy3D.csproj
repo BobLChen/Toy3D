@@ -17,21 +17,24 @@
   </ItemGroup>
 
   <ItemGroup>
-    <VulkanShader Include="Shaders/triangle.vert;Shaders/triangle.frag" />
+    <VulkanShader Include="resources/triangle.vert;resources/triangle.frag" />
+    <None Update="@(VulkanShader)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <Target Name="CompileVulkanShaders"
           BeforeTargets="AssignTargetPaths"
           Condition="'$(DesignTimeBuild)' != 'true'"
           Inputs="%(VulkanShader.FullPath);$(MSBuildProjectFullPath)"
-          Outputs="$(IntermediateOutputPath)Shaders/%(VulkanShader.Filename)%(VulkanShader.Extension).spv">
-    <MakeDir Directories="$(IntermediateOutputPath)Shaders" />
-    <Exec Command="&quot;$(VulkanShaderCompiler)&quot; --target-env=vulkan1.4 -O &quot;%(VulkanShader.FullPath)&quot; -o &quot;$(IntermediateOutputPath)Shaders/%(VulkanShader.Filename)%(VulkanShader.Extension).spv&quot;"
+          Outputs="$(IntermediateOutputPath)resources/%(VulkanShader.Filename)%(VulkanShader.Extension).spv">
+    <MakeDir Directories="$(IntermediateOutputPath)resources" />
+    <Exec Command="&quot;$(VulkanShaderCompiler)&quot; --target-env=vulkan1.4 -O &quot;%(VulkanShader.FullPath)&quot; -o &quot;$(IntermediateOutputPath)resources/%(VulkanShader.Filename)%(VulkanShader.Extension).spv&quot;"
           WorkingDirectory="$(MSBuildProjectDirectory)" />
     <ItemGroup>
-      <EmbeddedResource Include="$(IntermediateOutputPath)Shaders/%(VulkanShader.Filename)%(VulkanShader.Extension).spv"
-                        LogicalName="Toy3D.%(VulkanShader.Filename)%(VulkanShader.Extension).spv" />
-      <FileWrites Include="$(IntermediateOutputPath)Shaders/%(VulkanShader.Filename)%(VulkanShader.Extension).spv" />
+      <None Include="$(IntermediateOutputPath)resources/%(VulkanShader.Filename)%(VulkanShader.Extension).spv"
+            TargetPath="resources/%(VulkanShader.Filename)%(VulkanShader.Extension).spv"
+            CopyToOutputDirectory="PreserveNewest"
+            CopyToPublishDirectory="PreserveNewest" />
+      <FileWrites Include="$(IntermediateOutputPath)resources/%(VulkanShader.Filename)%(VulkanShader.Extension).spv" />
     </ItemGroup>
   </Target>
 

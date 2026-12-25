@@ -13,7 +13,7 @@ dotnet run -c Release
 
 Vulkan 1.4 的 Maintenance5 将 SPIR-V 直接交给图形管线创建。Maintenance6 的 `vkCmdPushConstants2` 把按窗口尺寸计算的缩放系数传给顶点着色器，使三角形在窗口缩放时保持比例。
 
-构建会自动编译 GLSL，将 SPIR-V 生成到 `obj` 并嵌入程序。可执行文件位于 `bin`。
+GLSL 源文件位于项目的 `resources/`。构建将 SPIR-V 编译到 `obj/`，并将 GLSL 与 SPIR-V 一起复制到可执行文件旁的 `resources/`。`dotnet publish` 会保留该目录结构。Demo 从程序目录按相对路径读取 `.spv` 文件。
 
 ## Vulkan 调试
 
