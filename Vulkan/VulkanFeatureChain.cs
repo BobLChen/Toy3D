@@ -1,7 +1,8 @@
+using System.Text.Json;
 using Silk.NET.Core;
 using Silk.NET.Vulkan;
 
-namespace Toy3D;
+namespace Toy3D.Vulkan;
 
 internal enum VulkanFeature
 {
@@ -64,6 +65,9 @@ internal unsafe struct VulkanFeatureChain
     private PhysicalDeviceRayTracingPipelineFeaturesKHR _rayTracingPipeline;
     private PhysicalDeviceRayTracingPositionFetchFeaturesKHR _rayTracingPositionFetch;
 
+    public static string GetName(VulkanFeature feature) => JsonNamingPolicy.CamelCase.ConvertName(feature.ToString());
+
+    // Each pNext points into the chain itself. Keep it at the same address until the Vulkan call returns.
     public static void Link(VulkanFeatureChain* chain, IReadOnlySet<string> extensions)
     {
         chain->Core.SType = StructureType.PhysicalDeviceFeatures2;

@@ -19,7 +19,7 @@
 ## 构建与验证
 
 - Toy3D 使用 .NET/CoreCLR、Silk.NET 和 Vulkan。目标框架及包版本以 [Toy3D.csproj](Toy3D.csproj) 为准。
-- 当前最低 Vulkan API 版本为 1.4。调整时同步实例请求、物理设备筛选、着色器编译目标和运行说明。 [TriangleRenderer.cs](TriangleRenderer.cs) · [README.md](README.md)
+- 当前最低 Vulkan API 版本为 1.4。调整时同步实例请求、物理设备筛选、着色器编译目标和运行说明。 [实例创建](Vulkan/VulkanContext.cs) · [设备筛选](Vulkan/VulkanContext.Devices.cs) · [运行说明](README.md)
 - 构建需要 .NET 11 SDK 和 PATH 上支持 Vulkan 1.4 的 `glslc`。在工程目录运行 `dotnet run -c Release` 启动 Demo。
 - 完成项目要求的检查和与风险相称的最小有效验证。构建结果和实际测试结果分别报告。涉及渲染或交换链行为时，按受影响路径检查实际画面，并记录验证使用的 GPU 和可用的 Vulkan 校验层结果。
 - 验证通过后，仅在出现相关改动或新问题时重跑受影响的检查。

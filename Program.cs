@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using Silk.NET.Maths;
 using Silk.NET.Windowing;
@@ -14,13 +15,32 @@ try
     using var window = Window.Create(options);
     window.Initialize();
 
-    using var renderer = TriangleRenderer.Create(window);
+    using var renderer = new TriangleRenderer(window);
     window.Render += renderer.Render;
     window.FramebufferResize += renderer.FramebufferResized;
-    window.Closing += renderer.Dispose;
 
     Console.WriteLine($"Toy3D | {RuntimeInformation.FrameworkDescription} | {renderer.DeviceName}");
-    window.Run();
+    ExceptionDispatchInfo? frameError = null;
+    window.Run(() =>
+    {
+        try
+        {
+            window.IsEventDriven = window.WindowState == WindowState.Minimized;
+            window.DoEvents();
+            if (!window.IsClosing)
+            {
+                window.DoUpdate();
+                window.DoRender();
+            }
+        }
+        catch (Exception exception)
+        {
+            // GLFW can invoke this loop from a native refresh callback.
+            frameError = ExceptionDispatchInfo.Capture(exception);
+            window.Close();
+        }
+    });
+    frameError?.Throw();
     return 0;
 }
 catch (Exception exception)

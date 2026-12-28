@@ -3,10 +3,11 @@ using System.Runtime.InteropServices;
 using Silk.NET.Core.Native;
 using Silk.NET.Vulkan;
 using Silk.NET.Vulkan.Extensions.EXT;
+using static Toy3D.Vulkan.VulkanApi;
 
-namespace Toy3D;
+namespace Toy3D.Vulkan;
 
-internal sealed unsafe partial class TriangleRenderer
+internal sealed unsafe partial class VulkanContext
 {
     private const string ValidationLayer = "VK_LAYER_KHRONOS_validation";
     private const string LayerSettingsExtension = "VK_EXT_layer_settings";
@@ -91,86 +92,62 @@ internal sealed unsafe partial class TriangleRenderer
             Console.Error.WriteLine(validationAvailable
                 ? "[Vulkan diagnostics] Using the installed validation layer's default settings."
                 : "[Vulkan diagnostics] Vulkan 1.4 validation layer unavailable. Using available driver diagnostics.");
-            return _vk.CreateInstance(in info, null, out instance);
+            return Api.CreateInstance(in info, null, out instance);
         }
     }
 
     private Result CreateInstanceWithValidationSettings(in InstanceCreateInfo original, byte* layerName,
         out Instance instance)
     {
-        var nativeNames = SilkMarshal.StringArrayToPtr(ValidationSettings, NativeStringEncoding.UTF8);
-        nint reportFlags = 0;
-        try
+        using var nativeNames = SilkMarshal.StringArrayToMemory(ValidationSettings, NativeStringEncoding.UTF8);
+        using var reportFlags = SilkMarshal.StringArrayToMemory(ValidationReportFlags, NativeStringEncoding.UTF8);
+        var names = (byte**)nativeNames.Handle;
+        uint enabled = 1;
+        LayerSettingEXT* settings = stackalloc LayerSettingEXT[ValidationSettings.Length + 1];
+        for (var i = 0; i < ValidationSettings.Length; i++)
         {
-            reportFlags = SilkMarshal.StringArrayToPtr(ValidationReportFlags, NativeStringEncoding.UTF8);
-            var names = (byte**)nativeNames;
-            uint enabled = 1;
-            LayerSettingEXT* settings = stackalloc LayerSettingEXT[ValidationSettings.Length + 1];
-            for (var i = 0; i < ValidationSettings.Length; i++)
+            settings[i] = new LayerSettingEXT
             {
-                settings[i] = new LayerSettingEXT
-                {
-                    PLayerName = layerName,
-                    PSettingName = names[i],
-                    Type = LayerSettingTypeEXT.Bool32Ext,
-                    ValueCount = 1,
-                    PValues = &enabled,
-                };
-            }
-            fixed (byte* reportFlagsName = "report_flags\0"u8)
-            {
-                settings[ValidationSettings.Length] = new LayerSettingEXT
-                {
-                    PLayerName = layerName,
-                    PSettingName = reportFlagsName,
-                    Type = LayerSettingTypeEXT.StringExt,
-                    ValueCount = (uint)ValidationReportFlags.Length,
-                    PValues = (void*)reportFlags,
-                };
-                var info = original;
-                var layerSettings = new LayerSettingsCreateInfoEXT
-                {
-                    SType = StructureType.LayerSettingsCreateInfoExt,
-                    PNext = info.PNext,
-                    SettingCount = (uint)ValidationSettings.Length + 1,
-                    PSettings = settings,
-                };
-                info.PNext = &layerSettings;
-                return _vk.CreateInstance(in info, null, out instance);
-            }
+                PLayerName = layerName,
+                PSettingName = names[i],
+                Type = LayerSettingTypeEXT.Bool32Ext,
+                ValueCount = 1,
+                PValues = &enabled,
+            };
         }
-        finally
+        fixed (byte* reportFlagsName = "report_flags\0"u8)
         {
-            if (reportFlags != 0)
+            settings[ValidationSettings.Length] = new LayerSettingEXT
             {
-                SilkMarshal.Free(reportFlags);
-            }
-            SilkMarshal.Free(nativeNames);
+                PLayerName = layerName,
+                PSettingName = reportFlagsName,
+                Type = LayerSettingTypeEXT.StringExt,
+                ValueCount = (uint)ValidationReportFlags.Length,
+                PValues = (void*)reportFlags.Handle,
+            };
+            var info = original;
+            var layerSettings = new LayerSettingsCreateInfoEXT
+            {
+                SType = StructureType.LayerSettingsCreateInfoExt,
+                PNext = info.PNext,
+                SettingCount = (uint)ValidationSettings.Length + 1,
+                PSettings = settings,
+            };
+            info.PNext = &layerSettings;
+            return Api.CreateInstance(in info, null, out instance);
         }
     }
 
     private bool HasValidationLayer()
     {
-        uint count = 0;
-        if (_vk.EnumerateInstanceLayerProperties(&count, null) != Result.Success || count == 0)
+        var layers = Enumerate<LayerProperties>("vkEnumerateInstanceLayerProperties",
+            (count, list) => Api.EnumerateInstanceLayerProperties(count, list), optional: true);
+        foreach (var layer in layers)
         {
-            return false;
-        }
-        var layers = new LayerProperties[count];
-        fixed (LayerProperties* list = layers)
-        {
-            var result = _vk.EnumerateInstanceLayerProperties(&count, list);
-            if (result is not (Result.Success or Result.Incomplete))
+            if (layer.SpecVersion >= _profileConfiguration.ApiVersion &&
+                Marshal.PtrToStringUTF8((nint)layer.LayerName) == ValidationLayer)
             {
-                return false;
-            }
-            for (var i = 0; i < count; i++)
-            {
-                if (list[i].SpecVersion >= _profileConfiguration.ApiVersion &&
-                    Marshal.PtrToStringUTF8((nint)list[i].LayerName) == ValidationLayer)
-                {
-                    return true;
-                }
+                return true;
             }
         }
         return false;
@@ -178,17 +155,9 @@ internal sealed unsafe partial class TriangleRenderer
 
     private HashSet<string> GetInstanceExtensions(byte* layerName)
     {
-        uint count = 0;
-        if (_vk.EnumerateInstanceExtensionProperties(layerName, &count, null) != Result.Success || count == 0)
-        {
-            return [];
-        }
-        var extensions = new ExtensionProperties[count];
-        fixed (ExtensionProperties* list = extensions)
-        {
-            var result = _vk.EnumerateInstanceExtensionProperties(layerName, &count, list);
-            return result is Result.Success or Result.Incomplete ? ReadExtensionNames(list, count) : [];
-        }
+        var extensions = Enumerate<ExtensionProperties>("vkEnumerateInstanceExtensionProperties",
+            (count, list) => Api.EnumerateInstanceExtensionProperties(layerName, count, list), optional: true);
+        return ReadExtensionNames(extensions);
     }
 
     private DebugUtilsMessengerCreateInfoEXT DebugMessengerInfo() => new()
@@ -210,9 +179,9 @@ internal sealed unsafe partial class TriangleRenderer
         {
             return;
         }
-        if ((nint)_vk.GetInstanceProcAddr(_instance, "vkCreateDebugUtilsMessengerEXT") == 0 ||
-            (nint)_vk.GetInstanceProcAddr(_instance, "vkDestroyDebugUtilsMessengerEXT") == 0 ||
-            !_vk.TryGetInstanceExtension(_instance, out ExtDebugUtils debugUtils))
+        if ((nint)Api.GetInstanceProcAddr(_instance, "vkCreateDebugUtilsMessengerEXT") == 0 ||
+            (nint)Api.GetInstanceProcAddr(_instance, "vkDestroyDebugUtilsMessengerEXT") == 0 ||
+            !Api.TryGetInstanceExtension(_instance, out ExtDebugUtils debugUtils))
         {
             Console.Error.WriteLine("[Vulkan diagnostics] Debug messenger entry points unavailable.");
             return;
@@ -258,7 +227,7 @@ internal sealed unsafe partial class TriangleRenderer
         }
         if (features.PNext != null)
         {
-            _vk.GetPhysicalDeviceFeatures2(_physicalDevice, &features);
+            Api.GetPhysicalDeviceFeatures2(_physicalDevice, &features);
         }
 
         fixed (byte* memoryName = "VK_EXT_device_memory_report\0"u8)
@@ -307,7 +276,7 @@ internal sealed unsafe partial class TriangleRenderer
             info.PpEnabledExtensionNames = (byte**)extensionNames;
             _deviceDiagnosticsActive = info.EnabledExtensionCount > original.EnabledExtensionCount;
 
-            var result = _vk.CreateDevice(_physicalDevice, in info, null, out device);
+            var result = Api.CreateDevice(_physicalDevice, in info, null, out device);
             if (result == Result.Success)
             {
                 Console.Error.WriteLine(
@@ -318,7 +287,7 @@ internal sealed unsafe partial class TriangleRenderer
         }
     }
 
-    private void ReportMemoryBudget()
+    public void ReportMemoryBudget()
     {
         if (!_memoryBudgetEnabled)
         {
@@ -334,7 +303,7 @@ internal sealed unsafe partial class TriangleRenderer
             SType = StructureType.PhysicalDeviceMemoryProperties2,
             PNext = &budget,
         };
-        _vk.GetPhysicalDeviceMemoryProperties2(_physicalDevice, &properties);
+        Api.GetPhysicalDeviceMemoryProperties2(_physicalDevice, &properties);
         const ulong bytesPerMiB = 1024 * 1024;
         for (var i = 0; i < properties.MemoryProperties.MemoryHeapCount; i++)
         {

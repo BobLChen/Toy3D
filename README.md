@@ -1,29 +1,35 @@
 # Toy3D
-玩具
 
-## Vulkan Triangle
+Toy3D 用 C#、.NET 11 CoreCLR 和 Silk.NET 2.23.0 绘制 Vulkan 1.4 彩色三角形。调整窗口大小时，程序会重建交换链并保持三角形的宽高比。
 
-构建需要 .NET 11 SDK 和 PATH 上支持 Vulkan 1.4 的 `glslc`（Vulkan SDK 提供）。运行需要支持 `dynamicRendering`、`synchronization2`、`maintenance5`、`maintenance6` 及 `VK_KHR_swapchain` 的 Vulkan 1.4 桌面驱动。项目使用 Silk.NET 2.23.0。
+## 构建与运行
 
-使用 Visual Studio 2026 时，打开 [Toy3D.slnx](Toy3D.slnx)，选择 Debug 或 Release，按 F5 调试或按 Ctrl+F5 直接运行。
+构建需要 .NET 11 SDK 和支持 Vulkan 1.4 的 `glslc`。安装 Vulkan SDK 后，将其 `Bin` 目录加入 PATH。运行需要支持 `VK_KHR_swapchain`、`dynamicRendering`、`synchronization2`、`maintenance5` 和 `maintenance6` 的 Vulkan 1.4 桌面驱动。
+
+使用 Visual Studio 2026 时，打开 [Toy3D.slnx](Toy3D.slnx)，选择 Debug 或 Release，按 F5 调试或按 Ctrl+F5 直接运行。也可以在工程目录执行以下命令。
 
 ```powershell
 dotnet run -c Release
 ```
 
-窗口显示一个彩色三角形。调整窗口大小会重建 Vulkan 交换链。
+## 代码与资源
 
-Vulkan 1.4 的 Maintenance5 将 SPIR-V 直接交给图形管线创建。Maintenance6 的 `vkCmdPushConstants2` 把按窗口尺寸计算的缩放系数传给顶点着色器，使三角形在窗口缩放时保持比例。
-
-GLSL 源文件位于项目的 `resources/`。构建将 SPIR-V 编译到 `obj/`，并将 GLSL 与 SPIR-V 一起复制到可执行文件旁的 `resources/`。`dotnet publish` 会保留该目录结构。Demo 从程序目录按相对路径读取 `.spv` 文件。
+- [Program.cs](Program.cs) 创建窗口并连接渲染、尺寸变化和关闭事件。
+- [TriangleRenderer.cs](TriangleRenderer.cs) 包含三角形所需的设备特性、管线、着色器加载、命令录制、提交和资源释放。Maintenance5 将 SPIR-V 直接传给图形管线，Maintenance6 的 `vkCmdPushConstants2` 向顶点着色器传递缩放系数。
+- [Vulkan/](Vulkan/) 管理实例、设备选择、队列、交换链和调试回调。
+- [resources/](resources/) 保存 GLSL 源码和 Vulkan 配置。构建时 `glslc` 将着色器编译到 `obj/`。构建和发布都会把 GLSL、SPIR-V 和配置复制到程序旁的 `resources/`。运行时按程序目录加载文件。
 
 ## Vulkan Profiles
 
-程序启动时从可执行文件旁的 `resources/vulkan-profiles.json` 读取 Vulkan API 版本、设备扩展、特性和属性门槛。构建与发布都会复制此文件。启动日志会列出选中的 Profile、启用的特性和扩展。[Vulkan 配置](resources/vulkan-profiles.json)
+程序从 [vulkan-profiles.json](resources/vulkan-profiles.json) 读取 `apiVersion`、`profileOrder` 和各档的扩展、特性及属性要求。程序为每块能绘制和呈现的 GPU 查找第一个满足的 Profile，再选择优先级最高的组合。同档优先独显。启动日志列出选中的设备、Profile 和实际启用项。
 
-默认按 `profileOrder` 尝试 `desktopSm6` 和 `triangle`。`desktopSm6` 采用 Unreal 的 `VP_UE_Vulkan_SM6` 能力要求，并使用 Vulkan 1.4 的核心字段表达已提升至核心的特性。若设备缺少其中一项能力，`triangle` 只要求绘制三角形所用的四项特性和交换链扩展。
+| Profile | 能力要求 | 使用方式 |
+| --- | --- | --- |
+| `desktopSm6` | 在基础档上增加 Mesh / Task Shader、Descriptor Buffer、64 位原子操作等能力 | 默认优先 |
+| `triangle` | 交换链和绘制三角形所需的四项特性 | 默认回退 |
+| `desktopSm6Rt` | 在 SM6 上增加加速结构、Ray Query、光追管线等能力 | 放在 `profileOrder` 首位即可优先尝试 |
 
-`desktopSm6Rt` 在 SM6 上加入 Unreal 的光追能力要求。要尝试启用该档，将 `desktopSm6Rt` 放在 `profileOrder` 的首位。三档都使用 `apiVersion` 指定的 Vulkan 1.4 API。新扩展和特性需要在代码中添加对应的 Vulkan 绑定。
+三档都使用 Vulkan 1.4。切换 Profile 会改变设备创建时启用的能力，示例始终绘制同一个三角形。新增扩展或特性时，同步更新 [配置校验](Vulkan/VulkanProfileConfiguration.cs) 和 [特性绑定](Vulkan/VulkanFeatureChain.cs)。
 
 ## Vulkan 调试
 
@@ -31,7 +37,7 @@ GLSL 源文件位于项目的 `resources/`。构建将 SPIR-V 编译到 `obj/`�
 dotnet run -c Debug
 ```
 
-Debug 构建会探测兼容 Vulkan 1.4 的 `VK_LAYER_KHRONOS_validation`、实例和设备扩展，以及对应的设备特性。支持的诊断按项启用。校验层支持 `VK_EXT_layer_settings` 时会开启核心、参数、对象生命周期、线程安全、着色器、同步、最佳实践、GPU 辅助校验和 Shader Debug Printf。`VK_EXT_debug_utils` 把 Vulkan 调试消息写到终端。 调试回调注册失败时跳过该项。可选诊断导致实例或设备创建失败时，程序会关闭可选诊断后重试。
+Debug 构建会探测兼容 Vulkan 1.4 的 `VK_LAYER_KHRONOS_validation`、实例和设备扩展，以及对应的设备特性。支持的诊断按项启用。校验层支持 `VK_EXT_layer_settings` 时会开启核心、参数、对象生命周期、线程安全、着色器、同步、最佳实践、GPU 辅助校验和 Shader Debug Printf。`VK_EXT_debug_utils` 把 Vulkan 调试消息写到终端。调试回调注册失败时跳过该项。可选诊断导致实例或设备创建失败时，程序会关闭可选诊断后重试。
 
 驱动支持时会启用 `VK_EXT_device_memory_report`、`VK_EXT_device_address_binding_report` 和 `VK_EXT_memory_budget`，记录内存分配与释放、GPU 地址绑定，以及各内存堆的用量和预算。创建或重建交换链时采样堆预算。
 

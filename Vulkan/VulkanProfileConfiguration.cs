@@ -3,9 +3,9 @@ using System.Text.Json.Serialization;
 using Silk.NET.Core;
 using Silk.NET.Vulkan;
 using Silk.NET.Vulkan.Extensions.KHR;
-using static Toy3D.VulkanFeatureChain;
+using static Toy3D.Vulkan.VulkanFeatureChain;
 
-namespace Toy3D;
+namespace Toy3D.Vulkan;
 
 internal sealed record VulkanProfileConfiguration(Version32 ApiVersion, VulkanDeviceProfile[] Profiles)
 {
@@ -17,13 +17,10 @@ internal sealed record VulkanProfileConfiguration(Version32 ApiVersion, VulkanDe
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         AllowDuplicateProperties = false,
         RespectNullableAnnotations = true,
-        Converters = { new JsonStringEnumConverter<VulkanFeature>(JsonNamingPolicy.CamelCase, allowIntegerValues: false) },
     };
 
-    private static readonly VulkanFeature[] TriangleFeatures =
-    [
-        VulkanFeature.DynamicRendering, VulkanFeature.Synchronization2, VulkanFeature.Maintenance5, VulkanFeature.Maintenance6,
-    ];
+    private static readonly Dictionary<string, VulkanFeature> FeatureNames =
+        Enum.GetValues<VulkanFeature>().ToDictionary(GetName, StringComparer.OrdinalIgnoreCase);
 
     private static readonly Dictionary<string, VulkanFeature[]> ExtensionFeatures = new(StringComparer.Ordinal)
     {
@@ -52,7 +49,7 @@ internal sealed record VulkanProfileConfiguration(Version32 ApiVersion, VulkanDe
 
     public string ApiVersionText => $"{ApiVersion.Major}.{ApiVersion.Minor}.{ApiVersion.Patch}";
 
-    public static VulkanProfileConfiguration Load()
+    public static VulkanProfileConfiguration Load(params VulkanFeature[] requiredFeatures)
     {
         var path = Path.Combine(AppContext.BaseDirectory, "resources", "vulkan-profiles.json");
         using var stream = File.OpenRead(path);
@@ -67,12 +64,14 @@ internal sealed record VulkanProfileConfiguration(Version32 ApiVersion, VulkanDe
             }
 
             var profiles = document.Profiles.ToDictionary(
-                profile => profile.Key, profile => MergeProfile(document, profile.Key, profile.Value), StringComparer.Ordinal);
+                profile => profile.Key,
+                profile => MergeProfile(document, profile.Key, profile.Value, requiredFeatures),
+                StringComparer.Ordinal);
             if (document.ProfileOrder.Length == 0)
             {
                 throw new InvalidDataException("profileOrder must contain at least one profile.");
             }
-            var orderedProfiles = new List<VulkanDeviceProfile>();
+            var orderedProfiles = new List<VulkanDeviceProfile>(document.ProfileOrder.Length);
             foreach (var name in document.ProfileOrder)
             {
                 if (string.IsNullOrWhiteSpace(name) || !profiles.TryGetValue(name, out var profile))
@@ -90,7 +89,8 @@ internal sealed record VulkanProfileConfiguration(Version32 ApiVersion, VulkanDe
         }
     }
 
-    private static VulkanDeviceProfile MergeProfile(ProfileDocument document, string name, string[]? blocks)
+    private static VulkanDeviceProfile MergeProfile(
+        ProfileDocument document, string name, string[]? blocks, VulkanFeature[] requiredFeatures)
     {
         var extensions = new HashSet<string>(StringComparer.Ordinal);
         var features = new HashSet<VulkanFeature>();
@@ -110,13 +110,27 @@ internal sealed record VulkanProfileConfiguration(Version32 ApiVersion, VulkanDe
                 }
                 extensions.Add(extension);
             }
-            features.UnionWith(capability.Features);
+            foreach (var featureName in capability.Features)
+            {
+                if (string.IsNullOrWhiteSpace(featureName) || !FeatureNames.TryGetValue(featureName, out var feature))
+                {
+                    throw new InvalidDataException($"Capability '{block}' uses unrecognized device feature '{featureName}'.");
+                }
+                features.Add(feature);
+            }
             limits = limits.Merge(capability.Limits);
         }
 
-        if (!extensions.Contains(KhrSwapchain.ExtensionName) || !features.IsSupersetOf(TriangleFeatures))
+        if (!extensions.Contains(KhrSwapchain.ExtensionName))
         {
-            throw new InvalidDataException($"Profile '{name}' must include the triangle's swapchain and rendering features.");
+            throw new InvalidDataException($"Profile '{name}' requires '{KhrSwapchain.ExtensionName}' for presentation.");
+        }
+        foreach (var feature in requiredFeatures)
+        {
+            if (!features.Contains(feature))
+            {
+                throw new InvalidDataException($"Profile '{name}' is missing required feature '{GetName(feature)}'.");
+            }
         }
         foreach (var (extension, extensionFeatures) in ExtensionFeatures)
         {
@@ -147,7 +161,7 @@ internal sealed record VulkanProfileConfiguration(Version32 ApiVersion, VulkanDe
     private sealed class Capability
     {
         public string[] Extensions { get; init; } = [];
-        public VulkanFeature[] Features { get; init; } = [];
+        public string[] Features { get; init; } = [];
         public VulkanLimits Limits { get; init; }
     }
 }
@@ -169,7 +183,7 @@ internal sealed record VulkanDeviceProfile(
         {
             if (!Get(supportedFeatures, feature))
             {
-                return JsonNamingPolicy.CamelCase.ConvertName(feature.ToString());
+                return GetName(feature);
             }
         }
         return Limits.MissingRequirement(limits);
