@@ -5,6 +5,8 @@
 
 构建需要 .NET 11 SDK 和 PATH 上支持 Vulkan 1.4 的 `glslc`（Vulkan SDK 提供）。运行需要支持 `dynamicRendering`、`synchronization2`、`maintenance5`、`maintenance6` 及 `VK_KHR_swapchain` 的 Vulkan 1.4 桌面驱动。项目使用 Silk.NET 2.23.0。
 
+使用 Visual Studio 2026 时，打开 [Toy3D.slnx](Toy3D.slnx)，选择 Debug 或 Release，按 F5 调试或按 Ctrl+F5 直接运行。
+
 ```powershell
 dotnet run -c Release
 ```
