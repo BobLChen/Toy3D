@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <SilkNetVersion>2.23.0</SilkNetVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Silk.NET.Vulkan" Version="$(SilkNetVersion)" />
+    <PackageReference Include="Silk.NET.Vulkan.Extensions.KHR" Version="$(SilkNetVersion)" />
+    <PackageReference Include="Silk.NET.Windowing" Version="$(SilkNetVersion)" />
+    <PackageReference Include="Silk.NET.Shaderc" Version="$(SilkNetVersion)" />
+  </ItemGroup>
+
+</Project>

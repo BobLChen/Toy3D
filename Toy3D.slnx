@@ -1,3 +1,6 @@
 <Solution>
+  <Folder Name="/Examples/">
+    <Project Path="Examples/Triangle/Triangle.csproj" />
+  </Folder>
   <Project Path="Toy3D.csproj" />
 </Solution>

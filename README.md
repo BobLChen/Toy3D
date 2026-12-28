@@ -2,24 +2,37 @@
 
 Toy3D 用 C#、.NET 11 CoreCLR 和 Silk.NET 2.23.0 绘制 Vulkan 1.4 彩色三角形。调整窗口大小时，程序会重建交换链并保持三角形的宽高比。
 
-## 构建与运行
+## 单文件示例
 
-构建需要 .NET 11 SDK 和支持 Vulkan 1.4 的 `glslc`。安装 Vulkan SDK 后，将其 `Bin` 目录加入 PATH。运行需要支持 `VK_KHR_swapchain`、`dynamicRendering`、`synchronization2`、`maintenance5` 和 `maintenance6` 的 Vulkan 1.4 桌面驱动。
+[Examples/Triangle](Examples/Triangle/Triangle.csproj) 是独立的可执行子项目。窗口、设备选择、交换链、GLSL、绘制和资源释放都在 [Triangle.cs](Examples/Triangle/Triangle.cs) 中。先读 `Run` 了解初始化顺序，再读 `DrawFrame` 跟踪一帧的取图、录制、提交和呈现。
 
-使用 Visual Studio 2026 时，打开 [Toy3D.slnx](Toy3D.slnx)，选择 Debug 或 Release，按 F5 调试或按 Ctrl+F5 直接运行。也可以在工程目录执行以下命令。
+安装 .NET 11 SDK 和支持 Vulkan 1.4 的桌面驱动后，在仓库根目录执行以下命令。示例通过 NuGet 引入 Silk.NET.Shaderc，创建管线时将内嵌的 GLSL 编译为 SPIR-V。Debug 会尝试启用本机可用的 Khronos 校验层。
+
+```powershell
+dotnet build Examples/Triangle/Triangle.csproj -c Release
+dotnet run --project Examples/Triangle/Triangle.csproj -c Release
+```
+
+在 Visual Studio 2026 中打开 [Toy3D.slnx](Toy3D.slnx)，展开 `Examples`，右键 `Triangle`，选择“设为启动项目”后按 F5。也可以直接打开 [Triangle.csproj](Examples/Triangle/Triangle.csproj)。
+
+## Toy3D 主项目
+
+主项目提供设备 Profile、文件资源加载和完整调试选项。构建需要 .NET 11 SDK 和支持 Vulkan 1.4 的 `glslc`。安装 Vulkan SDK 后，将其 `Bin` 目录加入 PATH。运行需要支持 `VK_KHR_swapchain`、`dynamicRendering`、`synchronization2`、`maintenance5` 和 `maintenance6` 的 Vulkan 1.4 桌面驱动。
+
+在 Visual Studio 中将 `Toy3D` 设为启动项目，或在仓库根目录执行以下命令。
 
 ```powershell
 dotnet run -c Release
 ```
 
-## 代码与资源
+### 代码与资源
 
 - [Program.cs](Program.cs) 创建窗口并连接渲染、尺寸变化和关闭事件。
 - [TriangleRenderer.cs](TriangleRenderer.cs) 包含三角形所需的设备特性、管线、着色器加载、命令录制、提交和资源释放。Maintenance5 将 SPIR-V 直接传给图形管线，Maintenance6 的 `vkCmdPushConstants2` 向顶点着色器传递缩放系数。
 - [Vulkan/](Vulkan/) 管理实例、设备选择、队列、交换链和调试回调。
 - [resources/](resources/) 保存 GLSL 源码和 Vulkan 配置。构建时 `glslc` 将着色器编译到 `obj/`。构建和发布都会把 GLSL、SPIR-V 和配置复制到程序旁的 `resources/`。运行时按程序目录加载文件。
 
-## Vulkan Profiles
+### Vulkan Profiles
 
 程序从 [vulkan-profiles.json](resources/vulkan-profiles.json) 读取 `apiVersion`、`profileOrder` 和各档的扩展、特性及属性要求。程序为每块能绘制和呈现的 GPU 查找第一个满足的 Profile，再选择优先级最高的组合。同档优先独显。启动日志列出选中的设备、Profile 和实际启用项。
 
@@ -31,7 +44,7 @@ dotnet run -c Release
 
 三档都使用 Vulkan 1.4。切换 Profile 会改变设备创建时启用的能力，示例始终绘制同一个三角形。新增扩展或特性时，同步更新 [配置校验](Vulkan/VulkanProfileConfiguration.cs) 和 [特性绑定](Vulkan/VulkanFeatureChain.cs)。
 
-## Vulkan 调试
+### Vulkan 调试
 
 ```powershell
 dotnet run -c Debug
