@@ -45,6 +45,7 @@ public sealed unsafe class TriangleRenderer : IDisposable
 
     public TriangleTransform Transform { get; set; } = TriangleTransform.Identity;
     public bool Visible { get; set; } = true;
+    public ClearColorValue Background { get; set; } = new(0.012f, 0.020f, 0.033f, 1);
 
     public static TriangleRenderer CreateForWindow(IVkSurface surface, FrameProfiler frames, AllocationStrategy strategy)
     {
@@ -426,7 +427,7 @@ public sealed unsafe class TriangleRenderer : IDisposable
             ImageLayout = ImageLayout.ColorAttachmentOptimal,
             LoadOp = AttachmentLoadOp.Clear,
             StoreOp = AttachmentStoreOp.Store,
-            ClearValue = new ClearValue { Color = new ClearColorValue(0.012f, 0.020f, 0.033f, 1) },
+            ClearValue = new ClearValue { Color = Background },
         };
         var scissor = new Rect2D { Extent = extent };
         var rendering = new RenderingInfo

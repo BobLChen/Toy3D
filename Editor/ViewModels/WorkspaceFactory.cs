@@ -36,14 +36,15 @@ internal sealed class WorkspaceFactory(Workspace workspace) : Factory
             ActiveDockable = scene,
             VisibleDockables = CreateList<IDockable>(scene),
         };
-        var upper = Split(Orientation.Horizontal, 0.74,
-            Pane(new HierarchyPanel(workspace), "Hierarchy", Alignment.Left, 0.235), viewport);
-        var lower = Split(Orientation.Horizontal, 0.26,
-            Pane(new ProjectPanel(workspace), "Project", Alignment.Bottom, 0.52),
-            Pane(new ConsolePanel(workspace), "Console", Alignment.Bottom, 0.48));
+        const double sidebar = 0.25;
+        var upper = Split(Orientation.Horizontal, 0.72,
+            Pane(new HierarchyPanel(workspace), "Hierarchy", Alignment.Left, sidebar), viewport);
+        var lower = Split(Orientation.Horizontal, 0.28,
+            Pane(new ProjectPanel(workspace), "Project", Alignment.Bottom, sidebar),
+            Pane(new ConsolePanel(workspace), "Console", Alignment.Bottom, 1 - sidebar));
         var body = Split(Orientation.Horizontal, 1,
-            Split(Orientation.Vertical, 0.76, upper, lower),
-            Pane(new InspectorPanel(workspace), "Inspector", Alignment.Right, 0.24));
+            Split(Orientation.Vertical, 0.75, upper, lower),
+            Pane(new InspectorPanel(workspace), "Inspector", Alignment.Right, 0.25));
         var root = CreateRootDock();
         root.Id = "Root";
         root.IsCollapsable = false;

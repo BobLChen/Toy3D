@@ -12,8 +12,12 @@ namespace Toy3D.Editor.Viewport;
 
 public sealed class VulkanViewport : Control
 {
+    private static readonly Cursor MoveCursor = new(StandardCursorType.SizeAll);
+    private static readonly Cursor RotateCursor = new(StandardCursorType.SizeWestEast);
+    private static readonly Cursor ScaleCursor = new(StandardCursorType.TopRightCorner);
     private Session? _session;
     private bool _attached;
+    private (Point Start, TriangleTransform Origin, SceneTool Tool)? _drag;
 
     public override void Render(DrawingContext context) =>
         context.DrawRectangle(Brushes.Transparent, null, new Rect(Bounds.Size));
@@ -66,8 +70,54 @@ public sealed class VulkanViewport : Control
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
-        if (DataContext is Workspace workspace) workspace.SelectTriangle();
         base.OnPointerPressed(e);
+        if (DataContext is not Workspace workspace || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        workspace.SelectTriangle();
+        if (workspace.Tool == SceneTool.Select || !workspace.Visible) return;
+        var origin = new TriangleTransform((float)workspace.X, (float)workspace.Y,
+            (float)workspace.Scale, (float)workspace.Rotation);
+        _drag = (e.GetPosition(this), origin, workspace.Tool);
+        e.Pointer.Capture(this);
+        e.Handled = true;
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        if (_drag is not { } drag || DataContext is not Workspace workspace) return;
+        var delta = e.GetPosition(this) - drag.Start;
+        var origin = drag.Origin;
+        var unit = Math.Max(1, Math.Min(Bounds.Width, Bounds.Height) * workspace.Zoom / 200);
+        static decimal Round(double value) => (decimal)Math.Round(value, 2);
+        switch (drag.Tool)
+        {
+            case SceneTool.Move:
+                workspace.X = Math.Clamp(Round(origin.X + delta.X / unit), -2, 2);
+                workspace.Y = Math.Clamp(Round(origin.Y - delta.Y / unit), -2, 2);
+                break;
+            case SceneTool.Rotate:
+                workspace.Rotation = Math.Clamp(Round(origin.RotationDegrees + delta.X), -360, 360);
+                break;
+            case SceneTool.Scale:
+                workspace.Scale = Math.Clamp(Round(origin.Scale + (delta.X - delta.Y) / unit), 0.01m, 10);
+                break;
+        }
+        e.Handled = true;
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        if (_drag == null) return;
+        _drag = null;
+        e.Pointer.Capture(null);
+        e.Handled = true;
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        _drag = null;
+        base.OnPointerCaptureLost(e);
     }
 
     private sealed class Session : IAsyncDisposable
@@ -98,14 +148,24 @@ public sealed class VulkanViewport : Control
             workspace.Register(this);
             workspace.PropertyChanged += Changed;
             _top.ScalingChanged += ScalingChanged;
+            UpdateCursor();
             RequestFrame();
         }
 
+        private void UpdateCursor() => _control.Cursor = _workspace.Tool switch
+        {
+            SceneTool.Move => MoveCursor,
+            SceneTool.Rotate => RotateCursor,
+            SceneTool.Scale => ScaleCursor,
+            _ => Cursor.Default,
+        };
+
         private void Changed(object? sender, PropertyChangedEventArgs args)
         {
+            if (args.PropertyName == nameof(Workspace.Tool)) UpdateCursor();
             if (args.PropertyName is nameof(Workspace.X) or nameof(Workspace.Y) or nameof(Workspace.Scale)
                 or nameof(Workspace.Rotation) or nameof(Workspace.Zoom) or nameof(Workspace.Visible)
-                or nameof(Workspace.Playing) or nameof(Workspace.AllocatorIndex))
+                or nameof(Workspace.Animating) or nameof(Workspace.Transform) or nameof(Workspace.AllocatorIndex))
                 RequestFrame();
         }
 
@@ -148,7 +208,7 @@ public sealed class VulkanViewport : Control
             catch (Exception ex)
             {
                 _workspace.Error = ex.Message;
-                _workspace.Log($"Scene unavailable: {ex.Message}");
+                _workspace.Log($"Scene unavailable: {ex.Message}", ViewModels.LogLevel.Error);
                 Console.Error.WriteLine(ex);
                 if (_presenter != null)
                 {
@@ -160,7 +220,7 @@ public sealed class VulkanViewport : Control
             finally
             {
                 _queued = false;
-                if (_dirty || (presented && _workspace.Playing)) RequestFrame();
+                if (_dirty || (presented && _workspace.Animating)) RequestFrame();
             }
         }
 

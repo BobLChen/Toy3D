@@ -25,71 +25,56 @@
     <ResourceDictionary>
       <ResourceDictionary.MergedDictionaries>
         <ResourceInclude Source="avares://Dock.Avalonia.Themes.Fluent/Presets/Ide/Default.axaml" />
+        <ResourceInclude Source="avares://Toy3D.Editor/Theme/Icons.axaml" />
       </ResourceDictionary.MergedDictionaries>
-      <SolidColorBrush x:Key="Surface" Color="#22262E" />
-      <SolidColorBrush x:Key="Raised" Color="#2B303A" />
-      <SolidColorBrush x:Key="Inset" Color="#171A20" />
-      <SolidColorBrush x:Key="Text" Color="#E5E8EF" />
-      <SolidColorBrush x:Key="Secondary" Color="#A2ADBE" />
-      <SolidColorBrush x:Key="Rule" Color="#363C48" />
-      <SolidColorBrush x:Key="Highlight" Color="#65D7C4" />
-      <SolidColorBrush x:Key="DockSurfacePanelBrush" Color="#22262E" />
-      <SolidColorBrush x:Key="DockSurfaceHeaderBrush" Color="#2B353E" />
-      <SolidColorBrush x:Key="DockSurfaceHeaderActiveBrush" Color="#314044" />
-      <SolidColorBrush x:Key="DockSeparatorBrush" Color="#364851" />
-      <SolidColorBrush x:Key="DockDocumentContentBorderBrush" Color="#14171D" />
-      <SolidColorBrush x:Key="DockDocumentTabSelectedForegroundBrush" Color="#85E8D4" />
-      <SolidColorBrush x:Key="DockBorderSubtleBrush" Color="#14171D" />
-      <SolidColorBrush x:Key="DockBorderStrongBrush" Color="#14171D" />
-      <SolidColorBrush x:Key="DockSplitterIdleBrush" Color="#14171D" />
-      <SolidColorBrush x:Key="DockTabActiveBackgroundBrush" Color="#2B303A" />
-      <SolidColorBrush x:Key="DockTabActiveIndicatorBrush" Color="#65D7C4" />
-      <SolidColorBrush x:Key="DockTabActiveForegroundBrush" Color="#E5E8EF" />
-      <SolidColorBrush x:Key="DockChromeButtonForegroundBrush" Color="#A2ADBE" />
-      <Thickness x:Key="DockToolChromeHeaderMargin">6,5,4,5</Thickness>
-      <Thickness x:Key="DockDocumentTabItemPadding">16,6</Thickness>
-      <x:Double x:Key="DockDocumentTabItemMinHeight">32</x:Double>
+      <SolidColorBrush x:Key="Frame" Color="#101216" />
+      <SolidColorBrush x:Key="Surface" Color="#1C1F25" />
+      <SolidColorBrush x:Key="Header" Color="#23262D" />
+      <SolidColorBrush x:Key="Raised" Color="#282C34" />
+      <SolidColorBrush x:Key="Inset" Color="#15181E" />
+      <SolidColorBrush x:Key="Text" Color="#E5E9F1" />
+      <SolidColorBrush x:Key="Secondary" Color="#ABB3C2" />
+      <SolidColorBrush x:Key="Muted" Color="#8D97A9" />
+      <SolidColorBrush x:Key="Rule" Color="#323741" />
+      <SolidColorBrush x:Key="Edge" Color="#3A414D" />
+      <SolidColorBrush x:Key="Hover" Color="#313741" />
+      <SolidColorBrush x:Key="Selected" Color="#253C5C" />
+      <SolidColorBrush x:Key="Highlight" Color="#86B8FF" />
+      <SolidColorBrush x:Key="Accent" Color="#3976DF" />
+      <SolidColorBrush x:Key="Green" Color="#6ED6AF" />
+      <SolidColorBrush x:Key="Purple" Color="#B39CFF" />
+      <SolidColorBrush x:Key="Amber" Color="#EEC080" />
+      <SolidColorBrush x:Key="Red" Color="#FF8A94" />
+      <SolidColorBrush x:Key="DockSurfacePanelBrush" Color="#1C1F25" />
+      <SolidColorBrush x:Key="DockSurfaceHeaderBrush" Color="#23262D" />
+      <SolidColorBrush x:Key="DockSurfaceHeaderActiveBrush" Color="#242932" />
+      <SolidColorBrush x:Key="DockDocumentTabStripBackgroundBrush" Color="#23262D" />
+      <SolidColorBrush x:Key="DockSeparatorBrush" Color="#323741" />
+      <SolidColorBrush x:Key="DockDocumentContentBorderBrush" Color="#101216" />
+      <SolidColorBrush x:Key="DockDocumentTabSelectedForegroundBrush" Color="#E5E9F1" />
+      <SolidColorBrush x:Key="DockBorderSubtleBrush" Color="#101216" />
+      <SolidColorBrush x:Key="DockBorderStrongBrush" Color="#101216" />
+      <SolidColorBrush x:Key="DockSplitterIdleBrush" Color="#101216" />
+      <SolidColorBrush x:Key="DockSplitterHoverBrush" Color="#41699E" />
+      <SolidColorBrush x:Key="DockTabActiveBackgroundBrush" Color="#282E38" />
+      <SolidColorBrush x:Key="DockTabActiveIndicatorBrush" Color="#323741" />
+      <SolidColorBrush x:Key="DockTabActiveForegroundBrush" Color="#E5E9F1" />
+      <SolidColorBrush x:Key="DockChromeButtonForegroundBrush" Color="#ABB3C2" />
+      <Thickness x:Key="DockDocumentContentBorderThickness">0</Thickness>
+      <Thickness x:Key="DockDocumentTabItemPadding">14,0</Thickness>
+      <x:Double x:Key="DockDocumentTabItemMinHeight">37</x:Double>
+      <x:Double x:Key="DockDocumentTabStripSeparatorSize">1</x:Double>
       <x:Double x:Key="DockFontSizeNormal">13</x:Double>
-      <StreamGeometry x:Key="TriangleIcon">M12 2 L23 21 H1 Z M12 7 L5.3 18.5 H18.7 Z</StreamGeometry>
-      <StreamGeometry x:Key="ResetIcon">M4 5 A10 10 0 1 1 2 15 H5 A7 7 0 1 0 6 7 L10 11 H0 V1 Z</StreamGeometry>
     </ResourceDictionary>
   </Application.Resources>
   <Application.Styles>
     <FluentTheme DensityStyle="Compact">
       <FluentTheme.Palettes>
-        <ColorPaletteResources x:Key="Dark" Accent="#65D7C4" />
+        <ColorPaletteResources x:Key="Dark" Accent="#5796FF" />
       </FluentTheme.Palettes>
     </FluentTheme>
     <DockFluentTheme DensityStyle="Compact" />
-    <Style Selector="ToolChromeControl /template/ TextBlock#PART_Title">
-      <Setter Property="FontWeight" Value="SemiBold" />
-      <Setter Property="Foreground" Value="{StaticResource Text}" />
-    </Style>
-    <Style Selector="TextBlock.label">
-      <Setter Property="VerticalAlignment" Value="Center" />
-      <Setter Property="Foreground" Value="{StaticResource Secondary}" />
-    </Style>
-    <Style Selector="TextBlock.section">
-      <Setter Property="VerticalAlignment" Value="Center" />
-      <Setter Property="Foreground" Value="{StaticResource Text}" />
-      <Setter Property="FontWeight" Value="SemiBold" />
-    </Style>
-    <Style Selector="Button.flat">
-      <Setter Property="Padding" Value="9,5" />
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Foreground" Value="{StaticResource Text}" />
-      <Setter Property="HorizontalContentAlignment" Value="Center" />
-      <Setter Property="VerticalContentAlignment" Value="Center" />
-    </Style>
-    <Style Selector="PathIcon">
-      <Setter Property="Width" Value="14" />
-      <Setter Property="Height" Value="14" />
-    </Style>
-    <Style Selector="NumericUpDown">
-      <Setter Property="Background" Value="{StaticResource Inset}" />
-      <Setter Property="BorderBrush" Value="{StaticResource Rule}" />
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-    </Style>
+    <StyleInclude Source="avares://Toy3D.Editor/Theme/Controls.axaml" />
+    <StyleInclude Source="avares://Toy3D.Editor/Theme/Docking.axaml" />
   </Application.Styles>
 </Application>

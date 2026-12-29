@@ -2,25 +2,91 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Toy3D.Editor.ViewModels"
              xmlns:viewport="using:Toy3D.Editor.Viewport"
+             xmlns:ui="using:Toy3D.Editor.Views"
              x:Class="Toy3D.Editor.Views.SceneView" x:DataType="vm:Workspace"
-             Background="{StaticResource Surface}" FontSize="13">
-  <Grid ClipToBounds="True" Background="{StaticResource Inset}">
+             Background="{StaticResource Surface}" Foreground="{StaticResource Text}" FontSize="13">
+  <UserControl.Styles>
+    <Style Selector="ListBoxItem">
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Height" Value="31" />
+      <Setter Property="Width" Value="32" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Margin" Value="1,0" />
+      <Setter Property="Foreground" Value="{StaticResource Secondary}" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="ListBoxItem:selected /template/ ContentPresenter">
+      <Setter Property="Background" Value="{StaticResource Selected}" />
+      <Setter Property="Foreground" Value="{StaticResource Highlight}" />
+    </Style>
+    <Style Selector="ListBoxItem /template/ Border#SelectionIndicator">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Border.group">
+      <Setter Property="Background" Value="#EE171B22" />
+      <Setter Property="BoxShadow" Value="0 3 8 0 #35000000" />
+    </Style>
+  </UserControl.Styles>
+  <Grid ClipToBounds="True">
+    <Grid.Background>
+      <RadialGradientBrush Center="50%,48%" GradientOrigin="50%,48%" RadiusX="74%" RadiusY="84%">
+        <GradientStop Offset="0" Color="#283343" />
+        <GradientStop Offset="1" Color="#171E29" />
+      </RadialGradientBrush>
+    </Grid.Background>
+    <viewport:SceneGrid IsVisible="{Binding ShowGrid}" Zoom="{Binding Zoom}" IsHitTestVisible="False" />
     <viewport:VulkanViewport />
-    <Border VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="14" Background="#D5181C23"
-            CornerRadius="6" BorderBrush="{StaticResource Rule}" BorderThickness="1" Padding="3">
-      <StackPanel Orientation="Horizontal">
-        <Button Classes="flat" ToolTip.Tip="Zoom out" Command="{Binding ZoomOutCommand}">
-          <PathIcon Width="11" Height="2" Data="M0 0 H12 V2 H0 Z" />
-        </Button>
-        <Button Classes="flat" Width="62" Content="{Binding ZoomLabel}" Command="{Binding ResetViewCommand}" ToolTip.Tip="Reset zoom" />
-        <Button Classes="flat" ToolTip.Tip="Zoom in" Command="{Binding ZoomInCommand}">
-          <PathIcon Width="11" Height="11" Data="M5 0 H7 V5 H12 V7 H7 V12 H5 V7 H0 V5 H5 Z" />
+    <Border Classes="group" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="14">
+      <ListBox ItemsSource="{Binding Tools}" SelectedItem="{Binding Tool, Mode=TwoWay}" SelectionMode="AlwaysSelected"
+               Background="Transparent" Padding="0" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+               ScrollViewer.VerticalScrollBarVisibility="Disabled">
+        <ListBox.ItemsPanel>
+          <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+        </ListBox.ItemsPanel>
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:SceneTool">
+            <ui:Glyph Kind="{Binding ., StringFormat='{}{0}'}" ToolTip.Tip="{Binding .}" Width="18" Height="18" />
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </Border>
+    <Border Classes="group" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="14">
+      <StackPanel Orientation="Horizontal" Spacing="2">
+        <ToggleButton Classes="flat tool" IsChecked="{Binding ShowGrid, Mode=TwoWay}" ToolTip.Tip="Toggle grid (Ctrl+G)">
+          <ui:Glyph Kind="Grid" Width="17" Height="17" />
+        </ToggleButton>
+        <Button Classes="flat tool" Command="{Binding ResetViewCommand}" ToolTip.Tip="Actual size (Ctrl+0)">
+          <ui:Glyph Kind="Expand" Width="18" Height="18" />
         </Button>
       </StackPanel>
     </Border>
-    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24" Spacing="10" IsVisible="{Binding HasError}">
-      <TextBlock Text="Scene unavailable" Foreground="#FF8997" FontWeight="SemiBold" />
-      <TextBlock Text="{Binding Error}" TextWrapping="Wrap" MaxWidth="480" />
-    </StackPanel>
+    <Canvas Width="54" Height="54" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="18"
+            IsHitTestVisible="False" IsVisible="{Binding ShowGrid}">
+      <Path Stroke="{StaticResource Green}" StrokeThickness="1.6" Data="M10 14V44" />
+      <Path Stroke="{StaticResource Red}" StrokeThickness="1.6" Data="M10 44H40" />
+      <Ellipse Canvas.Left="7" Canvas.Top="41" Fill="#BBC9DA" Width="6" Height="6" />
+      <TextBlock Canvas.Left="6" Canvas.Top="-2" Text="Y" Foreground="{StaticResource Green}" FontSize="11" FontWeight="Bold" />
+      <TextBlock Canvas.Left="44" Canvas.Top="37" Text="X" Foreground="{StaticResource Red}" FontSize="11" FontWeight="Bold" />
+    </Canvas>
+    <Border Classes="group" VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="14">
+      <StackPanel Orientation="Horizontal">
+        <Button Classes="flat tool" Height="26" Width="27" ToolTip.Tip="Zoom out" Command="{Binding ZoomOutCommand}">
+          <ui:Glyph Kind="Minus" />
+        </Button>
+        <Button Classes="flat" Height="26" Width="56" FontSize="12" Padding="0" Content="{Binding ZoomLabel}"
+                Command="{Binding ResetViewCommand}" ToolTip.Tip="Reset zoom" />
+        <Button Classes="flat tool" Height="26" Width="27" ToolTip.Tip="Zoom in" Command="{Binding ZoomInCommand}">
+          <ui:Glyph Kind="Plus" />
+        </Button>
+      </StackPanel>
+    </Border>
+    <Border Background="#EE171B22" CornerRadius="6" VerticalAlignment="Center" HorizontalAlignment="Center"
+            Margin="24" Padding="18" IsVisible="{Binding HasError}">
+      <StackPanel Spacing="10">
+        <TextBlock Text="Scene unavailable" Foreground="{StaticResource Red}" FontWeight="SemiBold" />
+        <TextBlock Text="{Binding Error}" TextWrapping="Wrap" MaxWidth="480" />
+      </StackPanel>
+    </Border>
   </Grid>
 </UserControl>

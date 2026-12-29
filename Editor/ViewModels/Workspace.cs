@@ -7,9 +7,21 @@ using VulkanMemory;
 
 namespace Toy3D.Editor.ViewModels;
 
+public enum SceneTool { Select, Move, Rotate, Scale }
+public enum LogLevel { Info, Ready, Error }
+public sealed record LogEntry(string Time, string Message, LogLevel Level);
+
+public sealed partial class ProjectAsset(string name, string icon) : ObservableObject
+{
+    public string Name { get; } = name;
+    public string Icon { get; } = icon;
+    [ObservableProperty] public partial bool Selected { get; set; }
+}
+
 public sealed partial class Workspace : ObservableObject
 {
     private readonly Stopwatch _preview = new();
+    private int _steps;
     private readonly WorkspaceFactory _factory;
     private readonly HashSet<IAsyncDisposable> _viewports = [];
 
@@ -22,7 +34,16 @@ public sealed partial class Workspace : ObservableObject
     }
 
     [ObservableProperty] public partial IRootDock Layout { get; private set; }
-    [ObservableProperty] public partial bool Playing { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Animating))]
+    public partial bool Playing { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Animating))]
+    public partial bool Paused { get; private set; }
+    [ObservableProperty] public partial bool ShowGrid { get; set; } = true;
+    [ObservableProperty] public partial bool HierarchyOpen { get; private set; } = true;
+    [ObservableProperty] public partial bool ResourcesOpen { get; private set; } = true;
+    [ObservableProperty] public partial SceneTool Tool { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(MatchesFilter))]
+    public partial string? Filter { get; set; }
     [ObservableProperty] public partial bool Visible { get; set; } = true;
     [ObservableProperty] public partial decimal X { get; set; }
     [ObservableProperty] public partial decimal Y { get; set; }
@@ -35,14 +56,21 @@ public sealed partial class Workspace : ObservableObject
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasError))]
     public partial string? Error { get; set; }
     [ObservableProperty] public partial string? SelectedAsset { get; set; }
-    [ObservableProperty] public partial string Source { get; private set; } = string.Empty;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(LineNumbers))]
+    public partial string Source { get; private set; } = string.Empty;
 
     public string[] AllocatorNames { get; } = ["TLSF", "First Fit", "Linear", "Buddy"];
-    public string[] Assets { get; } = ["triangle.vert", "triangle.frag", "vulkan-profiles.json"];
-    public ObservableCollection<string> Messages { get; } = [];
+    public ProjectAsset[] Assets { get; } = [
+        new("triangle.vert", "Vertex"), new("triangle.frag", "Fragment"), new("vulkan-profiles.json", "Json")
+    ];
+    public SceneTool[] Tools { get; } = Enum.GetValues<SceneTool>();
+    public ObservableCollection<LogEntry> Messages { get; } = [];
     public long Frames { get; internal set; }
+    public bool MatchesFilter => "Main Scene Triangle".Contains(Filter?.Trim() ?? "", StringComparison.OrdinalIgnoreCase);
+    public bool Animating => Playing && !Paused;
     public string ZoomLabel => $"{Zoom}%";
     public string PreviewLabel => Playing ? "Stop" : "Play";
+    public string LineNumbers => string.Join('\n', Enumerable.Range(1, Source.AsSpan().TrimEnd().Count('\n') + 1));
     public bool InspectingAsset => SelectedAsset != null;
     public bool HasError => Error != null;
 
@@ -54,11 +82,13 @@ public sealed partial class Workspace : ObservableObject
         _ => BufferAlgorithms.Tlsf,
     };
 
-    internal TriangleTransform Transform => new((float)X, (float)Y, (float)Scale * Zoom / 100f,
-        (float)Rotation + (float)(_preview.Elapsed.TotalSeconds * 45 % 360));
+    internal TriangleTransform Transform => new((float)X * Zoom / 100f, (float)Y * Zoom / 100f, (float)Scale * Zoom / 100f,
+        (float)Rotation + (float)((_preview.Elapsed.TotalSeconds + _steps / 60.0) * 45 % 360));
 
     partial void OnPlayingChanged(bool value)
     {
+        _steps = 0;
+        Paused = false;
         if (value) _preview.Restart();
         else _preview.Reset();
         OnPropertyChanged(nameof(PreviewLabel));
@@ -67,12 +97,35 @@ public sealed partial class Workspace : ObservableObject
 
     partial void OnZoomChanged(int value) => OnPropertyChanged(nameof(ZoomLabel));
 
-    partial void OnSelectedAssetChanged(string? value) => OnPropertyChanged(nameof(InspectingAsset));
+    partial void OnSelectedAssetChanged(string? value)
+    {
+        foreach (var asset in Assets) asset.Selected = value == asset.Name;
+        OnPropertyChanged(nameof(InspectingAsset));
+    }
+
+    [RelayCommand]
+    public void TogglePause()
+    {
+        if (!Playing) return;
+        Paused = !Paused;
+        if (Paused) _preview.Stop();
+        else _preview.Start();
+        Log(Paused ? "Preview paused" : "Preview resumed");
+    }
+
+    [RelayCommand]
+    public void Step()
+    {
+        if (!Playing) return;
+        if (!Paused) TogglePause();
+        _steps = (_steps + 1) % 480;
+        OnPropertyChanged(nameof(Transform));
+    }
 
     [RelayCommand]
     public void Inspect(string asset)
     {
-        if (!Assets.Contains(asset)) return;
+        if (!Assets.Any(file => file.Name == asset)) return;
         try
         {
             var path = Path.Combine(AppContext.BaseDirectory, "resources", asset);
@@ -82,12 +135,23 @@ public sealed partial class Workspace : ObservableObject
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Log($"Cannot read {asset}: {ex.Message}");
+            Log($"Cannot read {asset}: {ex.Message}", LogLevel.Error);
         }
     }
 
-    [RelayCommand] public void SelectTriangle() => SelectedAsset = null;
+    [RelayCommand]
+    public void SelectTriangle()
+    {
+        SelectedAsset = null;
+        HierarchyOpen = true;
+        ClearFilter();
+    }
     [RelayCommand] public void TogglePreview() => Playing = !Playing;
+    [RelayCommand] public void ToggleVisibility() => Visible = !Visible;
+    [RelayCommand] public void ToggleGrid() => ShowGrid = !ShowGrid;
+    [RelayCommand] public void ToggleHierarchy() => HierarchyOpen = !HierarchyOpen;
+    [RelayCommand] public void ToggleResources() => ResourcesOpen = !ResourcesOpen;
+    [RelayCommand] public void ClearFilter() => Filter = null;
     [RelayCommand] public void ZoomIn() => Zoom = Math.Min(Zoom + 10, 300);
     [RelayCommand] public void ZoomOut() => Zoom = Math.Max(Zoom - 10, 20);
     [RelayCommand] public void ResetView() => Zoom = 100;
@@ -120,9 +184,9 @@ public sealed partial class Workspace : ObservableObject
         Layout = next;
     }
 
-    internal void Log(string message)
+    internal void Log(string message, LogLevel level = LogLevel.Info)
     {
-        Messages.Insert(0, $"{DateTime.Now:HH:mm:ss}    {message}");
+        Messages.Insert(0, new LogEntry(DateTime.Now.ToString("HH:mm:ss"), message, level));
         if (Messages.Count > 200) Messages.RemoveAt(Messages.Count - 1);
         Console.WriteLine($"[Editor] {message}");
     }

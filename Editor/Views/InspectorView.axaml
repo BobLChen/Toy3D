@@ -1,63 +1,134 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Toy3D.Editor.ViewModels"
+             xmlns:ui="using:Toy3D.Editor.Views"
              x:Class="Toy3D.Editor.Views.InspectorView" x:DataType="vm:Workspace"
-             Background="{StaticResource Surface}" FontSize="13">
+             Background="{StaticResource Surface}" Foreground="{StaticResource Text}" FontSize="13">
   <Grid>
     <ScrollViewer IsVisible="{Binding !InspectingAsset}">
-      <StackPanel MinWidth="214">
-        <Border BorderBrush="{StaticResource Rule}" BorderThickness="0,1,0,1" Padding="14,17">
-          <StackPanel Orientation="Horizontal" Spacing="12">
-            <Border Background="#28423F" CornerRadius="5" Padding="9">
-              <PathIcon Width="23" Height="21" Foreground="{StaticResource Highlight}" Data="{StaticResource TriangleIcon}" />
-            </Border>
-            <StackPanel Spacing="3" VerticalAlignment="Center">
-              <TextBlock Text="Triangle" FontWeight="SemiBold" FontSize="16" />
-              <TextBlock Classes="label" Text="Mesh" FontSize="12" />
-            </StackPanel>
+      <StackPanel>
+        <Grid ColumnDefinitions="Auto,*,Auto" Margin="15,14">
+          <Border Width="40" Height="40" Background="#2A3343" CornerRadius="8">
+            <Path Width="25" Height="23" Stretch="Uniform" Data="M12 1L24 22H0Z">
+              <Path.Fill>
+                <LinearGradientBrush StartPoint="0%,80%" EndPoint="100%,50%">
+                  <GradientStop Offset="0" Color="#FE819C" />
+                  <GradientStop Offset="0.5" Color="#8EBBFC" />
+                  <GradientStop Offset="1" Color="#6BE9B7" />
+                </LinearGradientBrush>
+              </Path.Fill>
+            </Path>
+          </Border>
+          <StackPanel Grid.Column="1" Spacing="2" Margin="12,0,0,0" VerticalAlignment="Center">
+            <TextBlock Text="Triangle" FontWeight="SemiBold" FontSize="16" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="Mesh" Classes="note" />
           </StackPanel>
-        </Border>
-        <Grid Background="{StaticResource Raised}" ColumnDefinitions="Auto,*,Auto" Height="36">
-          <PathIcon Margin="14,0,9,0" Data="M9 0 L13 4 H10 V8 H14 V5 L18 9 L14 13 V10 H10 V14 H13 L9 18 L5 14 H8 V10 H4 V13 L0 9 L4 5 V8 H8 V4 H5 Z" />
-          <TextBlock Grid.Column="1" Text="Transform" Classes="section" />
-          <Button Grid.Column="2" Classes="flat" Margin="4,0" Command="{Binding ResetTransformCommand}" ToolTip.Tip="Reset transform">
-            <PathIcon Data="{StaticResource ResetIcon}" />
+          <ToggleSwitch Grid.Column="2" IsChecked="{Binding Visible, Mode=TwoWay}" ToolTip.Tip="Visible"
+                        OnContent="" OffContent="" MinWidth="0" HorizontalAlignment="Right" VerticalAlignment="Center" />
+        </Grid>
+        <Grid>
+          <ToggleButton Classes="groupHeader" x:Name="TransformHeader" IsChecked="True">
+            <StackPanel Orientation="Horizontal" Spacing="9">
+              <ui:Glyph Kind="Move" Foreground="{StaticResource Secondary}" />
+              <TextBlock Text="Transform" Classes="section" />
+            </StackPanel>
+          </ToggleButton>
+          <Button Classes="flat tool" HorizontalAlignment="Right" Margin="0,0,7,0"
+                  Command="{Binding ResetTransformCommand}" ToolTip.Tip="Reset transform">
+            <ui:Glyph Kind="Reset" />
           </Button>
         </Grid>
-        <Grid Margin="14,14,14,18" RowDefinitions="Auto,Auto,Auto,Auto" ColumnDefinitions="76,*" RowSpacing="9">
-          <TextBlock Classes="label" Text="Position X" />
-          <NumericUpDown Grid.Column="1" Value="{Binding X, Mode=TwoWay}" Increment="0.05" Minimum="-2" Maximum="2" FormatString="0.00" />
-          <TextBlock Grid.Row="1" Classes="label" Text="Position Y" />
-          <NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding Y, Mode=TwoWay}" Increment="0.05" Minimum="-2" Maximum="2" FormatString="0.00" />
-          <TextBlock Grid.Row="2" Classes="label" Text="Rotation °" />
-          <NumericUpDown Grid.Row="2" Grid.Column="1" Value="{Binding Rotation, Mode=TwoWay}" Increment="5" Minimum="-360" Maximum="360" FormatString="0.0" />
-          <TextBlock Grid.Row="3" Classes="label" Text="Scale" />
-          <NumericUpDown Grid.Row="3" Grid.Column="1" Value="{Binding Scale, Mode=TwoWay}" Increment="0.05" Minimum="0.01" Maximum="10" FormatString="0.00" />
+        <Grid IsVisible="{Binding #TransformHeader.IsChecked}" RowDefinitions="Auto,Auto,Auto"
+              ColumnDefinitions="74,*" RowSpacing="8" Margin="15,12">
+          <TextBlock Classes="label" Text="Position" />
+          <Grid Grid.Column="1" ColumnDefinitions="*,*" ColumnSpacing="7">
+            <NumericUpDown Grid.Column="0" Value="{Binding X, Mode=TwoWay}" Increment="0.05" Minimum="-2" Maximum="2"
+                           FormatString="0.00" ToolTip.Tip="Position X">
+              <NumericUpDown.InnerLeftContent>
+                <TextBlock Text="X" Margin="8,0,0,0" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Red}" VerticalAlignment="Center" />
+              </NumericUpDown.InnerLeftContent>
+            </NumericUpDown>
+            <NumericUpDown Grid.Column="1" Value="{Binding Y, Mode=TwoWay}" Increment="0.05" Minimum="-2" Maximum="2"
+                           FormatString="0.00" ToolTip.Tip="Position Y">
+              <NumericUpDown.InnerLeftContent>
+                <TextBlock Text="Y" Margin="8,0,0,0" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Green}" VerticalAlignment="Center" />
+              </NumericUpDown.InnerLeftContent>
+            </NumericUpDown>
+          </Grid>
+          <TextBlock Grid.Row="1" Classes="label" Text="Rotation" />
+          <NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding Rotation, Mode=TwoWay}" Increment="5"
+                         Minimum="-360" Maximum="360" FormatString="0.00">
+            <NumericUpDown.InnerRightContent>
+              <TextBlock Classes="label" Text="°" Margin="0,0,10,0" FontSize="16" />
+            </NumericUpDown.InnerRightContent>
+          </NumericUpDown>
+          <TextBlock Grid.Row="2" Classes="label" Text="Scale" />
+          <NumericUpDown Grid.Row="2" Grid.Column="1" Value="{Binding Scale, Mode=TwoWay}" Increment="0.05"
+                         Minimum="0.01" Maximum="10" FormatString="0.00">
+            <NumericUpDown.InnerRightContent>
+              <TextBlock Classes="note" Text="×" Margin="0,0,10,0" />
+            </NumericUpDown.InnerRightContent>
+          </NumericUpDown>
         </Grid>
-        <StackPanel Orientation="Horizontal" Background="{StaticResource Raised}" Height="36">
-          <PathIcon Margin="14,0,9,0" Data="M0 1 H20 V15 H11 V17 H16 V19 H4 V17 H9 V15 H0 Z M2 3 V13 H18 V3 Z" />
-          <TextBlock Text="Renderer" Classes="section" />
-        </StackPanel>
-        <Grid Margin="14,14" RowDefinitions="Auto,Auto,Auto" ColumnDefinitions="76,*" RowSpacing="14">
-          <TextBlock Classes="label" Text="Visible" />
-          <CheckBox Grid.Column="1" IsChecked="{Binding Visible}" MinHeight="0" />
-          <TextBlock Grid.Row="1" Text="Vertices" Classes="label" />
+        <ToggleButton Classes="groupHeader" x:Name="RendererHeader" IsChecked="True">
+          <StackPanel Orientation="Horizontal" Spacing="9">
+            <ui:Glyph Kind="Renderer" Foreground="{StaticResource Secondary}" />
+            <TextBlock Text="Mesh Renderer" Classes="section" />
+          </StackPanel>
+        </ToggleButton>
+        <Grid IsVisible="{Binding #RendererHeader.IsChecked}" Margin="15,12" RowDefinitions="Auto,Auto,Auto"
+              ColumnDefinitions="74,*" RowSpacing="11">
+          <TextBlock Classes="label" Text="Topology" />
+          <TextBlock Grid.Column="1" Text="Triangle list" />
+          <TextBlock Grid.Row="1" Classes="label" Text="Vertices" />
           <TextBlock Grid.Row="1" Grid.Column="1" Text="3" />
           <TextBlock Grid.Row="2" Classes="label" Text="Allocator" />
-          <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding AllocatorNames}" HorizontalAlignment="Stretch"
+          <ComboBox Classes="field" Grid.Row="2" Grid.Column="1" ItemsSource="{Binding AllocatorNames}"
                     SelectedIndex="{Binding AllocatorIndex, Mode=TwoWay}" ToolTip.Tip="Vulkan buffer allocation strategy" />
         </Grid>
+        <ToggleButton Classes="groupHeader" x:Name="ShaderHeader" IsChecked="True">
+          <StackPanel Orientation="Horizontal" Spacing="9">
+            <ui:Glyph Kind="Code" Foreground="{StaticResource Secondary}" />
+            <TextBlock Text="Shaders" Classes="section" />
+          </StackPanel>
+        </ToggleButton>
+        <StackPanel Margin="15,12" IsVisible="{Binding #ShaderHeader.IsChecked}" Spacing="8">
+          <Button Classes="flat row" Command="{Binding InspectCommand}" CommandParameter="triangle.vert"
+                  Height="34" Background="{StaticResource Inset}" BorderBrush="{StaticResource Rule}" BorderThickness="1">
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <ui:Glyph Kind="Vertex" Foreground="{StaticResource Green}" />
+              <TextBlock Grid.Column="1" Text="triangle.vert" VerticalAlignment="Center" FontSize="12" Margin="9,0,0,0" />
+              <ui:Glyph Grid.Column="2" Kind="Right" Foreground="{StaticResource Muted}" Width="13" Height="13" />
+            </Grid>
+          </Button>
+          <Button Classes="flat row" Command="{Binding InspectCommand}" CommandParameter="triangle.frag"
+                  Height="34" Background="{StaticResource Inset}" BorderBrush="{StaticResource Rule}" BorderThickness="1">
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <ui:Glyph Kind="Fragment" Foreground="{StaticResource Purple}" />
+              <TextBlock Grid.Column="1" Text="triangle.frag" VerticalAlignment="Center" FontSize="12" Margin="9,0,0,0" />
+              <ui:Glyph Grid.Column="2" Kind="Right" Foreground="{StaticResource Muted}" Width="13" Height="13" />
+            </Grid>
+          </Button>
+        </StackPanel>
       </StackPanel>
     </ScrollViewer>
     <Grid RowDefinitions="Auto,*" IsVisible="{Binding InspectingAsset}">
-      <Grid ColumnDefinitions="Auto,*" Background="{StaticResource Raised}">
-        <Button Classes="flat" Command="{Binding SelectTriangleCommand}" ToolTip.Tip="Back to Triangle">
-          <PathIcon Data="M9 0 L10.5 1.5 L4 8 H18 V10 H4 L10.5 16.5 L9 18 L0 9 Z" />
+      <Grid ColumnDefinitions="Auto,*" Margin="7,3">
+        <Button Classes="flat tool" Command="{Binding SelectTriangleCommand}" ToolTip.Tip="Back to Triangle">
+          <ui:Glyph Kind="ArrowLeft" />
         </Button>
         <TextBlock Grid.Column="1" Margin="4,10" Classes="section" Text="{Binding SelectedAsset}" TextTrimming="CharacterEllipsis" />
       </Grid>
-      <TextBox Grid.Row="1" IsReadOnly="True" Text="{Binding Source, Mode=OneWay}" BorderThickness="0"
-               Background="{StaticResource Inset}" TextWrapping="Wrap" FontFamily="Consolas,monospace" FontSize="12" Padding="12" />
+      <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" Background="{StaticResource Inset}">
+        <Grid ColumnDefinitions="Auto,Auto" Margin="0,12">
+          <Border BorderBrush="{StaticResource Rule}" BorderThickness="0,0,1,0" Padding="10,0">
+            <TextBlock Text="{Binding LineNumbers}" FontFamily="Consolas,monospace" FontSize="13" LineHeight="20"
+                       TextAlignment="Right" Foreground="{StaticResource Muted}" />
+          </Border>
+          <SelectableTextBlock Grid.Column="1" Text="{Binding Source}" FontFamily="Consolas,monospace"
+                               FontSize="13" LineHeight="20" Margin="12,0" Foreground="#CCD9ED" />
+        </Grid>
+      </ScrollViewer>
     </Grid>
   </Grid>
 </UserControl>

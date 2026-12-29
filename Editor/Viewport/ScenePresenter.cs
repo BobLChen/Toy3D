@@ -37,6 +37,8 @@ internal sealed class ScenePresenter : IAsyncDisposable
         _workspace = workspace;
         _renderer = TriangleRenderer.CreateOffscreen(interop.DeviceLuid, interop.DeviceUuid,
             new FrameProfiler(default), workspace.Allocator);
+        // Composite the mesh over the editor grid without drawing guides over the mesh itself.
+        _renderer.Background = default;
         workspace.Device = _renderer.DeviceName;
         workspace.Log($"Vulkan 1.4  ·  {workspace.Device}");
     }
@@ -61,7 +63,7 @@ internal sealed class ScenePresenter : IAsyncDisposable
         _renderer.Visible = _workspace.Visible;
         _renderer.RenderOffscreen();
         await _surface.UpdateWithSemaphoresAsync(_image!, _rendered!, _released!);
-        if (_renderer.FramesPresented == 1) _workspace.Log("Scene ready  ·  shared Vulkan image");
+        if (_renderer.FramesPresented == 1) _workspace.Log("Scene ready  ·  shared Vulkan image", ViewModels.LogLevel.Ready);
         _workspace.Error = null;
     }
 

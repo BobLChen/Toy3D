@@ -1,6 +1,7 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
-using Avalonia.VisualTree;
 using Toy3D.Editor.ViewModels;
 
 namespace Toy3D.Editor;
@@ -14,9 +15,13 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        using var icon = new RenderTargetBitmap(new PixelSize(64, 64));
+        using (var drawing = icon.CreateDrawingContext())
+            drawing.DrawImage(Logo.Source!, new Rect(6, 3, 52, 58));
+        Icon = new WindowIcon(icon);
         DataContext = _workspace;
         if (Environment.GetCommandLineArgs().Contains("--smoke-test"))
-            Opened += async (_, _) => await ExerciseAsync();
+            Opened += async (_, _) => await new EditorSmokeTest(this, _workspace).RunAsync();
     }
 
     private void ExitClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => Close();
@@ -36,61 +41,5 @@ public sealed partial class MainWindow : Window
         }
         _disposed = true;
         Dispatcher.UIThread.Post(Close);
-    }
-
-    private async Task ExerciseAsync()
-    {
-        try
-        {
-            await WaitForFrameAsync(0);
-            await Task.Delay(350);
-            var initialSize = _workspace.Resolution;
-            var shader = this.GetVisualDescendants().OfType<Button>()
-                .First(button => button.CommandParameter is "triangle.vert");
-            shader.Command?.Execute(shader.CommandParameter);
-            if (!_workspace.InspectingAsset || !_workspace.Source.Contains("gl_Position"))
-                throw new InvalidOperationException("Vertex shader preview failed.");
-            await Task.Delay(200);
-            _workspace.SelectTriangle();
-            var frame = _workspace.Frames;
-            _workspace.Visible = false;
-            await WaitForFrameAsync(frame);
-            _workspace.Visible = true;
-            _workspace.Rotation = 15;
-            _workspace.ZoomOut();
-            _workspace.Playing = true;
-            await WaitForFrameAsync(_workspace.Frames + 24);
-            Width = 1100;
-            Height = 720;
-            _workspace.AllocatorIndex = 3;
-            await WaitForFrameAsync(_workspace.Frames + 24);
-            if (_workspace.Resolution == initialSize)
-                throw new InvalidOperationException("Scene size did not change with the window.");
-            frame = _workspace.Frames;
-            _workspace.ResetScene();
-            await WaitForFrameAsync(frame);
-            frame = _workspace.Frames;
-            _workspace.ResetLayout();
-            await WaitForFrameAsync(frame);
-            await Task.Delay(250);
-            Console.WriteLine($"[Editor] Smoke test passed. {_workspace.Frames} frames, {_workspace.Resolution}.");
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine(ex);
-            Environment.ExitCode = 1;
-        }
-        finally { Close(); }
-    }
-
-    private async Task WaitForFrameAsync(long previous)
-    {
-        for (int i = 0; i < 200; i++)
-        {
-            if (_workspace.Error != null) throw new InvalidOperationException(_workspace.Error);
-            if (_workspace.Frames > previous) return;
-            await Task.Delay(50);
-        }
-        throw new TimeoutException("The Scene did not present a frame.");
     }
 }

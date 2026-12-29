@@ -1,22 +1,36 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Toy3D.Editor.ViewModels"
+             xmlns:ui="using:Toy3D.Editor.Views"
              x:Class="Toy3D.Editor.Views.ConsoleView" x:DataType="vm:Workspace"
-             Background="{StaticResource Surface}" FontSize="13">
-  <Grid RowDefinitions="33,*">
-    <Grid Background="{StaticResource Raised}">
-      <TextBlock Text="Runtime log" Classes="label" FontSize="12" Margin="14,0" />
-      <Button Classes="flat" FontSize="12" Margin="4,0" Content="Clear" HorizontalAlignment="Right" Command="{Binding ClearConsoleCommand}" />
-    </Grid>
+             Background="{StaticResource Surface}" Foreground="{StaticResource Text}" FontSize="13">
+  <Grid RowDefinitions="36,*">
+    <Border BorderBrush="{StaticResource Rule}" BorderThickness="0,0,0,1">
+      <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="14,0,5,0">
+        <TextBlock Classes="label" FontSize="12" Text="Runtime" />
+        <Border Grid.Column="1" Background="{StaticResource Hover}" CornerRadius="4" Padding="6,1"
+                Margin="8,0,0,0" VerticalAlignment="Center">
+          <TextBlock Classes="label" FontSize="11" Text="{Binding Messages.Count}" />
+        </Border>
+        <Button Grid.Column="3" Classes="flat" Command="{Binding ClearConsoleCommand}" ToolTip.Tip="Clear console">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <ui:Glyph Kind="Clear" Width="14" Height="14" />
+            <TextBlock Text="Clear" FontSize="12" />
+          </StackPanel>
+        </Button>
+      </Grid>
+    </Border>
+    <TextBlock Grid.Row="1" Classes="note" Text="No messages" IsVisible="{Binding !Messages.Count}" HorizontalAlignment="Center" />
     <ScrollViewer Grid.Row="1">
       <ItemsControl ItemsSource="{Binding Messages}">
         <ItemsControl.ItemTemplate>
-          <DataTemplate x:DataType="x:String">
-            <Border BorderBrush="{StaticResource Raised}" BorderThickness="0,0,0,1" Padding="14,7">
-              <Grid ColumnDefinitions="Auto,*">
-                <PathIcon Width="12" Height="12" Margin="0,0,10,0" Foreground="{StaticResource Highlight}"
-                          Data="M8 0 A8 8 0 1 1 7.999 0 Z M7 6 V13 H9 V6 Z M7 3 V5 H9 V3 Z" />
-                <SelectableTextBlock Grid.Column="1" Text="{Binding}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource Text}" />
+          <DataTemplate x:DataType="vm:LogEntry">
+            <Border BorderBrush="#282C34" BorderThickness="0,0,0,1" Padding="14,7">
+              <Grid ColumnDefinitions="Auto,72,*">
+                <ui:Glyph Kind="{Binding Level, StringFormat='{}{0}'}" Width="15" Height="15" Margin="0,0,10,0" />
+                <TextBlock Grid.Column="1" Classes="note" FontFamily="Consolas,monospace" Text="{Binding Time}" />
+                <SelectableTextBlock Grid.Column="2" Text="{Binding Message}" FontSize="12" TextWrapping="Wrap"
+                                     VerticalAlignment="Center" Foreground="{StaticResource Text}" />
               </Grid>
             </Border>
           </DataTemplate>

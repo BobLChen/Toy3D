@@ -17,13 +17,14 @@ Runtime 类库不依赖窗口框架。Player 可以独立构建和运行，无�
 
 [工作区](Editor/ViewModels/WorkspaceFactory.cs) 使用 Avalonia、Dock.Avalonia 和 CommunityToolkit.Mvvm。面板可拖动停靠，点击 **Reset layout** 恢复初始布局。
 
-- **Hierarchy / Inspector** 选择 Triangle 后可切换可见性、编辑位置、旋转、缩放及 Buffer 分配算法。属性改动仅在本次会话内生效。
-- **Scene** 用滚轮缩放，点百分比恢复 100%。**Play** 预览旋转，**Stop** 回到设定的角度。停止播放后按需绘制。
+- **Hierarchy / Inspector** 搜索并选择 Triangle，用眼睛图标切换可见性。属性面板按 Transform、Mesh Renderer 和 Shaders 分组，可调整位置、角度、缩放及 Buffer 分配算法。属性改动仅在本次会话内生效。
+- **Scene** 左上角工具依次为选择、移动、旋转和缩放。选择变换工具后，在视口内按住左键拖动即可调整三角形。滚轮缩放视图，**Ctrl+0** 恢复 100%，**Ctrl+G** 切换网格。
+- **预览** 用 **F5** 播放或停止旋转，**F6** 暂停或继续，**F7** 暂停并前进一帧（1/60 秒）。停止后回到设定的角度，按需绘制。
 - **Project / Console** 点击资源文件可在 Inspector 只读查看 GLSL 或 Vulkan 配置。Console 显示设备、场景状态和分配器切换记录。
 
 [ScenePresenter](Editor/Viewport/ScenePresenter.cs) 将 [Runtime 的共享图像](Runtime/Vulkan/SharedVulkanImage.cs) 导入 Avalonia 合成器。两端使用同一块 GPU，以一对信号量同步写入和读取。窗口尺寸或 DPI 改变时按 Scene 的实际像素尺寸重建图像。此路径要求 Vulkan 合成器支持外部显存和信号量共享，Windows 使用 Win32 句柄，Linux X11 使用文件描述符。当前在 Windows、GeForce RTX 4080 上验证。
 
-运行以下命令可自动检查首帧、资源预览、可见性、播放、窗口缩放、分配器切换及重置布局后重新出图，测试结束时自动关闭窗口。
+运行以下命令可自动检查首帧、资源预览、视口拖动、可见性、播放与单步、最小窗口尺寸、分配器切换及重置布局后重新出图，测试结束时自动关闭窗口。
 
 ```powershell
 dotnet run --project Editor/Toy3D.Editor.csproj -c Release -- --smoke-test
