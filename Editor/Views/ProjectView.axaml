@@ -3,28 +3,28 @@
              xmlns:vm="using:Toy3D.Editor.ViewModels"
              xmlns:ui="using:Toy3D.Editor.Views"
              x:Class="Toy3D.Editor.Views.ProjectView" x:DataType="vm:Workspace"
-             Background="{StaticResource Surface}" Foreground="{StaticResource Text}" FontSize="13">
+             Background="{StaticResource Surface}" Foreground="{StaticResource Text}">
   <ScrollViewer>
-    <StackPanel Margin="7,3">
-      <Button Classes="flat row" Padding="5,0" Command="{Binding ToggleResourcesCommand}">
-        <StackPanel Orientation="Horizontal" Spacing="7">
-          <ui:Glyph Kind="Down" Width="14" Height="14" Foreground="{StaticResource Muted}" IsVisible="{Binding ResourcesOpen}" />
-          <ui:Glyph Kind="Right" Width="14" Height="14" Foreground="{StaticResource Muted}" IsVisible="{Binding !ResourcesOpen}" />
-          <ui:Glyph Kind="Project" Foreground="{StaticResource Amber}" />
+    <StackPanel Margin="4,3">
+      <Button Classes="flat row" Padding="3,0" Command="{Binding ToggleResourcesCommand}">
+        <StackPanel Orientation="Horizontal" Spacing="5">
+          <ui:Glyph Kind="Down" Width="12" Height="12" Foreground="{StaticResource Muted}" IsVisible="{Binding ResourcesOpen}" />
+          <ui:Glyph Kind="Right" Width="12" Height="12" Foreground="{StaticResource Muted}" IsVisible="{Binding !ResourcesOpen}" />
+          <ui:Glyph Kind="Project" Classes="small" Foreground="{StaticResource Amber}" />
           <TextBlock Classes="section" Text="resources" />
         </StackPanel>
       </Button>
       <Grid IsVisible="{Binding ResourcesOpen}">
-        <Border Width="1" Margin="12,0,0,13" HorizontalAlignment="Left" Background="{StaticResource Edge}" />
-        <ItemsControl ItemsSource="{Binding Assets}" Margin="19,0,0,0">
+        <Border Width="1" Margin="9,0,0,11" HorizontalAlignment="Left" Background="{StaticResource Edge}" />
+        <ItemsControl ItemsSource="{Binding Assets}" Margin="14,0,0,0">
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:ProjectAsset">
-              <Button Classes="flat row" Classes.selected="{Binding Selected}" Height="26" Padding="8,0,1,0"
+              <Button Classes="flat row" Classes.selected="{Binding Selected}" Padding="6,0,1,0"
                       Command="{Binding $parent[UserControl].((vm:Workspace)DataContext).InspectCommand}"
                       CommandParameter="{Binding Name}" ToolTip.Tip="{Binding Name}">
                 <Grid ColumnDefinitions="Auto,*">
-                  <ui:Glyph Kind="{Binding Icon}" Margin="0,0,6,0" />
-                  <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                  <ui:Glyph Classes="small" Kind="{Binding Icon}" Margin="0,0,5,0" />
+                  <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                 </Grid>
               </Button>
             </DataTemplate>

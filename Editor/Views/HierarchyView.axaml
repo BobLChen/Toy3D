@@ -3,50 +3,50 @@
              xmlns:vm="using:Toy3D.Editor.ViewModels"
              xmlns:ui="using:Toy3D.Editor.Views"
              x:Class="Toy3D.Editor.Views.HierarchyView" x:DataType="vm:Workspace"
-             Background="{StaticResource Surface}" Foreground="{StaticResource Text}" FontSize="13">
+             Background="{StaticResource Surface}" Foreground="{StaticResource Text}">
   <Grid RowDefinitions="Auto,*,Auto">
-    <TextBox Classes="search" Text="{Binding Filter, Mode=TwoWay}" PlaceholderText="Search hierarchy" Margin="11,12,11,9">
+    <TextBox Classes="search" Text="{Binding Filter, Mode=TwoWay}" PlaceholderText="Search hierarchy" Margin="7,7,7,5">
       <TextBox.InnerLeftContent>
-        <ui:Glyph Kind="Search" Margin="7,0,0,0" Foreground="{StaticResource Muted}" />
+        <ui:Glyph Kind="Search" Classes="small" Margin="5,0,0,0" Foreground="{StaticResource Muted}" />
       </TextBox.InnerLeftContent>
       <TextBox.InnerRightContent>
-        <Button Classes="flat tool" Width="23" Height="22" Margin="0,0,3,0" Command="{Binding ClearFilterCommand}"
+        <Button Classes="flat tool" Width="20" Height="20" Margin="0,0,1,0" Command="{Binding ClearFilterCommand}"
                 IsVisible="{Binding !!Filter}" ToolTip.Tip="Clear search">
-          <ui:Glyph Kind="Close" Width="14" Height="14" />
+          <ui:Glyph Kind="Close" Classes="small" />
         </Button>
       </TextBox.InnerRightContent>
     </TextBox>
     <TextBlock Grid.Row="1" Text="No matching objects" Classes="note" IsVisible="{Binding !MatchesFilter}"
                VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,14" />
     <ScrollViewer Grid.Row="1" IsVisible="{Binding MatchesFilter}">
-      <StackPanel Margin="7,0">
-        <Button Classes="flat row" Padding="5,0" Command="{Binding ToggleHierarchyCommand}">
-          <StackPanel Orientation="Horizontal" Spacing="7">
-            <ui:Glyph Kind="Down" Width="14" Height="14" Foreground="{StaticResource Muted}" IsVisible="{Binding HierarchyOpen}" />
-            <ui:Glyph Kind="Right" Width="14" Height="14" Foreground="{StaticResource Muted}" IsVisible="{Binding !HierarchyOpen}" />
-            <ui:Glyph Kind="Scene" Foreground="{StaticResource Secondary}" />
+      <StackPanel Margin="4,0">
+        <Button Classes="flat row" Padding="3,0" Command="{Binding ToggleHierarchyCommand}">
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <ui:Glyph Kind="Down" Width="12" Height="12" Foreground="{StaticResource Muted}" IsVisible="{Binding HierarchyOpen}" />
+            <ui:Glyph Kind="Right" Width="12" Height="12" Foreground="{StaticResource Muted}" IsVisible="{Binding !HierarchyOpen}" />
+            <ui:Glyph Kind="Scene" Classes="small" Foreground="{StaticResource Secondary}" />
             <TextBlock Classes="section" Text="Main Scene" />
           </StackPanel>
         </Button>
-        <Grid IsVisible="{Binding HierarchyOpen}" ColumnDefinitions="*,Auto" Margin="0,2">
+        <Grid IsVisible="{Binding HierarchyOpen}" ColumnDefinitions="*,Auto">
           <Button Grid.ColumnSpan="2" Classes="flat row" Classes.selected="{Binding !InspectingAsset}"
-                  Command="{Binding SelectTriangleCommand}" Padding="0" Height="32">
-            <Grid ColumnDefinitions="Auto,Auto,*" Margin="12,0,30,0">
-              <Border BorderThickness="1,0,0,1" BorderBrush="#59738CA8" Width="16" Height="16" VerticalAlignment="Top" />
-              <ui:Glyph Grid.Column="1" Kind="Triangle" Margin="10,0,8,0" Foreground="{StaticResource Highlight}" />
+                  Command="{Binding SelectTriangleCommand}" Padding="0">
+            <Grid ColumnDefinitions="Auto,Auto,*" Margin="9,0,22,0">
+              <Border BorderThickness="1,0,0,1" BorderBrush="#59738CA8" Width="12" Height="11" VerticalAlignment="Top" />
+              <ui:Glyph Grid.Column="1" Kind="Triangle" Classes="small" Margin="7,0,5,0" Foreground="{StaticResource Highlight}" />
               <TextBlock Grid.Column="2" Text="Triangle" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
             </Grid>
           </Button>
           <Button Grid.Column="1" Classes="flat tool" Command="{Binding ToggleVisibilityCommand}" ToolTip.Tip="Toggle visibility">
             <Grid>
-              <ui:Glyph Kind="Eye" IsVisible="{Binding Visible}" />
-              <ui:Glyph Kind="EyeOff" IsVisible="{Binding !Visible}" />
+              <ui:Glyph Classes="small" Kind="Eye" IsVisible="{Binding Visible}" />
+              <ui:Glyph Classes="small" Kind="EyeOff" IsVisible="{Binding !Visible}" />
             </Grid>
           </Button>
         </Grid>
       </StackPanel>
     </ScrollViewer>
-    <Border Grid.Row="2" BorderBrush="{StaticResource Rule}" BorderThickness="0,1,0,0" Padding="14,8">
+    <Border Grid.Row="2" BorderBrush="{StaticResource Rule}" BorderThickness="0,1,0,0" Padding="9,4">
       <Grid>
         <TextBlock Classes="note" Text="1 object" />
         <TextBlock Classes="note" Text="1 selected" HorizontalAlignment="Right" IsVisible="{Binding !InspectingAsset}" />

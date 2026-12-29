@@ -6,19 +6,19 @@
   <Style Selector="ToolChromeControl">
     <Setter Property="Template">
       <ControlTemplate x:DataType="controls:IToolDock">
-        <Grid RowDefinitions="38,*">
-          <Border x:Name="PART_Border" ContextFlyout="{TemplateBinding ToolFlyout}"
+        <Grid RowDefinitions="Auto,*">
+          <Border x:Name="PART_Border" Height="{DynamicResource PanelHeaderHeight}" ContextFlyout="{TemplateBinding ToolFlyout}"
                   BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1">
             <Grid x:Name="PART_Grip" ColumnDefinitions="Auto,*,Auto,Auto" Background="{DynamicResource Header}">
-              <ui:Glyph Kind="{Binding ActiveDockable.Id}" Margin="14,0,9,0" Foreground="{DynamicResource Secondary}" />
+              <ui:Glyph Kind="{Binding ActiveDockable.Id}" Classes="small" Margin="9,0,6,0" Foreground="{DynamicResource Secondary}" />
               <TextBlock Grid.Column="1" Classes="section" Text="{Binding ActiveDockable.Title}" TextTrimming="CharacterEllipsis" />
               <Button Grid.Column="2" x:Name="PART_MaximizeRestoreButton" Classes="flat tool"
                       IsVisible="{TemplateBinding IsFloating}" ToolTip.Tip="Maximize or restore">
                 <ui:Glyph Kind="Restore" />
               </Button>
-              <Button Grid.Column="3" x:Name="PART_MenuButton" Classes="flat tool" Margin="0,0,6,0"
+              <Button Grid.Column="3" x:Name="PART_MenuButton" Classes="flat tool" Margin="0,0,3,0"
                       Flyout="{TemplateBinding ToolFlyout}" ToolTip.Tip="Panel options">
-                <ui:Glyph Kind="More" Width="20" Height="20" />
+                <ui:Glyph Kind="More" />
               </Button>
             </Grid>
           </Border>
@@ -35,8 +35,8 @@
   <Style Selector="DocumentControl">
     <Setter Property="HeaderTemplate">
       <DataTemplate x:DataType="core:IDockable">
-        <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-          <ui:Glyph Kind="{Binding Id}" Foreground="{DynamicResource Highlight}" />
+        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <ui:Glyph Classes="small" Kind="{Binding Id}" Foreground="{DynamicResource Highlight}" />
           <TextBlock Classes="section" Text="{Binding Title}" />
         </StackPanel>
       </DataTemplate>

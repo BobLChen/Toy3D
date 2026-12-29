@@ -3,19 +3,19 @@
              xmlns:vm="using:Toy3D.Editor.ViewModels"
              xmlns:ui="using:Toy3D.Editor.Views"
              x:Class="Toy3D.Editor.Views.ConsoleView" x:DataType="vm:Workspace"
-             Background="{StaticResource Surface}" Foreground="{StaticResource Text}" FontSize="13">
-  <Grid RowDefinitions="36,*">
+             Background="{StaticResource Surface}" Foreground="{StaticResource Text}">
+  <Grid RowDefinitions="27,*">
     <Border BorderBrush="{StaticResource Rule}" BorderThickness="0,0,0,1">
-      <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="14,0,5,0">
-        <TextBlock Classes="label" FontSize="12" Text="Runtime" />
-        <Border Grid.Column="1" Background="{StaticResource Hover}" CornerRadius="4" Padding="6,1"
-                Margin="8,0,0,0" VerticalAlignment="Center">
+      <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="9,0,3,0">
+        <TextBlock Classes="label" Text="Runtime" />
+        <Border Grid.Column="1" Background="{StaticResource Hover}" CornerRadius="3" Padding="5,0"
+                Margin="5,0,0,0" VerticalAlignment="Center">
           <TextBlock Classes="label" FontSize="11" Text="{Binding Messages.Count}" />
         </Border>
         <Button Grid.Column="3" Classes="flat" Command="{Binding ClearConsoleCommand}" ToolTip.Tip="Clear console">
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <ui:Glyph Kind="Clear" Width="14" Height="14" />
-            <TextBlock Text="Clear" FontSize="12" />
+          <StackPanel Orientation="Horizontal" Spacing="4">
+            <ui:Glyph Kind="Clear" Classes="small" />
+            <TextBlock Text="Clear" />
           </StackPanel>
         </Button>
       </Grid>
@@ -25,11 +25,11 @@
       <ItemsControl ItemsSource="{Binding Messages}">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="vm:LogEntry">
-            <Border BorderBrush="#282C34" BorderThickness="0,0,0,1" Padding="14,7">
-              <Grid ColumnDefinitions="Auto,72,*">
-                <ui:Glyph Kind="{Binding Level, StringFormat='{}{0}'}" Width="15" Height="15" Margin="0,0,10,0" />
+            <Border BorderBrush="#282C34" BorderThickness="0,0,0,1" Padding="9,3">
+              <Grid ColumnDefinitions="Auto,64,*">
+                <ui:Glyph Kind="{Binding Level, StringFormat='{}{0}'}" Classes="small" Margin="0,0,7,0" />
                 <TextBlock Grid.Column="1" Classes="note" FontFamily="Consolas,monospace" Text="{Binding Time}" />
-                <SelectableTextBlock Grid.Column="2" Text="{Binding Message}" FontSize="12" TextWrapping="Wrap"
+                <SelectableTextBlock Grid.Column="2" Text="{Binding Message}" TextWrapping="Wrap"
                                      VerticalAlignment="Center" Foreground="{StaticResource Text}" />
               </Grid>
             </Border>

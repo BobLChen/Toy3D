@@ -61,10 +61,16 @@
       <SolidColorBrush x:Key="DockTabActiveForegroundBrush" Color="#E5E9F1" />
       <SolidColorBrush x:Key="DockChromeButtonForegroundBrush" Color="#ABB3C2" />
       <Thickness x:Key="DockDocumentContentBorderThickness">0</Thickness>
-      <Thickness x:Key="DockDocumentTabItemPadding">14,0</Thickness>
-      <x:Double x:Key="DockDocumentTabItemMinHeight">37</x:Double>
+      <!-- 9 pt at 96 DPI. Avalonia scales all layout units for the current display. -->
+      <FontFamily x:Key="EditorFont">Segoe UI, avares://Avalonia.Fonts.Inter/Assets#Inter</FontFamily>
+      <x:Double x:Key="EditorFontSize">12</x:Double>
+      <x:Double x:Key="ToolButtonSize">22</x:Double>
+      <x:Double x:Key="FieldHeight">23</x:Double>
+      <x:Double x:Key="PanelHeaderHeight">27</x:Double>
+      <Thickness x:Key="DockDocumentTabItemPadding">10,0</Thickness>
+      <x:Double x:Key="DockDocumentTabItemMinHeight">26</x:Double>
       <x:Double x:Key="DockDocumentTabStripSeparatorSize">1</x:Double>
-      <x:Double x:Key="DockFontSizeNormal">13</x:Double>
+      <x:Double x:Key="DockFontSizeNormal">12</x:Double>
     </ResourceDictionary>
   </Application.Resources>
   <Application.Styles>
