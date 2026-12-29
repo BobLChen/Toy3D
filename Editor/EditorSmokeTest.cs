@@ -17,6 +17,7 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
         {
             await WaitForFrameAsync(0);
             await Task.Delay(350);
+            await CheckQuickActionsAsync();
             var initialSize = workspace.Resolution;
             await CheckFontSizesAsync();
             var project = window.GetVisualDescendants().OfType<ProjectView>().First();
@@ -68,6 +69,7 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
             frame = workspace.Frames;
             workspace.ResetLayout();
             await WaitForFrameAsync(frame);
+            await CheckQuickActionsAsync();
             await Task.Delay(250);
             Console.WriteLine($"[Editor] Smoke test passed. {workspace.Frames} frames, {workspace.Resolution}.");
         }
@@ -77,6 +79,17 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
             Environment.ExitCode = 1;
         }
         finally { window.Close(); }
+    }
+
+    private async Task CheckQuickActionsAsync()
+    {
+        for (int i = 0; i < 100 && workspace.QuickActions == null; i++) await Task.Delay(50);
+        var buttons = window.GetVisualDescendants().OfType<InspectorView>().First()
+            .GetVisualDescendants().OfType<Button>().ToArray();
+        buttons.Single(b => b.Content is "+15°").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (workspace.Rotation != 15) throw new InvalidOperationException("Quick Actions rotation failed.");
+        buttons.Single(b => b.Content is "Reset").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (workspace.Rotation != 0) throw new InvalidOperationException("Quick Actions reset failed.");
     }
 
     private async Task CheckFontSizesAsync()

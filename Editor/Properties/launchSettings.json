@@ -1,0 +1,14 @@
+{
+  "profiles": {
+    "Toy3D.Editor": {
+      "commandName": "Project"
+    },
+    "Toy3D.Editor (VS Hot Reload)": {
+      "commandName": "Project",
+      "hotReloadEnabled": true,
+      "environmentVariables": {
+        "TOY3D_HOT_RELOAD": "native"
+      }
+    }
+  }
+}

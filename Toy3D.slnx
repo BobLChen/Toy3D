@@ -3,10 +3,16 @@
     <Project Path="Examples/Profiling/ProfilingExample.csproj" />
     <Project Path="Examples/Triangle/Triangle.csproj" />
   </Folder>
+  <Folder Name="/Scripts/">
+    <Project Path="Scripts/Inspector/Toy3D.Inspector.csproj" />
+    <Project Path="Scripts/Scene/Toy3D.Scene.csproj" />
+  </Folder>
   <Folder Name="/testcase/">
     <Project Path="testcase/BufferMemory/BufferMemory.csproj" />
+    <Project Path="testcase/HotReload/HotReload.csproj" />
   </Folder>
   <Project Path="Editor/Toy3D.Editor.csproj" />
+  <Project Path="HotReload/Toy3D.HotReload.csproj" />
   <Project Path="Memory/BufferRanges.csproj" />
   <Project Path="Profiling/RuntimeProfiling.csproj" />
   <Project Path="Runtime/Toy3D.Runtime.csproj" />

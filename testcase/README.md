@@ -2,7 +2,9 @@
 
 [BufferMemory](BufferMemory/BufferMemory.csproj) 集中测试 TLSF、First Fit、Linear 和 Buddy，包含原来的 Buffer 回归测试。[本机实测报告](BufferMemory/RESULTS.md) 包含分配、释放、内存占用和 GPU 读回结果。
 
-## 运行
+[HotReload](HotReload/HotReload.csproj) 在临时目录实际写入 C# 源码，验证连续保存、原子替换、编译和激活失败恢复、增删文件、关闭时丢弃排队中的更新及旧程序集回收。运行 `dotnet run --project testcase/HotReload -c Release`，不需要 GPU。另见[编辑器测试与断点调试](../HotReload/README.md)。
+
+## 运行显存测试
 
 在仓库根目录执行。第一条运行 CPU 端用例，依赖 NuGet 包中的 VMA 原生库，无需创建 Vulkan 设备。第二条包含全部 CPU 用例，另在支持 Vulkan 1.4 的设备上运行无窗口测试。
 

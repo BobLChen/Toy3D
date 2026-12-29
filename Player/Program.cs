@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using BufferRanges;
@@ -6,6 +7,7 @@ using Silk.NET.Input;
 using Silk.NET.Maths;
 using Silk.NET.Windowing;
 using Toy3D;
+using Toy3D.Scripts;
 using VulkanMemory;
 
 try
@@ -59,8 +61,13 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
             _ => strategy,
         };
     }
+    var updates = new ConcurrentQueue<Action>();
+    using var scene = new SceneScript(updates.Enqueue, _ => { },
+        (message, error) => (error ? Console.Error : Console.Out).WriteLine($"[Scripts] {message}"));
     window.Render += _ =>
     {
+        while (updates.TryDequeue(out var update)) update();
+        renderer.Transform = scene.Evaluate(TriangleTransform.Identity, window.Time, preview: false);
         if (strategy != renderer.Strategy)
         {
             renderer.SwitchStrategy(strategy);

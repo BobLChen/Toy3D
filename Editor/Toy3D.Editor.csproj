@@ -11,6 +11,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../Scripts/SceneScript.cs" Link="Scripts/SceneScript.cs" />
+    <ProjectReference Include="../HotReload/Toy3D.HotReload.csproj" Condition="'$(Configuration)' == 'Debug'" />
+    <ProjectReference Include="../Scripts/Scene/Toy3D.Scene.csproj" />
+    <ProjectReference Include="../Scripts/Inspector/Toy3D.Inspector.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../Runtime/Toy3D.Runtime.csproj" />
     <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />

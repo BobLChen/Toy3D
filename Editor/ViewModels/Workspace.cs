@@ -31,6 +31,7 @@ public sealed partial class Workspace : ObservableObject
         Layout = _factory.CreateLayout();
         _factory.InitLayout(Layout);
         Log("Loaded Triangle scene");
+        StartScripts();
     }
 
     [ObservableProperty] public partial IRootDock Layout { get; private set; }
@@ -82,8 +83,9 @@ public sealed partial class Workspace : ObservableObject
         _ => BufferAlgorithms.Tlsf,
     };
 
-    internal TriangleTransform Transform => new((float)X * Zoom / 100f, (float)Y * Zoom / 100f, (float)Scale * Zoom / 100f,
-        (float)Rotation + (float)((_preview.Elapsed.TotalSeconds + _steps / 60.0) * 45 % 360));
+    internal TriangleTransform Transform => _scene.Evaluate(
+        new((float)X * Zoom / 100f, (float)Y * Zoom / 100f, (float)Scale * Zoom / 100f, (float)Rotation),
+        _preview.Elapsed.TotalSeconds + _steps / 60.0, Playing);
 
     partial void OnPlayingChanged(bool value)
     {
@@ -118,7 +120,7 @@ public sealed partial class Workspace : ObservableObject
     {
         if (!Playing) return;
         if (!Paused) TogglePause();
-        _steps = (_steps + 1) % 480;
+        _steps++;
         OnPropertyChanged(nameof(Transform));
     }
 
@@ -196,6 +198,7 @@ public sealed partial class Workspace : ObservableObject
 
     internal async Task ShutdownAsync()
     {
+        StopScripts();
         foreach (var viewport in _viewports.ToArray()) await viewport.DisposeAsync();
         if (Layout.Close.CanExecute(null)) Layout.Close.Execute(null);
     }

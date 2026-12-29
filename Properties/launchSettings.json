@@ -2,6 +2,13 @@
   "profiles": {
     "Toy3D": {
       "commandName": "Project"
+    },
+    "Toy3D (VS Hot Reload)": {
+      "commandName": "Project",
+      "hotReloadEnabled": true,
+      "environmentVariables": {
+        "TOY3D_HOT_RELOAD": "native"
+      }
     }
   }
 }

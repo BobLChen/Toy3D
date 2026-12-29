@@ -13,6 +13,12 @@ Toy3D 使用 C#、.NET 11 CoreCLR 和 Silk.NET 2.23.0 渲染 Vulkan 1.4 三角�
 
 Runtime 类库不依赖窗口框架。Player 可以独立构建和运行，无需安装或启动 Editor。两条路径都需要支持 `dynamicRendering`、`synchronization2`、`maintenance5` 和 `maintenance6`。Player 还需要 `VK_KHR_swapchain`。
 
+### 保存 C# 后实时更新
+
+用 `dotnet run --project Editor -c Debug` 启动 Editor，或用 `dotnet run -c Debug` 启动独立 Player。修改 [QuickActions.cs](Scripts/Inspector/QuickActions.cs) 后保存，Inspector 的 **Quick Actions** 会立即重建。修改 [Motion.cs](Scripts/Scene/Motion.cs) 会刷新 Scene 和运行中的 Player。两个进程可同时打开。Release 使用随程序构建的程序集。
+
+在 Visual Studio 2026 中可直接 F5，或附加到 `Toy3D.Editor.exe` / `Toy3D.exe` 设置断点。需要修改宿主 C# 时，可选 **VS Hot Reload** 启动配置或 `dotnet watch --project Editor`。详见[热重载和断点调试](HotReload/README.md)。
+
 ### Editor
 
 [工作区](Editor/ViewModels/WorkspaceFactory.cs) 使用 Avalonia、Dock.Avalonia 和 CommunityToolkit.Mvvm。面板可拖动停靠，点击 **Reset layout** 恢复初始布局。

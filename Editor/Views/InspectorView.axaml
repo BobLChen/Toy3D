@@ -112,6 +112,14 @@
             </Grid>
           </Button>
         </StackPanel>
+        <ToggleButton Classes="groupHeader" x:Name="ActionsHeader" IsChecked="True">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <ui:Glyph Classes="small" Kind="Code" Foreground="{StaticResource Secondary}" />
+            <TextBlock Text="Quick Actions" Classes="section" />
+          </StackPanel>
+        </ToggleButton>
+        <ContentControl Content="{Binding}" ContentTemplate="{Binding QuickActions}" Margin="10,8" HorizontalContentAlignment="Stretch"
+                        IsVisible="{Binding #ActionsHeader.IsChecked}" />
       </StackPanel>
     </ScrollViewer>
     <Grid RowDefinitions="Auto,*" IsVisible="{Binding InspectingAsset}">

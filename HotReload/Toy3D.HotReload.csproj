@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- VS runs its own MSBuild. Use the CoreCLR compiler from the selected .NET SDK in both hosts. -->
+    <RoslynPath>$(NetCoreRoot)sdk/$(NETCoreSdkVersion)/Roslyn/bincore</RoslynPath>
+    <Toy3DScriptsRoot Condition="'$(Toy3DScriptsRoot)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../Scripts'))</Toy3DScriptsRoot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="ScriptsRoot" Value="$(Toy3DScriptsRoot)" />
+    <Reference Include="Microsoft.CodeAnalysis" HintPath="$(RoslynPath)/Microsoft.CodeAnalysis.dll" Private="true" />
+    <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(RoslynPath)/Microsoft.CodeAnalysis.CSharp.dll" Private="true" />
+  </ItemGroup>
+
+</Project>
