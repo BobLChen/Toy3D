@@ -7,7 +7,7 @@ using Toy3D.Core.Reflection;
 namespace Toy3D.Core.Serialization;
 
 /// <summary>Versioned, UTF-8 object graphs. Only explicitly registered factories can be called by a document.</summary>
-public sealed class ObjectSerializer
+public sealed partial class ObjectSerializer
 {
     public const int FormatVersion = 1;
     private readonly TypeRegistry _registry;

@@ -1,0 +1,67 @@
+using Toy3D.Core;
+
+namespace Toy3D.Scenes;
+
+/// <summary>Changes made by scripts are picked up at the next update boundary.</summary>
+public sealed class SceneSimulation(SceneWorld world) : IEngineModule
+{
+    private readonly List<ScriptComponent> _active = [];
+    private readonly List<ScriptComponent> _pending = [];
+    private readonly HashSet<ScriptComponent> _started = [];
+
+    public void Start(EngineHost engine) => Synchronize();
+
+    public void FixedUpdate(in FrameTime time)
+    {
+        Synchronize();
+        foreach (var script in _active)
+            if (Enabled(script)) script.FixedUpdate(time);
+    }
+
+    public void Update(in FrameTime time)
+    {
+        Synchronize();
+        foreach (var script in _active)
+            if (Enabled(script)) script.Update(time);
+    }
+
+    private static bool Enabled(ScriptComponent script) =>
+        script.IsAlive && script.Enabled && script.Node.ActiveInHierarchy;
+
+    private void Synchronize()
+    {
+        for (int i = _active.Count - 1; i >= 0; i--)
+        {
+            var script = _active[i];
+            if (Enabled(script)) continue;
+            _active.RemoveAt(i);
+            _started.Remove(script);
+            script.Stop();
+        }
+        _pending.Clear();
+        for (int i = 0; i < world.Nodes.Count; i++)
+        {
+            var components = world.Nodes[i].Components;
+            for (int j = 0; j < components.Count; j++)
+                if (components[j] is ScriptComponent script && !_started.Contains(script)) _pending.Add(script);
+        }
+        foreach (var script in _pending)
+        {
+            if (!Enabled(script)) continue;
+            _started.Add(script);
+            _active.Add(script);
+            script.Start();
+        }
+    }
+
+    public void Stop()
+    {
+        List<Exception>? failures = null;
+        for (int i = _active.Count - 1; i >= 0; i--)
+            try { _active[i].Stop(); }
+            catch (Exception error) { (failures ??= []).Add(error); }
+        _active.Clear();
+        _started.Clear();
+        if (failures != null) throw new AggregateException(failures);
+    }
+}

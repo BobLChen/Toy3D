@@ -17,6 +17,7 @@
     <Project Path="testcase/BufferMemory/BufferMemory.csproj" />
     <Project Path="testcase/Core/Toy3D.CoreTests.csproj" />
     <Project Path="testcase/HotReload/HotReload.csproj" />
+    <Project Path="testcase/Scene/Toy3D.SceneTests.csproj" />
     <Project Path="testcase/Shaders/Toy3D.ShaderTests.csproj" />
   </Folder>
   <Project Path="Assets/Toy3D.Assets.csproj" />
@@ -26,6 +27,7 @@
   <Project Path="Memory/BufferRanges.csproj" />
   <Project Path="Profiling/RuntimeProfiling.csproj" />
   <Project Path="Runtime/Toy3D.Runtime.csproj" />
+  <Project Path="Scene/Toy3D.SceneGraph.csproj" />
   <Project Path="Shaders/Toy3D.Shaders.csproj" />
   <Project Path="Toy3D.csproj" />
   <Project Path="VulkanMemory/VulkanMemory.csproj" />

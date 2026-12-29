@@ -56,10 +56,11 @@ public sealed class ObjectStore : IDisposable
         _byId.Add(id, _ordered.AddLast(value));
     }
 
-    internal void ActivateAll()
+    internal void ActivateAll(IEnumerable<EngineObject>? batch = null)
     {
+        CheckWritable();
         _busy = true;
-        try { foreach (var value in _ordered) value.Activate(); }
+        try { foreach (var value in batch ?? _ordered) value.Activate(); }
         finally { _busy = false; }
     }
 

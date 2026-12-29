@@ -1,0 +1,146 @@
+using System.Numerics;
+using Toy3D.Core;
+using Toy3D.Core.Geometry;
+using Toy3D.Core.Objects;
+using Toy3D.Core.Reflection;
+
+namespace Toy3D.Scenes;
+
+[EngineType("GameObject")]
+public sealed class GameObject : EngineObject
+{
+    private readonly List<Component> _components = [];
+    public IReadOnlyList<Component> Components => _components;
+    public Transform Transform { get; private set; } = null!;
+    [EngineProperty(Hidden = true, ReadOnly = true)] public GameObject? Parent { get; internal set; }
+    [EngineProperty] public bool Active { get; set; } = true;
+    public T? Get<T>() where T : Component => _components.OfType<T>().FirstOrDefault();
+
+    public bool ActiveInHierarchy
+    {
+        get
+        {
+            for (var current = this; current != null; current = current.Parent)
+                if (!current.IsAlive || !current.Active) return false;
+            return true;
+        }
+    }
+
+    public Matrix4x4 World
+    {
+        get
+        {
+            var world = Transform.Local.Matrix;
+            for (var parent = Parent; parent != null; parent = parent.Parent) world *= parent.Transform.Local.Matrix;
+            return world;
+        }
+    }
+
+    internal void Bind(Component part)
+    {
+        if (_components.Exists(c => c.GetType() == part.GetType())) throw new InvalidDataException("Duplicate component.");
+        if (part is Transform transform) Transform = transform;
+        part.Node = this;
+        _components.Add(part);
+    }
+
+    internal void Unbind(Component part) => _components.Remove(part);
+}
+
+public abstract class Component : EngineObject
+{
+    [EngineProperty(Hidden = true, Required = true, ReadOnly = true)] public GameObject Node { get; internal set; } = null!;
+    [EngineProperty(Order = -1)] public bool Enabled { get; set; } = true;
+}
+
+[EngineType("Transform")]
+public sealed class Transform : Component
+{
+    [EngineProperty(Order = 0)] public Vector3 Position { get; set; }
+    [EngineProperty(Order = 1)] public Quaternion Rotation { get; set; } = Quaternion.Identity;
+    [EngineProperty(Order = 2)] public Vector3 Scale { get; set; } = Vector3.One;
+    public Transform3 Local
+    {
+        get => new(Position, Rotation, Scale);
+        set
+        {
+            _ = value.Matrix;
+            Position = value.Position;
+            Rotation = Quaternion.Normalize(value.Rotation);
+            Scale = value.Scale;
+        }
+    }
+}
+
+public enum Primitive { Cube, Plane, Sphere, Triangle, Imported }
+
+[EngineType("MeshFilter")]
+public sealed class MeshFilter : Component
+{
+    [EngineProperty] public Primitive Shape { get; set; }
+    [EngineProperty] public Guid Mesh { get; set; }
+    [EngineProperty(Minimum = -1)] public int Submesh { get; set; } = -1;
+}
+
+[EngineType("Material")]
+public sealed class Material : EngineObject
+{
+    [EngineProperty] public Guid Shader { get; set; }
+    [EngineProperty] public Guid Texture { get; set; }
+    [EngineProperty] public Vector4 Tint { get; set; } = Vector4.One;
+    [EngineProperty(Minimum = 0, Maximum = 8, Step = 0.05)] public float Exposure { get; set; } = 1;
+    [EngineProperty] public Vector2 Tiling { get; set; } = Vector2.One;
+    [EngineProperty] public string[] Keywords { get; set; } = [];
+}
+
+[EngineType("MeshRenderer")]
+public sealed class MeshRenderer : Component
+{
+    [EngineProperty] public Material? Material { get; set; }
+    [EngineProperty] public Vector4? TintOverride { get; set; }
+    [EngineProperty] public Guid? TextureOverride { get; set; }
+    [EngineProperty] public bool UseModelMaterials { get; set; } = true;
+}
+
+[EngineType("Camera")]
+public sealed class Camera : Component
+{
+    [EngineProperty] public bool Orthographic { get; set; }
+    [EngineProperty(Minimum = 1, Maximum = 175)] public float FieldOfViewDegrees { get; set; } = 55;
+    [EngineProperty(Minimum = 0.01, Maximum = 10000)] public float Height { get; set; } = 6;
+    [EngineProperty(Minimum = 0.001)] public float Near { get; set; } = 0.05f;
+    [EngineProperty(Minimum = 0.01)] public float Far { get; set; } = 1000;
+
+    public CameraView View(float aspect) => new(Node.World, aspect, Near, Far,
+        Orthographic ? Height : float.DegreesToRadians(FieldOfViewDegrees), Orthographic);
+}
+
+[EngineType("DirectionalLight")]
+public sealed class DirectionalLight : Component
+{
+    [EngineProperty] public Vector3 Color { get; set; } = Vector3.One;
+    [EngineProperty(Minimum = 0, Maximum = 16, Step = 0.1)] public float Intensity { get; set; } = 1;
+}
+
+public abstract class ScriptComponent : Component
+{
+    public virtual void Start() { }
+    public virtual void FixedUpdate(in FrameTime time) { }
+    public virtual void Update(in FrameTime time) { }
+    public virtual void Stop() { }
+}
+
+[EngineType("Spin")]
+public sealed class Spin : ScriptComponent
+{
+    [EngineProperty] public Vector3 Axis { get; set; } = Vector3.UnitY;
+    [EngineProperty] public float DegreesPerSecond { get; set; } = 35;
+
+    public override void Update(in FrameTime time)
+    {
+        if (Axis.LengthSquared() < 1e-12f) return;
+        var delta = Quaternion.CreateFromAxisAngle(Vector3.Normalize(Axis),
+            float.DegreesToRadians(DegreesPerSecond) * (float)time.DeltaSeconds);
+        Node.Transform.Rotation = Quaternion.Normalize(Node.Transform.Rotation * delta);
+    }
+}

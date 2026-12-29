@@ -1,0 +1,314 @@
+using System.Numerics;
+using Toy3D.Core.Geometry;
+using Toy3D.Core.Objects;
+using Toy3D.Core.Reflection;
+using Toy3D.Core.Serialization;
+
+namespace Toy3D.Scenes;
+
+public sealed class SceneSchema
+{
+    public TypeRegistry Types { get; } = new();
+    public ObjectSerializer Serializer { get; }
+
+    public SceneSchema()
+    {
+        Types.Register<SceneSettings>();
+        Types.Register<GameObject>();
+        Types.Register<Transform>();
+        Types.Register<MeshFilter>();
+        Types.Register<MeshRenderer>();
+        Types.Register<Material>();
+        Types.Register<Camera>();
+        Types.Register<DirectionalLight>();
+        Types.Register<Spin>();
+        Serializer = new(Types);
+    }
+}
+
+[EngineType("Scene")]
+public sealed class SceneSettings : EngineObject
+{
+    [EngineProperty] public Vector4 Background { get; set; } = new(0.035f, 0.047f, 0.07f, 1);
+    [EngineProperty] public Camera? MainCamera { get; set; }
+}
+
+public sealed class SceneWorld : IDisposable
+{
+    private const int MaxDepth = 128;
+    private readonly ObjectStore _store;
+    private readonly List<GameObject> _nodes = [];
+    public SceneSchema Schema { get; }
+    public SceneSettings Settings { get; }
+    public IReadOnlyList<GameObject> Nodes => _nodes;
+    public IEnumerable<Material> Materials => _store.Objects.OfType<Material>();
+
+    public SceneWorld(SceneSchema? schema = null)
+    {
+        Schema = schema ?? new();
+        _store = new();
+        Settings = _store.Create<SceneSettings>("Scene");
+    }
+
+    private SceneWorld(SceneSchema schema, ObjectStore store)
+    {
+        Schema = schema;
+        _store = store;
+        try
+        {
+            if (store.Objects.OfType<SceneSettings>().Take(2).ToArray() is not [var settings])
+                throw new InvalidDataException("Expected one scene.");
+            Settings = settings;
+            Bind(store.Objects);
+            Validate();
+        }
+        catch { store.Dispose(); throw; }
+    }
+
+    public T? Find<T>(Guid id) where T : EngineObject => _store.Find<T>(id);
+
+    public GameObject Create(string name, GameObject? parent = null)
+    {
+        CheckParent(parent);
+        var node = _store.Create<GameObject>(name);
+        node.Parent = parent;
+        Add<Transform>(node);
+        _nodes.Add(node);
+        return node;
+    }
+
+    public Material CreateMaterial(string name) => _store.Create<Material>(name);
+
+    public GameObject CreateMesh(Primitive shape, Material? material = null, GameObject? parent = null)
+    {
+        if (material != null) Require(material);
+        var node = Create(shape.ToString(), parent);
+        Add<MeshFilter>(node).Shape = shape;
+        Add<MeshRenderer>(node).Material = material ?? CreateMaterial($"{shape} Material");
+        return node;
+    }
+
+    public T Add<T>(GameObject node) where T : Component, new()
+    {
+        Require(node);
+        var type = Schema.Types.Get<T>();
+        if (node.Get<T>() != null) throw new InvalidOperationException($"Duplicate {type.Name}.");
+        var part = _store.Create<T>(type.Name);
+        node.Bind(part);
+        return part;
+    }
+
+    public void Remove(Component component)
+    {
+        Require(component);
+        if (component is Transform) throw new InvalidOperationException("Every GameObject needs a transform.");
+        if (component == Settings.MainCamera) Settings.MainCamera = null;
+        component.Node.Unbind(component);
+        _store.Destroy(component);
+    }
+
+    public void Delete(GameObject root)
+    {
+        Require(root);
+        var removed = Subtree(root);
+        foreach (var node in removed.AsEnumerable().Reverse())
+        {
+            foreach (var component in node.Components)
+            {
+                if (component == Settings.MainCamera) Settings.MainCamera = null;
+                _store.Destroy(component);
+            }
+            _store.Destroy(node);
+        }
+        _nodes.RemoveAll(node => !node.IsAlive);
+    }
+
+    public void DeleteMaterial(Material material)
+    {
+        Require(material);
+        if (_nodes.Exists(n => n.Get<MeshRenderer>()?.Material == material))
+            throw new InvalidOperationException("Material still in use.");
+        _store.Destroy(material);
+    }
+
+    public void Reparent(GameObject node, GameObject? parent, bool keepWorld = true)
+    {
+        Require(node);
+        if (node.Parent == parent) return;
+        int depth = CheckParent(parent, node);
+        foreach (var child in Subtree(node))
+            if (Depth(child, node) + depth > MaxDepth)
+                throw new InvalidOperationException("Hierarchy is too deep.");
+        if (keepWorld) node.Transform.Local = LocalFromWorld(parent, node.World);
+        node.Parent = parent;
+    }
+
+    public void SetWorld(GameObject node, Matrix4x4 world)
+    {
+        Require(node);
+        node.Transform.Local = LocalFromWorld(node.Parent, world);
+    }
+
+    private static Transform3 LocalFromWorld(GameObject? parent, Matrix4x4 world) =>
+        Transform3.FromMatrix(parent == null ? world : world * Transform3.Inverse(parent.World));
+
+    public GameObject Duplicate(GameObject root)
+    {
+        Require(root);
+        var copy = Copy(this, root, false);
+        copy.Name += " Copy";
+        return copy;
+    }
+
+    public void SavePrefab(GameObject root, string path)
+    {
+        Require(root);
+        using var prefab = new SceneWorld(Schema);
+        prefab.Copy(this, root, true);
+        prefab.Save(path);
+    }
+
+    public GameObject Instantiate(string path, GameObject? parent = null)
+    {
+        using var prefab = Load(path, Schema);
+        if (prefab.Nodes.Where(n => n.Parent == null).Take(2).ToArray() is not [var root])
+            throw new InvalidDataException("Expected one prefab root.");
+        int depth = CheckParent(parent);
+        if (prefab.Nodes.Any(node => depth + Depth(node, root) > MaxDepth))
+            throw new InvalidOperationException("Hierarchy is too deep.");
+        var copy = Copy(prefab, root, true);
+        copy.Parent = parent;
+        return copy;
+    }
+
+    private GameObject Copy(SceneWorld source, GameObject root, bool includeMaterials)
+    {
+        var nodes = source.Subtree(root);
+        List<EngineObject> group = [];
+        foreach (var node in nodes)
+        {
+            group.Add(node);
+            group.AddRange(node.Components);
+        }
+        if (includeMaterials)
+            group.AddRange(nodes.Select(n => n.Get<MeshRenderer>()?.Material).OfType<Material>().Distinct());
+        var copies = Schema.Serializer.CopyTo(group, _store);
+        Bind(copies.Values);
+        return (GameObject)copies[root.Id];
+    }
+
+    private List<GameObject> Subtree(GameObject root)
+    {
+        var children = _nodes.ToLookup(n => n.Parent);
+        var result = new List<GameObject> { root };
+        for (int i = 0; i < result.Count; i++) result.AddRange(children[result[i]]);
+        return result;
+    }
+
+    private void Bind(IEnumerable<EngineObject> items)
+    {
+        foreach (var item in items)
+        {
+            switch (item)
+            {
+                case GameObject node: _nodes.Add(node); break;
+                case Component part when part.Node != null: part.Node.Bind(part); break;
+                case Material or SceneSettings: break;
+                default: throw new InvalidDataException("Invalid scene entry.");
+            }
+        }
+    }
+
+    private void Require(EngineObject value)
+    {
+        if (Find<EngineObject>(value.Id) != value) throw new ArgumentException("Object is outside this scene.");
+    }
+
+    private int CheckParent(GameObject? parent, GameObject? node = null)
+    {
+        if (parent != null) Require(parent);
+        int depth = Depth(parent, node);
+        if (depth >= MaxDepth || node != null && IsDescendant(parent, node))
+            throw new InvalidOperationException("Invalid parent or excessive hierarchy depth.");
+        return depth + 1;
+    }
+
+    public static bool IsDescendant(GameObject? node, GameObject ancestor)
+    {
+        for (var current = node; current != null; current = current.Parent)
+            if (current == ancestor) return true;
+        return false;
+    }
+
+    private static int Depth(GameObject? node, GameObject? until = null)
+    {
+        int depth = 0;
+        for (; node != until && node != null; node = node.Parent)
+            if (++depth > MaxDepth) throw new InvalidDataException("Cyclic or excessively deep scene hierarchy.");
+        return depth;
+    }
+
+    public void Validate()
+    {
+        foreach (var node in _nodes)
+        {
+            Depth(node);
+            if (node.Transform == null) throw new InvalidDataException("Missing transform.");
+            _ = node.Transform.Local.Matrix;
+            if (node.Get<Camera>() is { } camera && camera.Near >= camera.Far)
+                throw new InvalidDataException("Expected camera near < far.");
+            if (node.Get<MeshRenderer>()?.Material is { } material) Require(material);
+        }
+        if (Settings.MainCamera != null) Require(Settings.MainCamera);
+    }
+
+    public byte[] Serialize()
+    {
+        Validate();
+        return Schema.Serializer.Serialize(_store);
+    }
+
+    public void Save(string path)
+    {
+        Validate();
+        Schema.Serializer.Save(path, _store);
+    }
+
+    public static SceneWorld Load(string path, SceneSchema? schema = null) =>
+        new(schema ??= new(), schema.Serializer.Load(path));
+
+    public static SceneWorld Deserialize(ReadOnlyMemory<byte> bytes, SceneSchema? schema = null) =>
+        new(schema ??= new(), schema.Serializer.Deserialize(bytes));
+
+    public static SceneWorld Demo(SceneSchema? schema = null)
+    {
+        var scene = new SceneWorld(schema);
+        var camera = scene.Create("Main Camera");
+        var eye = new Vector3(4, 3.2f, 6);
+        camera.Transform.Local = Transform3.FromMatrix(Matrix4x4.CreateWorld(eye, -eye, Vector3.UnitY));
+        scene.Settings.MainCamera = scene.Add<Camera>(camera);
+        var light = scene.Create("Sun");
+        light.Transform.Rotation = Quaternion.CreateFromYawPitchRoll(0.6f, -0.95f, 0);
+        scene.Add<DirectionalLight>(light).Intensity = 1.15f;
+        var coral = scene.CreateMaterial("Coral");
+        coral.Tint = new(1, 0.26f, 0.1f, 1);
+        var cube = scene.CreateMesh(Primitive.Cube, coral);
+        cube.Transform.Position = new(-1.08f, 0, 0);
+        cube.Transform.Scale = new(1.7f);
+        scene.Add<Spin>(cube);
+        var blue = scene.CreateMaterial("Cerulean");
+        blue.Tint = new(0.12f, 0.55f, 1, 1);
+        var sphere = scene.CreateMesh(Primitive.Sphere, blue);
+        sphere.Transform.Position = new(1.08f, 0, 0);
+        sphere.Transform.Scale = new(1.7f);
+        var floor = scene.CreateMaterial("Slate");
+        floor.Tint = new(0.19f, 0.24f, 0.32f, 1);
+        floor.Tiling = new(8);
+        var plane = scene.CreateMesh(Primitive.Plane, floor);
+        plane.Transform.Position = new(0, -0.86f, 0);
+        plane.Transform.Scale = new(11, 1, 9);
+        return scene;
+    }
+
+    public void Dispose() => _store.Dispose();
+}
