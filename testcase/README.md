@@ -18,6 +18,8 @@ dotnet run --project testcase/Core -c Debug -- objects reflection serialization
 | 测试组 | 验证内容 |
 | --- | --- |
 | [core](Core/CoreCases.cs) | 依赖顺序、缺失与循环依赖、初始化回滚、逆序清理、固定步长与暂停、取消、主线程调度和 4,096 个并发投递 |
+| [geometry](Core/GeometryCases.cs) | 变换分解与镜像缩放、视锥剔除、射线和三角形求交、不同宽高比的透视及正交投影往返 |
+| [services](Core/ServiceCases.cs) | 帧内存、对象池、后台任务依赖、取消、日志过滤、断言和文件转义 |
 | [objects](Core/ObjectCases.cs) | 10,000 个对象的身份、查询、隔离、释放、弱句柄失效、生命周期异常与重入 |
 | [reflection](Core/ReflectionCases.cs) | 注册冲突、继承与私有字段、Inspector 排序过滤、非法声明、精确数值边界、只读、空值及引用归属 |
 | [serialization](Core/SerializationCases.cs) | 标量与集合、对象图、迁移、损坏输入、读写大小限制、文件替换失败和临时文件清理 |

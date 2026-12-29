@@ -134,6 +134,27 @@ public sealed class EngineHost : IDisposable
         }
     }
 
+    /// <summary>Run CPU work after its prerequisites. Observe the returned task and use Post for engine changes.</summary>
+    public Task Schedule(Action<CancellationToken> work, params Task[] prerequisites)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        var ready = Task.WhenAll(prerequisites);
+        var token = Stopping;
+        return Task.Run(async () =>
+        {
+            await ready.WaitAsync(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            work(token);
+        }, token);
+    }
+
+    public void Require(bool condition, string message)
+    {
+        if (condition) return;
+        Log(LogSeverity.Error, "Assertion", message);
+        throw new InvalidOperationException(message);
+    }
+
     public void Tick(double deltaSeconds) => Advance(deltaSeconds, false);
     public void Step() => Advance(Time.FixedDeltaSeconds, true);
 

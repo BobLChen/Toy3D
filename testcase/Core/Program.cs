@@ -4,6 +4,8 @@ using System.Runtime.CompilerServices;
 var suites = new Dictionary<string, Action>(StringComparer.OrdinalIgnoreCase)
 {
     ["core"] = CoreCases.Run,
+    ["geometry"] = GeometryCases.Run,
+    ["services"] = ServiceCases.Run,
     ["objects"] = ObjectCases.Run,
     ["reflection"] = ReflectionCases.Run,
     ["serialization"] = SerializationCases.Run,

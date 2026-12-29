@@ -1,0 +1,40 @@
+using System.Numerics;
+
+namespace Toy3D.Core.Geometry;
+
+public readonly record struct Transform3(Vector3 Position, Quaternion Rotation, Vector3 Scale)
+{
+    public static Transform3 Identity => new(Vector3.Zero, Quaternion.Identity, Vector3.One);
+
+    public Matrix4x4 Matrix
+    {
+        get
+        {
+            if (!Finite(Position) || !Finite(Scale) ||
+                Scale.X == 0 || Scale.Y == 0 || Scale.Z == 0 ||
+                !float.IsFinite(Rotation.LengthSquared()) || Rotation.LengthSquared() < 1e-12f)
+                throw new ArgumentException("Expected a finite invertible transform.");
+            return Matrix4x4.CreateScale(Scale) * Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(Rotation)) *
+                Matrix4x4.CreateTranslation(Position);
+        }
+    }
+
+    public static Transform3 FromMatrix(Matrix4x4 matrix)
+    {
+        if (!Matrix4x4.Decompose(matrix, out var scale, out var rotation, out var position))
+            throw new ArgumentException("Cannot represent this transform without shear.", nameof(matrix));
+        var result = new Transform3(position, rotation, scale);
+        var expected = result.Matrix;
+        for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++)
+            if (!float.IsFinite(matrix[i, j]) ||
+                MathF.Abs(matrix[i, j] - expected[i, j]) > 0.0001f * MathF.Max(1, MathF.Abs(expected[i, j])))
+                throw new ArgumentException("Cannot represent this transform without shear.", nameof(matrix));
+        return result;
+    }
+
+    public static Matrix4x4 Inverse(Matrix4x4 matrix) => Matrix4x4.Invert(matrix, out var inverse)
+        ? inverse : throw new ArgumentException("Singular matrix.", nameof(matrix));
+
+    internal static bool Finite(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
+}
