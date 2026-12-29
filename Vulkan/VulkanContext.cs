@@ -152,9 +152,7 @@ internal sealed unsafe partial class VulkanContext : IDisposable
 #endif
             Api.DestroyInstance(_instance, null);
         }
-#if DEBUG
         ReleaseDebugCallbacks();
-#endif
         Api.Dispose();
     }
 }

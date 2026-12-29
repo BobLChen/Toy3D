@@ -35,6 +35,7 @@ internal sealed unsafe class VulkanSwapchain(VulkanContext context) : IDisposabl
 
         // Give the window event loop a chance to run when presentation stalls.
         const ulong timeoutNanoseconds = 100_000_000;
+        using var acquire = RenderTrace.Log.Begin("AcquireNextImage");
         var result = context.SwapchainApi.AcquireNextImage(
             context.Device, _swapchain, timeoutNanoseconds, available, default, ref imageIndex);
         switch (result)
@@ -55,7 +56,7 @@ internal sealed unsafe class VulkanSwapchain(VulkanContext context) : IDisposabl
         }
     }
 
-    public void Present(uint imageIndex)
+    public bool Present(uint imageIndex)
     {
         var swapchain = _swapchain;
         var readyToPresent = _images[imageIndex].ReadyToPresent;
@@ -68,17 +69,27 @@ internal sealed unsafe class VulkanSwapchain(VulkanContext context) : IDisposabl
             PSwapchains = &swapchain,
             PImageIndices = &imageIndex,
         };
-        var result = context.SwapchainApi.QueuePresent(context.PresentQueue, in present);
+        Result result;
+        using (RenderTrace.Log.Begin("QueuePresent"))
+        {
+            result = context.SwapchainApi.QueuePresent(context.PresentQueue, in present);
+        }
+        if (RenderTrace.Log.IsEnabled())
+        {
+            RenderTrace.Log.Presented(RenderTrace.Log.FrameId, imageIndex, (int)result);
+        }
         if (result is Result.ErrorOutOfDateKhr or Result.SuboptimalKhr)
         {
             _resizePending = true;
-            return;
+            return result == Result.SuboptimalKhr;
         }
         Check(result, "vkQueuePresentKHR");
+        return true;
     }
 
     private bool Recreate(Vector2D<int> size)
     {
+        using var recreate = RenderTrace.Log.Begin("RecreateSwapchain");
         var capabilities = context.GetSurfaceCapabilities();
         var extent = capabilities.CurrentExtent;
         if (extent.Width == uint.MaxValue)
@@ -123,10 +134,16 @@ internal sealed unsafe class VulkanSwapchain(VulkanContext context) : IDisposabl
 
         if (_swapchain.Handle != 0)
         {
+            using var idle = RenderTrace.Log.Begin("DeviceWaitIdle");
             Check(context.Api.DeviceWaitIdle(context.Device), "vkDeviceWaitIdle");
         }
 
-        var result = context.SwapchainApi.CreateSwapchain(context.Device, in createInfo, null, out var replacement);
+        Result result;
+        SwapchainKHR replacement;
+        using (RenderTrace.Log.Begin("CreateSwapchain"))
+        {
+            result = context.SwapchainApi.CreateSwapchain(context.Device, in createInfo, null, out replacement);
+        }
         // Passing oldSwapchain retires it even if creation fails.
         DestroySwapchain();
         if (result == Result.ErrorOutOfDateKhr)
@@ -140,9 +157,7 @@ internal sealed unsafe class VulkanSwapchain(VulkanContext context) : IDisposabl
         Format = format.Format;
         CreateSwapchainImages();
         _resizePending = false;
-#if DEBUG
         context.ReportMemoryBudget();
-#endif
         return true;
     }
 
@@ -170,6 +185,7 @@ internal sealed unsafe class VulkanSwapchain(VulkanContext context) : IDisposabl
 
     private void CreateSwapchainImages()
     {
+        using var stage = RenderTrace.Log.Begin("CreateSwapchainImages");
         var images = Enumerate<Image>("vkGetSwapchainImagesKHR",
             (count, list) => context.SwapchainApi.GetSwapchainImages(context.Device, _swapchain, count, list));
         _images = new SwapchainImage[images.Length];
@@ -196,6 +212,7 @@ internal sealed unsafe class VulkanSwapchain(VulkanContext context) : IDisposabl
 
     private void DestroySwapchain()
     {
+        using var stage = RenderTrace.Log.Begin("DestroySwapchain");
         foreach (var image in _images)
         {
             if (image.ReadyToPresent.Handle != 0)

@@ -26,9 +26,11 @@ internal sealed unsafe class TriangleRenderer : IDisposable
     private bool _disposed;
 
     public string DeviceName => _context.DeviceName;
+    public long FramesPresented { get; private set; }
 
     public TriangleRenderer(IWindow window)
     {
+        using var stage = RenderTrace.Log.Begin("Initialize");
         _window = window;
         var profiles = VulkanProfileConfiguration.Load(
             VulkanFeature.DynamicRendering, VulkanFeature.Synchronization2,
@@ -63,18 +65,39 @@ internal sealed unsafe class TriangleRenderer : IDisposable
             return;
         }
 
+        var trace = RenderTrace.Log;
+        using var frame = trace.BeginFrame();
         var fence = _submissionFence;
-        Check(_vk.WaitForFences(_device, 1, &fence, true, ulong.MaxValue), "vkWaitForFences");
+        using (trace.Begin("WaitForFences"))
+        {
+            Check(_vk.WaitForFences(_device, 1, &fence, true, ulong.MaxValue), "vkWaitForFences");
+        }
         if (!_swapchain.TryAcquire(size, _imageAvailable, out var imageIndex))
         {
             return;
         }
 
         var image = _swapchain[imageIndex];
-        EnsurePipeline(_swapchain.Format);
-        RecordCommands(image, _swapchain.Extent);
-        Submit(fence, image.ReadyToPresent);
-        _swapchain.Present(imageIndex);
+        using (trace.Begin("EnsurePipeline"))
+        {
+            EnsurePipeline(_swapchain.Format);
+        }
+        using (trace.Begin("RecordCommands"))
+        {
+            RecordCommands(image, _swapchain.Extent);
+        }
+        using (trace.Begin("QueueSubmit2"))
+        {
+            Submit(fence, image.ReadyToPresent);
+        }
+        if (_swapchain.Present(imageIndex))
+        {
+            FramesPresented++;
+        }
+        if (trace.IsEnabled() && trace.FrameId % 30 == 0)
+        {
+            _context.ReportMemoryBudget();
+        }
     }
 
     private void CreateFrameResources()

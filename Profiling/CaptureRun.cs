@@ -1,0 +1,53 @@
+using System.Diagnostics;
+using Silk.NET.Maths;
+using Silk.NET.Windowing;
+
+namespace Toy3D;
+
+// Only an explicit capture run can change the window, force collection or stop the demo.
+internal sealed class CaptureRun(int frameCount, bool exercise)
+{
+    private readonly Stopwatch _elapsed = Stopwatch.StartNew();
+    private long _previousFrame;
+
+    public static CaptureRun? Parse(string[] args)
+    {
+        if (args.Length == 0)
+        {
+            return null;
+        }
+        if (args is not (["--profile-frames", _] or ["--profile-frames", _, "--exercise"]) ||
+            !int.TryParse(args[1], out var frames) || frames is < 1 or > 216000)
+        {
+            throw new ArgumentException("Usage: Toy3D [--profile-frames 1..216000 [--exercise]]");
+        }
+        return new(frames, args.Length == 3);
+    }
+
+    public void Advance(IWindow window, long frame)
+    {
+        if (frame >= frameCount || _elapsed.Elapsed.TotalSeconds > 30 + frameCount / 10.0)
+        {
+            window.Close();
+            return;
+        }
+        if (!exercise || frame == _previousFrame)
+        {
+            return;
+        }
+        _previousFrame = frame;
+        if (frame == frameCount / 4)
+        {
+            window.Size = new Vector2D<int>(800, 480);
+        }
+        if (frame == frameCount / 2)
+        {
+            window.Size = new Vector2D<int>(960, 540);
+        }
+        if (frame == frameCount / 3 || frame == frameCount * 2 / 3)
+        {
+            using var stage = RenderTrace.Log.Begin("ExerciseGC");
+            GC.Collect(frame == frameCount / 3 ? GC.MaxGeneration : 0, GCCollectionMode.Forced, true, true);
+        }
+    }
+}

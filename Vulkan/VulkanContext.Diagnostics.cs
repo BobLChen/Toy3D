@@ -1,4 +1,3 @@
-#if DEBUG
 using System.Runtime.InteropServices;
 using Silk.NET.Core.Native;
 using Silk.NET.Vulkan;
@@ -9,11 +8,16 @@ namespace Toy3D.Vulkan;
 
 internal sealed unsafe partial class VulkanContext
 {
+    private const string MemoryReportExtension = "VK_EXT_device_memory_report";
+    private const string MemoryBudgetExtension = "VK_EXT_memory_budget";
+    private PfnDeviceMemoryReportCallbackEXT _memoryCallback;
+    private bool _memoryBudgetEnabled;
+    private readonly Dictionary<ulong, (ulong Bytes, int Heap)> _allocations = [];
+
+#if DEBUG
     private const string ValidationLayer = "VK_LAYER_KHRONOS_validation";
     private const string LayerSettingsExtension = "VK_EXT_layer_settings";
-    private const string MemoryReportExtension = "VK_EXT_device_memory_report";
     private const string AddressBindingExtension = "VK_EXT_device_address_binding_report";
-    private const string MemoryBudgetExtension = "VK_EXT_memory_budget";
 
     private static readonly string[] ValidationSettings =
     [
@@ -36,8 +40,6 @@ internal sealed unsafe partial class VulkanContext
     private DebugUtilsMessengerEXT _debugMessenger;
     private DebugUtilsMessengerEXT _addressMessenger;
     private PfnDebugUtilsMessengerCallbackEXT _debugCallback;
-    private PfnDeviceMemoryReportCallbackEXT _memoryCallback;
-    private bool _memoryBudgetEnabled;
 
     private Result CreateDebugInstance(in InstanceCreateInfo original, out Instance instance)
     {
@@ -205,7 +207,8 @@ internal sealed unsafe partial class VulkanContext
         return false;
     }
 
-    private Result CreateDebugDevice(in DeviceCreateInfo original, IReadOnlySet<string> extensions, out Device device)
+#endif
+    private Result CreateDiagnosticDevice(in DeviceCreateInfo original, IReadOnlySet<string> extensions, out Device device)
     {
         var memory = new PhysicalDeviceDeviceMemoryReportFeaturesEXT
         {
@@ -220,11 +223,13 @@ internal sealed unsafe partial class VulkanContext
         {
             features.PNext = &memory;
         }
+#if DEBUG
         if (_debugMessenger.Handle != 0 && extensions.Contains(AddressBindingExtension))
         {
             addresses.PNext = features.PNext;
             features.PNext = &addresses;
         }
+#endif
         if (features.PNext != null)
         {
             Api.GetPhysicalDeviceFeatures2(_physicalDevice, &features);
@@ -254,6 +259,7 @@ internal sealed unsafe partial class VulkanContext
                 memory.PNext = &memoryInfo;
                 info.PNext = &memory;
             }
+#if DEBUG
             var addressBindingEnabled = false;
             if (addresses.ReportAddressBinding)
             {
@@ -267,6 +273,7 @@ internal sealed unsafe partial class VulkanContext
                     info.PNext = &addresses;
                 }
             }
+#endif
             _memoryBudgetEnabled = extensions.Contains(MemoryBudgetExtension);
             if (_memoryBudgetEnabled)
             {
@@ -274,15 +281,16 @@ internal sealed unsafe partial class VulkanContext
             }
             info.EnabledExtensionCount = (uint)extensionCount;
             info.PpEnabledExtensionNames = (byte**)extensionNames;
-            _deviceDiagnosticsActive = info.EnabledExtensionCount > original.EnabledExtensionCount;
-
             var result = Api.CreateDevice(_physicalDevice, in info, null, out device);
+#if DEBUG
+            _deviceDiagnosticsActive = info.EnabledExtensionCount > original.EnabledExtensionCount;
             if (result == Result.Success)
             {
                 Console.Error.WriteLine(
                     $"[Vulkan diagnostics] Device memory report={(bool)memory.DeviceMemoryReport}, " +
                     $"address bindings={addressBindingEnabled}, heap budget={_memoryBudgetEnabled}");
             }
+#endif
             return result;
         }
     }
@@ -304,14 +312,21 @@ internal sealed unsafe partial class VulkanContext
             PNext = &budget,
         };
         Api.GetPhysicalDeviceMemoryProperties2(_physicalDevice, &properties);
-        const ulong bytesPerMiB = 1024 * 1024;
         for (var i = 0; i < properties.MemoryProperties.MemoryHeapCount; i++)
         {
+            if (RenderTrace.Log.IsEnabled())
+            {
+                RenderTrace.Log.HeapBudget(i, (long)budget.HeapUsage[i], (long)budget.HeapBudget[i]);
+            }
+#if DEBUG
+            const ulong bytesPerMiB = 1024 * 1024;
             Console.Error.WriteLine($"[Vulkan budget] heap={i} usage={budget.HeapUsage[i] / bytesPerMiB} MiB " +
                                     $"budget={budget.HeapBudget[i] / bytesPerMiB} MiB");
+#endif
         }
     }
 
+#if DEBUG
     private static uint WriteDebugMessage(DebugUtilsMessageSeverityFlagsEXT severity,
         DebugUtilsMessageTypeFlagsEXT type, DebugUtilsMessengerCallbackDataEXT* data, void* _)
     {
@@ -341,19 +356,68 @@ internal sealed unsafe partial class VulkanContext
         return 0;
     }
 
-    private static void WriteMemoryReport(DeviceMemoryReportCallbackDataEXT* data, void* _)
+#endif
+    private void WriteMemoryReport(DeviceMemoryReportCallbackDataEXT* data, void* userData)
     {
         try
         {
-            Console.Error.WriteLine($"[Vulkan memory] {data->Type} id={data->MemoryObjectId} bytes={data->Size} " +
-                                    $"object={data->ObjectType} heap={data->HeapIndex}");
+            // Free and unimport have no valid size or heap. Preserve each device's allocation record.
+            lock (_allocations)
+            {
+                var id = data->MemoryObjectId;
+                var kind = data->Type;
+                (ulong Bytes, int Heap) allocation;
+                switch (kind)
+                {
+                    case DeviceMemoryReportEventTypeEXT.AllocateExt:
+                    case DeviceMemoryReportEventTypeEXT.ImportExt:
+                        allocation = (data->Size, kind == DeviceMemoryReportEventTypeEXT.AllocateExt ? (int)data->HeapIndex : -1);
+                        if (!_allocations.TryAdd(id, allocation))
+                        {
+                            RenderTrace.Log.RecordError();
+                        }
+                        break;
+                    case DeviceMemoryReportEventTypeEXT.FreeExt:
+                    case DeviceMemoryReportEventTypeEXT.UnimportExt:
+                        if (!_allocations.Remove(id, out allocation))
+                        {
+                            allocation = (0, -1);
+                            RenderTrace.Log.RecordError();
+                        }
+                        break;
+                    case DeviceMemoryReportEventTypeEXT.AllocationFailedExt:
+                        allocation = (data->Size, (int)data->HeapIndex);
+                        break;
+                    default:
+                        return;
+                }
+                var trace = RenderTrace.Log;
+                if (trace.IsEnabled())
+                {
+                    var operation = kind switch
+                    {
+                        DeviceMemoryReportEventTypeEXT.AllocateExt => "Allocate",
+                        DeviceMemoryReportEventTypeEXT.FreeExt => "Free",
+                        DeviceMemoryReportEventTypeEXT.ImportExt => "Import",
+                        DeviceMemoryReportEventTypeEXT.UnimportExt => "Unimport",
+                        _ => "AllocationFailed",
+                    };
+                    trace.DeviceMemory(operation, id, allocation.Bytes, allocation.Heap,
+                        (int)data->ObjectType, data->ObjectHandle, trace.FrameId);
+                }
+#if DEBUG
+                Console.Error.WriteLine($"[Vulkan memory] {kind} id={id} bytes={allocation.Bytes} " +
+                                        $"object={data->ObjectType} heap={allocation.Heap}");
+#endif
+            }
         }
         catch (Exception)
         {
-            // Keep logging failures inside the native callback.
+            RenderTrace.Log.RecordError();
         }
     }
 
+#if DEBUG
     private void DestroyDebugMessenger()
     {
         if (_addressMessenger.Handle != 0)
@@ -367,18 +431,22 @@ internal sealed unsafe partial class VulkanContext
         _debugUtils?.Dispose();
     }
 
+#endif
     private void ReleaseDebugCallbacks()
     {
         if ((nint)_memoryCallback != 0)
         {
             _memoryCallback.Dispose();
         }
+#if DEBUG
         if ((nint)_debugCallback != 0)
         {
             _debugCallback.Dispose();
         }
+#endif
     }
 
+#if DEBUG
     private static void CheckDebugInitialization(Result result, string operation, bool diagnosticsActive)
     {
         // The Windows loader can report host memory exhaustion when a layer DLL fails to load.
@@ -394,5 +462,5 @@ internal sealed unsafe partial class VulkanContext
     private sealed class DebugInitializationException(string message) : InvalidOperationException(message)
     {
     }
-}
 #endif
+}

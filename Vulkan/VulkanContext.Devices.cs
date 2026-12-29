@@ -147,11 +147,14 @@ internal sealed unsafe partial class VulkanContext
         Device device;
 #if DEBUG
         var result = _enableDiagnostics
-            ? CreateDebugDevice(in createInfo, availableExtensions, out device)
+            ? CreateDiagnosticDevice(in createInfo, availableExtensions, out device)
             : Api.CreateDevice(_physicalDevice, in createInfo, null, out device);
         CheckDebugInitialization(result, "vkCreateDevice", _instanceDiagnosticsActive || _deviceDiagnosticsActive);
 #else
-        Check(Api.CreateDevice(_physicalDevice, in createInfo, null, out device), "vkCreateDevice");
+        var result = RenderTrace.Log.IsEnabled()
+            ? CreateDiagnosticDevice(in createInfo, availableExtensions, out device)
+            : Api.CreateDevice(_physicalDevice, in createInfo, null, out device);
+        Check(result, "vkCreateDevice");
 #endif
         Device = device;
 

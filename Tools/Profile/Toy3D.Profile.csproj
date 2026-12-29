@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Recorder>$(ProfileExplorerRoot)\build\release\cli</Recorder>
+  </PropertyGroup>
+
+  <Target Name="CheckRecorder" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(Recorder)\MemoryProfiler.Core.dll')"
+           Text="Set -p:ProfileExplorerRoot to a built profile-explorer checkout." />
+  </Target>
+  <ItemGroup>
+    <Reference Include="$(Recorder)\MemoryProfiler.Core.dll" />
+    <Reference Include="$(Recorder)\Microsoft.Diagnostics.*.dll;$(Recorder)\Microsoft.Extensions.*.dll;$(Recorder)\Iced.dll;$(Recorder)\Dia2Lib.dll;$(Recorder)\TraceReloggerLib.dll;$(Recorder)\K4os.*.dll" />
+    <None Include="$(Recorder)\amd64\*.dll" Link="amd64\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(ProfileExplorerRoot)\libs\WinPixEventRuntime\WinPixEventRuntime*"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
