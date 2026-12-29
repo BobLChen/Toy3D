@@ -22,24 +22,24 @@ internal sealed unsafe partial class VulkanContext
             .OrderBy(candidate => candidate.ProfileIndex)
             .ThenByDescending(candidate => candidate.IsDiscrete)
             .FirstOrDefault() ?? throw new InvalidOperationException(
-                $"A Vulkan {_profileConfiguration.ApiVersionText} device with presentation and a configured profile is required.");
+                $"A Vulkan {_profileConfiguration.ApiVersionText} device matching the target and a configured profile is required.");
     }
 
     private DeviceCandidate? InspectDevice(PhysicalDevice device)
     {
         Api.GetPhysicalDeviceProperties(device, out var properties);
-        if (properties.ApiVersion < _profileConfiguration.ApiVersion ||
+        if (properties.ApiVersion < _profileConfiguration.ApiVersion || !MatchesAdapter(device) ||
             !TryFindQueues(device, out var graphicsFamily, out var presentFamily))
         {
             return null;
         }
 
-        uint formatCount = 0;
-        Check(_surfaceApi.GetPhysicalDeviceSurfaceFormats(device, Surface, ref formatCount, null),
-            "vkGetPhysicalDeviceSurfaceFormatsKHR");
-        if (formatCount == 0)
+        if (_adapter == null)
         {
-            return null;
+            uint formatCount = 0;
+            Check(_surfaceApi.GetPhysicalDeviceSurfaceFormats(device, Surface, ref formatCount, null),
+                "vkGetPhysicalDeviceSurfaceFormatsKHR");
+            if (formatCount == 0) return null;
         }
 
         var name = Marshal.PtrToStringUTF8((nint)properties.DeviceName) ?? "Vulkan GPU";
@@ -74,6 +74,18 @@ internal sealed unsafe partial class VulkanContext
         return null;
     }
 
+    private bool MatchesAdapter(PhysicalDevice device)
+    {
+        if (_adapter == null) return true;
+        var id = new PhysicalDeviceIDProperties { SType = StructureType.PhysicalDeviceIDProperties };
+        var info = new PhysicalDeviceProperties2 { SType = StructureType.PhysicalDeviceProperties2, PNext = &id };
+        Api.GetPhysicalDeviceProperties2(device, &info);
+        if (_adapter.Luid != null && id.DeviceLuidvalid)
+            return new ReadOnlySpan<byte>(id.DeviceLuid, (int)Vk.LuidSize).SequenceEqual(_adapter.Luid);
+        return _adapter.Uuid != null &&
+               new ReadOnlySpan<byte>(id.DeviceUuid, (int)Vk.UuidSize).SequenceEqual(_adapter.Uuid);
+    }
+
     private bool TryFindQueues(PhysicalDevice device, out uint graphics, out uint present)
     {
         graphics = present = Vk.QueueFamilyIgnored;
@@ -92,9 +104,15 @@ internal sealed unsafe partial class VulkanContext
                 continue;
             }
 
+            var canDraw = (families[i].QueueFlags & QueueFlags.GraphicsBit) != 0;
+            if (_adapter != null)
+            {
+                if (!canDraw) continue;
+                graphics = present = i;
+                return true;
+            }
             Check(_surfaceApi.GetPhysicalDeviceSurfaceSupport(device, i, Surface, out var canPresent),
                 "vkGetPhysicalDeviceSurfaceSupportKHR");
-            var canDraw = (families[i].QueueFlags & QueueFlags.GraphicsBit) != 0;
             if (canDraw && canPresent)
             {
                 graphics = present = i;
@@ -158,11 +176,12 @@ internal sealed unsafe partial class VulkanContext
 #endif
         Device = device;
 
-        if (!Api.TryGetDeviceExtension(_instance, Device, out KhrSwapchain swapchainApi))
+        if (_adapter == null)
         {
-            throw new InvalidOperationException("Failed to load VK_KHR_swapchain.");
+            if (!Api.TryGetDeviceExtension(_instance, Device, out KhrSwapchain swapchainApi))
+                throw new InvalidOperationException("Failed to load VK_KHR_swapchain.");
+            SwapchainApi = swapchainApi;
         }
-        SwapchainApi = swapchainApi;
         Api.GetDeviceQueue(Device, GraphicsFamily, 0, out var graphicsQueue);
         Api.GetDeviceQueue(Device, PresentFamily, 0, out var presentQueue);
         GraphicsQueue = graphicsQueue;

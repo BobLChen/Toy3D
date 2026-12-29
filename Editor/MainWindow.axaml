@@ -1,0 +1,55 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Toy3D.Editor.ViewModels"
+        x:Class="Toy3D.Editor.MainWindow" x:DataType="vm:Workspace"
+        Title="Toy3D Editor — Triangle" Width="1320" Height="840" MinWidth="960" MinHeight="640"
+        WindowStartupLocation="CenterScreen" Background="{StaticResource Inset}" FontSize="13">
+  <Grid RowDefinitions="52,*,28">
+    <Grid Background="{StaticResource Surface}" Margin="0,0,0,3">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Margin="16,0">
+        <PathIcon Foreground="{StaticResource Highlight}" Width="25" Height="23"
+                  Data="M0 22 L12 1 L24 22 H17 L12 13 L7 22 Z M9 22 L12 16.5 L15 22 Z" />
+        <TextBlock Text="Toy3D" Margin="9,0,24,0" FontSize="17" FontWeight="Bold" VerticalAlignment="Center" />
+        <Menu VerticalAlignment="Center" Background="Transparent">
+          <MenuItem Header="_File">
+            <MenuItem Header="Reset scene" Command="{Binding ResetSceneCommand}" />
+            <Separator />
+            <MenuItem Header="Exit" Click="ExitClick" />
+          </MenuItem>
+          <MenuItem Header="_View">
+            <MenuItem Header="Zoom in" Command="{Binding ZoomInCommand}" />
+            <MenuItem Header="Zoom out" Command="{Binding ZoomOutCommand}" />
+            <MenuItem Header="Actual size" Command="{Binding ResetViewCommand}" />
+            <Separator />
+            <MenuItem Header="Reset layout" Command="{Binding ResetLayoutCommand}" />
+          </MenuItem>
+        </Menu>
+      </StackPanel>
+      <Button Command="{Binding TogglePreviewCommand}" HorizontalAlignment="Center" Width="94"
+              HorizontalContentAlignment="Center" Padding="12,6" CornerRadius="5" Background="{StaticResource Highlight}"
+              Foreground="#112D2D" ToolTip.Tip="Play or stop rotation preview">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <PathIcon Width="11" Height="12" Data="M0 0 L10 6 L0 12 Z" IsVisible="{Binding !Playing}" />
+          <PathIcon Width="11" Height="11" Data="M0 0 H10 V10 H0 Z" IsVisible="{Binding Playing}" />
+          <TextBlock Text="{Binding PreviewLabel}" FontWeight="SemiBold" />
+        </StackPanel>
+      </Button>
+      <Button HorizontalAlignment="Right" Classes="flat" Margin="0,0,10,0" Command="{Binding ResetLayoutCommand}">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <PathIcon Data="M0 0 H18 V16 H0 Z M2 2 V14 H12 V2 Z M14 2 V7 H16 V2 Z M14 9 V14 H16 V9 Z" />
+          <TextBlock Text="Reset layout" />
+        </StackPanel>
+      </Button>
+    </Grid>
+    <DockControl Grid.Row="1" Layout="{Binding Layout}" />
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" Background="{StaticResource Surface}">
+      <Ellipse Width="7" Height="7" Fill="{StaticResource Highlight}" Margin="14,0,8,0" IsVisible="{Binding !HasError}" />
+      <Ellipse Width="7" Height="7" Fill="#FF7788" Margin="14,0,8,0" IsVisible="{Binding HasError}" />
+      <TextBlock Grid.Column="1" Text="Vulkan 1.4" VerticalAlignment="Center" FontSize="12" />
+      <Border Grid.Column="2" Background="{StaticResource Rule}" Width="1" Height="13" Margin="12,0" />
+      <TextBlock Grid.Column="3" Text="{Binding Device}" Classes="label" FontSize="12" TextTrimming="CharacterEllipsis" />
+      <TextBlock Grid.Column="4" Text="Scene" Classes="label" FontSize="12" />
+      <TextBlock Grid.Column="5" Text="{Binding Resolution}" VerticalAlignment="Center" FontSize="12" Margin="10,0,14,0" />
+    </Grid>
+  </Grid>
+</Window>

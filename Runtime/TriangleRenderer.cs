@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
 using BufferRanges;
 using RuntimeProfiling;
+using Silk.NET.Core.Contexts;
 using Silk.NET.Maths;
 using Silk.NET.Vulkan;
-using Silk.NET.Windowing;
 using Toy3D.Vulkan;
 using VulkanMemory;
 using static Toy3D.Vulkan.VulkanApi;
@@ -11,13 +11,19 @@ using Semaphore = Silk.NET.Vulkan.Semaphore;
 
 namespace Toy3D;
 
-internal sealed unsafe class TriangleRenderer : IDisposable
+public readonly record struct TriangleTransform(float X, float Y, float Scale, float RotationDegrees)
+{
+    public static TriangleTransform Identity => new(0, 0, 1, 0);
+}
+
+public sealed unsafe class TriangleRenderer : IDisposable
 {
     private const uint VertexStride = 5 * sizeof(float);
-    private readonly IWindow _window;
+    private const uint PushConstantSize = 6 * sizeof(float);
     private readonly FrameProfiler _frames;
     private readonly VulkanContext _context;
-    private readonly VulkanSwapchain _swapchain;
+    private readonly VulkanSwapchain? _swapchain;
+    private SharedVulkanImage? _shared;
     private readonly Vk _vk;
     private readonly Device _device;
     private readonly BufferPool _vertexPool;
@@ -37,18 +43,31 @@ internal sealed unsafe class TriangleRenderer : IDisposable
     public long FramesPresented { get; private set; }
     public AllocationStrategy Strategy => _vertexPool.Strategy;
 
-    public TriangleRenderer(IWindow window, FrameProfiler frames, AllocationStrategy strategy)
+    public TriangleTransform Transform { get; set; } = TriangleTransform.Identity;
+    public bool Visible { get; set; } = true;
+
+    public static TriangleRenderer CreateForWindow(IVkSurface surface, FrameProfiler frames, AllocationStrategy strategy)
+    {
+        ArgumentNullException.ThrowIfNull(surface);
+        return new TriangleRenderer(surface, null, frames, strategy);
+    }
+
+    public static TriangleRenderer CreateOffscreen(byte[]? deviceLuid, byte[]? deviceUuid,
+        FrameProfiler frames, AllocationStrategy strategy) =>
+        new(null, new SharedAdapter(deviceLuid, deviceUuid), frames, strategy);
+
+    private TriangleRenderer(IVkSurface? surface, SharedAdapter? adapter, FrameProfiler frames, AllocationStrategy strategy)
     {
         using var stage = frames.Profiler.Begin("Initialize");
         _frames = frames;
-        _window = window;
         var profiles = VulkanProfileConfiguration.Load(
             VulkanFeature.DynamicRendering, VulkanFeature.Synchronization2,
             VulkanFeature.Maintenance5, VulkanFeature.Maintenance6);
-        _context = VulkanContext.Create(window, profiles, frames.Profiler);
+        if (adapter != null) profiles = profiles.ForSharedImages();
+        _context = VulkanContext.Create(surface, adapter, profiles, frames.Profiler);
         _vk = _context.Api;
         _device = _context.Device;
-        _swapchain = new VulkanSwapchain(_context, frames);
+        if (surface != null) _swapchain = new VulkanSwapchain(_context, frames);
         try
         {
             _vertexPool = _context.CreateBufferPool(64 * 1024, BufferUsageFlags.VertexBufferBit,
@@ -94,50 +113,68 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         _vertices = next;
     }
 
-    public void FramebufferResized(Vector2D<int> _) => _swapchain.RequestResize();
+    public void RequestResize() => _swapchain?.RequestResize();
 
-    public void Render(double _)
+    public void RenderWindow(Vector2D<int> size)
     {
-        if (_disposed || _window.WindowState == WindowState.Minimized)
-        {
-            return;
-        }
-        var size = _window.FramebufferSize;
-        if (size.X <= 0 || size.Y <= 0)
-        {
-            return;
-        }
-
-        var profiler = _frames.Profiler;
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_swapchain == null) throw new InvalidOperationException("No window surface.");
+        if (size.X <= 0 || size.Y <= 0) return;
         using var frame = _frames.BeginFrame();
-        var fence = _submissionFence;
-        using (profiler.Begin("WaitForFences"))
-        {
-            Check(_vk.WaitForFences(_device, 1, &fence, true, ulong.MaxValue), "vkWaitForFences");
-            _vertexPool.Collect(_lastSubmission);
-        }
-        if (!_swapchain.TryAcquire(size, _imageAvailable, out var imageIndex))
-        {
-            return;
-        }
-
+        WaitForSubmission();
+        if (!_swapchain.TryAcquire(size, _imageAvailable, out var imageIndex)) return;
         var image = _swapchain[imageIndex];
+        Draw(image.Handle, image.View, _swapchain.Extent, _swapchain.Format, _imageAvailable, image.ReadyToPresent);
+        if (_swapchain.Present(imageIndex)) FramesPresented++;
+    }
+
+    /// <summary>Release the previous compositor imports before replacing their underlying image.</summary>
+    public SharedVulkanImage ResizeOffscreen(int width, int height)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_swapchain != null) throw new InvalidOperationException("This renderer targets a window.");
+        WaitForSubmission();
+        var next = new SharedVulkanImage(_context, width, height);
+        _shared?.Destroy();
+        return _shared = next;
+    }
+
+    /// <summary>The consumer must wait on Rendered and signal Released once for each submitted frame.</summary>
+    public void RenderOffscreen()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var image = _shared ?? throw new InvalidOperationException("Create the shared image before rendering.");
+        using var frame = _frames.BeginFrame();
+        WaitForSubmission();
+        Draw(image.Handle, image.View, image.Extent, SharedVulkanImage.ViewFormat,
+            image.Submitted ? image.Released : default, image.Rendered);
+        image.Submitted = true;
+        FramesPresented++;
+    }
+
+    private void WaitForSubmission()
+    {
+        using var stage = _frames.Profiler.Begin("WaitForFences");
+        var fence = _submissionFence;
+        Check(_vk.WaitForFences(_device, 1, &fence, true, ulong.MaxValue), "vkWaitForFences");
+        _vertexPool.Collect(_lastSubmission);
+    }
+
+    private void Draw(Image image, ImageView view, Extent2D extent, Format format, Semaphore wait, Semaphore signal)
+    {
+        var profiler = _frames.Profiler;
         using (profiler.Begin("EnsurePipeline"))
         {
-            EnsurePipeline(_swapchain.Format);
+            EnsurePipeline(format);
         }
         using (profiler.Begin("RecordCommands"))
         {
-            RecordCommands(image, _swapchain.Extent);
+            RecordCommands(image, view, extent);
         }
         using (profiler.Begin("QueueSubmit2"))
         {
-            Submit(fence, image.ReadyToPresent);
+            Submit(_submissionFence, wait, signal);
             _lastSubmission++;
-        }
-        if (_swapchain.Present(imageIndex))
-        {
-            FramesPresented++;
         }
         if (profiler.IsEnabled && _frames.FrameId % 30 == 0)
         {
@@ -163,7 +200,7 @@ internal sealed unsafe class TriangleRenderer : IDisposable
             CommandBufferCount = 1,
         };
         Check(_vk.AllocateCommandBuffers(_device, in allocation, out _commandBuffer), "vkAllocateCommandBuffers");
-        _imageAvailable = _context.CreateSemaphore();
+        if (_swapchain != null) _imageAvailable = _context.CreateSemaphore();
 
         var fenceInfo = new FenceCreateInfo
         {
@@ -179,7 +216,7 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         var pushConstantRange = new PushConstantRange
         {
             StageFlags = ShaderStageFlags.VertexBit,
-            Size = (uint)sizeof(Vector2D<float>),
+            Size = PushConstantSize,
         };
         var layoutInfo = new PipelineLayoutCreateInfo
         {
@@ -344,7 +381,7 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         return words;
     }
 
-    private void RecordCommands(VulkanSwapchain.SwapchainImage image, Extent2D extent)
+    private void RecordCommands(Image image, ImageView view, Extent2D extent)
     {
         Check(_vk.ResetCommandBuffer(_commandBuffer, 0), "vkResetCommandBuffer");
         var beginInfo = new CommandBufferBeginInfo
@@ -364,9 +401,16 @@ internal sealed unsafe class TriangleRenderer : IDisposable
             NewLayout = ImageLayout.ColorAttachmentOptimal,
             SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
             DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
-            Image = image.Handle,
+            Image = image,
             SubresourceRange = VulkanSwapchain.ColorRange,
         };
+        // The compositor owns the exported image between submissions. Each draw clears its contents.
+        if (_shared is { Submitted: true })
+        {
+            barrier.SrcStageMask = PipelineStageFlags2.None;
+            barrier.SrcQueueFamilyIndex = Vk.QueueFamilyExternal;
+            barrier.DstQueueFamilyIndex = _context.GraphicsFamily;
+        }
         var dependency = new DependencyInfo
         {
             SType = StructureType.DependencyInfo,
@@ -378,7 +422,7 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         var color = new RenderingAttachmentInfo
         {
             SType = StructureType.RenderingAttachmentInfo,
-            ImageView = image.View,
+            ImageView = view,
             ImageLayout = ImageLayout.ColorAttachmentOptimal,
             LoadOp = AttachmentLoadOp.Clear,
             StoreOp = AttachmentStoreOp.Store,
@@ -409,37 +453,48 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         _vk.CmdBindVertexBuffers(_commandBuffer, 0, 1, &buffer, &offset);
 
         var side = (float)Math.Min(extent.Width, extent.Height);
-        var positionScale = new Vector2D<float>(side / extent.Width, side / extent.Height);
+        var (sin, cos) = MathF.SinCos(Transform.RotationDegrees * (MathF.PI / 180));
+        float* constants = stackalloc float[]
+        {
+            side / extent.Width, side / extent.Height, Transform.X, -Transform.Y,
+            cos * Transform.Scale, sin * Transform.Scale,
+        };
         var pushConstants = new PushConstantsInfo
         {
             SType = StructureType.PushConstantsInfo,
             Layout = _pipelineLayout,
             StageFlags = ShaderStageFlags.VertexBit,
-            Size = (uint)sizeof(Vector2D<float>),
-            PValues = &positionScale,
+            Size = PushConstantSize,
+            PValues = constants,
         };
         _vk.CmdPushConstants2(_commandBuffer, &pushConstants);
-        _vk.CmdDraw(_commandBuffer, 3, 1, 0, 0);
+        if (Visible) _vk.CmdDraw(_commandBuffer, 3, 1, 0, 0);
         _vk.CmdEndRendering(_commandBuffer);
 
+        barrier.SrcStageMask = PipelineStageFlags2.ColorAttachmentOutputBit;
         barrier.SrcAccessMask = AccessFlags2.ColorAttachmentWriteBit;
         barrier.DstStageMask = PipelineStageFlags2.None;
         barrier.DstAccessMask = AccessFlags2.None;
         barrier.OldLayout = ImageLayout.ColorAttachmentOptimal;
-        barrier.NewLayout = ImageLayout.PresentSrcKhr;
+        barrier.NewLayout = _shared == null ? ImageLayout.PresentSrcKhr : ImageLayout.TransferSrcOptimal;
+        if (_shared != null)
+        {
+            barrier.SrcQueueFamilyIndex = _context.GraphicsFamily;
+            barrier.DstQueueFamilyIndex = Vk.QueueFamilyExternal;
+        }
         _vk.CmdPipelineBarrier2(_commandBuffer, &dependency);
         Check(_vk.EndCommandBuffer(_commandBuffer), "vkEndCommandBuffer");
     }
 
-    private void Submit(Fence fence, Semaphore readyToPresent)
+    private void Submit(Fence fence, Semaphore available, Semaphore readyToPresent)
     {
         Check(_vk.ResetFences(_device, 1, &fence), "vkResetFences");
 
         var wait = new SemaphoreSubmitInfo
         {
             SType = StructureType.SemaphoreSubmitInfo,
-            Semaphore = _imageAvailable,
-            StageMask = PipelineStageFlags2.ColorAttachmentOutputBit,
+            Semaphore = available,
+            StageMask = _shared == null ? PipelineStageFlags2.ColorAttachmentOutputBit : PipelineStageFlags2.AllCommandsBit,
         };
         var command = new CommandBufferSubmitInfo
         {
@@ -455,7 +510,7 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         var submit = new SubmitInfo2
         {
             SType = StructureType.SubmitInfo2,
-            WaitSemaphoreInfoCount = 1,
+            WaitSemaphoreInfoCount = available.Handle == 0 ? 0u : 1u,
             PWaitSemaphoreInfos = &wait,
             CommandBufferInfoCount = 1,
             PCommandBufferInfos = &command,
@@ -483,7 +538,8 @@ internal sealed unsafe class TriangleRenderer : IDisposable
             _vertexPool.Collect(_lastSubmission);
             _vertexPool.Dispose();
         }
-        _swapchain.Dispose();
+        _shared?.Destroy();
+        _swapchain?.Dispose();
         if (_pipeline.Handle != 0)
         {
             _vk.DestroyPipeline(_device, _pipeline, null);

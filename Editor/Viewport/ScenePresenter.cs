@@ -1,0 +1,116 @@
+using Avalonia;
+using Avalonia.Platform;
+using Avalonia.Rendering.Composition;
+using Microsoft.Win32.SafeHandles;
+using RuntimeProfiling;
+using Silk.NET.Vulkan;
+using Toy3D.Editor.ViewModels;
+using Toy3D.Vulkan;
+
+namespace Toy3D.Editor.Viewport;
+
+internal sealed class ScenePresenter : IAsyncDisposable
+{
+    private static readonly string ImageType = OperatingSystem.IsWindows()
+        ? KnownPlatformGraphicsExternalImageHandleTypes.VulkanOpaqueNtHandle
+        : KnownPlatformGraphicsExternalImageHandleTypes.VulkanOpaquePosixFileDescriptor;
+    private static readonly string SemaphoreType = OperatingSystem.IsWindows()
+        ? KnownPlatformGraphicsExternalSemaphoreHandleTypes.VulkanOpaqueNtHandle
+        : KnownPlatformGraphicsExternalSemaphoreHandleTypes.VulkanOpaquePosixFileDescriptor;
+
+    private readonly ICompositionGpuInterop _interop;
+    private readonly CompositionDrawingSurface _surface;
+    private readonly Workspace _workspace;
+    private readonly TriangleRenderer _renderer;
+    private ICompositionImportedGpuImage? _image;
+    private ICompositionImportedGpuSemaphore? _rendered;
+    private ICompositionImportedGpuSemaphore? _released;
+    private PixelSize _size;
+
+    public ScenePresenter(ICompositionGpuInterop interop, CompositionDrawingSurface surface, Workspace workspace)
+    {
+        if (!interop.SupportedImageHandleTypes.Contains(ImageType) ||
+            !interop.SupportedSemaphoreTypes.Contains(SemaphoreType))
+            throw new NotSupportedException("This GPU backend does not support Vulkan image and semaphore sharing.");
+        _interop = interop;
+        _surface = surface;
+        _workspace = workspace;
+        _renderer = TriangleRenderer.CreateOffscreen(interop.DeviceLuid, interop.DeviceUuid,
+            new FrameProfiler(default), workspace.Allocator);
+        workspace.Device = _renderer.DeviceName;
+        workspace.Log($"Vulkan 1.4  ·  {workspace.Device}");
+    }
+
+    public async Task PresentAsync(PixelSize size)
+    {
+        if (_renderer.Strategy != _workspace.Allocator)
+        {
+            _renderer.SwitchStrategy(_workspace.Allocator);
+            _workspace.Log($"Buffer allocator  ·  {_renderer.Strategy.Name}");
+        }
+        if (size != _size)
+        {
+            await ReleaseImportsAsync();
+            var target = _renderer.ResizeOffscreen(size.Width, size.Height);
+            await ImportAsync(target, size);
+            _size = size;
+            _workspace.Resolution = $"{size.Width} × {size.Height}";
+        }
+
+        _renderer.Transform = _workspace.Transform;
+        _renderer.Visible = _workspace.Visible;
+        _renderer.RenderOffscreen();
+        await _surface.UpdateWithSemaphoresAsync(_image!, _rendered!, _released!);
+        if (_renderer.FramesPresented == 1) _workspace.Log("Scene ready  ·  shared Vulkan image");
+        _workspace.Error = null;
+    }
+
+    private async Task ImportAsync(SharedVulkanImage target, PixelSize size)
+    {
+        using var memory = target.ExportMemory();
+        _image = _interop.ImportImage(new PlatformHandle(memory.DangerousGetHandle(), ImageType),
+            new PlatformGraphicsExternalImageProperties
+            {
+                Format = PlatformGraphicsExternalImageFormat.R8G8B8A8UNorm,
+                TopLeftOrigin = true,
+                Width = size.Width,
+                Height = size.Height,
+                MemorySize = target.MemorySize,
+                VulkanProperties = new PlatformGraphicsExternalImageVulkanProperties
+                {
+                    Layout = (int)ImageLayout.TransferSrcOptimal,
+                    IsDedicatedAllocation = true,
+                },
+            });
+        await CompleteImport(_image, memory);
+        using var rendered = target.ExportRendered();
+        _rendered = _interop.ImportSemaphore(new PlatformHandle(rendered.DangerousGetHandle(), SemaphoreType));
+        await CompleteImport(_rendered, rendered);
+        using var released = target.ExportReleased();
+        _released = _interop.ImportSemaphore(new PlatformHandle(released.DangerousGetHandle(), SemaphoreType));
+        await CompleteImport(_released, released);
+    }
+
+    private static async Task CompleteImport(ICompositionGpuImportedObject resource, SafeFileHandle handle)
+    {
+        await resource.ImportCompleted;
+        // Vulkan consumes imported POSIX descriptors. NT handles remain owned by the exporter.
+        if (!OperatingSystem.IsWindows()) handle.SetHandleAsInvalid();
+    }
+
+    private async Task ReleaseImportsAsync()
+    {
+        _size = default;
+        if (_image != null) await _image.DisposeAsync();
+        if (_rendered != null) await _rendered.DisposeAsync();
+        if (_released != null) await _released.DisposeAsync();
+        _image = null;
+        _rendered = _released = null;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try { await ReleaseImportsAsync(); }
+        finally { _renderer.Dispose(); }
+    }
+}

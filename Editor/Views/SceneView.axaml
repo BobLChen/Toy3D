@@ -1,0 +1,26 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Toy3D.Editor.ViewModels"
+             xmlns:viewport="using:Toy3D.Editor.Viewport"
+             x:Class="Toy3D.Editor.Views.SceneView" x:DataType="vm:Workspace"
+             Background="{StaticResource Surface}" FontSize="13">
+  <Grid ClipToBounds="True" Background="{StaticResource Inset}">
+    <viewport:VulkanViewport />
+    <Border VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="14" Background="#D5181C23"
+            CornerRadius="6" BorderBrush="{StaticResource Rule}" BorderThickness="1" Padding="3">
+      <StackPanel Orientation="Horizontal">
+        <Button Classes="flat" ToolTip.Tip="Zoom out" Command="{Binding ZoomOutCommand}">
+          <PathIcon Width="11" Height="2" Data="M0 0 H12 V2 H0 Z" />
+        </Button>
+        <Button Classes="flat" Width="62" Content="{Binding ZoomLabel}" Command="{Binding ResetViewCommand}" ToolTip.Tip="Reset zoom" />
+        <Button Classes="flat" ToolTip.Tip="Zoom in" Command="{Binding ZoomInCommand}">
+          <PathIcon Width="11" Height="11" Data="M5 0 H7 V5 H12 V7 H7 V12 H5 V7 H0 V5 H5 Z" />
+        </Button>
+      </StackPanel>
+    </Border>
+    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24" Spacing="10" IsVisible="{Binding HasError}">
+      <TextBlock Text="Scene unavailable" Foreground="#FF8997" FontWeight="SemiBold" />
+      <TextBlock Text="{Binding Error}" TextWrapping="Wrap" MaxWidth="480" />
+    </StackPanel>
+  </Grid>
+</UserControl>

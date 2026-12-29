@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <AvaloniaVersion>12.2.2</AvaloniaVersion>
+    <DockVersion>12.2.0</DockVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Runtime/Toy3D.Runtime.csproj" />
+    <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Dock.Avalonia" Version="$(DockVersion)" />
+    <PackageReference Include="Dock.Avalonia.Themes.Fluent" Version="$(DockVersion)" />
+    <PackageReference Include="Dock.Model.Mvvm" Version="$(DockVersion)" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+  </ItemGroup>
+
+</Project>

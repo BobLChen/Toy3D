@@ -3,52 +3,18 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <DefaultItemExcludes>$(DefaultItemExcludes);Examples/**;Memory/**;Profiling/**;testcase/**;Tests/**;Tools/**;VulkanMemory/**</DefaultItemExcludes>
+    <EnableDefaultItems>false</EnableDefaultItems>
     <SilkNetVersion>2.23.0</SilkNetVersion>
-    <VulkanShaderCompiler Condition="'$(VulkanShaderCompiler)' == ''">glslc</VulkanShaderCompiler>
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="Profiling/RuntimeProfiling.csproj" />
-    <ProjectReference Include="VulkanMemory/VulkanMemory.csproj" />
+    <Compile Include="Player/*.cs" />
+    <None Include="Properties/launchSettings.json" />
+    <ProjectReference Include="Runtime/Toy3D.Runtime.csproj" />
     <PackageReference Include="Silk.NET.Input" Version="$(SilkNetVersion)" />
-    <PackageReference Include="Silk.NET.Vulkan" Version="$(SilkNetVersion)" />
-    <PackageReference Include="Silk.NET.Vulkan.Extensions.EXT" Version="$(SilkNetVersion)" />
-    <PackageReference Include="Silk.NET.Vulkan.Extensions.KHR" Version="$(SilkNetVersion)" />
     <PackageReference Include="Silk.NET.Windowing" Version="$(SilkNetVersion)" />
   </ItemGroup>
-
-  <ItemGroup>
-    <VulkanShader Include="resources/triangle.vert;resources/triangle.frag" />
-    <None Update="@(VulkanShader);resources/vulkan-profiles.json"
-          CopyToOutputDirectory="PreserveNewest"
-          CopyToPublishDirectory="PreserveNewest" />
-  </ItemGroup>
-
-  <Target Name="CollectVulkanShaderOutputs" BeforeTargets="CollectUpToDateCheckBuiltDesignTime">
-    <ItemGroup>
-      <UpToDateCheckBuilt Include="$(TargetDir)%(VulkanShader.Identity).spv" Original="%(VulkanShader.FullPath)" />
-    </ItemGroup>
-  </Target>
-
-  <Target Name="CompileVulkanShaders"
-          BeforeTargets="AssignTargetPaths"
-          Condition="'$(DesignTimeBuild)' != 'true'"
-          Inputs="%(VulkanShader.FullPath);$(MSBuildProjectFullPath)"
-          Outputs="$(IntermediateOutputPath)%(VulkanShader.Identity).spv">
-    <MakeDir Directories="$(IntermediateOutputPath)%(VulkanShader.RelativeDir)" />
-    <Exec Command="&quot;$(VulkanShaderCompiler)&quot; --target-env=vulkan1.4 -O &quot;%(VulkanShader.FullPath)&quot; -o &quot;$(IntermediateOutputPath)%(VulkanShader.Identity).spv&quot;"
-          WorkingDirectory="$(MSBuildProjectDirectory)" />
-    <ItemGroup>
-      <None Include="$(IntermediateOutputPath)%(VulkanShader.Identity).spv"
-            TargetPath="%(VulkanShader.Identity).spv"
-            CopyToOutputDirectory="PreserveNewest"
-            CopyToPublishDirectory="PreserveNewest" />
-      <FileWrites Include="$(IntermediateOutputPath)%(VulkanShader.Identity).spv" />
-    </ItemGroup>
-  </Target>
 
 </Project>

@@ -15,7 +15,7 @@ Buddy 按申请长度和对齐值中的较大者向上取整到 2 的幂。释�
 
 ### 使用
 
-在创建逻辑设备之后构造 [VmaDevice](VmaDevice.cs)，传入实际使用的 Vulkan API 版本。只有在设备启用了相应能力时，才把 `bufferDeviceAddress` 或 `memoryBudget` 设为 `true`。主项目的 [VulkanContext](../Vulkan/VulkanContext.cs) 已完成初始化。
+在创建逻辑设备之后构造 [VmaDevice](VmaDevice.cs)，传入实际使用的 Vulkan API 版本。只有在设备启用了相应能力时，才把 `bufferDeviceAddress` 或 `memoryBudget` 设为 `true`。Runtime 的 [VulkanContext](../Runtime/Vulkan/VulkanContext.cs) 已完成初始化。
 
 ```csharp
 using var pool = memory.CreatePool(64 * 1024, BufferUsageFlags.VertexBufferBit,
@@ -34,7 +34,7 @@ pool.Collect(completedSubmission);
 - 长度和偏移按字节计算，对齐值须为 2 的幂。池会考虑 Uniform、Storage 偏移和非一致性映射的缓存粒度。其他用途的额外对齐由调用方指定。
 - 在同一线程操作设备分配器和池。每个池使用一条单调递增的完成时间线，提交序号从 1 开始。多个队列共享时，先合并完成信号，确保该序号及以前的所有使用都已结束。
 - `Retire` 后所有副本均失效。只有从未提交的区间才能传 0。每次确认完成进度后调用 `Collect`，不能用刚提交的序号代替完成序号。
-- 退出时确认 GPU 完成，归还所有区间并回收，再依次释放池、`VmaDevice` 和 Vulkan 逻辑设备。完整用例见 [TriangleRenderer](../TriangleRenderer.cs) 和 [GPU 复制测试](../testcase/BufferMemory/GpuCopy.cs)。
+- 退出时确认 GPU 完成，归还所有区间并回收，再依次释放池、`VmaDevice` 和 Vulkan 逻辑设备。完整用例见 [TriangleRenderer](../Runtime/TriangleRenderer.cs) 和 [GPU 复制测试](../testcase/BufferMemory/GpuCopy.cs)。
 
 ### 增加算法或替换后端
 

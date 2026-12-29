@@ -1,0 +1,63 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Toy3D.Editor.ViewModels"
+             x:Class="Toy3D.Editor.Views.InspectorView" x:DataType="vm:Workspace"
+             Background="{StaticResource Surface}" FontSize="13">
+  <Grid>
+    <ScrollViewer IsVisible="{Binding !InspectingAsset}">
+      <StackPanel MinWidth="214">
+        <Border BorderBrush="{StaticResource Rule}" BorderThickness="0,1,0,1" Padding="14,17">
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <Border Background="#28423F" CornerRadius="5" Padding="9">
+              <PathIcon Width="23" Height="21" Foreground="{StaticResource Highlight}" Data="{StaticResource TriangleIcon}" />
+            </Border>
+            <StackPanel Spacing="3" VerticalAlignment="Center">
+              <TextBlock Text="Triangle" FontWeight="SemiBold" FontSize="16" />
+              <TextBlock Classes="label" Text="Mesh" FontSize="12" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+        <Grid Background="{StaticResource Raised}" ColumnDefinitions="Auto,*,Auto" Height="36">
+          <PathIcon Margin="14,0,9,0" Data="M9 0 L13 4 H10 V8 H14 V5 L18 9 L14 13 V10 H10 V14 H13 L9 18 L5 14 H8 V10 H4 V13 L0 9 L4 5 V8 H8 V4 H5 Z" />
+          <TextBlock Grid.Column="1" Text="Transform" Classes="section" />
+          <Button Grid.Column="2" Classes="flat" Margin="4,0" Command="{Binding ResetTransformCommand}" ToolTip.Tip="Reset transform">
+            <PathIcon Data="{StaticResource ResetIcon}" />
+          </Button>
+        </Grid>
+        <Grid Margin="14,14,14,18" RowDefinitions="Auto,Auto,Auto,Auto" ColumnDefinitions="76,*" RowSpacing="9">
+          <TextBlock Classes="label" Text="Position X" />
+          <NumericUpDown Grid.Column="1" Value="{Binding X, Mode=TwoWay}" Increment="0.05" Minimum="-2" Maximum="2" FormatString="0.00" />
+          <TextBlock Grid.Row="1" Classes="label" Text="Position Y" />
+          <NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding Y, Mode=TwoWay}" Increment="0.05" Minimum="-2" Maximum="2" FormatString="0.00" />
+          <TextBlock Grid.Row="2" Classes="label" Text="Rotation °" />
+          <NumericUpDown Grid.Row="2" Grid.Column="1" Value="{Binding Rotation, Mode=TwoWay}" Increment="5" Minimum="-360" Maximum="360" FormatString="0.0" />
+          <TextBlock Grid.Row="3" Classes="label" Text="Scale" />
+          <NumericUpDown Grid.Row="3" Grid.Column="1" Value="{Binding Scale, Mode=TwoWay}" Increment="0.05" Minimum="0.01" Maximum="10" FormatString="0.00" />
+        </Grid>
+        <StackPanel Orientation="Horizontal" Background="{StaticResource Raised}" Height="36">
+          <PathIcon Margin="14,0,9,0" Data="M0 1 H20 V15 H11 V17 H16 V19 H4 V17 H9 V15 H0 Z M2 3 V13 H18 V3 Z" />
+          <TextBlock Text="Renderer" Classes="section" />
+        </StackPanel>
+        <Grid Margin="14,14" RowDefinitions="Auto,Auto,Auto" ColumnDefinitions="76,*" RowSpacing="14">
+          <TextBlock Classes="label" Text="Visible" />
+          <CheckBox Grid.Column="1" IsChecked="{Binding Visible}" MinHeight="0" />
+          <TextBlock Grid.Row="1" Text="Vertices" Classes="label" />
+          <TextBlock Grid.Row="1" Grid.Column="1" Text="3" />
+          <TextBlock Grid.Row="2" Classes="label" Text="Allocator" />
+          <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding AllocatorNames}" HorizontalAlignment="Stretch"
+                    SelectedIndex="{Binding AllocatorIndex, Mode=TwoWay}" ToolTip.Tip="Vulkan buffer allocation strategy" />
+        </Grid>
+      </StackPanel>
+    </ScrollViewer>
+    <Grid RowDefinitions="Auto,*" IsVisible="{Binding InspectingAsset}">
+      <Grid ColumnDefinitions="Auto,*" Background="{StaticResource Raised}">
+        <Button Classes="flat" Command="{Binding SelectTriangleCommand}" ToolTip.Tip="Back to Triangle">
+          <PathIcon Data="M9 0 L10.5 1.5 L4 8 H18 V10 H4 L10.5 16.5 L9 18 L0 9 Z" />
+        </Button>
+        <TextBlock Grid.Column="1" Margin="4,10" Classes="section" Text="{Binding SelectedAsset}" TextTrimming="CharacterEllipsis" />
+      </Grid>
+      <TextBox Grid.Row="1" IsReadOnly="True" Text="{Binding Source, Mode=OneWay}" BorderThickness="0"
+               Background="{StaticResource Inset}" TextWrapping="Wrap" FontFamily="Consolas,monospace" FontSize="12" Padding="12" />
+    </Grid>
+  </Grid>
+</UserControl>

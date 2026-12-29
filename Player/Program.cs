@@ -45,7 +45,8 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     using var window = Window.Create(options);
     window.Initialize();
 
-    using var renderer = new TriangleRenderer(window, frames, strategy);
+    using var renderer = TriangleRenderer.CreateForWindow(
+        window.VkSurface ?? throw new InvalidOperationException("The window has no Vulkan surface provider."), frames, strategy);
     using var input = window.CreateInput();
     foreach (var keyboard in input.Keyboards)
     {
@@ -58,16 +59,16 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
             _ => strategy,
         };
     }
-    window.Render += delta =>
+    window.Render += _ =>
     {
         if (strategy != renderer.Strategy)
         {
             renderer.SwitchStrategy(strategy);
             ShowStrategy();
         }
-        renderer.Render(delta);
+        if (window.WindowState != WindowState.Minimized) renderer.RenderWindow(window.FramebufferSize);
     };
-    window.FramebufferResize += renderer.FramebufferResized;
+    window.FramebufferResize += _ => renderer.RequestResize();
 
     void ShowStrategy()
     {

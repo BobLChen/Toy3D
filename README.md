@@ -1,6 +1,33 @@
 # Toy3D
 
-Toy3D 用 C#、.NET 11 CoreCLR 和 Silk.NET 2.23.0 绘制 Vulkan 1.4 彩色三角形。调整窗口大小时，程序会重建交换链并保持三角形的宽高比。
+Toy3D 使用 C#、.NET 11 CoreCLR 和 Silk.NET 2.23.0 渲染 Vulkan 1.4 三角形。独立 Player 和 Avalonia Editor 共用 [Toy3D.Runtime](Runtime/Toy3D.Runtime.csproj) 中的顶点数据、着色器、绘制管线和显存分配器。
+
+## 启动 Player 和 Editor
+
+安装 .NET 11 SDK、Vulkan 1.4 驱动和 Vulkan SDK，将包含 `glslc` 的 SDK `Bin` 目录加入 PATH。在仓库根目录运行下列命令，或在 Visual Studio 2026 中打开 [Toy3D.slnx](Toy3D.slnx)，将对应项目设为启动项目后按 F5。
+
+| 启动项目 | 命令 | 窗口和渲染方式 |
+| --- | --- | --- |
+| [Toy3D](Toy3D.csproj) | `dotnet run -c Release` | Player 独立运行 Runtime，通过 Silk.NET 窗口和 Vulkan 交换链呈现 |
+| [Toy3D.Editor](Editor/Toy3D.Editor.csproj) | `dotnet run --project Editor/Toy3D.Editor.csproj -c Release` | Avalonia 桌面窗口，Scene 显示 Runtime 的离屏渲染结果 |
+
+Runtime 类库不依赖窗口框架。Player 可以独立构建和运行，无需安装或启动 Editor。两条路径都需要支持 `dynamicRendering`、`synchronization2`、`maintenance5` 和 `maintenance6`。Player 还需要 `VK_KHR_swapchain`。
+
+### Editor
+
+[工作区](Editor/ViewModels/WorkspaceFactory.cs) 使用 Avalonia、Dock.Avalonia 和 CommunityToolkit.Mvvm。面板可拖动停靠，点击 **Reset layout** 恢复初始布局。
+
+- **Hierarchy / Inspector** 选择 Triangle 后可切换可见性、编辑位置、旋转、缩放及 Buffer 分配算法。属性改动仅在本次会话内生效。
+- **Scene** 用滚轮缩放，点百分比恢复 100%。**Play** 预览旋转，**Stop** 回到设定的角度。停止播放后按需绘制。
+- **Project / Console** 点击资源文件可在 Inspector 只读查看 GLSL 或 Vulkan 配置。Console 显示设备、场景状态和分配器切换记录。
+
+[ScenePresenter](Editor/Viewport/ScenePresenter.cs) 将 [Runtime 的共享图像](Runtime/Vulkan/SharedVulkanImage.cs) 导入 Avalonia 合成器。两端使用同一块 GPU，以一对信号量同步写入和读取。窗口尺寸或 DPI 改变时按 Scene 的实际像素尺寸重建图像。此路径要求 Vulkan 合成器支持外部显存和信号量共享，Windows 使用 Win32 句柄，Linux X11 使用文件描述符。当前在 Windows、GeForce RTX 4080 上验证。
+
+运行以下命令可自动检查首帧、资源预览、可见性、播放、窗口缩放、分配器切换及重置布局后重新出图，测试结束时自动关闭窗口。
+
+```powershell
+dotnet run --project Editor/Toy3D.Editor.csproj -c Release -- --smoke-test
+```
 
 ## 单文件示例
 
@@ -15,19 +42,11 @@ dotnet run --project Examples/Triangle/Triangle.csproj -c Release
 
 在 Visual Studio 2026 中打开 [Toy3D.slnx](Toy3D.slnx)，展开 `Examples`，右键 `Triangle`，选择“设为启动项目”后按 F5。也可以直接打开 [Triangle.csproj](Examples/Triangle/Triangle.csproj)。
 
-## Toy3D 主项目
-
-主项目提供设备 Profile、文件资源加载和完整调试选项。构建需要 .NET 11 SDK 和支持 Vulkan 1.4 的 `glslc`。安装 Vulkan SDK 后，将其 `Bin` 目录加入 PATH。运行需要支持 `VK_KHR_swapchain`、`dynamicRendering`、`synchronization2`、`maintenance5` 和 `maintenance6` 的 Vulkan 1.4 桌面驱动。
-
-在 Visual Studio 中将 `Toy3D` 设为启动项目，或在仓库根目录执行以下命令。
-
-```powershell
-dotnet run -c Release
-```
+## Runtime 与 Player
 
 ### 切换 Buffer 分配算法
 
-主项目使用 AMD VMA 创建顶点 Buffer。运行时按 **F1** 选择 TLSF（默认），**F2** 选择 First Fit，**F3** 选择 Linear，**F4** 选择 Buddy。窗口标题显示当前算法。切换时主项目重新上传顶点，等 GPU 完成使用后回收旧区间。[单文件 Triangle 示例](Examples/Triangle/Triangle.cs) 保持独立。
+Runtime 使用 AMD VMA 创建顶点 Buffer。Player 运行时按 **F1** 选择 TLSF（默认），**F2** 选择 First Fit，**F3** 选择 Linear，**F4** 选择 Buddy。窗口标题显示当前算法。切换时 Runtime 重新上传顶点，等 GPU 完成使用后回收旧区间。[单文件 Triangle 示例](Examples/Triangle/Triangle.cs) 保持独立。
 
 也可以在启动时指定 `--allocator tlsf|first-fit|linear|buddy`，与性能录制参数合用时放在 `--profile-frames` 前面。
 
@@ -41,14 +60,14 @@ dotnet run -c Release -- --allocator first-fit
 
 - [RuntimeProfiling](Profiling/README.md) 可单独引用，提供函数耗时和当前线程托管分配统计。运行 `dotnet run --project Examples/Profiling/ProfilingExample.csproj -c Release` 可查看[无窗口示例](Examples/Profiling/Program.cs)的输出。
 - [性能录制与回放](Tools/Profile/README.md) 说明如何用 profile-explorer 按帧查看 CPU 调度、函数耗时、GC、原生内存和 Vulkan 设备内存。
-- [Program.cs](Program.cs) 创建窗口并连接渲染、尺寸变化和关闭事件。
-- [TriangleRenderer.cs](TriangleRenderer.cs) 包含三角形所需的设备特性、管线、着色器加载、命令录制、提交和资源释放。Maintenance5 将 SPIR-V 直接传给图形管线，Maintenance6 的 `vkCmdPushConstants2` 向顶点着色器传递缩放系数。
-- [Vulkan/](Vulkan/) 管理实例、设备选择、队列、交换链和调试回调。
-- [resources/](resources/) 保存 GLSL 源码和 Vulkan 配置。构建时 `glslc` 将着色器编译到 `obj/`。构建和发布都会把 GLSL、SPIR-V 和配置复制到程序旁的 `resources/`。运行时按程序目录加载文件。
+- [Player/Program.cs](Player/Program.cs) 创建窗口并连接渲染、尺寸变化和关闭事件。
+- [TriangleRenderer.cs](Runtime/TriangleRenderer.cs) 包含三角形所需的设备特性、管线、着色器加载、命令录制、提交和资源释放。Maintenance5 将 SPIR-V 直接传给图形管线，Maintenance6 的 `vkCmdPushConstants2` 向顶点着色器传递宽高比修正、位置、旋转和缩放参数。
+- [Runtime/Vulkan/](Runtime/Vulkan/) 管理实例、设备选择、队列、交换链、离屏图像和调试回调。
+- [resources/](resources/) 保存 GLSL 源码和 Vulkan 配置。构建时 `glslc` 将着色器编译到 `Runtime/obj/`。构建和发布都会把 GLSL、SPIR-V 和配置复制到程序旁的 `resources/`。运行时按程序目录加载文件。
 
 ### Vulkan Profiles
 
-程序从 [vulkan-profiles.json](resources/vulkan-profiles.json) 读取 `apiVersion`、`profileOrder` 和各档的扩展、特性及属性要求。程序为每块能绘制和呈现的 GPU 查找第一个满足的 Profile，再选择优先级最高的组合。同档优先独显。启动日志列出选中的设备、Profile 和实际启用项。
+程序从 [vulkan-profiles.json](resources/vulkan-profiles.json) 读取 `apiVersion`、`profileOrder` 和各档的扩展、特性及属性要求。Player 为每块能绘制和呈现的 GPU 查找第一个满足的 Profile，再选择优先级最高的组合，同档优先独显。Editor 按合成器提供的 LUID 或 UUID 匹配 GPU，将 Profile 的交换链扩展要求替换为外部显存和信号量扩展。启动日志列出选中的设备、Profile 和实际启用项。
 
 | Profile | 能力要求 | 使用方式 |
 | --- | --- | --- |
@@ -56,7 +75,7 @@ dotnet run -c Release -- --allocator first-fit
 | `triangle` | 交换链和绘制三角形所需的四项特性 | 默认回退 |
 | `desktopSm6Rt` | 在 SM6 上增加加速结构、Ray Query、光追管线等能力 | 放在 `profileOrder` 首位即可优先尝试 |
 
-三档都使用 Vulkan 1.4。切换 Profile 会改变设备创建时启用的能力，示例始终绘制同一个三角形。新增扩展或特性时，同步更新 [配置校验](Vulkan/VulkanProfileConfiguration.cs) 和 [特性绑定](Vulkan/VulkanFeatureChain.cs)。
+三档都使用 Vulkan 1.4。切换 Profile 会改变设备创建时启用的能力，示例始终绘制同一个三角形。新增扩展或特性时，同步更新 [配置校验](Runtime/Vulkan/VulkanProfileConfiguration.cs) 和 [特性绑定](Runtime/Vulkan/VulkanFeatureChain.cs)。
 
 ### Vulkan 调试
 

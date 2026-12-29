@@ -1,0 +1,38 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Toy3D.Editor.ViewModels"
+             x:Class="Toy3D.Editor.Views.ProjectView" x:DataType="vm:Workspace"
+             Background="{StaticResource Surface}" FontSize="13">
+  <Grid RowDefinitions="33,*">
+    <Border Background="{StaticResource Raised}" Padding="14,0">
+      <StackPanel Orientation="Horizontal" Spacing="9">
+        <PathIcon Width="16" Foreground="#EDC27D" Data="M0 3 H8 L10 5 H20 V18 H0 Z" />
+        <TextBlock Classes="section" Text="resources" FontSize="12" />
+      </StackPanel>
+    </Border>
+    <ScrollViewer Grid.Row="1">
+      <ItemsControl ItemsSource="{Binding Assets}" Margin="6,6">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <WrapPanel />
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="x:String">
+            <Button Classes="flat" Command="{Binding $parent[UserControl].((vm:Workspace)DataContext).InspectCommand}"
+                    CommandParameter="{Binding}" Padding="11,9" MinWidth="114">
+              <StackPanel Spacing="9">
+                <Border Width="42" Height="45" CornerRadius="5" Background="{StaticResource Raised}"
+                        BorderBrush="{StaticResource Rule}" BorderThickness="1">
+                  <PathIcon Width="24" Height="20" Foreground="#98BFFF"
+                            Data="M7 3 L0 10 L7 17 L9 15 L4 10 L9 5 Z M19 3 L26 10 L19 17 L17 15 L22 10 L17 5 Z M14 0 L9 20 H12 L17 0 Z" />
+                </Border>
+                <TextBlock Text="{Binding}" FontSize="12" HorizontalAlignment="Center" />
+              </StackPanel>
+            </Button>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

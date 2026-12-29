@@ -1,0 +1,25 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Toy3D.Editor.ViewModels"
+             x:Class="Toy3D.Editor.Views.HierarchyView" x:DataType="vm:Workspace"
+             Background="{StaticResource Surface}" FontSize="13">
+  <StackPanel>
+    <Border BorderBrush="{StaticResource Rule}" BorderThickness="0,1,0,0" Padding="14,14,10,10">
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <PathIcon Foreground="{StaticResource Secondary}" Data="M10 0 L20 5 V16 L10 21 L0 16 V5 Z M10 2 L3 6 L10 9.5 L17 6 Z M2 8 V15 L9 18.5 V11.5 Z M18 8 L11 11.5 V18.5 L18 15 Z" />
+        <TextBlock Text="Main Scene" Classes="section" />
+      </StackPanel>
+    </Border>
+    <Grid Margin="6,0" ColumnDefinitions="*,Auto">
+      <Border Grid.ColumnSpan="2" Background="#294844" CornerRadius="4" IsVisible="{Binding !InspectingAsset}" />
+      <Button Classes="flat" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+              Command="{Binding SelectTriangleCommand}" Padding="31,8,4,8">
+        <StackPanel Orientation="Horizontal" Spacing="9">
+          <PathIcon Foreground="{StaticResource Highlight}" Data="{StaticResource TriangleIcon}" />
+          <TextBlock Text="Triangle" />
+        </StackPanel>
+      </Button>
+      <CheckBox Grid.Column="1" IsChecked="{Binding Visible}" ToolTip.Tip="Show triangle" MinWidth="0" VerticalAlignment="Center" />
+    </Grid>
+  </StackPanel>
+</UserControl>

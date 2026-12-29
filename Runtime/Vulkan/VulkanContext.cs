@@ -1,14 +1,16 @@
 using BufferRanges;
 using RuntimeProfiling;
+using Silk.NET.Core.Contexts;
 using Silk.NET.Core.Native;
 using Silk.NET.Vulkan;
 using Silk.NET.Vulkan.Extensions.KHR;
-using Silk.NET.Windowing;
 using VulkanMemory;
 using static Toy3D.Vulkan.VulkanApi;
 using Semaphore = Silk.NET.Vulkan.Semaphore;
 
 namespace Toy3D.Vulkan;
+
+internal sealed record SharedAdapter(byte[]? Luid, byte[]? Uuid);
 
 internal sealed unsafe partial class VulkanContext : IDisposable
 {
@@ -18,8 +20,11 @@ internal sealed unsafe partial class VulkanContext : IDisposable
     private KhrSurface _surfaceApi = null!;
     private PhysicalDevice _physicalDevice;
     private readonly VmaDevice _memory;
+    private readonly SharedAdapter? _adapter;
     private bool _disposed;
 
+    public Instance Instance => _instance;
+    public PhysicalDevice PhysicalDevice => _physicalDevice;
     public Vk Api { get; } = Vk.GetApi();
     public SurfaceKHR Surface { get; private set; }
     public Device Device { get; private set; }
@@ -30,34 +35,36 @@ internal sealed unsafe partial class VulkanContext : IDisposable
     public Queue PresentQueue { get; private set; }
     public string DeviceName { get; }
 
-    public static VulkanContext Create(IWindow window, VulkanProfileConfiguration profileConfiguration, Profiler profiler)
+    public static VulkanContext Create(IVkSurface? surface, SharedAdapter? adapter,
+        VulkanProfileConfiguration profileConfiguration, Profiler profiler)
     {
 #if DEBUG
         try
         {
-            return new VulkanContext(window, profileConfiguration, profiler, enableDiagnostics: true);
+            return new VulkanContext(surface, adapter, profileConfiguration, profiler, enableDiagnostics: true);
         }
         catch (DebugInitializationException exception)
         {
             Console.Error.WriteLine($"[Vulkan diagnostics] {exception.Message} Retrying with diagnostics disabled.");
         }
 #endif
-        return new VulkanContext(window, profileConfiguration, profiler, enableDiagnostics: false);
+        return new VulkanContext(surface, adapter, profileConfiguration, profiler, enableDiagnostics: false);
     }
 
-    private VulkanContext(IWindow window, VulkanProfileConfiguration profileConfiguration,
+    private VulkanContext(IVkSurface? surface, SharedAdapter? adapter, VulkanProfileConfiguration profileConfiguration,
         Profiler profiler, bool enableDiagnostics)
     {
         _profiler = profiler;
         _memoryTracker = new DeviceMemoryTracker(profiler);
         _profileConfiguration = profileConfiguration;
+        _adapter = adapter;
 #if DEBUG
         _enableDiagnostics = enableDiagnostics;
 #endif
 
         try
         {
-            CreateInstanceAndSurface(window);
+            CreateInstanceAndSurface(surface);
             var selected = SelectPhysicalDevice();
             _physicalDevice = selected.Device;
             GraphicsFamily = selected.GraphicsFamily;
@@ -75,10 +82,10 @@ internal sealed unsafe partial class VulkanContext : IDisposable
         }
     }
 
-    private void CreateInstanceAndSurface(IWindow window)
+    private void CreateInstanceAndSurface(IVkSurface? provider)
     {
-        var provider = window.VkSurface ?? throw new InvalidOperationException("The window has no Vulkan surface provider.");
-        var extensions = provider.GetRequiredExtensions(out var extensionCount);
+        uint extensionCount = 0;
+        var extensions = provider == null ? null : provider.GetRequiredExtensions(out extensionCount);
         var appInfo = new ApplicationInfo
         {
             SType = StructureType.ApplicationInfo,
@@ -107,6 +114,7 @@ internal sealed unsafe partial class VulkanContext : IDisposable
             CreateDebugMessenger();
         }
 #endif
+        if (provider == null) return;
         if (!Api.TryGetInstanceExtension(_instance, out _surfaceApi))
         {
             throw new InvalidOperationException("VK_KHR_surface is required.");

@@ -1,0 +1,27 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Toy3D.Editor.ViewModels"
+             x:Class="Toy3D.Editor.Views.ConsoleView" x:DataType="vm:Workspace"
+             Background="{StaticResource Surface}" FontSize="13">
+  <Grid RowDefinitions="33,*">
+    <Grid Background="{StaticResource Raised}">
+      <TextBlock Text="Runtime log" Classes="label" FontSize="12" Margin="14,0" />
+      <Button Classes="flat" FontSize="12" Margin="4,0" Content="Clear" HorizontalAlignment="Right" Command="{Binding ClearConsoleCommand}" />
+    </Grid>
+    <ScrollViewer Grid.Row="1">
+      <ItemsControl ItemsSource="{Binding Messages}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="x:String">
+            <Border BorderBrush="{StaticResource Raised}" BorderThickness="0,0,0,1" Padding="14,7">
+              <Grid ColumnDefinitions="Auto,*">
+                <PathIcon Width="12" Height="12" Margin="0,0,10,0" Foreground="{StaticResource Highlight}"
+                          Data="M8 0 A8 8 0 1 1 7.999 0 Z M7 6 V13 H9 V6 Z M7 3 V5 H9 V3 Z" />
+                <SelectableTextBlock Grid.Column="1" Text="{Binding}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource Text}" />
+              </Grid>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+  </Grid>
+</UserControl>
