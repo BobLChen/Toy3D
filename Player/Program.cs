@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using BufferRanges;
@@ -28,9 +29,17 @@ try
         } : throw new ArgumentException("Missing --allocator value.");
         args = args[2..];
     }
+    var defines = new Dictionary<string, int>(StringComparer.Ordinal);
+    while (args.Length > 0 && args[0].StartsWith("-D", StringComparison.Ordinal))
+    {
+        if (args[0][2..].Split('=') is not [var name, var text] ||
+            !int.TryParse(text, CultureInfo.InvariantCulture, out var value) || !defines.TryAdd(name, value))
+            throw new ArgumentException($"Invalid or duplicate macro '{args[0]}'.");
+        args = args[1..];
+    }
     var capture = CaptureRun.Parse(args);
     using var session = new ProfileSession();
-    Run(capture, new FrameProfiler(session.Profiler), strategy);
+    Run(capture, new FrameProfiler(session.Profiler), strategy, defines);
     return 0;
 }
 catch (Exception exception)
@@ -39,8 +48,9 @@ catch (Exception exception)
     return Environment.ExitCode = 1;
 }
 
-static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy strategy)
+static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy strategy, IReadOnlyDictionary<string, int> defines)
 {
+    var variant = TriangleRenderer.LoadVariant(defines);
     var options = WindowOptions.DefaultVulkan;
     options.Title = "Toy3D Vulkan Triangle";
     options.Size = new Vector2D<int>(960, 540);
@@ -51,10 +61,12 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     window.Initialize();
 
     using var renderer = TriangleRenderer.CreateForWindow(
-        window.VkSurface ?? throw new InvalidOperationException("The window has no Vulkan surface provider."), frames, strategy);
+        window.VkSurface ?? throw new InvalidOperationException("The window has no Vulkan surface provider."), frames, strategy, variant);
+    bool nextVariant = false;
     using var input = window.CreateInput();
     foreach (var keyboard in input.Keyboards)
     {
+        keyboard.KeyDown += (_, key, _) => { if (key == Key.V) nextVariant = true; };
         keyboard.KeyDown += (_, key, _) => strategy = key switch
         {
             Key.F1 => BufferAlgorithms.Tlsf,
@@ -71,6 +83,13 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     {
         while (updates.TryDequeue(out var update)) update();
         renderer.Transform = scene.Evaluate(TriangleTransform.Identity, window.Time, preview: false);
+        if (nextVariant)
+        {
+            var definition = renderer.Shader.Definition;
+            var index = (renderer.Variant.Index + 1) % definition.VariantCount;
+            renderer.SelectVariant(TriangleRenderer.LoadVariant(definition.Variant(index).Defines));
+            nextVariant = false;
+        }
         if (strategy != renderer.Strategy)
         {
             renderer.SwitchStrategy(strategy);

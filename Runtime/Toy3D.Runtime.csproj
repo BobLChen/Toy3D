@@ -24,8 +24,10 @@
   <ItemGroup>
     <VulkanShader Include="../resources/*.shader" />
     <ShaderLibrarySource Include="../Shaders/*.cs" />
-    <VulkanSource Include="../resources/*.vert;../resources/*.frag" />
-    <None Include="@(VulkanShader);@(VulkanSource);../resources/vulkan-profiles.json" Link="resources/%(Filename)%(Extension)"
+    <VulkanSource Include="../resources/**/*.glsl;../resources/**/*.inc" />
+    <None Include="@(VulkanSource)" Link="resources/%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="@(VulkanShader);../resources/vulkan-profiles.json" Link="resources/%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" />
     <UpToDateCheckInput Include="@(VulkanShader);@(VulkanSource)" />
@@ -34,7 +36,8 @@
   <Target Name="CollectVulkanShaderOutputs" BeforeTargets="AssignTargetPaths;CollectUpToDateCheckBuiltDesignTime">
     <ItemGroup>
       <ShaderOutput Include="@(VulkanShader->'$(IntermediateOutputPath)resources/%(Filename).vert.spv');
-                             @(VulkanShader->'$(IntermediateOutputPath)resources/%(Filename).frag.spv')" />
+                             @(VulkanShader->'$(IntermediateOutputPath)resources/%(Filename).frag.spv');
+                             @(VulkanShader->'$(IntermediateOutputPath)resources/%(Filename).variants')" />
       <None Include="@(ShaderOutput)" TargetPath="resources/%(Filename)%(Extension)"
             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
       <UpToDateCheckBuilt Include="@(ShaderOutput->'$(TargetDir)resources/%(Filename)%(Extension)')" />

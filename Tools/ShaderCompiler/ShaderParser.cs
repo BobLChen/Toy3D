@@ -11,10 +11,44 @@ public static class ShaderParser
 {
     public static ShaderDefinition ParseShader(string source)
     {
+        if (source.Length > 1024 * 1024) throw new InvalidDataException("Shader source exceeds 1 MB.");
+        if (source.Contains('#'))
+        {
+            var normalized = ShaderSource.Normalize(source);
+            if (ShaderSource.HasInclude(normalized))
+                throw new InvalidDataException("Use ShaderCompiler.Compile(path) to resolve includes relative to a file.");
+            var (definition, end) = ParseHeader(normalized);
+            source = new ShaderCompiler().Preprocess("shader", normalized, end, definition.Defines);
+        }
+        return ParseProgram(source).Definition;
+    }
+
+    internal static (ShaderDefinition Definition, string Vertex, string Fragment) ParseProgram(string source)
+    {
         var parser = Parse(source, true);
-        var definition = parser.Definition ?? throw new InvalidDataException("Expected a Shader declaration.");
+        var definition = parser.Definition ?? throw new InvalidDataException("Expected a Shader declaration with one Pass.");
         definition.Validate();
-        return definition;
+        return (definition, parser.Vertex, parser.Fragment);
+    }
+
+    internal static (ShaderDefinition Definition, int End) ParseHeader(string source)
+    {
+        var scanner = new Scanner { Manifest = true, HeaderOnly = true };
+        scanner.SetSource(source, 0);
+        if (scanner.yylex() != (int)Tokens.SHADER || scanner.yylex() != (int)Tokens.TEXT || scanner.yylex() != '{')
+            scanner.Fail("Expected a named Shader.");
+        int end = scanner.End;
+        if (scanner.yylex() == (int)Tokens.DEFINES)
+        {
+            if (scanner.yylex() != '{') scanner.Fail("Expected Defines block.");
+            int token;
+            while ((token = scanner.yylex()) != '}')
+                if (token == (int)Tokens.EOF) scanner.Fail("Unterminated Defines.");
+            end = scanner.End;
+        }
+        var definition = Parse(source[..end] + "}", true).Header!;
+        definition.Validate();
+        return (definition, end);
     }
 
     // Reports written declarations. For the active branch of a variant, use ShaderCompiler.Compile.
@@ -34,9 +68,39 @@ public static class ShaderParser
 internal sealed partial class Scanner
 {
     internal bool Manifest { get; init; }
+    internal bool HeaderOnly { get; init; }
+    internal int End => tokEPos;
+    private bool stagePending, inStage;
+
+    private int IdentifierToken(string word)
+    {
+        var token = Keyword(word);
+        stagePending = token is Tokens.VERTEX or Tokens.FRAGMENT;
+        return (int)token;
+    }
+
+    // The outer grammar treats each balanced GLSL body as a token. The GLSL grammar
+    // then parses the active declarations without interpreting Shader keywords.
+    private int StageBlock()
+    {
+        stagePending = false;
+        inStage = true;
+        int start = tokEPos, depth = 1;
+        while (depth > 0)
+        {
+            int token = yylex();
+            if (token == (int)Tokens.EOF) Fail("Unterminated shader stage.");
+            if (token == '{') depth++;
+            if (token == '}') depth--;
+        }
+        inStage = false;
+        yylval = buffer.GetString(start, tokPos);
+        return (int)Tokens.BLOCK;
+    }
+
     internal Dictionary<string, string> Macros { get; } = new(StringComparer.Ordinal);
 
-    private Tokens Keyword(string word) => Manifest ? word switch
+    private Tokens Keyword(string word) => Manifest && !inStage ? word switch
     {
         "Shader" => Tokens.SHADER,
         "Properties" => Tokens.PROPERTIES,
@@ -59,7 +123,8 @@ internal sealed partial class Scanner
 
     private void Directive(string text)
     {
-        if (Manifest) Fail("Use Defines in a shader manifest.");
+        if (HeaderOnly) return;
+        if (Manifest && !inStage) Fail("Expected a preprocessed shader.");
         var parts = text[1..].Split([' ', '\t'], 3, StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 2) return;
         if (parts[0] == "define") Macros[parts[1]] = parts.Length == 3 ? parts[2].Trim() : "";
@@ -74,6 +139,8 @@ internal partial class Parser(Scanner scanner) : QUT.Gppg.ShiftReduceParser<stri
 {
     private readonly List<ShaderProperty> properties = [];
     private readonly Dictionary<string, int> defines = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int[]> defineOptions = new(StringComparer.Ordinal);
+    private readonly List<int> choices = [];
     private readonly List<double> values = [];
     private double? minimum, maximum;
     private readonly List<GlslDeclaration> declarations = [];
@@ -82,7 +149,18 @@ internal partial class Parser(Scanner scanner) : QUT.Gppg.ShiftReduceParser<stri
     private Dictionary<string, string?> layout = [];
     private string storage = "", instanceArray = "";
 
+    internal ShaderDefinition? Header { get; private set; }
     internal ShaderDefinition? Definition { get; private set; }
+    internal string Vertex { get; private set; } = "";
+    internal string Fragment { get; private set; } = "";
+
+    private void FinishShader(string pass, string vertex, string fragment)
+    {
+        Definition = Header! with { Pass = pass, Properties = properties.ToArray() };
+        Vertex = vertex;
+        Fragment = fragment;
+    }
+
     internal GlslSource Glsl => new(scanner.Macros, declarations.ToArray());
 
     private double Number(string text)
@@ -111,6 +189,20 @@ internal partial class Parser(Scanner scanner) : QUT.Gppg.ShiftReduceParser<stri
     {
         if (!int.TryParse(text, CultureInfo.InvariantCulture, out var value) || !defines.TryAdd(name, value))
             scanner.Fail($"Invalid or duplicate integer macro '{name}'.");
+    }
+
+    private void AddChoice(string text)
+    {
+        if (!int.TryParse(text, CultureInfo.InvariantCulture, out var value))
+            scanner.Fail($"Expected an integer macro option, got '{text}'.");
+        choices.Add(value);
+    }
+
+    private void AddOptions(string name)
+    {
+        if (!defines.TryAdd(name, choices[0])) scanner.Fail($"Duplicate macro '{name}'.");
+        defineOptions.Add(name, choices.ToArray());
+        choices.Clear();
     }
 
     private void Layout(string key, string? value)

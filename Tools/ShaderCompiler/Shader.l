@@ -14,9 +14,10 @@ Comment     "/*"([^*]|\*+[^*/])*\*+"/"
 "/*"                { Fail("Unterminated block comment."); }
 "#"[^\r\n]*         { Directive(yytext); }
 {String}            { yylval = System.Text.Json.JsonSerializer.Deserialize<string>(yytext); return (int)Tokens.TEXT; }
-{Identifier}        { yylval = yytext; return (int)Keyword(yytext); }
+{Identifier}        { yylval = yytext; return IdentifierToken(yytext); }
 {Number}            { yylval = yytext; return (int)Tokens.NUMBER; }
-[{}()\[\],;=+\-]     { yylval = yytext; return yytext[0]; }
+"{"                 { if (stagePending) return StageBlock(); yylval = yytext; return '{'; }
+[}()\[\],;=+\-]     { yylval = yytext; return yytext[0]; }
 .                   { yylval = yytext; return (int)Tokens.OP; }
 <<EOF>>             { return (int)Tokens.EOF; }
 

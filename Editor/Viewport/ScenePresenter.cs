@@ -36,7 +36,7 @@ internal sealed class ScenePresenter : IAsyncDisposable
         _surface = surface;
         _workspace = workspace;
         _renderer = TriangleRenderer.CreateOffscreen(interop.DeviceLuid, interop.DeviceUuid,
-            new FrameProfiler(default), workspace.Allocator);
+            new FrameProfiler(default), workspace.Allocator, workspace.TriangleVariant);
         // Composite the mesh over the editor grid without drawing guides over the mesh itself.
         _renderer.Background = default;
         workspace.Device = _renderer.DeviceName;
@@ -59,6 +59,7 @@ internal sealed class ScenePresenter : IAsyncDisposable
             _workspace.Resolution = $"{size.Width} × {size.Height}";
         }
 
+        _renderer.SelectVariant(_workspace.TriangleVariant);
         _renderer.Transform = _workspace.Transform;
         _renderer.Visible = _workspace.Visible;
         _renderer.RenderOffscreen();

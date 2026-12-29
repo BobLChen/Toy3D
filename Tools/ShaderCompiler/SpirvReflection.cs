@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using Silk.NET.SPIRV.Reflect;
 using Vk = Silk.NET.Vulkan;
 
@@ -42,7 +41,7 @@ internal static unsafe class SpirvReflection
 
             return new(stage, Variables(module.InputVariables, module.InputVariableCount),
                 Variables(module.OutputVariables, module.OutputVariableCount), bindings, ranges,
-                Convert.ToHexString(SHA256.HashData(code)));
+                string.Empty);
         }
         finally { api.DestroyShaderModule(&module); }
     }

@@ -1,0 +1,137 @@
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace Toy3D.Shaders;
+
+public sealed record ShaderBytecode(ShaderStageInfo Info, byte[] Code);
+public sealed record ShaderVariantStats(int Variants, int UniqueStages, int PropertySets, int StageLayouts,
+    long TotalBytes, long UniqueBytes);
+
+public sealed partial class ShaderVariant
+{
+    private sealed record Stored(long Offset, byte[] Metadata);
+
+    // The default pair stays independently usable as standard SPIR-V. The archive contains
+    // one fixed-size row per combination. Parameters, stage layouts and SPIR-V each have their own index.
+    public static ShaderVariantStats Pack(string stem, ShaderDefinition definition,
+        Func<ShaderDefinition, (ShaderDefinition Active, ShaderBytecode Vertex, ShaderBytecode Fragment)> compile)
+    {
+        definition.Validate();
+        var count = definition.VariantCount;
+        var header = Serialize(definition);
+        var digest = SHA256.HashData(header);
+        var records = new Dictionary<string, Stored>(StringComparer.Ordinal);
+        var stages = new Dictionary<string, (Stored Record, byte[] Code)>(StringComparer.Ordinal);
+        int properties = 0, layouts = 0;
+        long total = 0, unique = 0;
+        var path = stem + ".variants";
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var writer = new BinaryWriter(new FileStream(temporary, FileMode.CreateNew, FileAccess.Write)))
+            {
+                writer.Write(Magic);
+                writer.Write(header.Length);
+                writer.Write(header);
+                writer.Write(digest);
+                long table = writer.BaseStream.Position;
+                writer.BaseStream.Position += count * RowBytes;
+                byte[]? vertexFile = null, fragmentFile = null;
+                for (int i = 0; i < count; i++)
+                {
+                    var selected = definition.Variant(i);
+                    try
+                    {
+                        var (active, vertex, fragment) = compile(selected);
+                        var layout = new ShaderInterface(active, vertex.Info, fragment.Info);
+                        if (i == 0)
+                        {
+                            vertexFile = SpirvShader.Pack(vertex.Code, layout);
+                            fragmentFile = SpirvShader.Pack(fragment.Code, layout);
+                        }
+                        Stored[] row =
+                        [
+                            Store(active.Pass),
+                            Store(active.Properties),
+                            Store(vertex.Info with { CodeHash = "" }),
+                            Store(fragment.Info with { CodeHash = "" }),
+                            StoreCode(vertex, i == 0 ? vertexFile : null),
+                            StoreCode(fragment, i == 0 ? fragmentFile : null),
+                        ];
+                        var offsets = row.Select(item => item.Offset).ToArray();
+                        long end = writer.BaseStream.Position;
+                        writer.BaseStream.Position = table + i * RowBytes;
+                        using var hash = BeginRowHash(digest, i, offsets);
+                        foreach (var item in row)
+                        {
+                            writer.Write(item.Offset);
+                            hash.AppendData(item.Metadata);
+                        }
+                        writer.Write(hash.GetHashAndReset());
+                        writer.BaseStream.Position = end;
+                    }
+                    catch (InvalidDataException ex)
+                    {
+                        var macros = string.Join(", ", selected.Defines.Select(p => $"{p.Key}={p.Value}"));
+                        throw new InvalidDataException($"Shader variant [{macros}]: {ex.Message}", ex);
+                    }
+                }
+
+                File.WriteAllBytes(stem + ".vert.spv", vertexFile!);
+                File.WriteAllBytes(stem + ".frag.spv", fragmentFile!);
+
+                Stored Store<T>(T value)
+                {
+                    var metadata = Serialize(value);
+                    var key = Convert.ToHexString(SHA256.HashData(metadata));
+                    if (records.TryGetValue(key, out var existing))
+                    {
+                        if (!metadata.AsSpan().SequenceEqual(existing.Metadata))
+                            throw new InvalidDataException("Inconsistent metadata digest.");
+                        return existing;
+                    }
+                    if (value is ShaderProperty[]) properties++;
+                    if (value is ShaderStageInfo) layouts++;
+                    var item = new Stored(writer.BaseStream.Position, metadata);
+                    writer.Write(metadata.Length);
+                    writer.Write(metadata);
+                    records.Add(key, item);
+                    return item;
+                }
+
+                Stored StoreCode(ShaderBytecode shader, byte[]? packed)
+                {
+                    var code = shader.Code;
+                    total += code.Length;
+                    var hash = shader.Info.CodeHash;
+                    if (stages.TryGetValue(hash, out var existing))
+                    {
+                        if (!code.AsSpan().SequenceEqual(existing.Code))
+                            throw new InvalidDataException("Inconsistent SPIR-V digest.");
+                        return existing.Record;
+                    }
+
+                    if (code.Length > SpirvShader.MaxBytes || Convert.ToHexString(SHA256.HashData(code)) != hash)
+                        throw new InvalidDataException("Invalid compiled shader code.");
+                    unique += code.Length;
+                    var offset = packed == null ? 0 : SpirvShader.Inspect(MemoryMarshal.Cast<byte, uint>(code)).Offset * sizeof(uint);
+                    var item = Store(new CodeRecord(hash, code.Length, offset, (packed?.Length ?? code.Length) - code.Length));
+                    if (packed == null) writer.Write(code);
+                    stages.Add(hash, (item, code));
+                    return item;
+                }
+            }
+            File.Move(temporary, path, overwrite: true);
+            return new(count, stages.Count, properties, layouts, total, unique);
+        }
+        finally { File.Delete(temporary); }
+    }
+
+    private static byte[] Serialize<T>(T value)
+    {
+        var json = JsonSerializer.SerializeToUtf8Bytes(value, SpirvShader.Options);
+        if (json.Length > MaxMetadata) throw new InvalidDataException("Shader metadata exceeds 65535 bytes.");
+        return json;
+    }
+}

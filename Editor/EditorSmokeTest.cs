@@ -35,10 +35,32 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
                 "material", "drawConstants", "32 B", "24 B", "position", "color"];
             if (!workspace.ShowingShader || !manifest.Classes.Contains("selected") || !expected.All(labels.Contains))
                 throw new InvalidOperationException($"Missing shader properties: {string.Join(", ", expected.Except(labels))}.");
+            var original = workspace.TriangleVariant;
+            await SelectMode(1);
+            if (workspace.InspectedShader?.Material?.Binding != 1 ||
+                workspace.InspectedShader.Definition.Properties.Any(p => p.Name == "saturation") ||
+                workspace.TriangleVariant.Interface != workspace.InspectedShader)
+                throw new InvalidOperationException("The grayscale variant did not update the material layout.");
+            await SelectMode(2);
+            await SelectMode(0);
+            if (workspace.TriangleVariant.Index != original.Index || workspace.InspectedShader?.Material?.Binding != 0)
+                throw new InvalidOperationException("Failed to restore the default shader variant.");
+            Console.WriteLine("[Editor] Switched color, grayscale, BGR and default shader layouts.");
+
+            async Task SelectMode(int mode)
+            {
+                long frames = workspace.Frames;
+                var choice = inspector.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "Define_COLOR_MODE");
+                choice.SelectedItem = mode;
+                await WaitForFrameAsync(frames);
+                await Task.Delay(180);
+                panel = inspector.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "ShaderPanel");
+            }
+
             var toggle = inspector.GetVisualDescendants().OfType<Button>().Single(b => b.Command == workspace.ToggleShaderSourceCommand);
             toggle.Command!.Execute(null);
             window.UpdateLayout();
-            if (panel.IsEffectivelyVisible || !workspace.Source.Contains("Properties") ||
+            if (panel.IsEffectivelyVisible || !workspace.Source.Contains("Properties") || !workspace.Source.Contains("gl_Position") ||
                 !inspector.GetVisualDescendants().OfType<SelectableTextBlock>().Single().IsEffectivelyVisible)
                 throw new InvalidOperationException("Shader source toggle failed.");
             await Task.Delay(150);
@@ -50,10 +72,10 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
             CheckProjectModes(project);
             Console.WriteLine("[Editor] Shader properties, macro, Vulkan layout, source selection and asset modes passed.");
             var shader = project.GetVisualDescendants().OfType<Button>()
-                .First(button => button.CommandParameter is "triangle.vert");
+                .First(button => button.CommandParameter is "vulkan-profiles.json");
             shader.Command?.Execute(shader.CommandParameter);
-            if (!workspace.InspectingAsset || !workspace.Source.Contains("gl_Position"))
-                throw new InvalidOperationException("Vertex shader preview failed.");
+            if (!workspace.InspectingAsset || workspace.Source.Length == 0 || workspace.HasShader)
+                throw new InvalidOperationException("Vulkan profiles preview failed.");
             await Task.Delay(200);
             var source = inspector.GetVisualDescendants().OfType<SelectableTextBlock>().Single();
             if (!source.IsEffectivelyVisible || source.Text != workspace.Source || !shader.Classes.Contains("selected"))
@@ -225,7 +247,7 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
         var views = window.GetVisualDescendants().ToArray();
         var label = views.OfType<TextBlock>().First(block => block.Text == "Position");
         var asset = views.OfType<ProjectView>().First().GetVisualDescendants().OfType<TextBlock>()
-            .First(block => block.Text == "triangle.vert");
+            .First(block => block.Text == "triangle.shader");
         var heading = views.OfType<TextBlock>().First(block => block.Text == "Inspector");
         var input = views.OfType<NumericUpDown>().First().GetVisualDescendants().OfType<TextBox>().First();
         var log = views.OfType<ConsoleView>().First().GetVisualDescendants().OfType<SelectableTextBlock>().First();

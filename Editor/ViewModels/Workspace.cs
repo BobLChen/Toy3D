@@ -24,6 +24,8 @@ public sealed partial class Workspace : ObservableObject
     private readonly Stopwatch _preview = new();
     private int _steps;
     private readonly WorkspaceFactory _factory;
+    private ShaderVariant? _triangleVariant;
+    internal ShaderVariant TriangleVariant => _triangleVariant ??= TriangleRenderer.LoadVariant();
     internal WorkspaceFactory DockFactory => _factory;
     private readonly HashSet<IAsyncDisposable> _viewports = [];
 
@@ -74,7 +76,7 @@ public sealed partial class Workspace : ObservableObject
         var directory = Path.Combine(AppContext.BaseDirectory, "resources");
         if (!Directory.Exists(directory)) return [];
         var assets = new List<ProjectAsset>();
-        foreach (var (extension, icon) in new[] { ("shader", "Code"), ("vert", "Vertex"), ("frag", "Fragment") })
+        foreach (var (extension, icon) in new[] { ("shader", "Code"), ("glsl", "Code"), ("inc", "Code") })
             foreach (var path in Directory.EnumerateFiles(directory, "*." + extension).Order(StringComparer.Ordinal))
                 assets.Add(new(Path.GetFileName(path), icon));
         assets.Add(new("vulkan-profiles.json", "Json"));
@@ -158,14 +160,35 @@ public sealed partial class Workspace : ObservableObject
             SelectedAsset = asset;
             if (Path.GetExtension(asset) == ".shader")
             {
-                var vertex = Path.ChangeExtension(path, ".vert.spv");
-                var fragment = Path.ChangeExtension(path, ".frag.spv");
-                InspectedShader = ShaderProgram.Load(vertex, fragment).Interface;
+                var variant = asset == "triangle.shader" ? TriangleVariant : ShaderVariant.Load(Path.ChangeExtension(path, null));
+                InspectedShader = variant.Interface;
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             Log($"Cannot read {asset}: {ex.Message}", LogLevel.Error);
+        }
+    }
+
+    internal void SetDefine(string name, int value)
+    {
+        if (InspectedShader is not { } shader || SelectedAsset is not { } asset ||
+            !shader.Definition.Defines.TryGetValue(name, out var current) || current == value) return;
+        var defines = new Dictionary<string, int>(shader.Definition.Defines) { [name] = value };
+        try
+        {
+            var stem = Path.Combine(AppContext.BaseDirectory, "resources", Path.GetFileNameWithoutExtension(asset));
+            var selected = ShaderVariant.Load(stem, defines);
+            InspectedShader = selected.Interface;
+            if (asset == "triangle.shader")
+            {
+                _triangleVariant = selected;
+                OnPropertyChanged(nameof(TriangleVariant));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            Log($"Cannot select {name}={value}: {ex.Message}", LogLevel.Error);
         }
     }
 
@@ -203,6 +226,11 @@ public sealed partial class Workspace : ObservableObject
         Playing = false;
         Visible = true;
         SelectTriangle();
+        if (_triangleVariant is { Index: not 0 })
+        {
+            _triangleVariant = null;
+            OnPropertyChanged(nameof(TriangleVariant));
+        }
         ResetView();
         ResetTransform();
         Log("Scene reset");

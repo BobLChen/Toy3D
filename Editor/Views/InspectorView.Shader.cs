@@ -50,13 +50,32 @@ public sealed partial class InspectorView
 
         var defines = GroupBody();
         foreach (var (name, value) in definition.Defines)
-            defines.Children.Add(Pair(CodeValue(name, Text), ValueBox(value.ToString(CultureInfo.InvariantCulture), Amber)));
+        {
+            Control field;
+            if (definition.DefineOptions.TryGetValue(name, out var choices))
+            {
+                var selector = new ComboBox
+                {
+                    Name = "Define_" + name, Classes = { "field" }, ItemsSource = choices,
+                    SelectedItem = value, MinWidth = 74, Foreground = Amber,
+                    [ToolTip.TipProperty] = $"{name} · Default {choices[0]}",
+                };
+                selector.SelectionChanged += (_, _) =>
+                {
+                    if (selector.SelectedItem is int selected && Scene.InspectedShader == shader)
+                        Scene.SetDefine(name, selected);
+                };
+                field = selector;
+            }
+            else field = ValueBox(value.ToString(CultureInfo.InvariantCulture), Amber);
+            defines.Children.Add(Pair(CodeValue(name, Text), field));
+        }
         if (defines.Children.Count != 0)
             Section(panel, "DefinesHeader", "Defines", "Hash", defines);
 
         var stages = GroupBody();
-        stages.Children.Add(Shader(definition.Vertex, "Vertex", Green));
-        stages.Children.Add(Shader(definition.Fragment, "Fragment", Purple));
+        stages.Children.Add(Pair(Row(6, SmallIcon("Vertex", Green), Label("Vertex")), CodeValue(definition.Vertex, Text)));
+        stages.Children.Add(Pair(Row(6, SmallIcon("Fragment", Purple), Label("Fragment")), CodeValue(definition.Fragment, Text)));
         Section(panel, "StagesHeader", "Stages", "Renderer", stages);
 
         var layout = GroupBody();

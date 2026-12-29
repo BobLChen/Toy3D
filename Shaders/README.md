@@ -4,33 +4,63 @@
 
 | 参考 | 适合 Toy3D 的部分 | 代价和选择 |
 | --- | --- | --- |
-| [BobLChen/ShaderLab 的 Lex](https://github.com/BobLChen/ShaderLab/blob/master/ShaderLab/Parser/SLParserLex.l)、[Yacc](https://github.com/BobLChen/ShaderLab/blob/master/ShaderLab/Parser/SLParserYacc.y) 和 [GLSL 编译器](https://github.com/BobLChen/ShaderLab/blob/master/ShaderLab/Compiler/GLSLCompiler.cpp) | 语法动作收集属性、Pass 和程序，GLSL 交给专用编译器 | 不引入跨平台语言转换层。保留独立的标准 GLSL 文件，让编辑器和 Vulkan SDK 可以直接打开。 |
+| [BobLChen/ShaderLab 的 Lex](https://github.com/BobLChen/ShaderLab/blob/master/ShaderLab/Parser/SLParserLex.l)、[Yacc](https://github.com/BobLChen/ShaderLab/blob/master/ShaderLab/Parser/SLParserYacc.y) 和 [GLSL 编译器](https://github.com/BobLChen/ShaderLab/blob/master/ShaderLab/Compiler/GLSLCompiler.cpp) | 语法动作收集属性、Pass 和程序，GLSL 交给专用编译器 | 不引入跨平台语言转换层。把标准 GLSL 写进同一份 `.shader`，共享代码用 `#include` 引入。 |
 | [Unity ShaderLab](https://docs.unity3d.com/cn/6000.0/Manual/SL-Properties.html) | 属性名、显示名、范围和默认值适合向美术暴露 | 只靠属性表不能确定 GPU 端的偏移。编译时核对实际的 uniform 块。 |
-| [Unreal 参数绑定](https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/RenderCore/FShaderParameterBindings) 和 [RDG](https://dev.epicgames.com/documentation/en-us/unreal-engine/render-dependency-graph-in-unreal-engine) | 将编译后的参数和资源绑定关联，便于运行时直接使用 | 额外维护一份 C# 参数结构会增加同步成本。用反射生成绑定，仅为实际请求的宏值编译，避免变体组合膨胀。 |
+| [Unreal 参数绑定](https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/RenderCore/FShaderParameterBindings) 和 [RDG](https://dev.epicgames.com/documentation/en-us/unreal-engine/render-dependency-graph-in-unreal-engine) | 将编译后的参数和资源绑定关联，便于运行时直接使用 | 额外维护一份 C# 参数结构会增加同步成本。构建时反射每一种活动接口，运行时按需读取。 |
 | [Godot 着色器语言](https://docs.godotengine.org/en/4.7/tutorials/shaders/shader_reference/shading_language.html) | uniform 类型和范围提示可以直接生成 Inspector | 添加专属 GLSL 语法会破坏标准工具兼容性。把展示提示留在 `.shader` 中。 |
 
 外部调用者有两种需求。源码工具需要知道作者声明了什么，Player 需要知道本次编译实际保留了什么。前者用 Lex/Yacc，后者用 [SPIRV-Reflect](https://github.com/KhronosGroup/SPIRV-Reflect/blob/main/examples/main_descriptors.cpp) 读取优化后的模块。宏、优化、数组和对齐都会影响二者的对应关系。
 
-用 [SPIR-V 的 OpModuleProcessed](https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html#OpModuleProcessed) 在模块内记录 Toy3D 编译信息。每个阶段各带一份完整接口，多占少量空间，换来独立读取和跨阶段一致性检查。打包必须在最后进行，之后剥离调试指令会删除接口。运行时按 [Vulkan 管线布局规则](https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html) 合并跨阶段绑定并创建布局。
+用 [SPIR-V 的 OpModuleProcessed](https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html#OpModuleProcessed) 在模块内记录 Toy3D 编译信息。默认组合的两个阶段各带一份完整接口，多占少量空间，换来独立读取和跨阶段一致性检查。打包必须在最后进行，之后剥离调试指令会删除接口。运行时按 [Vulkan 管线布局规则](https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html) 合并跨阶段绑定并创建布局。
 
-## 写一个着色器
+## 编写单文件着色器
 
-从 [triangle.shader](../resources/triangle.shader) 开始。每个 `resources/*.shader` 定义一个具名图形 Pass，按顺序指定一个顶点和一个片元阶段。路径只允许同目录的普通 `.vert`、`.frag` 文件。两个入口都是 `main`。构建输出以声明文件的主名命名，例如 `triangle.vert.spv` 和 `triangle.frag.spv`。
+[triangle.shader](../resources/triangle.shader) 包含完整的三角形示例。下面的最小示例用一个宏切换整套属性和绑定，另一个宏控制颜色。编译器会生成四个组合。
 
-```text
-Shader "Toy3D/Triangle"
+```glsl
+Shader "Example/Tint"
 {
-    Properties {
-        tint ("Tint", Color) = (1, 1, 1, 1)
-        exposure ("Exposure", Range(0, 4)) = 1
-        saturation ("Saturation", Range(0, 2)) = 1
+    Defines
+    {
+        USE_TINT = [1, 0]
+        INVERT = [0, 1]
     }
-    Defines { CLAMP_OUTPUT = 1 }
-    Pass "Forward" { Vertex "triangle.vert" Fragment "triangle.frag" }
+#if USE_TINT
+    Properties { tint ("Tint", Color) = (1, 1, 1, 1) }
+#endif
+    Pass "Forward"
+    {
+        Vertex
+        {
+            layout(location = 0) in vec2 position;
+            void main() { gl_Position = vec4(position, 0.0, 1.0); }
+        }
+        Fragment
+        {
+            layout(location = 0) out vec4 outputColor;
+#if USE_TINT
+            layout(set = 0, binding = 0, std140) uniform Material { vec4 tint; } material;
+#endif
+            void main()
+            {
+                vec3 color = vec3(0.1, 0.4, 0.9);
+#if USE_TINT
+                color *= material.tint.rgb;
+#endif
+#if INVERT
+                color = 1.0 - color;
+#endif
+                outputColor = vec4(color, 1.0);
+            }
+        }
+    }
 }
 ```
 
-`Properties` 和 `Defines` 均可省略。宏名区分大小写，值为 32 位有符号整数。工具拒绝重复名称、未声明的覆盖项、越界默认值和不匹配的材质字段。属性名对应一个名为 `material` 的 uniform 块实例中的同名成员，参见 [triangle.frag](../resources/triangle.frag)。类型映射如下。
+- `Defines` 可省略。使用时放在具名 Shader 的开头。`NAME = [1, 0]` 声明可枚举的取值，首项为默认值。`NAME = 1` 声明固定值。宏名区分大小写，值是 32 位有符号整数。列表中至少要有两个不同值，不能重复。每个着色器最多 1024 个组合，超限会在编译前报错。
+- 每一组宏都会先预处理整个正文，再解析活动分支。可以用 `#if`、`#elif`、`#else` 包住属性、资源声明、函数、阶段或整个 Pass。每个组合最终须有一个具名 Pass，顺序为 `Vertex { ... }` 和 `Fragment { ... }`，入口均为 `main`。编译器统一添加 `#version 450`。两个阶段共享正文中的预处理宏，需要限制作用域时使用 `#undef`。
+- 在需要共享代码的位置单独写一行 `#include "common/color.glsl"`。编译器相对当前文件展开同目录及子目录的 `.glsl` 和 `.inc`，随后处理条件编译。所有被引用的文件都须存在。禁止绝对路径、向上跳转、链接和循环包含。包含栈至多 32 层，展开前所有输入累计至多 1 MB。构建会跟踪这些文件的修改。
+- `Properties` 可省略。声明的属性须对应活动的 `material` uniform 块中的同名字段。运行时按反射偏移写入默认值，填充字节及未公开字段置零。
 
 | 声明 | GLSL | 默认值 |
 | --- | --- | --- |
@@ -39,50 +69,50 @@ Shader "Toy3D/Triangle"
 | `Int` | `int` | 32 位有符号整数 |
 | `Color`、`Vector` | `vec4` | 四个分量，颜色采用 RGBA 顺序 |
 
-在 Editor 的 **Project → resources** 选择文件。Inspector 读取同名 SPIR-V，展示当前构建的默认值、宏、阶段、绑定、字节偏移和顶点输入。**Source** 切到声明源码。面板只读，修改源码后需要重新构建并启动。三角形使用白色 Tint、1 倍 Exposure 和 Saturation。着色器的默认值按反射偏移上传，填充字节和未公开的字段置零。
+## 构建和切换
 
-## 构建及对外 API
-
-使用 .NET 11 SDK 和 Vulkan SDK。将 `glslc` 放在 PATH，测试还使用 `spirv-val`。构建通过 NuGet 获取 [GPLEX 和 GPPG](https://github.com/ernstc/YaccLexTools)，从 [Shader.l](../Tools/ShaderCompiler/Shader.l) 和 [Shader.y](../Tools/ShaderCompiler/Shader.y) 生成 C#，输出留在 `obj/`。编译器和原生反射库只在构建工具中使用。
+使用 .NET 11 SDK 和 Vulkan SDK。将 `glslc` 放在 PATH，测试还使用 `spirv-val`。构建通过 NuGet 获取 [GPLEX 和 GPPG](https://github.com/ernstc/YaccLexTools)，从 [Shader.l](../Tools/ShaderCompiler/Shader.l) 和 [Shader.y](../Tools/ShaderCompiler/Shader.y) 生成 C#。编译器和原生反射库仅供构建工具使用。
 
 ```powershell
 dotnet build Toy3D.slnx -c Release
 dotnet run --project testcase/Shaders -c Release
-dotnet run --project Tools/ShaderCompiler -c Release -- resources/triangle.shader Runtime/obj/variants/unclamped -DCLAMP_OUTPUT=0
+dotnet run --project Tools/ShaderCompiler -c Release -- resources/triangle.shader Runtime/obj/variants
+dotnet run -c Release -- -DCOLOR_MODE=1 -DCLAMP_OUTPUT=0
 ```
 
-工具项目可以引用 [Toy3D.ShaderCompiler](../Tools/ShaderCompiler/Toy3D.ShaderCompiler.csproj)。直接解析 GLSL 返回源码中写出的宏、函数、变量、layout 限定符和块成员。选择宏变体后，编译器先用 `glslc -E` 选出活动分支，再解析接口。函数体内检查分隔符嵌套，表达式语义、类型检查和优化由 `glslc` 负责。
+构建工具的 `-DNAME=value` 更改默认组合，保留全部枚举值。Player 的同名选项从已编译的组合中选择，放在可选的 `--allocator` 后、`--profile-frames` 前。按 **V** 循环切换。Editor 在 **Project → resources → triangle.shader → Defines** 中选择，**Reset scene** 恢复默认值。Inspector 会同步显示所选组合的属性、材质字段、阶段和实际绑定。修改源码后需重新构建。
+
+## 对外 API
+
+工具项目可以引用 [Toy3D.ShaderCompiler](../Tools/ShaderCompiler/Toy3D.ShaderCompiler.csproj)。`ShaderParser.ParseGlsl` 用于查看 GLSL 声明，`ShaderParser.ParseShader` 解析不依赖文件包含的着色器文本。有包含文件时使用下列基于路径的 API。
 
 ```csharp
 using Toy3D.Shaders.Compiler;
 
-var definition = ShaderParser.ParseShader(File.ReadAllText("resources/triangle.shader"));
-var declarations = ShaderParser.ParseGlsl(File.ReadAllText("resources/triangle.frag"));
-var shader = new ShaderCompiler().Compile("resources/triangle.shader",
-    new Dictionary<string, int> { ["CLAMP_OUTPUT"] = 0 });
-var active = shader.Fragment.Source.Declarations;
-var bindings = shader.Interface.Bindings;
-var fragmentBytes = shader.Fragment.Spirv;
+var compiler = new ShaderCompiler();
+var stats = compiler.CompileVariants("resources/triangle.shader", "Runtime/obj/variants");
+var preview = compiler.Compile("resources/triangle.shader", new Dictionary<string, int> { ["COLOR_MODE"] = 1 });
+var declarations = preview.Fragment.Source.Declarations;
+var bindings = preview.Interface.Bindings;
 ```
 
-在 Player 中读取着色器只需 [Toy3D.Shaders](Toy3D.Shaders.csproj)，创建布局使用 Runtime。单个模块可用 `SpirvShader.Load(path).Interface` 读取完整接口。创建图形管线前用 `ShaderProgram.Load` 检查两个阶段属于同一个变体。以下片段中的 Vulkan 对象由调用方提供。
+程序运行时只需 [Toy3D.Shaders](Toy3D.Shaders.csproj) 和构建产物。使用无扩展名的资源路径和宏字典选择组合，未指定的项使用默认值。未知宏、未编译值、改变固定宏都会报错。
 
 ```csharp
 using Toy3D.Shaders;
-using Toy3D.Vulkan;
 
-var program = ShaderProgram.Load("resources/triangle.vert.spv", "resources/triangle.frag.spv");
-var metadata = program.Interface;
-var defaults = metadata.CreateMaterialDefaults();
-using var layout = new VulkanShaderLayout(vk, physicalDevice, device, metadata);
-// layout.Sets[set] 用于分配描述符集，layout.Pipeline 用于创建管线和录制命令。
+var stem = Path.Combine(AppContext.BaseDirectory, "resources", "triangle");
+var variant = ShaderVariant.Load(stem, new Dictionary<string, int> { ["COLOR_MODE"] = 1 });
+var layout = variant.Interface;
+var defaults = layout.CreateMaterialDefaults();
 ```
 
-[TriangleRenderer](../Runtime/TriangleRenderer.cs) 负责实际的顶点流、材质资源和每次绘制的数据。布局生成器会合并兼容的跨阶段绑定、保留静态描述符数组长度、为空缺的 set 创建空布局，并根据阶段和偏移生成推送常量范围。宿主仍需为每个实际资源提供缓冲区、纹理或采样器。三角形的宿主接口只接受位置、颜色、一个材质 UBO 和三个 `vec2` 的绘制常量。
+[TriangleRenderer](../Runtime/TriangleRenderer.cs) 可直接调用 `renderer.SelectVariant(variant)`。它支持位置、颜色、一个材质 UBO 和三个 `vec2` 的绘制常量，这些输入可以按组合省略。其他资源由使用该着色器的宿主提供。[VulkanShaderLayout](../Runtime/Vulkan/VulkanShaderLayout.cs) 按所选组合创建描述符集布局和管线布局，支持稀疏 set、静态数组及按阶段划分的推送常量。
 
-## 格式和边界
+## 存储、内存和校验
 
-- 目标为 Vulkan 1.4、SPIR-V 1.6，小端序。`Toy3D/1 ` 后跟 64 个十六进制字符的 SHA-256 和 UTF-8 JSON。JSON 中含声明、实际宏值、各阶段的输入输出、描述符、常量范围、块字段与原模块摘要。摘要用于发现文件损坏和混用，不能证明文件来源。只加载可信构建产物。
-- 一个模块最多 16 MB，单条接口字符串最多 65535 字节。每个阶段的源码和预处理输出各限 1 MB。当前不解析外部 `#include`。调试指令保留供反射使用，可能包含预处理过的 GLSL。
-- 当前的 GLSL 接口语法面向 Vulkan 图形阶段的常规声明。跨阶段 I/O 支持按 location 匹配的标量和向量。描述符集编号支持 0 到 31，实际还受物理设备限制。运行时长度的描述符数组需要额外的容量策略，当前拒绝。暴露的属性须保留在优化后的材质块内。
-- [测试](../testcase/Shaders/Program.cs) 使用真实编译器和验证器，覆盖两种宏变体、稀疏 set、共享绑定、描述符数组、非零推送偏移、材质对齐、损坏数据和阶段不匹配。
+- `triangle.variants` 保存宏表、定长索引行和去重数据。根据按名称排序的宏及各自的取值顺序计算混合进制索引。每行的六个偏移分别指向 Pass 名、属性表、顶点与片元布局、顶点与片元代码记录。每类记录按 SHA-256 查找并逐字节核对，两个代码不同的阶段可共享布局，字段名不同的布局也可共享可执行代码。统计中的字节数仅计可执行 SPIR-V。
+- `triangle.vert.spv` 和 `triangle.frag.spv` 保存默认组合的两个标准模块，包含可独立读取的接口。使用 `SpirvShader.Load` 读取单个文件，用 `ShaderProgram.Load` 核对默认配对。变体索引复用这两个模块的代码，并在读取时跳过内嵌的默认接口。其余独有代码直接存放在 `.variants` 中。发布时应将三份产物一起部署。
+- [ShaderVariant.Load](ShaderVariant.cs) 只读取宏表、一行索引和所引用的元数据。创建管线时通过 `ReadVertex`、`ReadFragment` 填充调用方提供的精确大小的 `Span<uint>`。Runtime 在 Vulkan 调用返回后释放临时内存，不保留字节码或文件句柄。切换或隐藏时，在上一帧的 fence 完成后释放旧管线、布局、描述符池及材质分配。
+- 目标为 Vulkan 1.4、SPIR-V 1.6，小端序。单个模块最多 16 MB，单项元数据最多 65535 字节。摘要用于发现损坏和混用，不能证明来源。只加载可信构建产物。
+- [测试](../testcase/Shaders/Program.cs) 覆盖完整组合、条件 Pass、独立去重、按需读取、损坏文件、包含路径、稀疏 set、共享绑定、描述符数组、非零推送偏移、材质对齐和阶段匹配。

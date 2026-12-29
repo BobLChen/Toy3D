@@ -9,11 +9,11 @@ namespace Toy3D.Shaders;
 // identifies the complete variant, including the hashes of the original compiler output.
 public sealed class SpirvShader
 {
-    private const int MaxBytes = 16 * 1024 * 1024;
+    internal const int MaxBytes = 16 * 1024 * 1024;
     private const int HeaderWords = 5;
     private const ushort OpEntryPoint = 15, OpModuleProcessed = 330;
     private static ReadOnlySpan<byte> Marker => "Toy3D/1 "u8;
-    private static readonly JsonSerializerOptions Options = new()
+    internal static readonly JsonSerializerOptions Options = new()
     {
         RespectNullableAnnotations = true,
         RespectRequiredConstructorParameters = true,
@@ -116,7 +116,7 @@ public sealed class SpirvShader
         return MemoryMarshal.Cast<byte, uint>(bytes);
     }
 
-    private static (ShaderStageFlags Stage, int Offset, int Count) Inspect(ReadOnlySpan<uint> words)
+    internal static (ShaderStageFlags Stage, int Offset, int Count) Inspect(ReadOnlySpan<uint> words)
     {
         if (words.Length < HeaderWords || words[0] != 0x07230203 || words[1] != 0x00010600 || words[4] != 0)
             throw new InvalidDataException("Expected SPIR-V 1.6.");

@@ -1,7 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace Toy3D.Shaders.Compiler;
 
@@ -12,52 +13,105 @@ public sealed class ShaderCompiler(string glslc = "glslc")
 {
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
+    private sealed record Stage(GlslSource Source, ShaderBytecode Bytecode);
+    private sealed record ProgramData(ShaderDefinition Definition, Stage Vertex, Stage Fragment);
+
     public CompiledShader Compile(string path, IReadOnlyDictionary<string, int>? overrides = null)
     {
-        var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
-        var definition = ShaderParser.ParseShader(ReadSource(path));
-        if (overrides != null)
+        var compile = Prepare(path, overrides, out var definition);
+        var program = compile(definition);
+        var vertex = program.Vertex;
+        var fragment = program.Fragment;
+        var metadata = new ShaderInterface(program.Definition, vertex.Bytecode.Info, fragment.Bytecode.Info);
+        return new(metadata, new(vertex.Source, SpirvShader.Pack(vertex.Bytecode.Code, metadata)),
+            new(fragment.Source, SpirvShader.Pack(fragment.Bytecode.Code, metadata)));
+    }
+
+    public ShaderVariantStats CompileVariants(string path, string outputDirectory,
+        IReadOnlyDictionary<string, int>? defaults = null)
+    {
+        var compile = Prepare(path, defaults, out var definition);
+        Directory.CreateDirectory(outputDirectory);
+        var stem = Path.Combine(outputDirectory, Path.GetFileNameWithoutExtension(path));
+        return ShaderVariant.Pack(stem, definition, selected =>
         {
-            foreach (var (name, value) in overrides)
+            var program = compile(selected);
+            return (program.Definition, program.Vertex.Bytecode, program.Fragment.Bytecode);
+        });
+    }
+
+    private Func<ShaderDefinition, ProgramData> Prepare(string path, IReadOnlyDictionary<string, int>? defaults,
+        out ShaderDefinition definition)
+    {
+        var source = ShaderSource.Read(path);
+        (definition, int end) = ShaderParser.ParseHeader(source);
+        if (defaults != null)
+        {
+            foreach (var (name, value) in defaults)
             {
                 if (!definition.Defines.ContainsKey(name)) throw new InvalidDataException($"Unknown macro '{name}'.");
+                if (definition.DefineOptions.TryGetValue(name, out var options))
+                {
+                    int index = Array.IndexOf(options, value);
+                    if (index < 0) throw new InvalidDataException($"Invalid value for '{name}': {value}.");
+                    (options[0], options[index]) = (options[index], options[0]);
+                }
                 definition.Defines[name] = value;
             }
         }
 
-        var (vs, vertex) = CompileStage(definition.Vertex, "vert");
-        var (fs, fragment) = CompileStage(definition.Fragment, "frag");
-        var metadata = new ShaderInterface(definition, SpirvReflection.Read(vertex), SpirvReflection.Read(fragment));
-        return new(metadata, new(vs, SpirvShader.Pack(vertex, metadata)), new(fs, SpirvShader.Pack(fragment, metadata)));
-
-        (GlslSource, byte[]) CompileStage(string file, string stage)
+        var cache = new Dictionary<(string, string), Stage>();
+        return selected =>
         {
-            if (!Regex.IsMatch(file, @"\A[A-Za-z0-9_][A-Za-z0-9_.-]*\." + stage + @"\z"))
-                throw new InvalidDataException($"Expected a local .{stage} file name.");
-            var stagePath = Path.Combine(directory, file);
-            if (File.GetAttributes(stagePath).HasFlag(FileAttributes.ReparsePoint))
-                throw new InvalidDataException($"Expected a regular file for {file}.");
-            var source = ReadSource(stagePath);
-            // No external include resolver in this format. Do not let glslc read arbitrary files.
-            var logical = source.ReplaceLineEndings("\n").Replace("\\\n", "");
-            var directives = Regex.Replace(logical, @"/\*.*?\*/|//[^\r\n]*", " ",
-                RegexOptions.Singleline | RegexOptions.NonBacktracking);
-            if (Regex.IsMatch(directives, @"#\s*include\b"))
-                throw new InvalidDataException($"External #include is unsupported in {file}.");
+            var expanded = Preprocess(path, source, end, selected.Defines);
+            var (active, vs, fs) = ShaderParser.ParseProgram(expanded);
+            active = active with { Defines = selected.Defines, DefineOptions = selected.DefineOptions };
+            return new(active, CompileStage("vert", vs), CompileStage("frag", fs));
+        };
 
-            var expanded = Utf8.GetString(Run(file, source, stage, definition.Defines));
-            var parsed = ShaderParser.ParseGlsl(expanded);
-            var code = Run(file, expanded, stage, null);
-            return (parsed, code);
+        Stage CompileStage(string stage, string glsl)
+        {
+            var key = (stage, glsl);
+            if (cache.TryGetValue(key, out var result)) return result;
+            var parsed = ShaderParser.ParseGlsl(glsl);
+            var raw = Run(path, "#version 450\n" + glsl, stage, null);
+            var layout = SpirvReflection.Read(raw);
+            var code = StripDebug(raw);
+            var hash = Convert.ToHexString(SHA256.HashData(code));
+            result = new Stage(parsed, new ShaderBytecode(layout with { CodeHash = hash }, code));
+            cache.Add(key, result);
+            return result;
         }
     }
 
-    private static string ReadSource(string path)
+    internal string Preprocess(string path, string source, int headerEnd, Dictionary<string, int> defines)
     {
-        using var file = File.OpenRead(path);
-        if (file.Length > 1024 * 1024) throw new InvalidDataException($"Source '{path}' exceeds 1 MB.");
-        using var reader = new StreamReader(file, Utf8);
-        return reader.ReadToEnd();
+        // The GLSL preprocessor needs string tokens for labels and pass names. Enable them
+        // for this pass only, before the manifest and individual stages are parsed.
+        const string preamble = "#version 450\n#extension GL_EXT_debug_printf : enable\n";
+        var expanded = Utf8.GetString(Run(path, preamble + source[headerEnd..], "vert", defines)).ReplaceLineEndings("\n");
+        var secondLine = expanded.IndexOf('\n', expanded.IndexOf('\n') + 1);
+        if (secondLine < 0) throw new InvalidDataException("Incomplete shader preprocessor output.");
+        return source[..headerEnd] + expanded[(secondLine + 1)..];
+    }
+
+    // Reflect names before stripping them. Two variants can name their parameters differently
+    // yet share the exact same executable module. OpString can be referenced by shader instructions.
+    private static byte[] StripDebug(byte[] code)
+    {
+        var words = MemoryMarshal.Cast<byte, uint>(code.AsSpan());
+        if (code.Length % 4 != 0 || words.Length < 5) throw new InvalidDataException("Invalid glslc output.");
+        int next = 5;
+        for (int i = 5, size; i < words.Length; i += size)
+        {
+            size = (int)(words[i] >> 16);
+            if (size == 0 || size > words.Length - i) throw new InvalidDataException("Invalid glslc instruction.");
+            // OpSourceContinued, OpSource, OpSourceExtension, OpName, OpMemberName, OpLine, OpNoLine, OpModuleProcessed
+            if ((ushort)words[i] is 2 or 3 or 4 or 5 or 6 or 8 or 317 or 330) continue;
+            words.Slice(i, size).CopyTo(words[next..]);
+            next += size;
+        }
+        return code[..(next * sizeof(uint))];
     }
 
     private byte[] Run(string file, string source, string stage, Dictionary<string, int>? defines)

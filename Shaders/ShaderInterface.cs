@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text.Json.Serialization;
 using Silk.NET.Vulkan;
 
 namespace Toy3D.Shaders;
@@ -22,11 +23,71 @@ public sealed record ShaderProperty(string Name, string Label, PropertyKind Kind
 public sealed record ShaderDefinition(string Name, ShaderProperty[] Properties, Dictionary<string, int> Defines,
     string Pass, string Vertex, string Fragment)
 {
+    public const int MaxVariants = 1024;
+    public Dictionary<string, int[]> DefineOptions { get; init; } = new(StringComparer.Ordinal);
+
+    [JsonIgnore]
+    public int VariantCount
+    {
+        get
+        {
+            int count = 1;
+            foreach (var options in DefineOptions.Values)
+            {
+                if (options == null || options.Length < 2 || options.Length > MaxVariants / count)
+                    throw new InvalidDataException($"Expected at least two choices per macro and at most {MaxVariants} variants.");
+                count *= options.Length;
+            }
+            return count;
+        }
+    }
+
+    // A mixed-radix index keeps the on-disk lookup independent of dictionary iteration order.
+    public int VariantIndex(IReadOnlyDictionary<string, int> overrides)
+    {
+        foreach (var (name, value) in overrides)
+        {
+            if (!Defines.TryGetValue(name, out var current))
+                throw new InvalidDataException($"Unknown macro '{name}'.");
+            if (!DefineOptions.ContainsKey(name) && value != current)
+                throw new InvalidDataException($"Macro '{name}' is fixed at {current}.");
+        }
+
+        int index = 0;
+        foreach (var name in DefineOptions.Keys.Order(StringComparer.Ordinal))
+        {
+            var options = DefineOptions[name];
+            var value = overrides.TryGetValue(name, out var selected) ? selected : options[0];
+            var digit = Array.IndexOf(options, value);
+            if (digit < 0) throw new InvalidDataException($"Invalid value for '{name}': {value}.");
+            index = index * options.Length + digit;
+        }
+        return index;
+    }
+
+    public ShaderDefinition Variant(int index)
+    {
+        if ((uint)index >= VariantCount) throw new ArgumentOutOfRangeException(nameof(index));
+        var selected = new Dictionary<string, int>(Defines, StringComparer.Ordinal);
+        foreach (var name in DefineOptions.Keys.OrderDescending(StringComparer.Ordinal))
+        {
+            var options = DefineOptions[name];
+            selected[name] = options[index % options.Length];
+            index /= options.Length;
+        }
+        return this with { Defines = selected };
+    }
+
     public void Validate()
     {
         if (string.IsNullOrWhiteSpace(Name) || string.IsNullOrWhiteSpace(Pass) ||
             string.IsNullOrWhiteSpace(Vertex) || string.IsNullOrWhiteSpace(Fragment))
-            throw new InvalidDataException("A named shader, pass and both stage files are required.");
+            throw new InvalidDataException("A named shader, pass and both entry points are required.");
+        _ = VariantCount;
+        foreach (var (name, options) in DefineOptions)
+            if (!Defines.TryGetValue(name, out var value) || !options.Contains(value) ||
+                options.Distinct().Count() != options.Length)
+                throw new InvalidDataException($"Invalid or duplicate choices for macro '{name}'.");
         var names = new HashSet<string>(Defines.Keys, StringComparer.Ordinal);
         foreach (var property in Properties)
         {

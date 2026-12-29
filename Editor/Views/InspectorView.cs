@@ -27,8 +27,6 @@ public sealed partial class InspectorView : WorkspaceView
             Children =
             {
                 Shader("triangle.shader", "Code", Highlight),
-                Shader("triangle.vert", "Vertex", Green),
-                Shader("triangle.frag", "Fragment", Purple),
             },
         });
         Section(properties, "ActionsHeader", "Quick Actions", "Bolt", new ContentControl

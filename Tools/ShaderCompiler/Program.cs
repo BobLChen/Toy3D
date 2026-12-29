@@ -20,14 +20,10 @@ try
             throw new ArgumentException($"Invalid or duplicate option '{args[i]}'.");
     }
 
-    var shader = new ShaderCompiler(glslc).Compile(args[0], overrides);
-    Directory.CreateDirectory(args[1]);
-    var stem = Path.Combine(args[1], Path.GetFileNameWithoutExtension(args[0]));
-    File.WriteAllBytes(stem + ".vert.spv", shader.Vertex.Spirv);
-    File.WriteAllBytes(stem + ".frag.spv", shader.Fragment.Spirv);
-    var info = shader.Interface;
-    Console.WriteLine($"{info.Definition.Name}/{info.Definition.Pass}: {info.Definition.Properties.Length} properties, " +
-        $"{info.Bindings.Length} descriptors, {info.PushConstants.Length} push ranges.");
+    var stats = new ShaderCompiler(glslc).CompileVariants(args[0], args[1], overrides);
+    Console.WriteLine($"{Path.GetFileName(args[0])}: {stats.Variants} variants, " +
+        $"{stats.UniqueStages}/{stats.Variants * 2} unique stages, " +
+        $"{stats.PropertySets} property sets, {stats.StageLayouts} stage layouts, SPIR-V {stats.TotalBytes} -> {stats.UniqueBytes} bytes.");
     return 0;
 }
 catch (Exception ex)
