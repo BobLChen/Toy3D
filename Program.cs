@@ -18,7 +18,8 @@ try
             "tlsf" => BufferAlgorithms.Tlsf,
             "first-fit" => BufferAlgorithms.FirstFit,
             "linear" => BufferAlgorithms.Linear,
-            _ => throw new ArgumentException("Expected --allocator tlsf|first-fit|linear."),
+            "buddy" => BufferAlgorithms.Buddy,
+            _ => throw new ArgumentException("Expected --allocator tlsf|first-fit|linear|buddy."),
         } : throw new ArgumentException("Missing --allocator value.");
         args = args[2..];
     }
@@ -53,6 +54,7 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
             Key.F1 => BufferAlgorithms.Tlsf,
             Key.F2 => BufferAlgorithms.FirstFit,
             Key.F3 => BufferAlgorithms.Linear,
+            Key.F4 => BufferAlgorithms.Buddy,
             _ => strategy,
         };
     }
@@ -70,7 +72,7 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     void ShowStrategy()
     {
         window.Title = $"Toy3D Vulkan Triangle [{strategy.Name}]";
-        Console.WriteLine($"[Buffer allocator] {strategy.Name} (F1 TLSF, F2 First Fit, F3 Linear)");
+        Console.WriteLine($"[Buffer allocator] {strategy.Name} (F1 TLSF, F2 First Fit, F3 Linear, F4 Buddy)");
     }
 
     Console.WriteLine($"Toy3D | {RuntimeInformation.FrameworkDescription} | {renderer.DeviceName}");

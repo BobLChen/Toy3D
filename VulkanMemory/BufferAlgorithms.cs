@@ -13,6 +13,8 @@ public static class BufferAlgorithms
         size => new VmaRanges(size, VirtualBlockCreateFlagBits.LinearAlgorithmBit));
 
     public static AllocationStrategy FirstFit { get; } = new("first-fit", size => new FirstFitAllocator(size));
+
+    public static AllocationStrategy Buddy { get; } = new("buddy", size => new BuddyAllocator(size));
 }
 
 // VMA virtual blocks manage offsets only. Never expose their native allocation handles to callers.

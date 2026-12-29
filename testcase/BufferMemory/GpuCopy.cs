@@ -154,7 +154,7 @@ internal static unsafe class GpuCopy
                 if (!bytes.SequenceEqual(transfer.Expected))
                     throw new InvalidOperationException("Incorrect GPU readback.");
             }
-            Console.WriteLine($"\n三种算法共复制 {transfers.Count} 个区间，覆盖 {sizes.Length} 档尺寸。切换算法、Fence 延迟回收和逐字节比对通过。");
+            Console.WriteLine($"\n{strategies.Length} 种算法共复制 {transfers.Count} 个区间，覆盖 {sizes.Length} 档尺寸。切换算法、Fence 延迟回收和逐字节比对通过。");
         }
         finally
         {

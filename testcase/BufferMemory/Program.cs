@@ -15,13 +15,15 @@ Console.WriteLine("Debug 构建，仅供功能检查。性能对比请使用 Rel
 Console.WriteLine("Release 构建，关闭分层编译。\n");
 #endif
 Console.WriteLine($"{RuntimeInformation.FrameworkDescription} · {RuntimeInformation.OSDescription} · {RuntimeInformation.ProcessArchitecture} · {Environment.ProcessorCount} 个逻辑处理器\n");
-AllocationStrategy[] strategies = [BufferAlgorithms.Tlsf, BufferAlgorithms.FirstFit, BufferAlgorithms.Linear];
+AllocationStrategy[] strategies =
+    [BufferAlgorithms.Tlsf, BufferAlgorithms.FirstFit, BufferAlgorithms.Linear, BufferAlgorithms.Buddy];
 foreach (var strategy in strategies)
 {
     CheckRanges(strategy);
 }
+CheckBuddy();
 CheckPool();
-Console.WriteLine("三种算法的基础回归、运行中切换、延迟回收和失效句柄检查通过。\n");
+Console.WriteLine($"{strategies.Length} 种算法的基础回归、Buddy 分裂与合并、运行中切换、延迟回收和失效句柄检查通过。\n");
 StressCases.Run(strategies);
 PerformanceCases.Run(strategies);
 MemoryCases.Run(strategies);
@@ -77,6 +79,54 @@ static void CheckRanges(AllocationStrategy strategy)
     ranges.Free(first);
 }
 
+static void CheckBuddy()
+{
+    using var ranges = new BuddyAllocator(64);
+    var offsets = new ulong[8];
+    for (int i = 0; i < offsets.Length; i++)
+    {
+        Require(ranges.TryAllocate(5, 4, out offsets[i]) && offsets[i] == (ulong)i * 8);
+    }
+    Require(ranges.ReservedBytes == 64 && !ranges.TryAllocate(1, 1, out _));
+    ranges.Free(offsets[1]);
+    ranges.Free(offsets[2]);
+    // Adjacent blocks at offsets 8 and 16 belong to different pairs.
+    Require(!ranges.TryAllocate(16, 1, out _));
+    ranges.Free(offsets[0]);
+    Require(ranges.TryAllocate(9, 1, out var merged) && merged == 0);
+    Reject<ArgumentException>(() => ranges.Free(offsets[1]));
+    ranges.Free(merged);
+    foreach (int i in new[] { 6, 4, 7, 5, 3 }) ranges.Free(offsets[i]);
+    Require(ranges.ReservedBytes == 0);
+    Require(ranges.TryAllocate(1, 32, out var aligned) && ranges.ReservedBytes == 32);
+    ranges.Free(aligned);
+    Require(ranges.TryAllocate(63, 1, out var all) && all == 0 && ranges.ReservedBytes == 64);
+    ranges.Free(all);
+
+    using var uneven = new BuddyAllocator(13);
+    Require(uneven.TryAllocate(8, 1, out var head) && head == 0);
+    Require(uneven.TryAllocate(4, 1, out var tail) && tail == 8);
+    Require(uneven.TryAllocate(1, 1, out var last) && last == 12);
+    uneven.Free(tail);
+    uneven.Free(head);
+    Require(!uneven.TryAllocate(9, 1, out _));
+    uneven.Free(last);
+    Require(uneven.TryAllocate(13, 1, out var exact) && exact == 0 && uneven.ReservedBytes == 13);
+    uneven.Free(exact);
+    Require(uneven.TryAllocate(1, 128, out var largeAlignment) && largeAlignment == 0);
+    uneven.Free(largeAlignment);
+
+    using var wide = new BuddyAllocator(ulong.MaxValue);
+    Require(wide.TryAllocate(1UL << 63, 1, out var high) && high == 0);
+    Require(wide.TryAllocate(1, 1, out var end) && end == ulong.MaxValue - 1);
+    wide.Free(high);
+    wide.Free(end);
+    Require(wide.TryAllocate(ulong.MaxValue, 1, out var whole) && whole == 0);
+    wide.Free(whole);
+    wide.Dispose();
+    Reject<ObjectDisposedException>(() => wide.TryAllocate(1, 1, out _));
+}
+
 static void CheckPool()
 {
     var custom = new AllocationStrategy("custom", size => new FirstFitAllocator(size));
@@ -110,6 +160,13 @@ static void CheckPool()
     Require(pool.BlockCount == 0);
     pool.Retire(pool.Allocate(65), 0);
     Require(pool.BlockCount == 0 && pool.LiveCount == 0);
+    pool.SwitchStrategy(BufferAlgorithms.Buddy);
+    var previous = pool.Allocate(65);
+    pool.Retire(previous, 4);
+    pool.SwitchStrategy(BufferAlgorithms.Tlsf);
+    Require(pool.PendingCount == 1 && pool.BlockCount == 1);
+    pool.Collect(4);
+    Require(pool.BlockCount == 0);
 }
 
 static void Require(bool condition, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)

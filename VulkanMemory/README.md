@@ -7,6 +7,9 @@
 | `BufferAlgorithms.Tlsf` | VMA 默认的 TLSF 虚拟块 | 大小、寿命不同的通用分配，主项目默认值 |
 | `BufferAlgorithms.FirstFit` | 纯 C#，按地址找首个能容纳请求的空闲区间，释放时合并相邻区间 | 需要按地址优先复用空洞，便于观察分配过程 |
 | `BufferAlgorithms.Linear` | VMA 线性虚拟块 | 按批次释放、栈式或先进先出的临时数据。中间的空洞可能要等到后续回收才能复用 |
+| `BufferAlgorithms.Buddy` | [纯 C# 二进制伙伴分配器](../Memory/BuddyAllocator.cs)，按大小分级查找、拆分和合并 | 频繁分配、释放，尺寸接近 2 的幂，允许部分空间用于取整 |
+
+Buddy 按申请长度和对齐值中的较大者向上取整到 2 的幂。释放时用偏移与块大小做异或找出伙伴，仅在两块同级且都空闲时合并。容量可为任意正整数，分配器会把它拆成若干对齐的根块。如果申请或对齐超过最大根块，只有整页空闲且长度足够时才能从偏移 0 独占该页。`BufferSlice.Size` 始终保留请求长度，`BuddyAllocator.ReservedBytes` 包含取整开销。
 
 `SwitchStrategy` 对新申请生效。旧区间保留原来的句柄和偏移，仍由原算法回收。切换期间多个算法的块可以共存，峰值内存可能增加。非当前策略的块清空后立即销毁。当前策略最多缓存一个标准大小的空块，超大请求单独建块，用完即释放。切换范围是 Buffer 内的子分配，底层 `VkDeviceMemory` 仍由 VMA 管理。
 
@@ -46,7 +49,7 @@ pool.SwitchStrategy(strategy);
 
 ### 验证
 
-在仓库根目录运行。第一条命令覆盖三种算法的边界、随机分配、切换和延迟释放，输出各算法的耗时和元数据开销，无需 GPU。第二条增加 Vulkan 1.4 设备 Buffer 压力测试与 Fence 同步读回。详见[测试方法](../testcase/README.md)和[实测报告](../testcase/BufferMemory/RESULTS.md)。
+在仓库根目录运行。第一条命令覆盖四种算法的边界、随机分配、切换和延迟释放，输出各算法的耗时和元数据开销，无需 GPU。第二条增加 Vulkan 1.4 设备 Buffer 压力测试与 Fence 同步读回。详见[测试方法](../testcase/README.md)和[实测报告](../testcase/BufferMemory/RESULTS.md)。
 
 ```powershell
 dotnet run --project testcase/BufferMemory/BufferMemory.csproj -c Release

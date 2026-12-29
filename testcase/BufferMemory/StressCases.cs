@@ -56,9 +56,11 @@ internal static class StressCases
         {
             for (ulong alignment = 1; alignment <= 65_536; alignment <<= 1)
             {
-                if (!ranges.TryAllocate(1, 1, out var prefix) || prefix != 0 ||
+                // A buddy allocator can satisfy the first byte from the smaller root at the tail.
+                if (!ranges.TryAllocate(1, 1, out var prefix) || prefix >= capacity ||
                     !ranges.TryAllocate((ulong)size, alignment, out var start) ||
-                    start == 0 || start % alignment != 0 || start > capacity - (ulong)size)
+                    start % alignment != 0 || start > capacity - (ulong)size ||
+                    (prefix >= start && prefix < start + (ulong)size))
                 {
                     throw new InvalidOperationException($"{strategy.Name} failed size {size}, alignment {alignment}.");
                 }
@@ -70,13 +72,26 @@ internal static class StressCases
         const ulong fourGb = 1UL << 32;
         using var wide = strategy.Create(fourGb + 131_072);
         if (!wide.TryAllocate(fourGb + 1, 1, out var first) || first != 0 ||
-            !wide.TryAllocate(65_536, 65_536, out var second) || second != fourGb + 65_536 ||
             wide.TryAllocate(fourGb + 131_073, 1, out _))
+            throw new InvalidOperationException($"{strategy.Name} failed the oversized request check.");
+        bool fits = wide.TryAllocate(65_536, 65_536, out var second);
+        // The first request exceeds the largest buddy root and holds this entire non-power-of-two page.
+        if (wide is BuddyAllocator ? fits : !fits || second != fourGb + 65_536)
+            throw new InvalidOperationException($"{strategy.Name} mishandled the non-power-of-two tail.");
+        if (fits) wide.Free(second);
+        wide.Free(first);
+
+        // All four algorithms must be able to address both aligned 64 KB ranges beyond the 4 GB boundary.
+        if (!wide.TryAllocate(fourGb, 1, out first) || first != 0 ||
+            !wide.TryAllocate(65_536, 65_536, out second) || second != fourGb ||
+            !wide.TryAllocate(65_536, 65_536, out var third) || third != fourGb + 65_536 ||
+            wide.TryAllocate(1, 1, out _))
         {
             throw new InvalidOperationException($"{strategy.Name} failed the 64-bit offset check.");
         }
         wide.Free(first);
         wide.Free(second);
+        wide.Free(third);
     }
 
     private static (int Success, int Freed) Exercise(AllocationStrategy strategy, int min, int max, Lifetime lifetime, int seed)

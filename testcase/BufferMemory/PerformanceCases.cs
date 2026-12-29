@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Numerics;
 using BufferRanges;
 
 internal static class PerformanceCases
@@ -34,16 +35,18 @@ internal static class PerformanceCases
             for (int b = 0; b < batches.Length; b++)
             {
                 var requests = new Request[count];
-                ulong worst = 0;
+                ulong padded = 0, rounded = 0;
                 for (int i = 0; i < count; i++)
                 {
                     int exp = random.Next(26);
                     int size = min == 0 ? random.Next(1 << exp, 2 << exp) : random.Next(min, max + 1);
                     ulong alignment = 1UL << random.Next(minBits, maxBits + 1);
                     requests[i] = new Request((ulong)size, alignment);
-                    worst += (ulong)size + alignment - 1;
+                    padded += (ulong)size + alignment - 1;
+                    rounded += BitOperations.RoundUpToPowerOf2(Math.Max((ulong)size, alignment));
                 }
-                capacity = Math.Max(capacity, worst);
+                // Give every strategy the same headroom. Rejections are measured only in StressCases.
+                capacity = Math.Max(capacity, Math.Max(padded, rounded));
                 var release = Enumerable.Range(0, count).ToArray();
                 if (order == Order.Stack) Array.Reverse(release);
                 if (order == Order.Random) random.Shuffle(release);
@@ -58,6 +61,7 @@ internal static class PerformanceCases
                 }
                 batches[b] = new Batch(requests, release);
             }
+            capacity = BitOperations.RoundUpToPowerOf2(capacity);
             foreach (var strategy in strategies) Measure(name, strategy, capacity, batches, count);
         }
     }
