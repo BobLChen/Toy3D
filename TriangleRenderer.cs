@@ -1,9 +1,11 @@
 using System.Runtime.InteropServices;
+using BufferRanges;
 using RuntimeProfiling;
 using Silk.NET.Maths;
 using Silk.NET.Vulkan;
 using Silk.NET.Windowing;
 using Toy3D.Vulkan;
+using VulkanMemory;
 using static Toy3D.Vulkan.VulkanApi;
 using Semaphore = Silk.NET.Vulkan.Semaphore;
 
@@ -11,12 +13,16 @@ namespace Toy3D;
 
 internal sealed unsafe class TriangleRenderer : IDisposable
 {
+    private const uint VertexStride = 5 * sizeof(float);
     private readonly IWindow _window;
     private readonly FrameProfiler _frames;
     private readonly VulkanContext _context;
     private readonly VulkanSwapchain _swapchain;
     private readonly Vk _vk;
     private readonly Device _device;
+    private readonly BufferPool _vertexPool;
+    private BufferSlice _vertices;
+    private ulong _lastSubmission;
 
     private CommandPool _commandPool;
     private CommandBuffer _commandBuffer;
@@ -29,8 +35,9 @@ internal sealed unsafe class TriangleRenderer : IDisposable
 
     public string DeviceName => _context.DeviceName;
     public long FramesPresented { get; private set; }
+    public AllocationStrategy Strategy => _vertexPool.Strategy;
 
-    public TriangleRenderer(IWindow window, FrameProfiler frames)
+    public TriangleRenderer(IWindow window, FrameProfiler frames, AllocationStrategy strategy)
     {
         using var stage = frames.Profiler.Begin("Initialize");
         _frames = frames;
@@ -44,6 +51,9 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         _swapchain = new VulkanSwapchain(_context, frames);
         try
         {
+            _vertexPool = _context.CreateBufferPool(64 * 1024, BufferUsageFlags.VertexBufferBit,
+                BufferAccess.Upload, strategy);
+            _vertices = UploadVertices();
             CreateFrameResources();
             CreatePipelineLayout();
         }
@@ -52,6 +62,36 @@ internal sealed unsafe class TriangleRenderer : IDisposable
             Dispose();
             throw;
         }
+    }
+
+    private BufferSlice UploadVertices()
+    {
+        ReadOnlySpan<float> vertices =
+        [
+             0.00f, -0.69f, 0.20f, 0.53f, 1.00f,
+             0.71f,  0.54f, 0.13f, 0.88f, 0.49f,
+            -0.71f,  0.54f, 1.00f, 0.16f, 0.31f,
+        ];
+        var data = MemoryMarshal.AsBytes(vertices);
+        var slice = _vertexPool.Allocate((ulong)data.Length, sizeof(float));
+        try
+        {
+            _vertexPool.Write(slice, data);
+            return slice;
+        }
+        catch
+        {
+            _vertexPool.Retire(slice, 0);
+            throw;
+        }
+    }
+
+    public void SwitchStrategy(AllocationStrategy strategy)
+    {
+        _vertexPool.SwitchStrategy(strategy);
+        var next = UploadVertices();
+        _vertexPool.Retire(_vertices, _lastSubmission);
+        _vertices = next;
     }
 
     public void FramebufferResized(Vector2D<int> _) => _swapchain.RequestResize();
@@ -74,6 +114,7 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         using (profiler.Begin("WaitForFences"))
         {
             Check(_vk.WaitForFences(_device, 1, &fence, true, ulong.MaxValue), "vkWaitForFences");
+            _vertexPool.Collect(_lastSubmission);
         }
         if (!_swapchain.TryAcquire(size, _imageAvailable, out var imageIndex))
         {
@@ -92,6 +133,7 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         using (profiler.Begin("QueueSubmit2"))
         {
             Submit(fence, image.ReadyToPresent);
+            _lastSubmission++;
         }
         if (_swapchain.Present(imageIndex))
         {
@@ -195,9 +237,23 @@ internal sealed unsafe class TriangleRenderer : IDisposable
             stages[1].Stage = ShaderStageFlags.FragmentBit;
             stages[1].PNext = &fragmentShader;
 
+            var binding = new VertexInputBindingDescription
+            {
+                Stride = VertexStride,
+                InputRate = VertexInputRate.Vertex,
+            };
+            VertexInputAttributeDescription* attributes = stackalloc VertexInputAttributeDescription[]
+            {
+                new() { Location = 0, Format = Format.R32G32Sfloat },
+                new() { Location = 1, Format = Format.R32G32B32Sfloat, Offset = 2 * sizeof(float) },
+            };
             var vertexInput = new PipelineVertexInputStateCreateInfo
             {
                 SType = StructureType.PipelineVertexInputStateCreateInfo,
+                VertexBindingDescriptionCount = 1,
+                PVertexBindingDescriptions = &binding,
+                VertexAttributeDescriptionCount = 2,
+                PVertexAttributeDescriptions = attributes,
             };
             var assembly = new PipelineInputAssemblyStateCreateInfo
             {
@@ -348,6 +404,9 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         _vk.CmdSetViewport(_commandBuffer, 0, 1, &viewport);
         _vk.CmdSetScissor(_commandBuffer, 0, 1, &scissor);
         _vk.CmdBindPipeline(_commandBuffer, PipelineBindPoint.Graphics, _pipeline);
+        var buffer = _vertices.Buffer;
+        var offset = _vertices.Offset;
+        _vk.CmdBindVertexBuffers(_commandBuffer, 0, 1, &buffer, &offset);
 
         var side = (float)Math.Min(extent.Width, extent.Height);
         var positionScale = new Vector2D<float>(side / extent.Width, side / extent.Height);
@@ -415,6 +474,15 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         _disposed = true;
 
         _vk.DeviceWaitIdle(_device);
+        if (_vertexPool != null)
+        {
+            if (_vertices.Buffer.Handle != 0)
+            {
+                _vertexPool.Retire(_vertices, _lastSubmission);
+            }
+            _vertexPool.Collect(_lastSubmission);
+            _vertexPool.Dispose();
+        }
         _swapchain.Dispose();
         if (_pipeline.Handle != 0)
         {

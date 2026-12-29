@@ -25,6 +25,18 @@ dotnet run --project Examples/Triangle/Triangle.csproj -c Release
 dotnet run -c Release
 ```
 
+### 切换 Buffer 分配算法
+
+主项目使用 AMD VMA 创建顶点 Buffer。运行时按 **F1** 选择 TLSF（默认），**F2** 选择 First Fit，**F3** 选择 Linear。窗口标题显示当前算法。切换时主项目重新上传顶点，等 GPU 完成使用后回收旧区间。[单文件 Triangle 示例](Examples/Triangle/Triangle.cs) 保持独立。
+
+也可以在启动时指定 `--allocator tlsf|first-fit|linear`，与性能录制参数合用时放在 `--profile-frames` 前面。
+
+```powershell
+dotnet run -c Release -- --allocator first-fit
+```
+
+[显存管理与测试](VulkanMemory/README.md) 说明如何为不同用途的池选择算法、接入自定义策略，以及按 Fence 完成进度释放区间。
+
 ### 代码与资源
 
 - [RuntimeProfiling](Profiling/README.md) 可单独引用，提供函数耗时和当前线程托管分配统计。运行 `dotnet run --project Examples/Profiling/ProfilingExample.csproj -c Release` 可查看[无窗口示例](Examples/Profiling/Program.cs)的输出。

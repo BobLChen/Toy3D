@@ -1,8 +1,10 @@
+using BufferRanges;
 using RuntimeProfiling;
 using Silk.NET.Core.Native;
 using Silk.NET.Vulkan;
 using Silk.NET.Vulkan.Extensions.KHR;
 using Silk.NET.Windowing;
+using VulkanMemory;
 using static Toy3D.Vulkan.VulkanApi;
 using Semaphore = Silk.NET.Vulkan.Semaphore;
 
@@ -15,6 +17,7 @@ internal sealed unsafe partial class VulkanContext : IDisposable
     private Instance _instance;
     private KhrSurface _surfaceApi = null!;
     private PhysicalDevice _physicalDevice;
+    private readonly VmaDevice _memory;
     private bool _disposed;
 
     public Vk Api { get; } = Vk.GetApi();
@@ -60,7 +63,10 @@ internal sealed unsafe partial class VulkanContext : IDisposable
             GraphicsFamily = selected.GraphicsFamily;
             PresentFamily = selected.PresentFamily;
             DeviceName = selected.Name;
-            CreateDevice(profileConfiguration.Profiles[selected.ProfileIndex], selected.Extensions);
+            var profile = profileConfiguration.Profiles[selected.ProfileIndex];
+            CreateDevice(profile, selected.Extensions);
+            _memory = new VmaDevice(Api, _instance, _physicalDevice, Device, profileConfiguration.ApiVersion,
+                profile.Features.Contains(VulkanFeature.BufferDeviceAddress), _memoryBudgetEnabled);
         }
         catch
         {
@@ -124,6 +130,9 @@ internal sealed unsafe partial class VulkanContext : IDisposable
         Enumerate<SurfaceFormatKHR>("vkGetPhysicalDeviceSurfaceFormatsKHR",
             (count, formats) => _surfaceApi.GetPhysicalDeviceSurfaceFormats(_physicalDevice, Surface, count, formats));
 
+    public BufferPool CreateBufferPool(ulong blockSize, BufferUsageFlags usage, BufferAccess access,
+        AllocationStrategy strategy) => _memory.CreatePool(blockSize, usage, access, strategy);
+
     public Semaphore CreateSemaphore()
     {
         var info = new SemaphoreCreateInfo { SType = StructureType.SemaphoreCreateInfo };
@@ -141,6 +150,7 @@ internal sealed unsafe partial class VulkanContext : IDisposable
 
         if (Device.Handle != 0)
         {
+            _memory?.Dispose();
             SwapchainApi?.Dispose();
             Api.DestroyDevice(Device, null);
         }

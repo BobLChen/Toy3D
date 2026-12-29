@@ -1,15 +1,30 @@
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using BufferRanges;
 using RuntimeProfiling;
+using Silk.NET.Input;
 using Silk.NET.Maths;
 using Silk.NET.Windowing;
 using Toy3D;
+using VulkanMemory;
 
 try
 {
+    var strategy = BufferAlgorithms.Tlsf;
+    if (args is ["--allocator", ..])
+    {
+        strategy = args.Length > 1 ? args[1] switch
+        {
+            "tlsf" => BufferAlgorithms.Tlsf,
+            "first-fit" => BufferAlgorithms.FirstFit,
+            "linear" => BufferAlgorithms.Linear,
+            _ => throw new ArgumentException("Expected --allocator tlsf|first-fit|linear."),
+        } : throw new ArgumentException("Missing --allocator value.");
+        args = args[2..];
+    }
     var capture = CaptureRun.Parse(args);
     using var session = new ProfileSession();
-    Run(capture, new FrameProfiler(session.Profiler));
+    Run(capture, new FrameProfiler(session.Profiler), strategy);
     return 0;
 }
 catch (Exception exception)
@@ -18,7 +33,7 @@ catch (Exception exception)
     return 1;
 }
 
-static void Run(CaptureRun? capture, FrameProfiler frames)
+static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy strategy)
 {
     var options = WindowOptions.DefaultVulkan;
     options.Title = "Toy3D Vulkan Triangle";
@@ -29,11 +44,37 @@ static void Run(CaptureRun? capture, FrameProfiler frames)
     using var window = Window.Create(options);
     window.Initialize();
 
-    using var renderer = new TriangleRenderer(window, frames);
-    window.Render += renderer.Render;
+    using var renderer = new TriangleRenderer(window, frames, strategy);
+    using var input = window.CreateInput();
+    foreach (var keyboard in input.Keyboards)
+    {
+        keyboard.KeyDown += (_, key, _) => strategy = key switch
+        {
+            Key.F1 => BufferAlgorithms.Tlsf,
+            Key.F2 => BufferAlgorithms.FirstFit,
+            Key.F3 => BufferAlgorithms.Linear,
+            _ => strategy,
+        };
+    }
+    window.Render += delta =>
+    {
+        if (strategy != renderer.Strategy)
+        {
+            renderer.SwitchStrategy(strategy);
+            ShowStrategy();
+        }
+        renderer.Render(delta);
+    };
     window.FramebufferResize += renderer.FramebufferResized;
 
+    void ShowStrategy()
+    {
+        window.Title = $"Toy3D Vulkan Triangle [{strategy.Name}]";
+        Console.WriteLine($"[Buffer allocator] {strategy.Name} (F1 TLSF, F2 First Fit, F3 Linear)");
+    }
+
     Console.WriteLine($"Toy3D | {RuntimeInformation.FrameworkDescription} | {renderer.DeviceName}");
+    ShowStrategy();
     ExceptionDispatchInfo? frameError = null;
     window.Run(() =>
     {

@@ -1,0 +1,163 @@
+using System.Runtime.InteropServices;
+using BufferRanges;
+using Silk.NET.Vulkan;
+using VulkanMemory;
+
+internal static unsafe class GpuCopy
+{
+    public static void Run(AllocationStrategy[] strategies)
+    {
+        using var vk = Vk.GetApi();
+        var app = new ApplicationInfo { SType = StructureType.ApplicationInfo, ApiVersion = Vk.MakeVersion(1, 4, 0) };
+        var create = new InstanceCreateInfo { SType = StructureType.InstanceCreateInfo, PApplicationInfo = &app };
+        Check(vk.CreateInstance(&create, null, out var instance));
+        try
+        {
+            var (gpu, family) = FindDevice(vk, instance, app.ApiVersion);
+            float priority = 1;
+            var queueInfo = new DeviceQueueCreateInfo
+            {
+                SType = StructureType.DeviceQueueCreateInfo, QueueFamilyIndex = family,
+                QueueCount = 1, PQueuePriorities = &priority,
+            };
+            var deviceInfo = new DeviceCreateInfo
+            {
+                SType = StructureType.DeviceCreateInfo, QueueCreateInfoCount = 1, PQueueCreateInfos = &queueInfo,
+            };
+            Check(vk.CreateDevice(gpu, &deviceInfo, null, out var device));
+            try
+            {
+                using var memory = new VmaDevice(vk, instance, gpu, device, app.ApiVersion);
+                Copy(vk, device, family, memory, strategies);
+            }
+            finally
+            {
+                vk.DestroyDevice(device, null);
+            }
+        }
+        finally
+        {
+            vk.DestroyInstance(instance, null);
+        }
+        Console.WriteLine("GPU copies across live allocator changes and fence collection passed.");
+    }
+
+    private static (PhysicalDevice, uint) FindDevice(Vk vk, Instance instance, uint version)
+    {
+        uint count = 0;
+        Check(vk.EnumeratePhysicalDevices(instance, &count, null));
+        var devices = new PhysicalDevice[count];
+        fixed (PhysicalDevice* list = devices)
+        {
+            Check(vk.EnumeratePhysicalDevices(instance, &count, list));
+        }
+        for (int i = 0; i < count; i++)
+        {
+            var gpu = devices[i];
+            vk.GetPhysicalDeviceProperties(gpu, out var properties);
+            if (properties.ApiVersion < version) continue;
+
+            uint length = 0;
+            vk.GetPhysicalDeviceQueueFamilyProperties(gpu, &length, null);
+            var families = new QueueFamilyProperties[length];
+            fixed (QueueFamilyProperties* list = families)
+            {
+                vk.GetPhysicalDeviceQueueFamilyProperties(gpu, &length, list);
+            }
+            for (uint family = 0; family < length; family++)
+            {
+                if ((families[family].QueueFlags & QueueFlags.GraphicsBit) == 0) continue;
+                Console.WriteLine(Marshal.PtrToStringUTF8((nint)properties.DeviceName));
+                return (gpu, family);
+            }
+        }
+        throw new InvalidOperationException("A Vulkan 1.4 device with a graphics queue is required.");
+    }
+
+    private static void Copy(Vk vk, Device device, uint family, VmaDevice memory, AllocationStrategy[] strategies)
+    {
+        using var upload = memory.CreatePool(4096, BufferUsageFlags.TransferSrcBit, BufferAccess.Upload, strategies[0]);
+        using var readback = memory.CreatePool(4096, BufferUsageFlags.TransferDstBit, BufferAccess.Readback, strategies[0]);
+        var transfers = new List<(BufferSlice Source, BufferSlice Target, byte[] Expected)>();
+        var poolInfo = new CommandPoolCreateInfo { SType = StructureType.CommandPoolCreateInfo, QueueFamilyIndex = family };
+        Check(vk.CreateCommandPool(device, &poolInfo, null, out var pool));
+        Fence fence = default;
+        bool submitted = false;
+        try
+        {
+            vk.GetDeviceQueue(device, family, 0, out var queue);
+            var commandInfo = new CommandBufferAllocateInfo
+            {
+                SType = StructureType.CommandBufferAllocateInfo, CommandPool = pool, CommandBufferCount = 1,
+            };
+            CommandBuffer command;
+            Check(vk.AllocateCommandBuffers(device, &commandInfo, &command));
+            var begin = new CommandBufferBeginInfo { SType = StructureType.CommandBufferBeginInfo };
+            Check(vk.BeginCommandBuffer(command, &begin));
+            var random = new Random(42);
+            foreach (var strategy in strategies)
+            {
+                upload.SwitchStrategy(strategy);
+                for (int i = 0; i < 2; i++)
+                {
+                    var source = upload.Allocate(64, 16);
+                    var target = readback.Allocate(64, 16);
+                    var data = new byte[64];
+                    transfers.Add((source, target, data));
+                    random.NextBytes(data);
+                    upload.Write(source, data);
+                    var region = new BufferCopy { SrcOffset = source.Offset, DstOffset = target.Offset, Size = source.Size };
+                    vk.CmdCopyBuffer(command, source.Buffer, target.Buffer, 1, &region);
+                }
+            }
+            var barrier = new MemoryBarrier
+            {
+                SType = StructureType.MemoryBarrier, SrcAccessMask = AccessFlags.TransferWriteBit,
+                DstAccessMask = AccessFlags.HostReadBit,
+            };
+            vk.CmdPipelineBarrier(command, PipelineStageFlags.TransferBit, PipelineStageFlags.HostBit,
+                0, 1, &barrier, 0, null, 0, null);
+            Check(vk.EndCommandBuffer(command));
+            var fenceInfo = new FenceCreateInfo { SType = StructureType.FenceCreateInfo };
+            Check(vk.CreateFence(device, &fenceInfo, null, &fence));
+            var submit = new SubmitInfo { SType = StructureType.SubmitInfo, CommandBufferCount = 1, PCommandBuffers = &command };
+            Check(vk.QueueSubmit(queue, 1, &submit, fence));
+            submitted = true;
+            foreach (var transfer in transfers) upload.Retire(transfer.Source, 1);
+            upload.SwitchStrategy(strategies[0]);
+            upload.Collect(0);
+            if (upload.PendingCount != transfers.Count || upload.BlockCount < strategies.Length)
+                throw new InvalidOperationException("Released a buffer before its fence completed.");
+
+            Check(vk.WaitForFences(device, 1, &fence, true, ulong.MaxValue));
+            upload.Collect(1);
+            if (upload.PendingCount != 0 || upload.BlockCount != 1)
+                throw new InvalidOperationException("Inactive blocks survived collection.");
+            var bytes = new byte[64];
+            foreach (var transfer in transfers)
+            {
+                readback.Read(transfer.Target, bytes);
+                if (!bytes.AsSpan().SequenceEqual(transfer.Expected))
+                    throw new InvalidOperationException("Incorrect GPU readback.");
+            }
+        }
+        finally
+        {
+            if (submitted) vk.DeviceWaitIdle(device);
+            foreach (var transfer in transfers)
+            {
+                if (!submitted) upload.Retire(transfer.Source, 0);
+                readback.Retire(transfer.Target, submitted ? 1UL : 0UL);
+            }
+            upload.Collect(1);
+            readback.Collect(1);
+            vk.DestroyFence(device, fence, null);
+            vk.DestroyCommandPool(device, pool, null);
+        }
+    }
+
+    private static void Check(Result result, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(result))] string? call = null)
+    {
+        if (result != Result.Success) throw new InvalidOperationException($"{call} returned {result}.");
+    }
+}

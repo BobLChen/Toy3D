@@ -1,0 +1,56 @@
+# Vulkan Buffer 子分配
+
+主项目把顶点写入真实的 `VkBuffer`。AMD Vulkan Memory Allocator（VMA）负责创建 Buffer、分配和绑定设备内存。每个 [BufferPool](BufferPool.cs) 按自己的策略分配 Buffer 内的字节区间。每次分配返回一个 `BufferSlice`，包含 `Buffer`、`Offset` 和 `Size`。绘制和复制命令都需要使用对应的偏移量。
+
+| 策略 | 实现 | 适用场景 |
+| --- | --- | --- |
+| `BufferAlgorithms.Tlsf` | VMA 默认的 TLSF 虚拟块 | 大小、寿命不同的通用分配，主项目默认值 |
+| `BufferAlgorithms.FirstFit` | 纯 C#，按地址找首个能容纳请求的空闲区间，释放时合并相邻区间 | 需要按地址优先复用空洞，便于观察分配过程 |
+| `BufferAlgorithms.Linear` | VMA 线性虚拟块 | 按批次释放、栈式或先进先出的临时数据。中间的空洞可能要等到后续回收才能复用 |
+
+`SwitchStrategy` 对新申请生效。旧区间保留原来的句柄和偏移，仍由原算法回收。切换期间多个算法的块可以共存，峰值内存可能增加。非当前策略的块清空后立即销毁。当前策略最多缓存一个标准大小的空块，超大请求单独建块，用完即释放。切换范围是 Buffer 内的子分配，底层 `VkDeviceMemory` 仍由 VMA 管理。
+
+### 使用
+
+在创建逻辑设备之后构造 [VmaDevice](VmaDevice.cs)，传入实际使用的 Vulkan API 版本。只有在设备启用了相应能力时，才把 `bufferDeviceAddress` 或 `memoryBudget` 设为 `true`。主项目的 [VulkanContext](../Vulkan/VulkanContext.cs) 已完成初始化。
+
+```csharp
+using var pool = memory.CreatePool(64 * 1024, BufferUsageFlags.VertexBufferBit,
+    BufferAccess.Upload, BufferAlgorithms.Tlsf);
+
+var vertices = pool.Allocate((ulong)data.Length, alignment: 4);
+pool.Write(vertices, data);
+pool.SwitchStrategy(BufferAlgorithms.FirstFit);
+// 录制命令时绑定 vertices.Buffer 和 vertices.Offset，提交成功后记录提交序号。
+pool.Retire(vertices, lastSubmission);
+// 等待对应的 Fence 或时间线信号量，确认 GPU 已完成最后一次使用。
+pool.Collect(completedSubmission);
+```
+
+- `BufferAccess.Device` 优先使用设备本地内存，通过 GPU 命令传输数据。`Upload` 支持主机 `Write`，`Readback` 支持主机 `Read`。调用方负责主机与 GPU 之间的访问同步。
+- 长度和偏移按字节计算，对齐值须为 2 的幂。池会考虑 Uniform、Storage 偏移和非一致性映射的缓存粒度。其他用途的额外对齐由调用方指定。
+- 在同一线程操作设备分配器和池。每个池使用一条单调递增的完成时间线，提交序号从 1 开始。多个队列共享时，先合并完成信号，确保该序号及以前的所有使用都已结束。
+- `Retire` 后所有副本均失效。只有从未提交的区间才能传 0。每次确认完成进度后调用 `Collect`，不能用刚提交的序号代替完成序号。
+- 退出时确认 GPU 完成，归还所有区间并回收，再依次释放池、`VmaDevice` 和 Vulkan 逻辑设备。完整用例见 [TriangleRenderer](../TriangleRenderer.cs) 和 [GPU 复制测试](../Tests/BufferMemory/GpuCopy.cs)。
+
+### 增加算法或替换后端
+
+[BufferRanges](../Memory/BufferRanges.csproj) 只依赖 .NET。实现 [IRangeAllocator](../Memory/IRangeAllocator.cs) 的 `TryAllocate`、`Free` 和 `Dispose`，为每个块创建独立状态。成功的区间必须对齐、在块内且互不重叠，空间不足时返回 `false`。例如，可直接把 [FirstFitAllocator](../Memory/FirstFitAllocator.cs) 接到自定义策略中。
+
+```csharp
+var strategy = new AllocationStrategy("custom", capacity => new FirstFitAllocator(capacity));
+pool.SwitchStrategy(strategy);
+```
+
+要替换物理 Buffer 的分配方式，可实现 [IBufferBlock](IBufferBlock.cs)，把创建函数传给 `new BufferPool(blockSize, strategy, createBlock)`。渲染代码继续使用同一套区间接口。
+
+### 验证
+
+在仓库根目录运行。第一条命令覆盖三种算法的随机分配、对齐、切换、延迟释放和失效句柄，无需 GPU。第二条增加 Vulkan 1.4 无窗口测试，将切换前后分配的区间放在同一次提交里复制，等待 Fence 后逐字节比对。
+
+```powershell
+dotnet run --project Tests/BufferMemory/BufferMemory.csproj -c Release
+dotnet run --project Tests/BufferMemory/BufferMemory.csproj -c Release -- --gpu
+```
+
+本项目通过第三方绑定 [piko.VulkanMemoryAllocator.Silk.NET 0.0.6](https://www.nuget.org/packages/piko.VulkanMemoryAllocator.Silk.NET/0.0.6) 调用 AMD VMA。包内包含 `win-x64`、`linux-x64` 和 `osx-arm64` 原生库。TLSF 和 Linear 使用 [VMA Virtual Allocator](https://gpuopen-librariesandsdks.github.io/VulkanMemoryAllocator/html/virtual_allocator.html) 管理偏移量。
