@@ -22,13 +22,31 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
             var initialSize = workspace.Resolution;
             await CheckFontSizesAsync();
             var project = window.GetVisualDescendants().OfType<ProjectView>().First();
+            var inspector = window.GetVisualDescendants().OfType<InspectorView>().Single();
+            var manifest = project.GetVisualDescendants().OfType<Button>()
+                .Single(button => button.CommandParameter is "triangle.shader");
+            manifest.Command!.Execute(manifest.CommandParameter);
+            await Task.Delay(400);
+            var panel = inspector.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "ShaderPanel");
+            var labels = panel.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible)
+                .Select(t => t.Text).ToHashSet();
+            string[] expected = ["Toy3D/Triangle", "Tint", "Exposure", "Saturation", "Range  0 – 4", "CLAMP_OUTPUT",
+                "material", "drawConstants", "32 B", "24 B", "position", "color"];
+            if (!workspace.ShowingShader || !manifest.Classes.Contains("selected") || !expected.All(labels.Contains))
+                throw new InvalidOperationException($"Missing shader properties: {string.Join(", ", expected.Except(labels))}.");
+            var toggle = inspector.GetVisualDescendants().OfType<Button>().Single(b => b.Command == workspace.ToggleShaderSourceCommand);
+            toggle.Command!.Execute(null);
+            window.UpdateLayout();
+            if (panel.IsEffectivelyVisible || !workspace.Source.Contains("Properties") ||
+                !inspector.GetVisualDescendants().OfType<SelectableTextBlock>().Single().IsEffectivelyVisible)
+                throw new InvalidOperationException("Shader source toggle failed.");
+            Console.WriteLine("[Editor] Shader properties, macro, Vulkan layout and source preview passed.");
             var shader = project.GetVisualDescendants().OfType<Button>()
                 .First(button => button.CommandParameter is "triangle.vert");
             shader.Command?.Execute(shader.CommandParameter);
             if (!workspace.InspectingAsset || !workspace.Source.Contains("gl_Position"))
                 throw new InvalidOperationException("Vertex shader preview failed.");
             await Task.Delay(200);
-            var inspector = window.GetVisualDescendants().OfType<InspectorView>().Single();
             var source = inspector.GetVisualDescendants().OfType<SelectableTextBlock>().Single();
             if (!source.IsEffectivelyVisible || source.Text != workspace.Source || !shader.Classes.Contains("selected"))
                 throw new InvalidOperationException("Shader preview or project selection failed.");

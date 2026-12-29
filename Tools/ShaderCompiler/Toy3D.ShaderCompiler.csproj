@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../Shaders/Toy3D.Shaders.csproj" />
+    <PackageReference Include="Silk.NET.SPIRV.Reflect" Version="2.23.0" />
+    <PackageReference Include="YaccLexTools.Gplex" Version="1.2.3.1" GeneratePathProperty="true" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="YaccLexTools.Gppg" Version="1.5.3.1" GeneratePathProperty="true" ExcludeAssets="all" PrivateAssets="all" />
+    <UpToDateCheckInput Include="Shader.l;Shader.y" />
+  </ItemGroup>
+
+  <!-- Keep generated C# and the parser skeleton out of the source directory. -->
+  <Target Name="GenerateShaderParser" BeforeTargets="CoreCompile"
+          Inputs="Shader.l;Shader.y;$(MSBuildProjectFullPath)"
+          Outputs="$(IntermediateOutputPath)Scanner.g.cs;$(IntermediateOutputPath)Parser.g.cs;$(IntermediateOutputPath)ShiftReduceParserCode.cs">
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <Exec WorkingDirectory="$(IntermediateOutputPath)"
+          Command="dotnet --roll-forward Major &quot;$(PkgYaccLexTools_Gplex)/tools/net9.0/Gplex.dll&quot; /unicode /noFiles /out:Scanner.g.cs &quot;$(MSBuildProjectDirectory)/Shader.l&quot;" />
+    <Exec WorkingDirectory="$(IntermediateOutputPath)"
+          Command="dotnet --roll-forward Major &quot;$(PkgYaccLexTools_Gppg)/tools/net9.0/Gppg.dll&quot; /gplex /no-lines /out:Parser.g.cs &quot;$(MSBuildProjectDirectory)/Shader.y&quot;" />
+    <Touch Files="$(IntermediateOutputPath)ShiftReduceParserCode.cs" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)Scanner.g.cs;$(IntermediateOutputPath)Parser.g.cs;$(IntermediateOutputPath)ShiftReduceParserCode.cs" />
+      <FileWrites Include="$(IntermediateOutputPath)Scanner.g.cs;$(IntermediateOutputPath)Parser.g.cs;$(IntermediateOutputPath)ShiftReduceParserCode.cs" />
+    </ItemGroup>
+  </Target>
+
+</Project>

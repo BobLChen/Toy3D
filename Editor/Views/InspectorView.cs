@@ -1,16 +1,18 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Data;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Toy3D.Shaders;
 using static Toy3D.Editor.Theme.Palette;
 using static Toy3D.Editor.Views.EditorUI;
 using Path = Avalonia.Controls.Shapes.Path;
 
 namespace Toy3D.Editor.Views;
 
-public sealed class InspectorView : WorkspaceView
+public sealed partial class InspectorView : WorkspaceView
 {
     protected override Control CreateGUI()
     {
@@ -25,6 +27,7 @@ public sealed class InspectorView : WorkspaceView
             Margin = new Thickness(10, 8), Spacing = 5,
             Children =
             {
+                Shader("triangle.shader", "Code", Highlight),
                 Shader("triangle.vert", "Vertex", Green),
                 Shader("triangle.frag", "Fragment", Purple),
             },
@@ -194,7 +197,7 @@ public sealed class InspectorView : WorkspaceView
         {
             new Grid
             {
-                ColumnDefinitions = new("Auto,*"), Margin = new Thickness(4, 2),
+                ColumnDefinitions = new("Auto,*,Auto"), Margin = new Thickness(4, 2),
                 Children =
                 {
                     ToolButton("ArrowLeft", Scene.SelectTriangleCommand, "Back to Triangle", small: true),
@@ -203,11 +206,28 @@ public sealed class InspectorView : WorkspaceView
                         [Grid.ColumnProperty] = 1, Classes = { "section" }, Margin = new Thickness(4),
                         [!TextBlock.TextProperty] = Read(w => w.SelectedAsset), TextTrimming = TextTrimming.CharacterEllipsis,
                     },
+                    new Button
+                    {
+                        [Grid.ColumnProperty] = 2, Classes = { "flat" }, Foreground = Highlight,
+                        [!IsVisibleProperty] = Read(w => w.HasShader), [!ContentProperty] = Read(w => w.ShaderViewLabel),
+                        Command = Scene.ToggleShaderSourceCommand,
+                    },
                 },
             },
             new ScrollViewer
             {
-                [Grid.RowProperty] = 1, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, Background = Inset,
+                [Grid.RowProperty] = 1, [!IsVisibleProperty] = Read(w => w.ShowingShader),
+                Content = new ContentControl
+                {
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    [!ContentProperty] = Read(w => w.InspectedShader),
+                    ContentTemplate = new FuncDataTemplate<ShaderInterface>((shader, _) => ShaderPanel(shader)),
+                },
+            },
+            new ScrollViewer
+            {
+                [Grid.RowProperty] = 1, [!IsVisibleProperty] = Not(w => w.ShowingShader),
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, Background = Inset,
                 Content = new Grid
                 {
                     ColumnDefinitions = new("Auto,Auto"), Margin = new Thickness(0, 8),

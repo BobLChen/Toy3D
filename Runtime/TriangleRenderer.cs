@@ -5,6 +5,7 @@ using RuntimeProfiling;
 using Silk.NET.Core.Contexts;
 using Silk.NET.Maths;
 using Silk.NET.Vulkan;
+using Toy3D.Shaders;
 using Toy3D.Vulkan;
 using VulkanMemory;
 using static Toy3D.Vulkan.VulkanApi;
@@ -35,7 +36,7 @@ public sealed unsafe class TriangleRenderer : IDisposable
     private SharedVulkanImage? _shared;
     private readonly Vk _vk;
     private readonly Device _device;
-    private readonly BufferPool _vertexPool;
+    private readonly BufferPool _buffers;
     private BufferSlice _vertices;
     private ulong _lastSubmission;
 
@@ -43,14 +44,20 @@ public sealed unsafe class TriangleRenderer : IDisposable
     private CommandBuffer _commandBuffer;
     private Semaphore _imageAvailable;
     private Fence _submissionFence;
-    private PipelineLayout _pipelineLayout;
+    private readonly ShaderProgram _program;
+    private readonly VulkanShaderLayout _layout;
+    private readonly VertexInputAttributeDescription[] _attributes;
+    private DescriptorPool _descriptorPool;
+    private DescriptorSet _materialSet;
+    private BufferSlice _material;
     private Pipeline _pipeline;
     private Format _pipelineFormat;
     private bool _disposed;
 
+    public ShaderInterface Shader => _program.Interface;
     public string DeviceName => _context.DeviceName;
     public long FramesPresented { get; private set; }
-    public AllocationStrategy Strategy => _vertexPool.Strategy;
+    public AllocationStrategy Strategy => _buffers.Strategy;
 
     public TriangleTransform Transform { get; set; } = TriangleTransform.Identity;
     public bool Visible { get; set; } = true;
@@ -70,6 +77,9 @@ public sealed unsafe class TriangleRenderer : IDisposable
     {
         using var stage = frames.Profiler.Begin("Initialize");
         _frames = frames;
+        var directory = Path.Combine(AppContext.BaseDirectory, "resources");
+        _program = ShaderProgram.Load(Path.Combine(directory, "triangle.vert.spv"), Path.Combine(directory, "triangle.frag.spv"));
+        _attributes = TriangleAttributes(Shader);
         var profiles = VulkanProfileConfiguration.Load(
             VulkanFeature.DynamicRendering, VulkanFeature.Synchronization2,
             VulkanFeature.Maintenance5, VulkanFeature.Maintenance6);
@@ -80,11 +90,14 @@ public sealed unsafe class TriangleRenderer : IDisposable
         if (surface != null) _swapchain = new VulkanSwapchain(_context, frames);
         try
         {
-            _vertexPool = _context.CreateBufferPool(64 * 1024, BufferUsageFlags.VertexBufferBit,
+            _buffers = _context.CreateBufferPool(64 * 1024, BufferUsageFlags.VertexBufferBit | BufferUsageFlags.UniformBufferBit,
                 BufferAccess.Upload, strategy);
             _vertices = UploadVertices();
             CreateFrameResources();
-            CreatePipelineLayout();
+            _layout = new VulkanShaderLayout(_vk, _context.PhysicalDevice, _device, Shader);
+            CreateMaterial();
+            Console.WriteLine($"[Shader] {Shader.Definition.Name}/{Shader.Definition.Pass} · " +
+                $"{Shader.Definition.Properties.Length} properties · {Shader.SetCount} sets · {Shader.PushConstants[0].Size} B push");
         }
         catch
         {
@@ -101,25 +114,29 @@ public sealed unsafe class TriangleRenderer : IDisposable
              0.71f,  0.54f, 0.13f, 0.88f, 0.49f,
             -0.71f,  0.54f, 1.00f, 0.16f, 0.31f,
         ];
-        var data = MemoryMarshal.AsBytes(vertices);
-        var slice = _vertexPool.Allocate((ulong)data.Length, sizeof(float));
+        return Upload(MemoryMarshal.AsBytes(vertices));
+    }
+
+    private BufferSlice Upload(ReadOnlySpan<byte> data)
+    {
+        var slice = _buffers.Allocate((ulong)data.Length, sizeof(float));
         try
         {
-            _vertexPool.Write(slice, data);
+            _buffers.Write(slice, data);
             return slice;
         }
         catch
         {
-            _vertexPool.Retire(slice, 0);
+            _buffers.Retire(slice, 0);
             throw;
         }
     }
 
     public void SwitchStrategy(AllocationStrategy strategy)
     {
-        _vertexPool.SwitchStrategy(strategy);
+        _buffers.SwitchStrategy(strategy);
         var next = UploadVertices();
-        _vertexPool.Retire(_vertices, _lastSubmission);
+        _buffers.Retire(_vertices, _lastSubmission);
         _vertices = next;
     }
 
@@ -167,7 +184,7 @@ public sealed unsafe class TriangleRenderer : IDisposable
         using var stage = _frames.Profiler.Begin("WaitForFences");
         var fence = _submissionFence;
         Check(_vk.WaitForFences(_device, 1, &fence, true, ulong.MaxValue), "vkWaitForFences");
-        _vertexPool.Collect(_lastSubmission);
+        _buffers.Collect(_lastSubmission);
     }
 
     private void Draw(Image image, ImageView view, Extent2D extent, Format format, Semaphore wait, Semaphore signal)
@@ -221,21 +238,68 @@ public sealed unsafe class TriangleRenderer : IDisposable
         _submissionFence = fence;
     }
 
-    private void CreatePipelineLayout()
+    private static VertexInputAttributeDescription[] TriangleAttributes(ShaderInterface shader)
     {
-        var pushConstantRange = new PushConstantRange
+        // The mesh and draw data belong to the host. Check their ABI before issuing any Vulkan commands.
+        if (shader.Vertex.Inputs.Length != 2 ||
+            shader.PushConstants is not [{ Stages: ShaderStageFlags.VertexBit, Offset: 0 } draw] ||
+            draw.Size != sizeof(DrawConstants) || draw.Fields is not
+            [
+                { Name: "positionScale", Type: "vec2", Offset: 0 },
+                { Name: "translation", Type: "vec2", Offset: 8 },
+                { Name: "rotationScale", Type: "vec2", Offset: 16 },
+            ] || shader.Material == null || shader.Bindings.Length != 1)
+            throw new InvalidDataException("The compiled shader does not match the triangle mesh, draw or material data.");
+
+        return shader.Vertex.Inputs.Select(input => new VertexInputAttributeDescription
         {
-            StageFlags = ShaderStageFlags.VertexBit,
-            Size = (uint)sizeof(DrawConstants),
-        };
-        var layoutInfo = new PipelineLayoutCreateInfo
+            Location = input.Location,
+            Format = input.Format,
+            Offset = (input.Name, input.Format) switch
+            {
+                ("position", Format.R32G32Sfloat) => 0,
+                ("color", Format.R32G32B32Sfloat) => 2 * sizeof(float),
+                _ => throw new InvalidDataException($"Unexpected triangle attribute '{input.Name}'."),
+            },
+        }).ToArray();
+    }
+
+    private void CreateMaterial()
+    {
+        var binding = Shader.Material!;
+        _material = Upload(Shader.CreateMaterialDefaults());
+        var size = new DescriptorPoolSize { Type = binding.Type, DescriptorCount = binding.Count };
+        var poolInfo = new DescriptorPoolCreateInfo
         {
-            SType = StructureType.PipelineLayoutCreateInfo,
-            PushConstantRangeCount = 1,
-            PPushConstantRanges = &pushConstantRange,
+            SType = StructureType.DescriptorPoolCreateInfo,
+            MaxSets = 1,
+            PoolSizeCount = 1,
+            PPoolSizes = &size,
         };
-        Check(_vk.CreatePipelineLayout(_device, in layoutInfo, null, out var layout), "vkCreatePipelineLayout");
-        _pipelineLayout = layout;
+        Check(_vk.CreateDescriptorPool(_device, in poolInfo, null, out _descriptorPool), "vkCreateDescriptorPool");
+        var set = _layout.Sets[(int)binding.Set];
+        var allocate = new DescriptorSetAllocateInfo
+        {
+            SType = StructureType.DescriptorSetAllocateInfo,
+            DescriptorPool = _descriptorPool,
+            DescriptorSetCount = 1,
+            PSetLayouts = &set,
+        };
+        Check(_vk.AllocateDescriptorSets(_device, in allocate, out _materialSet), "vkAllocateDescriptorSets");
+        var buffer = new DescriptorBufferInfo
+        {
+            Buffer = _material.Buffer, Offset = _material.Offset, Range = _material.Size,
+        };
+        var write = new WriteDescriptorSet
+        {
+            SType = StructureType.WriteDescriptorSet,
+            DstSet = _materialSet,
+            DstBinding = binding.Binding,
+            DescriptorType = binding.Type,
+            DescriptorCount = binding.Count,
+            PBufferInfo = &buffer,
+        };
+        _vk.UpdateDescriptorSets(_device, 1, &write, 0, null);
     }
 
     private void EnsurePipeline(Format format)
@@ -256,8 +320,9 @@ public sealed unsafe class TriangleRenderer : IDisposable
 
     private Pipeline CreatePipeline(Format format)
     {
-        var vertexWords = LoadShaderCode("triangle.vert.spv");
-        var fragmentWords = LoadShaderCode("triangle.frag.spv");
+        var vertexWords = _program.Vertex.Words;
+        var fragmentWords = _program.Fragment.Words;
+        fixed (VertexInputAttributeDescription* attributes = _attributes)
         fixed (uint* vertexCode = vertexWords, fragmentCode = fragmentWords)
         fixed (byte* entry = "main\0"u8)
         {
@@ -289,18 +354,13 @@ public sealed unsafe class TriangleRenderer : IDisposable
                 Stride = VertexStride,
                 InputRate = VertexInputRate.Vertex,
             };
-            var attributes = new NativePair<VertexInputAttributeDescription>
-            {
-                First = new() { Location = 0, Format = Format.R32G32Sfloat },
-                Second = new() { Location = 1, Format = Format.R32G32B32Sfloat, Offset = 2 * sizeof(float) },
-            };
             var vertexInput = new PipelineVertexInputStateCreateInfo
             {
                 SType = StructureType.PipelineVertexInputStateCreateInfo,
                 VertexBindingDescriptionCount = 1,
                 PVertexBindingDescriptions = &binding,
-                VertexAttributeDescriptionCount = 2,
-                PVertexAttributeDescriptions = &attributes.First,
+                VertexAttributeDescriptionCount = (uint)_attributes.Length,
+                PVertexAttributeDescriptions = attributes,
             };
             var assembly = new PipelineInputAssemblyStateCreateInfo
             {
@@ -365,34 +425,13 @@ public sealed unsafe class TriangleRenderer : IDisposable
                 PMultisampleState = &multisample,
                 PColorBlendState = &blend,
                 PDynamicState = &dynamicState,
-                Layout = _pipelineLayout,
+                Layout = _layout.Pipeline,
                 BasePipelineIndex = -1,
             };
             Check(_vk.CreateGraphicsPipelines(_device, default, 1, in info, null, out var pipeline),
                 "vkCreateGraphicsPipelines");
             return pipeline;
         }
-    }
-
-    private static uint[] LoadShaderCode(string fileName)
-    {
-        const int spirvHeaderSize = 5 * sizeof(uint);
-        const uint spirvMagicNumber = 0x07230203;
-        var path = Path.Combine(AppContext.BaseDirectory, "resources", fileName);
-        using var stream = File.OpenRead(path);
-        var length = stream.Length;
-        if (length < spirvHeaderSize || length > int.MaxValue || length % sizeof(uint) != 0)
-        {
-            throw new InvalidDataException($"Shader file '{path}' has an invalid SPIR-V size.");
-        }
-
-        var words = new uint[(int)length / sizeof(uint)];
-        stream.ReadExactly(MemoryMarshal.AsBytes(words.AsSpan()));
-        if (words[0] != spirvMagicNumber)
-        {
-            throw new InvalidDataException($"Shader file '{path}' has an invalid SPIR-V header.");
-        }
-        return words;
     }
 
     private void RecordCommands(Image image, ImageView view, Extent2D extent)
@@ -462,6 +501,9 @@ public sealed unsafe class TriangleRenderer : IDisposable
         _vk.CmdSetViewport(_commandBuffer, 0, 1, &viewport);
         _vk.CmdSetScissor(_commandBuffer, 0, 1, &scissor);
         _vk.CmdBindPipeline(_commandBuffer, PipelineBindPoint.Graphics, _pipeline);
+        var materialSet = _materialSet;
+        _vk.CmdBindDescriptorSets(_commandBuffer, PipelineBindPoint.Graphics, _layout.Pipeline,
+            Shader.Material!.Set, 1, &materialSet, 0, null);
         var buffer = _vertices.Buffer;
         var offset = _vertices.Offset;
         _vk.CmdBindVertexBuffers(_commandBuffer, 0, 1, &buffer, &offset);
@@ -477,9 +519,9 @@ public sealed unsafe class TriangleRenderer : IDisposable
         var pushConstants = new PushConstantsInfo
         {
             SType = StructureType.PushConstantsInfo,
-            Layout = _pipelineLayout,
-            StageFlags = ShaderStageFlags.VertexBit,
-            Size = (uint)sizeof(DrawConstants),
+            Layout = _layout.Pipeline,
+            StageFlags = Shader.PushConstants[0].Stages,
+            Size = Shader.PushConstants[0].Size,
             PValues = &constants,
         };
         _vk.CmdPushConstants2(_commandBuffer, &pushConstants);
@@ -544,14 +586,16 @@ public sealed unsafe class TriangleRenderer : IDisposable
         _disposed = true;
 
         _vk.DeviceWaitIdle(_device);
-        if (_vertexPool != null)
+        if (_descriptorPool.Handle != 0) _vk.DestroyDescriptorPool(_device, _descriptorPool, null);
+        if (_buffers != null)
         {
+            if (_material.Buffer.Handle != 0) _buffers.Retire(_material, _lastSubmission);
             if (_vertices.Buffer.Handle != 0)
             {
-                _vertexPool.Retire(_vertices, _lastSubmission);
+                _buffers.Retire(_vertices, _lastSubmission);
             }
-            _vertexPool.Collect(_lastSubmission);
-            _vertexPool.Dispose();
+            _buffers.Collect(_lastSubmission);
+            _buffers.Dispose();
         }
         _shared?.Destroy();
         _swapchain?.Dispose();
@@ -559,10 +603,7 @@ public sealed unsafe class TriangleRenderer : IDisposable
         {
             _vk.DestroyPipeline(_device, _pipeline, null);
         }
-        if (_pipelineLayout.Handle != 0)
-        {
-            _vk.DestroyPipelineLayout(_device, _pipelineLayout, null);
-        }
+        _layout?.Dispose();
         if (_commandPool.Handle != 0)
         {
             _vk.DestroyCommandPool(_device, _commandPool, null);

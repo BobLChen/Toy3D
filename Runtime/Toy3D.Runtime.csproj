@@ -10,6 +10,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../Shaders/Toy3D.Shaders.csproj" />
+    <ProjectReference Include="../Tools/ShaderCompiler/Toy3D.ShaderCompiler.csproj"
+                      ReferenceOutputAssembly="false" Private="false" OutputItemType="ShaderCompilerPath" />
     <ProjectReference Include="../Profiling/RuntimeProfiling.csproj" />
     <ProjectReference Include="../VulkanMemory/VulkanMemory.csproj" />
     <PackageReference Include="Silk.NET.Maths" Version="$(SilkNetVersion)" />
@@ -19,33 +22,32 @@
   </ItemGroup>
 
   <ItemGroup>
-    <VulkanShader Include="../resources/triangle.vert;../resources/triangle.frag" />
-    <None Include="@(VulkanShader);../resources/vulkan-profiles.json" Link="resources/%(Filename)%(Extension)"
+    <VulkanShader Include="../resources/*.shader" />
+    <ShaderLibrarySource Include="../Shaders/*.cs" />
+    <VulkanSource Include="../resources/*.vert;../resources/*.frag" />
+    <None Include="@(VulkanShader);@(VulkanSource);../resources/vulkan-profiles.json" Link="resources/%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" />
+    <UpToDateCheckInput Include="@(VulkanShader);@(VulkanSource)" />
   </ItemGroup>
 
-  <Target Name="CollectVulkanShaderOutputs" BeforeTargets="CollectUpToDateCheckBuiltDesignTime">
+  <Target Name="CollectVulkanShaderOutputs" BeforeTargets="AssignTargetPaths;CollectUpToDateCheckBuiltDesignTime">
     <ItemGroup>
-      <UpToDateCheckBuilt Include="$(TargetDir)resources/%(VulkanShader.Filename)%(VulkanShader.Extension).spv" Original="%(VulkanShader.FullPath)" />
+      <ShaderOutput Include="@(VulkanShader->'$(IntermediateOutputPath)resources/%(Filename).vert.spv');
+                             @(VulkanShader->'$(IntermediateOutputPath)resources/%(Filename).frag.spv')" />
+      <None Include="@(ShaderOutput)" TargetPath="resources/%(Filename)%(Extension)"
+            CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+      <UpToDateCheckBuilt Include="@(ShaderOutput->'$(TargetDir)resources/%(Filename)%(Extension)')" />
+      <FileWrites Include="@(ShaderOutput)" />
     </ItemGroup>
   </Target>
 
-  <Target Name="CompileVulkanShaders"
-          BeforeTargets="AssignTargetPaths"
+  <Target Name="CompileVulkanShaders" AfterTargets="ResolveProjectReferences"
+          DependsOnTargets="CollectVulkanShaderOutputs"
           Condition="'$(DesignTimeBuild)' != 'true'"
-          Inputs="%(VulkanShader.FullPath);$(MSBuildProjectFullPath)"
-          Outputs="$(IntermediateOutputPath)resources/%(VulkanShader.Filename)%(VulkanShader.Extension).spv">
-    <MakeDir Directories="$(IntermediateOutputPath)resources" />
-    <Exec Command="&quot;$(VulkanShaderCompiler)&quot; --target-env=vulkan1.4 -O &quot;%(VulkanShader.FullPath)&quot; -o &quot;$(IntermediateOutputPath)resources/%(VulkanShader.Filename)%(VulkanShader.Extension).spv&quot;"
-          WorkingDirectory="$(MSBuildProjectDirectory)" />
-    <ItemGroup>
-      <None Include="$(IntermediateOutputPath)resources/%(VulkanShader.Filename)%(VulkanShader.Extension).spv"
-            TargetPath="resources/%(VulkanShader.Filename)%(VulkanShader.Extension).spv"
-            CopyToOutputDirectory="PreserveNewest"
-            CopyToPublishDirectory="PreserveNewest" />
-      <FileWrites Include="$(IntermediateOutputPath)resources/%(VulkanShader.Filename)%(VulkanShader.Extension).spv" />
-    </ItemGroup>
+          Inputs="@(VulkanShader);@(VulkanSource);@(ShaderCompilerPath);$(MSBuildProjectFullPath);@(ShaderLibrarySource)"
+          Outputs="@(ShaderOutput)">
+    <Exec Command="dotnet &quot;@(ShaderCompilerPath)&quot; &quot;%(VulkanShader.FullPath)&quot; &quot;$(IntermediateOutputPath)resources&quot; --glslc &quot;$(VulkanShaderCompiler)&quot;" />
   </Target>
 
 </Project>

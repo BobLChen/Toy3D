@@ -3,6 +3,7 @@ using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Dock.Model.Controls;
+using Toy3D.Shaders;
 using VulkanMemory;
 
 namespace Toy3D.Editor.ViewModels;
@@ -58,13 +59,28 @@ public sealed partial class Workspace : ObservableObject
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasError))]
     public partial string? Error { get; set; }
     [ObservableProperty] public partial string? SelectedAsset { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasShader), nameof(ShowingShader))]
+    public partial ShaderInterface? InspectedShader { get; private set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowingShader), nameof(ShaderViewLabel))]
+    public partial bool ShaderSourceVisible { get; private set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(LineNumbers))]
     public partial string Source { get; private set; } = string.Empty;
 
     public string[] AllocatorNames { get; } = ["TLSF", "First Fit", "Linear", "Buddy"];
-    public ProjectAsset[] Assets { get; } = [
-        new("triangle.vert", "Vertex"), new("triangle.frag", "Fragment"), new("vulkan-profiles.json", "Json")
-    ];
+    public ProjectAsset[] Assets { get; } = ReadAssets();
+
+    private static ProjectAsset[] ReadAssets()
+    {
+        var directory = Path.Combine(AppContext.BaseDirectory, "resources");
+        if (!Directory.Exists(directory)) return [];
+        var assets = new List<ProjectAsset>();
+        foreach (var (extension, icon) in new[] { ("shader", "Code"), ("vert", "Vertex"), ("frag", "Fragment") })
+            foreach (var path in Directory.EnumerateFiles(directory, "*." + extension).Order(StringComparer.Ordinal))
+                assets.Add(new(Path.GetFileName(path), icon));
+        assets.Add(new("vulkan-profiles.json", "Json"));
+        return assets.ToArray();
+    }
+
     public SceneTool[] Tools { get; } = Enum.GetValues<SceneTool>();
     public ObservableCollection<LogEntry> Messages { get; } = [];
     public long Frames { get; internal set; }
@@ -74,6 +90,9 @@ public sealed partial class Workspace : ObservableObject
     public string PreviewLabel => Playing ? "Stop" : "Play";
     public string LineNumbers => string.Join('\n', Enumerable.Range(1, Source.AsSpan().TrimEnd().Count('\n') + 1));
     public bool InspectingAsset => SelectedAsset != null;
+    public bool HasShader => InspectedShader != null;
+    public bool ShowingShader => HasShader && !ShaderSourceVisible;
+    public string ShaderViewLabel => ShaderSourceVisible ? "Properties" : "Source";
     public bool HasError => Error != null;
 
     internal BufferRanges.AllocationStrategy Allocator => AllocatorIndex switch
@@ -134,17 +153,28 @@ public sealed partial class Workspace : ObservableObject
             var path = Path.Combine(AppContext.BaseDirectory, "resources", asset);
             if (new FileInfo(path).Length > 1_048_576) throw new IOException("File exceeds preview limit.");
             Source = File.ReadAllText(path);
+            InspectedShader = null;
+            ShaderSourceVisible = false;
             SelectedAsset = asset;
+            if (Path.GetExtension(asset) == ".shader")
+            {
+                var vertex = Path.ChangeExtension(path, ".vert.spv");
+                var fragment = Path.ChangeExtension(path, ".frag.spv");
+                InspectedShader = ShaderProgram.Load(vertex, fragment).Interface;
+            }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             Log($"Cannot read {asset}: {ex.Message}", LogLevel.Error);
         }
     }
 
+    [RelayCommand] public void ToggleShaderSource() => ShaderSourceVisible = !ShaderSourceVisible;
+
     [RelayCommand]
     public void SelectTriangle()
     {
+        InspectedShader = null;
         SelectedAsset = null;
         HierarchyOpen = true;
         ClearFilter();
