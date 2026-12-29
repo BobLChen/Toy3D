@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Dock.Avalonia.Controls;
@@ -147,8 +148,39 @@ public sealed class MainWindow : Window
         LayoutActions(),
     ];
 
+    private async Task ChooseSceneAsync(bool save)
+    {
+        var format = new FilePickerFileType("Toy3D scene") { Patterns = ["*.toy3d"] };
+        try
+        {
+            using var file = save
+                ? await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+                {
+                    Title = "Save scene as", SuggestedFileName = "Triangle.toy3d", DefaultExtension = "toy3d",
+                    FileTypeChoices = [format], ShowOverwritePrompt = true,
+                })
+                : (await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+                {
+                    Title = "Open scene", AllowMultiple = false, FileTypeFilter = [format],
+                })).FirstOrDefault();
+            if (file == null || _shuttingDown) return;
+            var path = file.TryGetLocalPath() ?? throw new IOException("Choose a local file.");
+            if (save) _workspace.SaveScene(path);
+            else _workspace.OpenScene(path);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or
+            ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            _workspace.Log(error.Message, ViewModels.LogLevel.Error);
+        }
+    }
+
     private Menu MainMenu()
     {
+        var open = new MenuItem { Header = "Open scene…" };
+        open.Click += async (_, _) => await ChooseSceneAsync(save: false);
+        var save = new MenuItem { Header = "Save scene as…" };
+        save.Click += async (_, _) => await ChooseSceneAsync(save: true);
         var exit = new MenuItem { Header = "Exit" };
         exit.Click += (_, _) => Close();
         return new Menu
@@ -159,7 +191,7 @@ public sealed class MainWindow : Window
                 new MenuItem
                 {
                     Header = "_File",
-                    Items = { new MenuItem { Header = "Reset scene", Command = _workspace.ResetSceneCommand }, new Separator(), exit },
+                    Items = { open, save, new MenuItem { Header = "Reset scene", Command = _workspace.ResetSceneCommand }, new Separator(), exit },
                 },
                 new MenuItem
                 {

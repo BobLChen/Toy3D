@@ -26,7 +26,7 @@ Editor 的[主窗口](Editor/MainWindow.cs)、[五个内置面板](Editor/Views)
 - **编辑内置面板** 在 Debug 模式下修改面板的 `CreateGUI()` 或其调用的方法。应用热更新后，Editor 会重新构建对应界面。可从 [InspectorView.cs](Editor/Views/InspectorView.cs) 开始，详见[热重载说明](HotReload/README.md)。
 - **Tools → New C# Window…** 创建纯 C# 工具。编辑 [Scripts/Editor](Scripts/Editor/README.md) 下的源码并保存，Editor 自动编译并打开或更新停靠窗口。Debug 和 Release 都支持。可从 **Tools → Scene → Transform Nudge** 体验[移动与旋转工具](Scripts/Editor/TransformNudge.cs)。
 - **View → Font size** 可即时切换 Small（默认 11）、Medium（12）和 Large（13）。数字为正文的逻辑像素大小，跟随系统 DPI 缩放。Editor 会记住当前用户的选择，Scene 缩放单独控制。
-- **Hierarchy / Inspector** 搜索并选择 Triangle，用眼睛图标切换可见性。属性面板按 Transform、Mesh Renderer 和 Shaders 分组，可调整位置、角度、缩放及 Buffer 分配算法。属性改动仅在本次会话内生效。
+- **Hierarchy / Inspector** 搜索并选择 Triangle，用眼睛图标切换可见性。属性面板按 Transform、Mesh Renderer 和 Shaders 分组，可调整位置、角度、缩放及 Buffer 分配算法。Transform 数值控件由对象的反射信息生成。位置、旋转、缩放、可见性和 Shader 关键字可以保存到场景文件。
 - **Scene** 左侧悬浮工具从上到下依次为选择、移动、旋转和缩放。选择变换工具后，在视口内按住左键拖动即可调整三角形。滚轮缩放视图，**Ctrl+0** 恢复 100%，**Ctrl+G** 切换网格。
 - **预览** 用 **F5** 播放或停止旋转，**F6** 暂停或继续，**F7** 暂停并前进一帧（1/60 秒）。停止后回到设定的角度，按需绘制。
 - **Project** 可以在资源缩略图和文件列表间切换。窄窗口自动使用列表，手动选择的视图会保留到重置布局。选择 `resources/triangle.shader` 后，Inspector 显示已编译的属性默认值、范围、宏、阶段、描述符、推送常量和顶点输入。在 **Keywords** 切换预编译组合，Scene 和 Inspector 同步更新。点 **Source** 查看包含两个阶段的源码，点 **Properties** 返回。Shader、GLSL 和 Vulkan 配置都可预览和复制。超过 65,536 个字符的源码按纯文本预览，其余显示语法高亮。缩略图是文件类型图标，实际渲染结果显示在 Scene。
@@ -65,6 +65,18 @@ dotnet run --project Examples/Triangle/Triangle.csproj -c Release
 ```
 
 在 Visual Studio 2026 中打开 [Toy3D.slnx](Toy3D.slnx)，展开 `Examples`，右键 `Triangle`，选择“设为启动项目”后按 F5。也可以直接打开 [Triangle.csproj](Examples/Triangle/Triangle.csproj)。
+
+## 引擎基础模块与场景文件
+
+[Toy3D.Core](Core/README.md) 提供模块生命周期、时间与主线程调度、对象身份和生命周期、属性反射、版本化 JSON 存档。运行 `dotnet run --project testcase/Core -c Release` 可独立验证这四个模块，不需要 GPU。
+
+在 Editor 通过 **File → Save scene as…** 保存 `.toy3d` 文件，通过 **File → Open scene…** 打开。Player 可以直接读取同一份文件。以下示例假设已经在仓库根目录保存了 `Triangle.toy3d`。
+
+```powershell
+dotnet run -c Release -- --scene ./Triangle.toy3d
+```
+
+当前 [TriangleDocument](Runtime/TriangleDocument.cs) 只接受一个三角形。存档保存编辑值和关键字名称。视口缩放、网格、预览时钟和分配器选项保持为会话设置。打开失败时保留当前场景。`--scene` 放在 `--allocator` 和 `-D` 之前，显式传入的关键字组合会覆盖文件中的选择。
 
 ## Runtime 与 Player
 

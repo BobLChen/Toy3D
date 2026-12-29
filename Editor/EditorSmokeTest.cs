@@ -94,7 +94,7 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
             Drag(viewport, tools, SceneTool.Scale);
             if (workspace.X <= 0 || workspace.Y <= 0 || workspace.Rotation <= 0 || workspace.Scale <= 1)
                 throw new InvalidOperationException("Viewport drag did not update the inspector.");
-            workspace.ResetTransform();
+            await CheckSceneDocumentAsync(inspector);
             workspace.ShowGrid = false;
             var frame = workspace.Frames;
             workspace.Visible = false;
@@ -139,6 +139,72 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
             Environment.ExitCode = 1;
         }
         finally { window.Close(); }
+    }
+
+    private async Task CheckSceneDocumentAsync(InspectorView inspector)
+    {
+        var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "Documents", "Codex", $"Toy3D-Scene-{Guid.NewGuid():N}");
+        var path = Path.Combine(directory, "Test.toy3d");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            workspace.Inspect("triangle.shader");
+            workspace.SelectKeyword(workspace.InspectedShader!.Definition.KeywordSets[0], "GRAYSCALE");
+            workspace.SelectKeyword(workspace.InspectedShader!.Definition.KeywordSets[1], "UNCLAMPED");
+            workspace.X = 0.4m;
+            workspace.Y = -0.1m;
+            workspace.Rotation = 25;
+            workspace.Scale = 0.75m;
+            workspace.Zoom = 150;
+            workspace.Playing = true;
+            workspace.SaveScene(path);
+            Console.WriteLine($"[Editor] Test scene: {path}");
+            workspace.ResetScene();
+            workspace.Visible = false;
+            long frame = workspace.Frames;
+            await WaitForFrameAsync(frame);
+            frame = workspace.Frames;
+            workspace.OpenScene(path);
+            await WaitForFrameAsync(frame);
+            if (workspace.Transform != new TriangleTransform(0.4f, -0.1f, 0.75f, 25) ||
+                !workspace.Visible || workspace.Playing || workspace.Zoom != 100 ||
+                !workspace.TriangleVariant.Interface.Definition.EnabledKeywords.SequenceEqual(["GRAYSCALE", "UNCLAMPED"]))
+                throw new InvalidOperationException("Scene round trip changed transform, visibility or shader keywords.");
+            var fields = inspector.GetVisualDescendants().OfType<NumericUpDown>()
+                .Where(f => f.Name?.StartsWith("Transform_", StringComparison.Ordinal) == true).ToDictionary(f => f.Name!);
+            if (fields.Count != 4 || fields["Transform_X"].Value != 0.4m || fields["Transform_Y"].Value != -0.1m ||
+                fields["Transform_Rotation"] is not { Value: 25m, Increment: 5m } ||
+                fields["Transform_Scale"] is not { Value: 0.75m, Minimum: 0.01m, Maximum: 10m })
+                throw new InvalidOperationException("Unexpected Inspector values: " + string.Join(", ", fields.Values.Select(
+                    f => $"{f.Name}={f.Value} [{f.Minimum}..{f.Maximum}] step {f.Increment}")));
+
+            using var player = new TriangleDocument();
+            player.Load(path);
+            if (player.Triangle.Transform() != workspace.Transform || player.Variant.Index != workspace.TriangleVariant.Index)
+                throw new InvalidOperationException("Player document does not match the editor.");
+            var original = player.Triangle;
+            var selected = workspace.TriangleVariant;
+            File.WriteAllText(path, File.ReadAllText(path).Replace("GRAYSCALE", "UNKNOWN_KEYWORD"));
+            try { workspace.OpenScene(path); throw new Exception("Accepted unknown scene keyword."); }
+            catch (InvalidDataException) { }
+            if (workspace.TriangleVariant != selected || workspace.X != 0.4m)
+                throw new InvalidOperationException("Failed open changed the live scene.");
+            player.Triangle.Visible = false;
+            player.Save(path);
+            workspace.OpenScene(path);
+            if (workspace.Visible) throw new InvalidOperationException("Hidden state was lost.");
+            player.Load(path);
+            if (original.IsAlive || player.Triangle.Id != original.Id)
+                throw new InvalidOperationException("Scene reload did not preserve identity or invalidate the old object.");
+            workspace.ResetScene();
+            Console.WriteLine("[Editor] Reflected Inspector, scene save/open, keyword rollback and Player document passed.");
+        }
+        finally
+        {
+            File.Delete(path);
+            Directory.Delete(directory);
+        }
     }
 
     private void CheckProjectModes(ProjectView project)
@@ -204,7 +270,7 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
 
         var inspector = window.GetVisualDescendants().OfType<InspectorView>().Single();
         var header = inspector.GetVisualDescendants().OfType<ToggleButton>().Single(b => b.Name == "TransformHeader");
-        var x = inspector.GetVisualDescendants().OfType<NumericUpDown>().First();
+        var x = inspector.GetVisualDescendants().OfType<NumericUpDown>().Single(f => f.Name == "Transform_X");
         header.IsChecked = false;
         if (x.IsEffectivelyVisible) throw new InvalidOperationException("Transform section did not collapse.");
         header.IsChecked = true;

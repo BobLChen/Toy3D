@@ -13,9 +13,11 @@
   </Folder>
   <Folder Name="/testcase/">
     <Project Path="testcase/BufferMemory/BufferMemory.csproj" />
+    <Project Path="testcase/Core/Toy3D.CoreTests.csproj" />
     <Project Path="testcase/HotReload/HotReload.csproj" />
     <Project Path="testcase/Shaders/Toy3D.ShaderTests.csproj" />
   </Folder>
+  <Project Path="Core/Toy3D.Core.csproj" />
   <Project Path="Editor/Toy3D.Editor.csproj" />
   <Project Path="HotReload/Toy3D.HotReload.csproj" />
   <Project Path="Memory/BufferRanges.csproj" />

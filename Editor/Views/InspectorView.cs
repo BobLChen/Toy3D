@@ -1,10 +1,12 @@
+using System.Linq.Expressions;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
-using Avalonia.Data;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Toy3D.Core.Reflection;
+using Toy3D.Editor.ViewModels;
 using Toy3D.Shaders;
 using static Toy3D.Editor.Theme.Palette;
 using static Toy3D.Editor.Views.EditorUI;
@@ -88,48 +90,62 @@ public sealed partial class InspectorView : WorkspaceView
         },
     };
 
-    private static Grid TransformFields() => new()
+    private Grid TransformFields()
     {
-        RowDefinitions = new("Auto,Auto,Auto"), ColumnDefinitions = new("0.35*,0.65*"), RowSpacing = 7, Margin = new Thickness(15, 4, 15, 14),
-        Children =
+        var grid = new Grid { ColumnDefinitions = new("0.35*,0.65*"), RowSpacing = 7, Margin = new Thickness(15, 4, 15, 14) };
+        var fields = Scene.TriangleSchema.InspectorProperties.Where(p => p.Group == "Transform");
+        foreach (var group in fields.GroupBy(p => p.Label))
         {
-            Label("Position"),
-            new Grid
+            int row = grid.RowDefinitions.Count;
+            grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            var label = Label(group.Key);
+            Grid.SetRow(label, row);
+            grid.Children.Add(label);
+            var inputs = new Grid { [Grid.RowProperty] = row, [Grid.ColumnProperty] = 1, ColumnSpacing = 6 };
+            grid.Children.Add(inputs);
+            foreach (var field in group)
             {
-                [Grid.ColumnProperty] = 1, ColumnDefinitions = new("*,*"), ColumnSpacing = 6,
-                Children =
-                {
-                    Position(0, "X", Red, Edit(w => w.X)),
-                    Position(1, "Y", Green, Edit(w => w.Y)),
-                },
-            },
-            new TextBlock { [Grid.RowProperty] = 1, Text = "Rotation", Classes = { "label" } },
-            new NumericUpDown
-            {
-                [Grid.RowProperty] = 1, [Grid.ColumnProperty] = 1, Minimum = -360, Maximum = 360,
-                Increment = 5, FormatString = "0.00", [!NumericUpDown.ValueProperty] = Edit(w => w.Rotation),
-                InnerRightContent = new TextBlock { Classes = { "label" }, Text = "°", Margin = new Thickness(0, 0, 6, 0), FontSize = 14 },
-            },
-            new TextBlock { [Grid.RowProperty] = 2, Text = "Scale", Classes = { "label" } },
-            new NumericUpDown
-            {
-                [Grid.RowProperty] = 2, [Grid.ColumnProperty] = 1, Minimum = 0.01m, Maximum = 10,
-                Increment = 0.05m, FormatString = "0.00", [!NumericUpDown.ValueProperty] = Edit(w => w.Scale),
-                InnerRightContent = new TextBlock { Classes = { "note" }, Text = "×", Margin = new Thickness(0, 0, 6, 0) },
-            },
-        },
-    };
+                int column = inputs.ColumnDefinitions.Count;
+                inputs.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+                var input = TransformInput(field);
+                Grid.SetColumn(input, column);
+                inputs.Children.Add(input);
+            }
+        }
+        return grid;
+    }
 
-    private static NumericUpDown Position(int column, string axis, IBrush color, CompiledBinding value) => new()
+    private static NumericUpDown TransformInput(EnginePropertyInfo field)
     {
-        [Grid.ColumnProperty] = column, Minimum = -2, Maximum = 2, Increment = 0.05m, FormatString = "0.00",
-        [ToolTip.TipProperty] = "Position " + axis, [!NumericUpDown.ValueProperty] = value,
-        InnerLeftContent = new TextBlock
+        var scene = Expression.Parameter(typeof(Workspace), "scene");
+        var path = Expression.Lambda<Func<Workspace, decimal>>(Expression.Property(scene, field.MemberName), scene);
+        var limits = field.DecimalRange ?? throw new InvalidOperationException("Expected decimal transform limits.");
+        var input = new NumericUpDown
         {
-            Text = axis, Margin = new Thickness(8, 0, 0, 0), FontSize = 11, FontWeight = FontWeight.SemiBold,
-            Foreground = color, VerticalAlignment = VerticalAlignment.Center,
-        },
-    };
+            Name = "Transform_" + field.MemberName,
+            Minimum = limits.Minimum, Maximum = limits.Maximum, Increment = limits.Step,
+            FormatString = "0.00", IsReadOnly = field.ReadOnly, [!NumericUpDown.ValueProperty] = Edit(path),
+        };
+        if (field.MemberName is nameof(Workspace.X) or nameof(Workspace.Y))
+        {
+            ToolTip.SetTip(input, field.Label + " " + field.MemberName);
+            input.InnerLeftContent = new TextBlock
+            {
+                Text = field.MemberName, Margin = new Thickness(8, 0, 0, 0), FontSize = 11, FontWeight = FontWeight.SemiBold,
+                Foreground = field.MemberName == nameof(Workspace.X) ? Red : Green, VerticalAlignment = VerticalAlignment.Center,
+            };
+        }
+        else if (field.MemberName is nameof(Workspace.Rotation) or nameof(Workspace.Scale))
+        {
+            bool angle = field.MemberName == nameof(Workspace.Rotation);
+            input.InnerRightContent = new TextBlock
+            {
+                Classes = { angle ? "label" : "note" }, Text = angle ? "°" : "×",
+                Margin = new Thickness(0, 0, 6, 0), FontSize = angle ? 14 : 11,
+            };
+        }
+        return input;
+    }
 
     private Grid RendererFields() => new()
     {

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Dock.Model.Controls;
+using Toy3D.Core.Reflection;
 using Toy3D.Shaders;
 using VulkanMemory;
 
@@ -24,8 +25,9 @@ public sealed partial class Workspace : ObservableObject
     private readonly Stopwatch _preview = new();
     private int _steps;
     private readonly WorkspaceFactory _factory;
-    private ShaderVariant? _triangleVariant;
-    internal ShaderVariant TriangleVariant => _triangleVariant ??= TriangleRenderer.LoadVariant();
+    private readonly TriangleDocument _document = new();
+    internal EngineTypeInfo TriangleSchema => _document.Schema;
+    internal ShaderVariant TriangleVariant => _document.Variant;
     internal WorkspaceFactory DockFactory => _factory;
     private readonly HashSet<IAsyncDisposable> _viewports = [];
 
@@ -49,11 +51,31 @@ public sealed partial class Workspace : ObservableObject
     [ObservableProperty] public partial SceneTool Tool { get; set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(MatchesFilter))]
     public partial string? Filter { get; set; }
-    [ObservableProperty] public partial bool Visible { get; set; } = true;
-    [ObservableProperty] public partial decimal X { get; set; }
-    [ObservableProperty] public partial decimal Y { get; set; }
-    [ObservableProperty] public partial decimal Scale { get; set; } = 1;
-    [ObservableProperty] public partial decimal Rotation { get; set; }
+    public bool Visible
+    {
+        get => _document.Triangle.Visible;
+        set => SetProperty(Visible, value, _document.Triangle, static (item, next) => item.Visible = next);
+    }
+    public decimal X
+    {
+        get => _document.Triangle.X;
+        set => SetProperty(X, value, _document.Triangle, static (item, next) => item.X = next);
+    }
+    public decimal Y
+    {
+        get => _document.Triangle.Y;
+        set => SetProperty(Y, value, _document.Triangle, static (item, next) => item.Y = next);
+    }
+    public decimal Scale
+    {
+        get => _document.Triangle.Scale;
+        set => SetProperty(Scale, value, _document.Triangle, static (item, next) => item.Scale = next);
+    }
+    public decimal Rotation
+    {
+        get => _document.Triangle.Rotation;
+        set => SetProperty(Rotation, value, _document.Triangle, static (item, next) => item.Rotation = next);
+    }
     [ObservableProperty] public partial int AllocatorIndex { get; set; }
     [ObservableProperty] public partial int Zoom { get; set; } = 100;
     [ObservableProperty] public partial string Device { get; set; } = "Connecting to Vulkan…";
@@ -106,7 +128,7 @@ public sealed partial class Workspace : ObservableObject
     };
 
     internal TriangleTransform Transform => _scene.Evaluate(
-        new((float)X * Zoom / 100f, (float)Y * Zoom / 100f, (float)Scale * Zoom / 100f, (float)Rotation),
+        _document.Triangle.Transform(Zoom / 100f),
         _preview.Elapsed.TotalSeconds + _steps / 60.0, Playing);
 
     partial void OnPlayingChanged(bool value)
@@ -185,7 +207,7 @@ public sealed partial class Workspace : ObservableObject
             InspectedShader = selected.Interface;
             if (asset == "triangle.shader")
             {
-                _triangleVariant = selected;
+                _document.SelectVariant(selected);
                 OnPropertyChanged(nameof(TriangleVariant));
             }
         }
@@ -223,15 +245,35 @@ public sealed partial class Workspace : ObservableObject
         Scale = 1;
     }
 
+    internal void SaveScene(string path)
+    {
+        _document.Save(path);
+        Log($"Saved {Path.GetFileName(path)}", LogLevel.Ready);
+    }
+
+    internal void OpenScene(string path)
+    {
+        _document.Load(path);
+        Playing = false;
+        SelectTriangle();
+        OnPropertyChanged(nameof(X));
+        OnPropertyChanged(nameof(Y));
+        OnPropertyChanged(nameof(Rotation));
+        OnPropertyChanged(nameof(Scale));
+        OnPropertyChanged(nameof(Visible));
+        OnPropertyChanged(nameof(TriangleVariant));
+        Log($"Opened {Path.GetFileName(path)}", LogLevel.Ready);
+    }
+
     [RelayCommand]
     public void ResetScene()
     {
         Playing = false;
         Visible = true;
         SelectTriangle();
-        if (_triangleVariant is { IsDefault: false })
+        if (!TriangleVariant.IsDefault)
         {
-            _triangleVariant = null;
+            _document.SelectVariant(TriangleRenderer.LoadVariant());
             OnPropertyChanged(nameof(TriangleVariant));
         }
         ResetView();
@@ -262,6 +304,7 @@ public sealed partial class Workspace : ObservableObject
     {
         StopScripts();
         foreach (var viewport in _viewports.ToArray()) await viewport.DisposeAsync();
+        _document.Dispose();
         if (Layout.Close.CanExecute(null)) Layout.Close.Execute(null);
     }
 }

@@ -6,6 +6,25 @@
 
 [EditorTools](EditorTools/EditorToolSmokeTest.cs) 使用真实的 Editor 窗口和临时脚本目录，检查从菜单新建 C# 工具、更新按钮及回调、修改子目录中的辅助类、错误恢复、保留输入值、浮动、重新停靠和删除。运行 `dotnet run --project Editor -c Debug -- --smoke-test --tools`，需要 Vulkan 1.4 设备。
 
+## 运行引擎基础模块测试
+
+[Core 测试程序](Core/Program.cs) 只需要 .NET 11 SDK。在仓库根目录运行第一条命令会执行所有测试组。第二条命令演示按组运行，支持一次选择多个组。任一断言失败时进程退出码为非零。
+
+```powershell
+dotnet run --project testcase/Core -c Release
+dotnet run --project testcase/Core -c Debug -- objects reflection serialization
+```
+
+| 测试组 | 验证内容 |
+| --- | --- |
+| [core](Core/CoreCases.cs) | 依赖顺序、缺失与循环依赖、初始化回滚、逆序清理、固定步长与暂停、取消、主线程调度和 4,096 个并发投递 |
+| [objects](Core/ObjectCases.cs) | 10,000 个对象的身份、查询、隔离、释放、弱句柄失效、生命周期异常与重入 |
+| [reflection](Core/ReflectionCases.cs) | 注册冲突、继承与私有字段、Inspector 排序过滤、非法声明、精确数值边界、只读、空值及引用归属 |
+| [serialization](Core/SerializationCases.cs) | 标量与集合、对象图、迁移、损坏输入、读写大小限制、文件替换失败和临时文件清理 |
+| [integration](Core/IntegrationCases.cs) | 驱动 2,048 个对象组成的环，加载失败回滚、反复换入、GUID 和对象实例区分、停止后释放 |
+
+另运行 `dotnet run --project Editor -c Debug -- --smoke-test` 可验证真实 Inspector、场景读写、非法关键字回滚和 Player 文档，需 Vulkan 1.4 设备。测试生成的文件位于用户目录下的 `Documents/Codex`，路径输出到终端，用毕自动清理。
+
 ## 运行着色器测试
 
 [着色器测试](Shaders/Program.cs) 使用 .NET 11 SDK 和 PATH 中的 `glslc`、`spirv-val`。第一条命令无需 GPU。第二条包含全部 CPU 测试，还需要支持 Vulkan 1.4 和 RGBA32F 颜色附件的设备。Debug 构建会尝试启用 Vulkan 校验层。指定 `--gpu` 时设备不可用会导致测试失败。

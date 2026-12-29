@@ -1,0 +1,332 @@
+using System.Numerics;
+using System.Text;
+using System.Text.Json.Nodes;
+using Toy3D.Core.Objects;
+using Toy3D.Core.Reflection;
+using Toy3D.Core.Serialization;
+using static Verify;
+
+internal static class SerializationCases
+{
+    private enum Mode { Idle, Moving }
+
+    [EngineType("values")]
+    private sealed class Values : EngineObject
+    {
+        [EngineProperty] public bool Enabled = true;
+        [EngineProperty] public byte U8 = byte.MaxValue;
+        [EngineProperty] public sbyte I8 = sbyte.MinValue;
+        [EngineProperty] public short I16 = short.MinValue;
+        [EngineProperty] public ushort U16 = ushort.MaxValue;
+        [EngineProperty] public int I32 = int.MinValue;
+        [EngineProperty] public uint U32 = uint.MaxValue;
+        [EngineProperty] public long I64 = long.MinValue;
+        [EngineProperty] public ulong U64 = ulong.MaxValue;
+        [EngineProperty] public double Scalar = double.Epsilon;
+        [EngineProperty] public decimal Price = decimal.MaxValue;
+        [EngineProperty] public float[] Samples = [0, -0.25f, float.MaxValue, float.Epsilon];
+        [EngineProperty] public Vector2 UV = new(1, -1);
+        [EngineProperty] public Vector3 Position = new(1, 2, 3);
+        [EngineProperty] public Vector4 Tint = new(1, 0, 0, 0.25f);
+        [EngineProperty] public Quaternion Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 1.3f);
+        [EngineProperty] public Mode Mode = Mode.Moving;
+        [EngineProperty] public Guid Asset = Guid.NewGuid();
+        [EngineProperty] public int? Maybe = 42;
+        [EngineProperty] public List<int?> Optional = [null, 33];
+        [EngineProperty] public string? Caption = "default";
+        [EngineProperty] public string[] Labels = ["木头", "\n\"🧊"];
+        [EngineProperty] public int[] Empty = [];
+        [EngineProperty(Hidden = true, ReadOnly = true)] public int Locked { get; set; } = 7;
+        [EngineProperty(Transient = true)] public int RuntimeOnly = 3;
+        public int Ignored = 4;
+    }
+
+    [EngineType("unit", 3)]
+    private sealed class Unit : EngineObject
+    {
+        [EngineProperty(Required = true, Minimum = 0, Maximum = 100)] public int Health = 95;
+        [EngineProperty] public string Title = "Unit";
+        [EngineProperty] public Unit? Next;
+        [EngineProperty] public EngineObject? Asset;
+        [EngineProperty] public List<Unit?> Party = [];
+        [EngineProperty] public Unit[] Children = [];
+        public int? InitialNextHealth;
+        protected override void OnCreated() => InitialNextHealth = Next?.Health;
+    }
+
+    private static TypeRegistry Types()
+    {
+        var registry = new TypeRegistry();
+        registry.Register<Unit>();
+        registry.Register<Values>();
+        return registry;
+    }
+
+    public static void Run()
+    {
+        ScalarValues();
+        RoundTrip();
+        Migrations();
+        DamagedInput();
+        Limits();
+        Files();
+    }
+
+    private static void ScalarValues()
+    {
+        var types = Types();
+        var codec = new ObjectSerializer(types);
+        using var store = new ObjectStore();
+        var input = store.Create<Values>();
+        // All different from the constructor defaults, so silently skipping a field cannot pass.
+        input.Enabled = false;
+        input.U8 = 17;
+        input.I8 = 123;
+        input.I16 = -256;
+        input.U16 = 65533;
+        input.I32 = int.MaxValue;
+        input.U32 = 3999999999;
+        input.I64 = long.MaxValue;
+        input.U64 = 18446744073709551614;
+        input.Scalar = double.MaxValue;
+        input.Price = -0.0000000000000000000000000001m;
+        input.Samples = [-float.MaxValue, 0.5f];
+        input.UV = Vector2.UnitX;
+        input.Position = new(100, 200, 300);
+        input.Tint = new(0.25f, 0, 1, 2);
+        input.Rotation = Quaternion.Identity;
+        input.Mode = Mode.Idle;
+        input.Maybe = null;
+        input.Optional = [int.MinValue, null, int.MaxValue];
+        input.Caption = "test\n转义";
+        input.Labels = ["新名称", "é"];
+        input.Empty = [3, 2, 1];
+        input.Locked = -1;
+        var json = codec.Serialize(store);
+        using var copy = codec.Deserialize(json);
+        var output = copy.Find<Values>(input.Id)!;
+        foreach (var member in types.Get<Values>().Properties.Where(p => !p.Transient))
+        {
+            var before = member.GetValue(input);
+            var after = member.GetValue(output);
+            if (before is System.Collections.IList a && after is System.Collections.IList b)
+                Check(!ReferenceEquals(a, b) && a.Cast<object?>().SequenceEqual(b.Cast<object?>()), member.Name);
+            else Check(Equals(before, after), member.Name);
+        }
+        input.Mode = (Mode)55;
+        Throws<ArgumentException>(() => codec.Serialize(store));
+        input.Mode = Mode.Idle;
+        input.Rotation = new(0, 0, 0, float.PositiveInfinity);
+        Throws<ArgumentOutOfRangeException>(() => codec.Serialize(store));
+        input.Rotation = Quaternion.Identity;
+        input.Samples = [float.NaN];
+        Throws<ArgumentOutOfRangeException>(() => codec.Serialize(store));
+    }
+
+    private static void RoundTrip()
+    {
+        var codec = new ObjectSerializer(Types());
+        using var store = new ObjectStore();
+        using var empty = codec.Deserialize(codec.Serialize(store));
+        Check(empty.Count == 0);
+        var a = store.Create<Unit>("角色 A");
+        var b = store.Create<Unit>("角色 B");
+        var shared = store.Create<Values>("材料");
+        a.Next = b;
+        b.Next = a;
+        b.Health = 31;
+        a.Asset = b.Asset = shared;
+        a.Party = [a, null, b, b];
+        a.Children = [b];
+        shared.Locked = 10;
+        shared.RuntimeOnly = shared.Ignored = 500;
+        shared.Caption = null;
+        var json = codec.Serialize(store);
+        string text = Encoding.UTF8.GetString(json);
+        Check(!text.Contains("Ignored") && !text.Contains("RuntimeOnly") && !text.Contains("System.") && !text.Contains("$type"));
+        using var restored = codec.Deserialize(json);
+        Check(restored.Count == 3 && restored.Objects.Select(item => item.Id).SequenceEqual(store.Objects.Select(item => item.Id)));
+        var copy = restored.Find<Unit>(a.Id)!;
+        var next = copy.Next ?? throw new InvalidDataException("Missing forward reference.");
+        Check(copy != a && copy.Id == a.Id && copy.Name == "角色 A" && next.Next == copy);
+        Check(copy.InitialNextHealth == 31 && next.InitialNextHealth == 95);
+        Check(copy.Party.SequenceEqual([copy, null, copy.Next, copy.Next]) && copy.Children.Single() == copy.Next);
+        var values = (Values)copy.Asset!;
+        Check(next.Asset == values && shared != values && values.Id == shared.Id);
+        Check(values.Asset == shared.Asset && values.Locked == 10 && values.RuntimeOnly == 3 && values.Ignored == 4);
+        Check(values.Caption == null && values.Optional.SequenceEqual([null, 33]) && values.Maybe == 42 && values.Empty.Length == 0);
+        Check(values.Labels.SequenceEqual(shared.Labels) && values.Samples.SequenceEqual(shared.Samples));
+        Check(values.UV == shared.UV && values.Tint == shared.Tint && values.Rotation == shared.Rotation && values.Position == shared.Position);
+        Check(values.I64 == long.MinValue && values.U64 == ulong.MaxValue && values.Price == decimal.MaxValue);
+        Check(codec.Serialize(restored).SequenceEqual(json));
+        shared.Maybe = null;
+        shared.Mode = Mode.Idle;
+        shared.Enabled = false;
+        using var edited = codec.Deserialize(codec.Serialize(store));
+        Check(edited.Find<Values>(shared.Id) is { Maybe: null, Mode: Mode.Idle, Enabled: false });
+        a.Next = copy;
+        Throws<ArgumentException>(() => codec.Serialize(store));
+        a.Next = b;
+        store.Destroy(b);
+        Throws<ArgumentException>(() => codec.Serialize(store));
+        Check(next.IsAlive);
+    }
+
+    private static void Migrations()
+    {
+        var codec = new ObjectSerializer(Types());
+        using var store = new ObjectStore();
+        var unit = store.Create<Unit>();
+        var root = JsonNode.Parse(codec.Serialize(store))!;
+        var record = root["objects"]![0]!;
+        record["version"] = 1;
+        record["data"] = new JsonObject { ["hp"] = 15 };
+        var old = Encoding.UTF8.GetBytes(root.ToJsonString());
+        Throws<InvalidDataException>(() => codec.Deserialize(old));
+        codec.AddMigration<Unit>(1, data =>
+        {
+            data["points"] = data["hp"]!.GetValue<int>() + 5;
+            data.Remove("hp");
+        });
+        Throws<InvalidDataException>(() => codec.Deserialize(old));
+        Throws<ArgumentException>(() => codec.AddMigration<Unit>(1, _ => { }));
+        Throws<ArgumentOutOfRangeException>(() => codec.AddMigration<Unit>(3, _ => { }));
+        codec.AddMigration<Unit>(2, data =>
+        {
+            data["Health"] = data["points"]!.GetValue<int>() * 2;
+            data.Remove("points");
+        });
+        using var current = codec.Deserialize(old);
+        Check(current.Find<Unit>(unit.Id) is { Health: 40, Title: "Unit" });
+        var latest = JsonNode.Parse(codec.Serialize(current))!["objects"]![0]!;
+        Check(latest["version"]!.GetValue<int>() == 3 && latest["data"]!["Health"]!.GetValue<int>() == 40);
+    }
+
+    private static void DamagedInput()
+    {
+        var types = Types();
+        var codec = new ObjectSerializer(types);
+        using var store = new ObjectStore();
+        var unit = store.Create<Unit>();
+        var values = store.Create<Values>();
+        var valid = codec.Serialize(store);
+        void Reject(Action<JsonNode> edit)
+        {
+            var root = JsonNode.Parse(valid)!;
+            edit(root);
+            Throws<InvalidDataException>(() => codec.Deserialize(Encoding.UTF8.GetBytes(root.ToJsonString())));
+        }
+        void BadRecord(Action<JsonNode> edit) => Reject(root => edit(root["objects"]![0]!));
+        void BadField(string name, JsonNode? value, int index = 0) =>
+            Reject(root => root["objects"]![index]!["data"]![name] = value);
+
+        foreach (string input in new[] { "", "null", "[]", "{}", "{", "{\"version\":1,\"version\":2}", new string('[', 40) + new string(']', 40) })
+            Throws<InvalidDataException>(() => codec.Deserialize(Encoding.UTF8.GetBytes(input)));
+        Throws<InvalidDataException>(() => codec.Deserialize(new byte[] { 0xff, 0xfe }));
+        Throws<InvalidDataException>(() => codec.Deserialize(valid.AsMemory(0, valid.Length - 1)));
+        string duplicate = Encoding.UTF8.GetString(valid).Replace("\"Health\": 95", "\"Health\": 1, \"Health\": 95");
+        Throws<InvalidDataException>(() => codec.Deserialize(Encoding.UTF8.GetBytes(duplicate)));
+        Reject(root => root["format"] = "wrong");
+        Reject(root => root["version"] = 2);
+        Reject(root => root["extra"] = true);
+        Reject(root => root["objects"] = null);
+        Reject(root => root["objects"]!.AsArray().Add(root["objects"]![0]!.DeepClone()));
+        BadRecord(r => r["id"] = Guid.Empty);
+        BadRecord(r => r["id"] = "no-id");
+        BadRecord(r => r["type"] = "System.IO.FileInfo, System.Private.CoreLib");
+        BadRecord(r => r["type"] = null);
+        BadRecord(r => r["version"] = 4);
+        BadRecord(r => r["version"] = 0);
+        BadRecord(r => r["data"] = "bad");
+        BadRecord(r => r["data"]!.AsObject().Remove("Health"));
+        BadRecord(r => r["name"] = null);
+        BadField("Health", -1);
+        BadField("Health", 101);
+        BadField("Health", "29");
+        BadField("Health", null);
+        BadField("Unknown", true);
+        BadField("Id", Guid.NewGuid());
+        BadField("Title", null);
+        BadField("Next", Guid.NewGuid());
+        BadField("Next", values.Id);
+        BadField("Party", new JsonArray(Guid.NewGuid()));
+        BadField("Children", new JsonArray((JsonNode?)null));
+        BadField("RuntimeOnly", 55, 1);
+        BadField("Ignored", 55, 1);
+        BadField("Mode", "0", 1);
+        BadField("Mode", "Future", 1);
+        BadField("U8", 256, 1);
+        BadField("U32", -1, 1);
+        BadField("I64", 1.25, 1);
+        BadField("Position", new JsonArray(1, 2), 1);
+        BadField("UV", new JsonArray(1, 2, 3), 1);
+        BadField("Samples", new JsonArray((JsonNode?)null), 1);
+        BadField("Labels", new JsonArray((JsonNode?)null), 1);
+        BadField("Samples", new JsonArray(1e100), 1);
+        Check(unit.IsAlive && values.IsAlive && valid.SequenceEqual(codec.Serialize(store)));
+        Throws<InvalidOperationException>(() => new ObjectSerializer(new TypeRegistry()).Serialize(store));
+        Throws<InvalidDataException>(() => new ObjectSerializer(new TypeRegistry()).Deserialize(valid));
+    }
+
+    private static void Limits()
+    {
+        var types = Types();
+        using var store = new ObjectStore();
+        var first = store.Create<Unit>();
+        var second = store.Create<Unit>();
+        first.Children = [second];
+        second.Party = [first, null];
+        var json = new ObjectSerializer(types).Serialize(store);
+        foreach (var codec in new[] { new ObjectSerializer(types, maxBytes: json.Length - 1),
+            new ObjectSerializer(types, maxObjects: 1), new ObjectSerializer(types, maxElements: 2) })
+        {
+            Throws<InvalidDataException>(() => codec.Deserialize(json));
+            Throws<InvalidDataException>(() => codec.Serialize(store));
+        }
+        var exact = new ObjectSerializer(types, json.Length, 2, 3);
+        using var copy = exact.Deserialize(exact.Serialize(store));
+        Check(copy.Count == 2);
+        Throws<ArgumentOutOfRangeException>(() => new ObjectSerializer(types, maxBytes: 0));
+        Throws<ArgumentOutOfRangeException>(() => new ObjectSerializer(types, maxObjects: 0));
+        Throws<ArgumentOutOfRangeException>(() => new ObjectSerializer(types, maxElements: -1));
+        store.Dispose();
+        Throws<ObjectDisposedException>(() => exact.Serialize(store));
+    }
+
+    private static void Files()
+    {
+        var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "Documents", "Codex", $"Toy3D-Core-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        Console.WriteLine($"Test inputs: {directory}");
+        var path = Path.Combine(directory, "objects.json");
+        var invalid = Path.Combine(directory, "directory");
+        try
+        {
+            var codec = new ObjectSerializer(Types());
+            using var store = new ObjectStore();
+            var item = store.Create<Unit>();
+            Throws<FileNotFoundException>(() => codec.Load(path));
+            codec.Save(path, store);
+            item.Health = 42;
+            codec.Save(path, store);
+            var saved = File.ReadAllBytes(path);
+            item.Health = -1;
+            Throws<ArgumentOutOfRangeException>(() => codec.Save(path, store));
+            Check(saved.SequenceEqual(File.ReadAllBytes(path)));
+            using var copy = codec.Load(path);
+            Check(copy.Find<Unit>(item.Id)?.Health == 42);
+            Throws<InvalidDataException>(() => new ObjectSerializer(Types(), maxBytes: 10).Load(path));
+            Directory.CreateDirectory(invalid);
+            try { codec.Save(invalid, copy); throw new Exception("Replaced a directory."); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Check(Directory.Exists(invalid)); }
+            Check(Directory.GetFiles(directory).SequenceEqual([path]));
+        }
+        finally
+        {
+            if (Directory.Exists(invalid)) Directory.Delete(invalid);
+            File.Delete(path);
+            Directory.Delete(directory);
+        }
+    }
+}
