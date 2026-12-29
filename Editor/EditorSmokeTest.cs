@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using Toy3D.Editor.ViewModels;
 using Toy3D.Editor.Viewport;
@@ -17,6 +18,7 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
             await WaitForFrameAsync(0);
             await Task.Delay(350);
             var initialSize = workspace.Resolution;
+            await CheckFontSizesAsync();
             var project = window.GetVisualDescendants().OfType<ProjectView>().First();
             var shader = project.GetVisualDescendants().OfType<Button>()
                 .First(button => button.CommandParameter is "triangle.vert");
@@ -75,6 +77,36 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
             Environment.ExitCode = 1;
         }
         finally { window.Close(); }
+    }
+
+    private async Task CheckFontSizesAsync()
+    {
+        var menu = window.FontSizeMenu;
+        var choices = menu.Items.OfType<MenuItem>().ToArray();
+        var views = window.GetVisualDescendants().ToArray();
+        var label = views.OfType<TextBlock>().First(block => block.Text == "Position");
+        var asset = views.OfType<ProjectView>().First().GetVisualDescendants().OfType<TextBlock>()
+            .First(block => block.Text == "triangle.vert");
+        var heading = views.OfType<TextBlock>().First(block => block.Text == "Inspector");
+        var input = views.OfType<NumericUpDown>().First().GetVisualDescendants().OfType<TextBox>().First();
+        var log = views.OfType<ConsoleView>().First().GetVisualDescendants().OfType<SelectableTextBlock>().First();
+        var viewport = views.OfType<VulkanViewport>().Single();
+        var bounds = viewport.Bounds;
+        int zoom = workspace.Zoom;
+        if (choices.Length != 3 || !choices[0].IsChecked || label.FontSize != 11)
+            throw new InvalidOperationException("Unexpected default editor font size.");
+        foreach (int index in new[] { 1, 2, 0 })
+        {
+            choices[index].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Task.Delay(100);
+            var size = 11 + index;
+            if (!choices[index].IsChecked || choices.Count(option => option.IsChecked) != 1 ||
+                label.FontSize != size || asset.FontSize != size || input.FontSize != size ||
+                log.FontSize != size || heading.FontSize != size + 1 || menu.FontSize != size ||
+                viewport.Bounds != bounds || workspace.Zoom != zoom)
+                throw new InvalidOperationException($"Font size {size} failed. Label {label.FontSize}, asset {asset.FontSize}, " +
+                    $"input {input.FontSize}, log {log.FontSize}, heading {heading.FontSize}, menu {menu.FontSize}, viewport {viewport.Bounds}.");
+        }
     }
 
     private void Drag(VulkanViewport viewport, ListBox tools, SceneTool tool)

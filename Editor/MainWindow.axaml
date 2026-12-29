@@ -50,6 +50,8 @@
             <MenuItem Header="Reset transform" Command="{Binding ResetTransformCommand}" />
           </MenuItem>
           <MenuItem Header="_View">
+            <MenuItem x:Name="FontSizeMenu" Header="Font size" />
+            <Separator />
             <MenuItem Header="Toggle grid" Command="{Binding ToggleGridCommand}" InputGesture="Ctrl+G" />
             <MenuItem Header="Zoom in" Command="{Binding ZoomInCommand}" />
             <MenuItem Header="Zoom out" Command="{Binding ZoomOutCommand}" />

@@ -36,6 +36,7 @@
     <Setter Property="Foreground" Value="{DynamicResource Red}" />
   </Style>
   <Style Selector="TextBlock.section">
+    <Setter Property="FontSize" Value="{DynamicResource SectionFontSize}" />
     <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="Foreground" Value="{DynamicResource Text}" />
   </Style>

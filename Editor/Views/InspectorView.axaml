@@ -20,7 +20,7 @@
             </Path>
           </Border>
           <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
-            <TextBlock Text="Triangle" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="Triangle" FontWeight="SemiBold" FontSize="{DynamicResource ObjectNameFontSize}" TextTrimming="CharacterEllipsis" />
             <TextBlock Text="Mesh" Classes="note" />
           </StackPanel>
           <Viewbox Grid.Column="2" Width="38" HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -124,11 +124,13 @@
       <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" Background="{StaticResource Inset}">
         <Grid ColumnDefinitions="Auto,Auto" Margin="0,8">
           <Border BorderBrush="{StaticResource Rule}" BorderThickness="0,0,1,0" Padding="7,0">
-            <TextBlock Text="{Binding LineNumbers}" FontFamily="Consolas,monospace" FontSize="13" LineHeight="17"
+            <TextBlock Text="{Binding LineNumbers}" FontFamily="Consolas,monospace"
+                       FontSize="{DynamicResource CodeFontSize}" LineHeight="{DynamicResource CodeLineHeight}"
                        TextAlignment="Right" Foreground="{StaticResource Muted}" />
           </Border>
           <SelectableTextBlock Grid.Column="1" Text="{Binding Source}" FontFamily="Consolas,monospace"
-                               FontSize="13" LineHeight="17" Margin="8,0" Foreground="#CCD9ED" />
+                               FontSize="{DynamicResource CodeFontSize}" LineHeight="{DynamicResource CodeLineHeight}"
+                               Margin="8,0" Foreground="#CCD9ED" />
         </Grid>
       </ScrollViewer>
     </Grid>

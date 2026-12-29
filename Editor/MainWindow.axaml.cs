@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Toy3D.Editor.Theme;
 using Toy3D.Editor.ViewModels;
 
 namespace Toy3D.Editor;
@@ -15,12 +16,17 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        bool smokeTest = Environment.GetCommandLineArgs().Contains("--smoke-test");
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var preferences = smokeTest || local.Length == 0 ? null : Path.Combine(local, "Toy3D", "Editor");
+        EditorTypography.Configure(FontSizeMenu, Application.Current!.Resources, preferences,
+            message => _workspace.Log(message, LogLevel.Error));
         using var icon = new RenderTargetBitmap(new PixelSize(64, 64));
         using (var drawing = icon.CreateDrawingContext())
             drawing.DrawImage(Logo.Source!, new Rect(6, 3, 52, 58));
         Icon = new WindowIcon(icon);
         DataContext = _workspace;
-        if (Environment.GetCommandLineArgs().Contains("--smoke-test"))
+        if (smokeTest)
             Opened += async (_, _) => await new EditorSmokeTest(this, _workspace).RunAsync();
     }
 
