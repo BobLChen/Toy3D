@@ -2,7 +2,7 @@
 
 [BufferMemory](BufferMemory/BufferMemory.csproj) 集中测试 TLSF、First Fit、Linear 和 Buddy，包含原来的 Buffer 回归测试。[本机实测报告](BufferMemory/RESULTS.md) 包含分配、释放、内存占用和 GPU 读回结果。
 
-[HotReload](HotReload/HotReload.csproj) 在临时目录实际写入 C# 源码，验证连续保存、原子替换、编译和激活失败恢复、增删文件、关闭时丢弃排队中的更新及旧程序集回收。运行 `dotnet run --project testcase/HotReload -c Release`，不需要 GPU。另见[编辑器测试与断点调试](../HotReload/README.md)。
+[HotReload](HotReload/HotReload.csproj) 先递归核对 Player 和 Editor 的 MSBuild 编译项与 SDK 监听清单，再在临时目录写入 C# 源码，验证脚本模式的连续保存、原子替换、编译和激活失败恢复、增删文件、关闭时丢弃排队中的更新及旧程序集回收。运行 `dotnet run --project testcase/HotReload -c Release`，不需要 GPU。另见[编辑器测试与断点调试](../HotReload/README.md)。
 
 ## 运行显存测试
 

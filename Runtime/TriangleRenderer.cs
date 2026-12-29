@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 using BufferRanges;
 using RuntimeProfiling;
@@ -19,7 +20,15 @@ public readonly record struct TriangleTransform(float X, float Y, float Scale, f
 public sealed unsafe class TriangleRenderer : IDisposable
 {
     private const uint VertexStride = 5 * sizeof(float);
-    private const uint PushConstantSize = 6 * sizeof(float);
+
+    // Matches DrawConstants in triangle.vert. A local struct keeps RecordCommands editable under EnC.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DrawConstants
+    {
+        public Vector2 PositionScale;
+        public Vector2 Translation;
+        public Vector2 RotationScale;
+    }
     private readonly FrameProfiler _frames;
     private readonly VulkanContext _context;
     private readonly VulkanSwapchain? _swapchain;
@@ -217,7 +226,7 @@ public sealed unsafe class TriangleRenderer : IDisposable
         var pushConstantRange = new PushConstantRange
         {
             StageFlags = ShaderStageFlags.VertexBit,
-            Size = PushConstantSize,
+            Size = (uint)sizeof(DrawConstants),
         };
         var layoutInfo = new PipelineLayoutCreateInfo
         {
@@ -262,28 +271,28 @@ public sealed unsafe class TriangleRenderer : IDisposable
             fragmentShader.CodeSize = (nuint)fragmentWords.Length * sizeof(uint);
             fragmentShader.PCode = fragmentCode;
 
-            PipelineShaderStageCreateInfo* stages = stackalloc PipelineShaderStageCreateInfo[2];
+            var stages = new NativePair<PipelineShaderStageCreateInfo>();
             // Maintenance5 supplies SPIR-V through the shader stage's pNext chain.
-            stages[0] = new PipelineShaderStageCreateInfo
+            stages.First = new PipelineShaderStageCreateInfo
             {
                 SType = StructureType.PipelineShaderStageCreateInfo,
                 PNext = &vertexShader,
                 Stage = ShaderStageFlags.VertexBit,
                 PName = entry,
             };
-            stages[1] = stages[0];
-            stages[1].Stage = ShaderStageFlags.FragmentBit;
-            stages[1].PNext = &fragmentShader;
+            stages.Second = stages.First;
+            stages.Second.Stage = ShaderStageFlags.FragmentBit;
+            stages.Second.PNext = &fragmentShader;
 
             var binding = new VertexInputBindingDescription
             {
                 Stride = VertexStride,
                 InputRate = VertexInputRate.Vertex,
             };
-            VertexInputAttributeDescription* attributes = stackalloc VertexInputAttributeDescription[]
+            var attributes = new NativePair<VertexInputAttributeDescription>
             {
-                new() { Location = 0, Format = Format.R32G32Sfloat },
-                new() { Location = 1, Format = Format.R32G32B32Sfloat, Offset = 2 * sizeof(float) },
+                First = new() { Location = 0, Format = Format.R32G32Sfloat },
+                Second = new() { Location = 1, Format = Format.R32G32B32Sfloat, Offset = 2 * sizeof(float) },
             };
             var vertexInput = new PipelineVertexInputStateCreateInfo
             {
@@ -291,7 +300,7 @@ public sealed unsafe class TriangleRenderer : IDisposable
                 VertexBindingDescriptionCount = 1,
                 PVertexBindingDescriptions = &binding,
                 VertexAttributeDescriptionCount = 2,
-                PVertexAttributeDescriptions = attributes,
+                PVertexAttributeDescriptions = &attributes.First,
             };
             var assembly = new PipelineInputAssemblyStateCreateInfo
             {
@@ -326,12 +335,16 @@ public sealed unsafe class TriangleRenderer : IDisposable
                 AttachmentCount = 1,
                 PAttachments = &color,
             };
-            DynamicState* states = stackalloc DynamicState[] { DynamicState.Viewport, DynamicState.Scissor };
+            var states = new NativePair<DynamicState>
+            {
+                First = DynamicState.Viewport,
+                Second = DynamicState.Scissor,
+            };
             var dynamicState = new PipelineDynamicStateCreateInfo
             {
                 SType = StructureType.PipelineDynamicStateCreateInfo,
                 DynamicStateCount = 2,
-                PDynamicStates = states,
+                PDynamicStates = &states.First,
             };
             var rendering = new PipelineRenderingCreateInfo
             {
@@ -344,7 +357,7 @@ public sealed unsafe class TriangleRenderer : IDisposable
                 SType = StructureType.GraphicsPipelineCreateInfo,
                 PNext = &rendering,
                 StageCount = 2,
-                PStages = stages,
+                PStages = &stages.First,
                 PVertexInputState = &vertexInput,
                 PInputAssemblyState = &assembly,
                 PViewportState = &viewportState,
@@ -455,18 +468,19 @@ public sealed unsafe class TriangleRenderer : IDisposable
 
         var side = (float)Math.Min(extent.Width, extent.Height);
         var (sin, cos) = MathF.SinCos(Transform.RotationDegrees * (MathF.PI / 180));
-        float* constants = stackalloc float[]
+        var constants = new DrawConstants
         {
-            side / extent.Width, side / extent.Height, Transform.X, -Transform.Y,
-            cos * Transform.Scale, sin * Transform.Scale,
+            PositionScale = new(side / extent.Width, side / extent.Height),
+            Translation = new(Transform.X, -Transform.Y),
+            RotationScale = new(cos * Transform.Scale, sin * Transform.Scale),
         };
         var pushConstants = new PushConstantsInfo
         {
             SType = StructureType.PushConstantsInfo,
             Layout = _pipelineLayout,
             StageFlags = ShaderStageFlags.VertexBit,
-            Size = PushConstantSize,
-            PValues = constants,
+            Size = (uint)sizeof(DrawConstants),
+            PValues = &constants,
         };
         _vk.CmdPushConstants2(_commandBuffer, &pushConstants);
         if (Visible) _vk.CmdDraw(_commandBuffer, 3, 1, 0, 0);

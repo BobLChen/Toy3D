@@ -15,9 +15,9 @@ Runtime 类库不依赖窗口框架。Player 可以独立构建和运行，无�
 
 ### 保存 C# 后实时更新
 
-用 `dotnet run --project Editor -c Debug` 启动 Editor，或用 `dotnet run -c Debug` 启动独立 Player。修改 [QuickActions.cs](Scripts/Inspector/QuickActions.cs) 后保存，Inspector 的 **Quick Actions** 会立即重建。修改 [Motion.cs](Scripts/Scene/Motion.cs) 会刷新 Scene 和运行中的 Player。两个进程可同时打开。Release 使用随程序构建的程序集。
+在 Visual Studio 2026 中选择默认 Debug 配置按 **F5**，在 Hot Reload 设置中启用一次 **Apply on file save**。命令行用 `dotnet run --project Editor -c Debug` 或 `dotnet run -c Debug`，自动启动 SDK 监听。
 
-在 Visual Studio 2026 中可直接 F5，或附加到 `Toy3D.Editor.exe` / `Toy3D.exe` 设置断点。需要修改宿主 C# 时，可选 **VS Hot Reload** 启动配置或 `dotnet watch --project Editor`。详见[热重载和断点调试](HotReload/README.md)。
+默认范围是当前程序与所有递归引用项目中参与编译的 C# 文件。新增目录、文件或类型无需单独注册。可以从 [Workspace.cs](Editor/ViewModels/Workspace.cs)、[TriangleRenderer.cs](Runtime/TriangleRenderer.cs) 或 [QuickActions.cs](Scripts/Inspector/QuickActions.cs) 开始验证。原生补丁应用后再附加调试器有限制，日常断点调试请从 F5 开始。详见[支持范围、调试与脚本兼容模式](HotReload/README.md)。
 
 ### Editor
 

@@ -3,6 +3,14 @@ using Silk.NET.Vulkan;
 
 namespace Toy3D.Vulkan;
 
+// Fixed-size Vulkan lists stay inline without stackalloc, which would block Edit and Continue.
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePair<T> where T : unmanaged
+{
+    public T First;
+    public T Second;
+}
+
 internal static unsafe class VulkanApi
 {
     internal delegate Result Query<T>(uint* count, T* items) where T : unmanaged;

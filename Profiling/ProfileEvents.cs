@@ -41,16 +41,22 @@ internal sealed class ProfileEvents : EventSource
         }
     }
 
+    [System.Runtime.CompilerServices.InlineArray(3)]
+    private struct StageFields
+    {
+        private EventData _first;
+    }
+
     [Event(ProfileProtocol.StageStart, Task = (EventTask)1, Opcode = EventOpcode.Start, ActivityOptions = EventActivityOptions.Disable)]
     public unsafe void StageStart(Guid relatedActivityId, string Name, long FrameId, string ScopeLabelField)
     {
         fixed (char* name = Name, label = ScopeLabelField)
         {
-            EventData* data = stackalloc EventData[3];
+            var data = new StageFields();
             data[0] = new() { DataPointer = (nint)name, Size = (Name.Length + 1) * sizeof(char) };
             data[1] = new() { DataPointer = (nint)(&FrameId), Size = sizeof(long) };
             data[2] = new() { DataPointer = (nint)label, Size = (ScopeLabelField.Length + 1) * sizeof(char) };
-            WriteEventWithRelatedActivityIdCore(ProfileProtocol.StageStart, &relatedActivityId, 3, data);
+            WriteEventWithRelatedActivityIdCore(ProfileProtocol.StageStart, &relatedActivityId, 3, (EventData*)&data);
         }
     }
 

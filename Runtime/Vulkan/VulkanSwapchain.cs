@@ -108,7 +108,7 @@ internal sealed unsafe class VulkanSwapchain(VulkanContext context, FrameProfile
         }
 
         var alpha = AlphaModes.First(mode => (capabilities.SupportedCompositeAlpha & mode) != 0);
-        uint* queueFamilies = stackalloc uint[] { context.GraphicsFamily, context.PresentFamily };
+        var queueFamilies = new NativePair<uint> { First = context.GraphicsFamily, Second = context.PresentFamily };
         var shared = context.GraphicsFamily != context.PresentFamily;
         var createInfo = new SwapchainCreateInfoKHR
         {
@@ -123,7 +123,7 @@ internal sealed unsafe class VulkanSwapchain(VulkanContext context, FrameProfile
             ImageUsage = ImageUsageFlags.ColorAttachmentBit,
             ImageSharingMode = shared ? SharingMode.Concurrent : SharingMode.Exclusive,
             QueueFamilyIndexCount = shared ? 2u : 0u,
-            PQueueFamilyIndices = shared ? queueFamilies : null,
+            PQueueFamilyIndices = shared ? &queueFamilies.First : null,
             PreTransform = capabilities.CurrentTransform,
             CompositeAlpha = alpha,
             PresentMode = PresentModeKHR.FifoKhr,

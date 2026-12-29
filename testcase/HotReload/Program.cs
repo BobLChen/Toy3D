@@ -3,6 +3,8 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using Toy3D.HotReload;
 
+ProjectCoverage.Check();
+
 var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
     "Documents", "Codex", $"Toy3D-HotReload-{Guid.NewGuid():N}");
 Directory.CreateDirectory(directory);

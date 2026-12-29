@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <Compile Include="../Scripts/SceneScript.cs" Link="Scripts/SceneScript.cs" />
+    <AssemblyMetadata Include="DevelopmentProject" Value="$(MSBuildProjectFullPath)" Condition="'$(Configuration)' == 'Debug'" />
     <ProjectReference Include="../HotReload/Toy3D.HotReload.csproj" Condition="'$(Configuration)' == 'Debug'" />
     <ProjectReference Include="../Scripts/Scene/Toy3D.Scene.csproj" />
     <ProjectReference Include="../Scripts/Inspector/Toy3D.Inspector.csproj" />

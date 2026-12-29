@@ -59,13 +59,18 @@ public sealed unsafe class VmaDevice : IDisposable
         return new BufferPool(blockSize, strategy, size => new Block(this, size, usage, access));
     }
 
+    [System.Runtime.CompilerServices.InlineArray((int)Vk.MaxMemoryHeaps)]
+    private struct HeapBudgets
+    {
+        private Budget _first;
+    }
+
     // Both counters are scoped to this VMA allocator, across all heaps.
     internal (ulong AllocationBytes, ulong BlockBytes) GetMemoryUsage()
     {
         ObjectDisposedException.ThrowIf(_allocator.IsNull, this);
-        var budgets = stackalloc Budget[(int)Vk.MaxMemoryHeaps];
-        new Span<Budget>(budgets, (int)Vk.MaxMemoryHeaps).Clear();
-        VMA.GetHeapBudgets(_allocator, budgets);
+        var budgets = new HeapBudgets();
+        VMA.GetHeapBudgets(_allocator, (Budget*)&budgets);
         ulong allocations = 0, blocks = 0;
         for (int i = 0; i < Vk.MaxMemoryHeaps; i++)
         {

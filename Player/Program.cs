@@ -12,6 +12,9 @@ using VulkanMemory;
 
 try
 {
+#if DEBUG
+    if (Toy3D.HotReload.DevelopmentSession.Run(args) is int exitCode) return exitCode;
+#endif
     var strategy = BufferAlgorithms.Tlsf;
     if (args is ["--allocator", ..])
     {
@@ -33,7 +36,7 @@ try
 catch (Exception exception)
 {
     Console.Error.WriteLine(exception);
-    return 1;
+    return Environment.ExitCode = 1;
 }
 
 static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy strategy)

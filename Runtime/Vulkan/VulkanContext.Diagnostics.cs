@@ -48,6 +48,7 @@ internal sealed unsafe partial class VulkanContext
         fixed (byte* validationLayer = "VK_LAYER_KHRONOS_validation\0"u8)
         fixed (byte* debugUtilsName = "VK_EXT_debug_utils\0"u8)
         fixed (byte* layerSettingsName = "VK_EXT_layer_settings\0"u8)
+        fixed (nint* extensionNames = new nint[checked((int)original.EnabledExtensionCount + 2)])
         {
             var extensions = GetInstanceExtensions(null);
             if (validationAvailable)
@@ -60,7 +61,6 @@ internal sealed unsafe partial class VulkanContext
 
             var info = original;
             var extensionCount = checked((int)info.EnabledExtensionCount);
-            nint* extensionNames = stackalloc nint[extensionCount + 2];
             new ReadOnlySpan<nint>(info.PpEnabledExtensionNames, extensionCount)
                 .CopyTo(new Span<nint>(extensionNames, extensionCount));
 
@@ -106,7 +106,7 @@ internal sealed unsafe partial class VulkanContext
         using var reportFlags = SilkMarshal.StringArrayToMemory(ValidationReportFlags, NativeStringEncoding.UTF8);
         var names = (byte**)nativeNames.Handle;
         uint enabled = 1;
-        LayerSettingEXT* settings = stackalloc LayerSettingEXT[ValidationSettings.Length + 1];
+        var settings = new LayerSettingEXT[ValidationSettings.Length + 1];
         for (var i = 0; i < ValidationSettings.Length; i++)
         {
             settings[i] = new LayerSettingEXT
@@ -118,6 +118,7 @@ internal sealed unsafe partial class VulkanContext
                 PValues = &enabled,
             };
         }
+        fixed (LayerSettingEXT* settingsPointer = settings)
         fixed (byte* reportFlagsName = "report_flags\0"u8)
         {
             settings[ValidationSettings.Length] = new LayerSettingEXT
@@ -134,7 +135,7 @@ internal sealed unsafe partial class VulkanContext
                 SType = StructureType.LayerSettingsCreateInfoExt,
                 PNext = info.PNext,
                 SettingCount = (uint)ValidationSettings.Length + 1,
-                PSettings = settings,
+                PSettings = settingsPointer,
             };
             info.PNext = &layerSettings;
             return Api.CreateInstance(in info, null, out instance);
@@ -239,10 +240,10 @@ internal sealed unsafe partial class VulkanContext
         fixed (byte* memoryName = "VK_EXT_device_memory_report\0"u8)
         fixed (byte* addressName = "VK_EXT_device_address_binding_report\0"u8)
         fixed (byte* budgetName = "VK_EXT_memory_budget\0"u8)
+        fixed (nint* extensionNames = new nint[checked((int)original.EnabledExtensionCount + 3)])
         {
             var info = original;
             var extensionCount = checked((int)info.EnabledExtensionCount);
-            nint* extensionNames = stackalloc nint[extensionCount + 3];
             new ReadOnlySpan<nint>(info.PpEnabledExtensionNames, extensionCount)
                 .CopyTo(new Span<nint>(extensionNames, extensionCount));
 

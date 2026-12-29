@@ -9,7 +9,7 @@ public static class ScriptSources
 {
     // Exactly one owner of each edit. The CLI or VS manages its own metadata/IL/PDB deltas.
     public static bool Native { get; } = Environment.GetEnvironmentVariable("DOTNET_WATCH") == "1" ||
-        Environment.GetEnvironmentVariable("TOY3D_HOT_RELOAD") == "native";
+        Environment.GetEnvironmentVariable("TOY3D_HOT_RELOAD") != "scripts";
 
     public static string Root { get; } = typeof(ScriptSources).Assembly
         .GetCustomAttributes<AssemblyMetadataAttribute>().Single(a => a.Key == "ScriptsRoot").Value!;

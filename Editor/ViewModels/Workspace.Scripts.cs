@@ -46,10 +46,12 @@ public sealed partial class Workspace
         OnPropertyChanged(nameof(Transform));
 #if DEBUG
         if (!ScriptSources.Native) return;
-        if (types == null || types.Any(type => type.Assembly == typeof(Scripts.QuickActions).Assembly ||
-                                              type.Assembly == typeof(Workspace).Assembly))
-            BuildCompiledInspector();
-        Log("Native Hot Reload  ·  changes applied", LogLevel.Ready);
+        // A change in any project can affect computed properties or the UI builder.
+        OnPropertyChanged(string.Empty);
+        BuildCompiledInspector();
+        Development.ViewRefresh.Invalidate();
+        var assembly = types?.FirstOrDefault()?.Assembly.GetName().Name;
+        Log($"Hot Reload  ·  {assembly ?? "changes applied"}", LogLevel.Ready);
 #endif
     }
 

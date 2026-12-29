@@ -134,16 +134,16 @@ internal sealed unsafe partial class VulkanContext
     private void CreateDevice(VulkanDeviceProfile profile, IReadOnlySet<string> availableExtensions)
     {
         float priority = 1;
-        DeviceQueueCreateInfo* queues = stackalloc DeviceQueueCreateInfo[2];
-        queues[0] = new DeviceQueueCreateInfo
+        var queues = new NativePair<DeviceQueueCreateInfo>();
+        queues.First = new DeviceQueueCreateInfo
         {
             SType = StructureType.DeviceQueueCreateInfo,
             QueueFamilyIndex = GraphicsFamily,
             QueueCount = 1,
             PQueuePriorities = &priority,
         };
-        queues[1] = queues[0];
-        queues[1].QueueFamilyIndex = PresentFamily;
+        queues.Second = queues.First;
+        queues.Second.QueueFamilyIndex = PresentFamily;
         var features = default(VulkanFeatureChain);
         VulkanFeatureChain.Link(&features, profile.Extensions);
         foreach (var feature in profile.Features)
@@ -158,7 +158,7 @@ internal sealed unsafe partial class VulkanContext
             SType = StructureType.DeviceCreateInfo,
             PNext = &features.Core,
             QueueCreateInfoCount = GraphicsFamily == PresentFamily ? 1u : 2u,
-            PQueueCreateInfos = queues,
+            PQueueCreateInfos = &queues.First,
             EnabledExtensionCount = (uint)extensions.Length,
             PpEnabledExtensionNames = (byte**)nativeExtensions.Handle,
         };

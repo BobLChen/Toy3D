@@ -8,6 +8,9 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+#if DEBUG
+        if (HotReload.DevelopmentSession.Run(args) is int exitCode) return exitCode;
+#endif
         int result = BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         return Environment.ExitCode == 0 ? result : Environment.ExitCode;
     }
