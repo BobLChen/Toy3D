@@ -77,7 +77,7 @@ internal sealed class MeshPipelines : IDisposable
         new() { Binding = 1, Stride = (uint)Marshal.SizeOf<InstanceData>(), InputRate = VertexInputRate.Instance },
     ];
 
-    private static VertexInputAttributeDescription[] Validate(ShaderInterface shader)
+    internal static VertexInputAttributeDescription[] Validate(ShaderInterface shader)
     {
         if (shader.Bindings is not [{ Set: 0, Binding: 0, Count: 1, Type: DescriptorType.CombinedImageSampler,
                 Stages: ShaderStageFlags.FragmentBit }] ||

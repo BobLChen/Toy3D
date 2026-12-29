@@ -50,6 +50,7 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
     public CameraView Camera { get; private set; }
     public SceneData Scene { get; private set; }
     public Vector4 ClearColor { get; private set; }
+    public bool TransparentBackground { get; set; }
     public IReadOnlyList<DrawBatch> Batches => _batches;
     public ReadOnlySpan<InstanceData> Instances => CollectionsMarshal.AsSpan(_instances);
     public int Culled { get; private set; }
@@ -83,7 +84,7 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
         _images.Clear();
         Triangles = Culled = 0;
         Camera = camera ?? GameCamera(world, aspect);
-        ClearColor = world.Settings.Background;
+        ClearColor = TransparentBackground ? default : world.Settings.Background;
         Vector3 direction = Vector3.Normalize(new Vector3(1, 2, 1)), radiance = Vector3.One;
         bool hasLight = false;
         for (int i = 0; i < world.Nodes.Count; i++)
@@ -168,6 +169,8 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
         Triangles += part.IndexCount / 3;
     }
 
+    public bool TryGetMesh(Guid id, out MeshData mesh) => _models.TryGet(id, out mesh);
+
     public Guid? Pick(Vector2 screen)
     {
         var ray = Camera.Ray(screen);
@@ -224,6 +227,17 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
             if (!_active.TryGetValue(key, out var entry)) _active.Add(key, entry = new(load(manager, key)));
             entry.Used = generation;
             return entry.Lease.Value;
+        }
+
+        public bool TryGet(TKey key, out T value)
+        {
+            if (_active.TryGetValue(key, out var entry))
+            {
+                value = entry.Lease.Value;
+                return true;
+            }
+            value = null!;
+            return false;
         }
 
         public void Trim(long generation)

@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.VisualTree;
 using Toy3D.Editor.Views;
+using Toy3D.Editor.Studio;
 
 namespace Toy3D.Editor.Development;
 
@@ -18,14 +19,15 @@ internal static class ViewRefresh
             for (Type? current = type; current != null; current = current.DeclaringType)
                 changed.Add(current);
 
-        bool shared = changed.Contains(typeof(EditorUI));
+        bool shared = changed.Contains(typeof(EditorUI)) || changed.Contains(typeof(StudioUI));
         foreach (var window in desktop.Windows.ToArray())
         {
             if (window is MainWindow main && (shared || changed.Contains(typeof(MainWindow))))
                 main.CreateGUI();
             foreach (var view in window.GetVisualDescendants().OfType<WorkspaceView>().ToArray())
             {
-                if (shared || changed.Contains(typeof(WorkspaceView)) || changed.Contains(view.GetType()))
+                if (shared || changed.Contains(typeof(WorkspaceView)) || changed.Contains(view.GetType()) ||
+                    view is StudioPanel && changed.Contains(typeof(StudioPanel)))
                     view.Rebuild();
             }
 

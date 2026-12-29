@@ -15,6 +15,14 @@
 
 物理、骨骼动画、音频、粒子、地形、光线追踪和大规模 ECS 属于后续计划。每个阶段的可复现检查统一收录在 [testcase](testcase/README.md)。
 
+## 验收入口
+
+- 阶段 1 至 2 使用 [Core](testcase/Core) 的几何、调度、反射与对象图测试。
+- 阶段 3 与 6 使用 [Assets](testcase/Assets)，包含 glTF 和 GLB、图片与 Mip、工程依赖、缓存和热更新。
+- 阶段 4 使用 [Scene](testcase/Scene)，包含脚本、分层、预制体和可撤销编辑。
+- 阶段 5 与 8 使用 [Rendering](testcase/Rendering)，包含批处理、剔除、深度、glTF 子网格和 GPU 读回。显存与着色器分别由 [BufferMemory](testcase/BufferMemory) 和 [Shaders](testcase/Shaders) 回归。
+- 阶段 7 和第一里程碑使用 [Editor 实际窗口测试](testcase/Editor/SceneSmokeTest.cs) 与独立 Player。重现步骤见 [测试说明](testcase/README.md) 与 [操作指南](Editor/Studio/README.md)。
+
 ## 空间约定
 
 世界坐标右手系，Y 向上，静止相机朝 −Z，1 单位对应 1 米。CPU 使用 `System.Numerics`，行向量右乘，局部矩阵按缩放、旋转、平移组合，世界矩阵为局部矩阵乘父世界矩阵。上传矩阵的连续行作为 GLSL 列，着色器使用矩阵左乘列向量。角度 API 默认使用弧度，带 Degrees 后缀的接口和编辑器使用度数。

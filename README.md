@@ -1,6 +1,6 @@
 # Toy3D
 
-Toy3D 使用 C#、.NET 11 CoreCLR 和 Silk.NET 2.23.0 渲染 Vulkan 1.4 三角形。独立 Player 和 Avalonia Editor 共用 [Toy3D.Runtime](Runtime/Toy3D.Runtime.csproj) 中的顶点数据、着色器、绘制管线和显存分配器。
+Toy3D 使用 C#、.NET 11 CoreCLR 和 Silk.NET 2.23.0 渲染 Vulkan 1.4 三维场景，保留原三角形工作区和单文件示例。独立 Player 和 Avalonia Editor 共用 [Toy3D.Runtime](Runtime/Toy3D.Runtime.csproj) 中的顶点数据、着色器、绘制管线和显存分配器。
 
 ## 启动 Player 和 Editor
 
@@ -12,6 +12,23 @@ Toy3D 使用 C#、.NET 11 CoreCLR 和 Silk.NET 2.23.0 渲染 Vulkan 1.4 三角�
 | [Toy3D.Editor](Editor/Toy3D.Editor.csproj) | `dotnet run --project Editor/Toy3D.Editor.csproj -c Release` | Avalonia 桌面窗口，Scene 显示 Runtime 的离屏渲染结果 |
 
 Runtime 类库不依赖窗口框架。Player 可以独立构建和运行，无需安装或启动 Editor。两条路径都需要支持 `dynamicRendering`、`synchronization2`、`maintenance5` 和 `maintenance6`。Player 还需要 `VK_KHR_swapchain`。
+
+### 创建三维工程
+
+Visual Studio 的 **Toy3D (3D)** 和 **Toy3D.Editor (3D)** 启动配置直接打开三维示例。默认配置仍打开原三角形。也可以在 Editor 选择 **File → New project…** 并指定一个空目录，在 Hierarchy 添加物体，使用 Inspector 设置材质和纹理，按 Ctrl+S 保存。
+
+```powershell
+# 直接预览三维示例
+dotnet run --project Editor -c Release -- --demo
+dotnet run -c Release -- --demo
+
+# 命令行创建工程，编辑保存，关闭后用独立 Player 打开
+dotnet run --project Tools/AssetBuilder -c Release -- --new ../Toy3D-Sample
+dotnet run --project Editor -c Release -- --project ../Toy3D-Sample
+dotnet run -c Release -- --project ../Toy3D-Sample
+```
+
+[编辑工作流与快捷键](Editor/Studio/README.md) · [资源导入与依赖](Assets/README.md) · [三维绘制与指标](Runtime/Rendering/README.md) · [开发阶段与验收](ROADMAP.md)
 
 ### 保存 C# 后实时更新
 
@@ -76,13 +93,13 @@ dotnet run --project Examples/Triangle/Triangle.csproj -c Release
 dotnet run -c Release -- --scene ./Triangle.toy3d
 ```
 
-当前 [TriangleDocument](Runtime/TriangleDocument.cs) 只接受一个三角形。存档保存编辑值和关键字名称。视口缩放、网格、预览时钟和分配器选项保持为会话设置。打开失败时保留当前场景。`--scene` 放在 `--allocator` 和 `-D` 之前，显式传入的关键字组合会覆盖文件中的选择。
+原三角形文档 [TriangleDocument](Runtime/TriangleDocument.cs) 只接受一个三角形。存档保存编辑值和关键字名称。视口缩放、网格、预览时钟和分配器选项保持为会话设置。打开失败时保留当前场景。`--scene` 放在 `--allocator` 和 `-D` 之前，显式传入的关键字组合会覆盖文件中的选择。
 
 ## Runtime 与 Player
 
 ### 切换 Buffer 分配算法
 
-Runtime 使用 AMD VMA 创建顶点 Buffer。Player 运行时按 **F1** 选择 TLSF（默认），**F2** 选择 First Fit，**F3** 选择 Linear，**F4** 选择 Buddy。窗口标题显示当前算法。切换时 Runtime 重新上传顶点，等 GPU 完成使用后回收旧区间。[单文件 Triangle 示例](Examples/Triangle/Triangle.cs) 保持独立。
+Runtime 使用 AMD VMA 创建顶点、索引和上传 Buffer 以及三维场景中的纹理和深度图。Player 运行时按 **F1** 选择 TLSF（默认），**F2** 选择 First Fit，**F3** 选择 Linear，**F4** 选择 Buddy。窗口标题显示当前算法。切换时 Runtime 重新上传顶点，等 GPU 完成使用后回收旧区间。[单文件 Triangle 示例](Examples/Triangle/Triangle.cs) 保持独立。
 
 也可以在启动时指定 `--allocator tlsf|first-fit|linear|buddy`，与性能录制参数合用时放在 `--profile-frames` 前面。
 

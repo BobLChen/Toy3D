@@ -43,7 +43,14 @@ public sealed class ProjectBuilder(ProjectPaths paths, params IAssetImporter[] i
         _ => AssetKind.Binary,
     };
 
+    private readonly Lock _buildLock = new();
+
     public BuildResult Build(CancellationToken token = default)
+    {
+        lock (_buildLock) return Compile(token);
+    }
+
+    private BuildResult Compile(CancellationToken token)
     {
         Directory.CreateDirectory(paths.Library);
         var previous = File.Exists(paths.Manifest) ? AssetCatalog.Open(paths).Entries.ToDictionary(e => e.Id) : [];
@@ -77,6 +84,7 @@ public sealed class ProjectBuilder(ProjectPaths paths, params IAssetImporter[] i
                 throw new InvalidDataException($"Duplicate path or asset id at '{path}'.");
         }
 
+        var byId = sources.Values.ToDictionary(s => s.Settings.Id);
         foreach (var source in sources.Values) BuildOne(source);
         var manifest = new AssetManifest(1, built.Values.OrderBy(r => r.Path, StringComparer.Ordinal).ToArray());
         var catalog = new AssetCatalog(manifest);
@@ -100,7 +108,12 @@ public sealed class ProjectBuilder(ProjectPaths paths, params IAssetImporter[] i
             var importer = _importers.GetValueOrDefault(source.Kind);
             var inputs = source.Kind == AssetKind.Shader ? ShaderCompiler.Dependencies(source.File)
                 : importer?.Dependencies(source.File) ?? [];
-            var dependencies = inputs.Select(Lookup).DistinctBy(d => d.Settings.Id).Select(BuildOne).OrderBy(d => d.Id).ToArray();
+            IEnumerable<Source> linked = inputs.Select(Lookup);
+            if (source.Kind is AssetKind.Scene or AssetKind.Prefab or AssetKind.Material)
+                linked = linked.Concat(SceneReferences(source.File).Select(reference =>
+                    byId.TryGetValue(reference.Id, out var asset) && asset.Kind == reference.Kind ? asset :
+                        throw new InvalidDataException($"Missing {reference.Kind} {reference.Id} in '{source.Path}'.")));
+            var dependencies = linked.DistinctBy(d => d.Settings.Id).Select(BuildOne).OrderBy(d => d.Id).ToArray();
             var revision = Digest(JsonSerializer.SerializeToUtf8Bytes(new
             {
                 Importer = importer?.Version ?? "1", source.Kind, source.Hash, source.Settings.Srgb, source.Settings.GenerateMips,
@@ -142,6 +155,37 @@ public sealed class ProjectBuilder(ProjectPaths paths, params IAssetImporter[] i
             pending.Remove(id);
             built.Add(id, record);
             return record;
+        }
+    }
+
+    // Read stable references without instantiating user-defined script types in the import process.
+    private static IEnumerable<(Guid Id, AssetKind Kind)> SceneReferences(string path)
+    {
+        using var json = JsonDocument.Parse(ProjectPaths.ReadBytes(path, 16 * 1024 * 1024),
+            new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 });
+        foreach (var item in json.RootElement.GetProperty("objects").EnumerateArray())
+        {
+            var data = item.GetProperty("data");
+            switch (item.GetProperty("type").GetString())
+            {
+                case "Material":
+                    if (Read("Texture", out var texture)) yield return (texture, AssetKind.Texture);
+                    if (Read("Shader", out var shader)) yield return (shader, AssetKind.Shader);
+                    break;
+                case "MeshRenderer":
+                    if (Read("TextureOverride", out var value)) yield return (value, AssetKind.Texture);
+                    break;
+                case "MeshFilter":
+                    if (Read("Mesh", out var mesh)) yield return (mesh, AssetKind.Model);
+                    break;
+            }
+
+            bool Read(string name, out Guid id)
+            {
+                id = Guid.Empty;
+                return data.TryGetProperty(name, out var field) && field.ValueKind != JsonValueKind.Null &&
+                    (id = field.GetGuid()) != Guid.Empty;
+            }
         }
     }
 

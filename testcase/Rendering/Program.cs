@@ -154,6 +154,39 @@ static void Gpu()
     }
     Check(device.Statistics.Pipelines == 6);
     Console.WriteLine($"[GPU] {device.Statistics}");
+    // Import two identical primitives with different source materials. Selecting just the second
+    // must honor its nonzero base index as well as its material.
+    var positions = new float[] { -1, -1, 0, 1, -1, 0, 0, 1, 0 };
+    string binary = Convert.ToBase64String(System.Runtime.InteropServices.MemoryMarshal.AsBytes(positions.AsSpan()));
+    File.WriteAllText(Path.Combine(project.Sources, "parts.gltf"), """
+        {
+          "asset":{"version":"2.0"},
+          "buffers":[{"uri":"data:application/octet-stream;base64,PAYLOAD","byteLength":36}],
+          "bufferViews":[{"buffer":0,"byteLength":36}],
+          "accessors":[{"bufferView":0,"type":"VEC3","count":3,"componentType":5126}],
+          "meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0},{"attributes":{"POSITION":0},"material":1}]}],
+          "materials":[
+            {"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}},
+            {"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}}],
+          "textures":[{"source":0}],"images":[{"uri":"map.png"}]
+        }
+        """.Replace("PAYLOAD", binary));
+    var model = builder.Build().Catalog["parts.gltf"];
+    assets.Reload();
+    near.Active = far.Active = false;
+    material.Texture = Guid.Empty;
+    var imported = world.CreateMesh(Primitive.Imported, material);
+    var filter = imported.Get<MeshFilter>()!;
+    filter.Mesh = model.Id;
+    filter.Submesh = 0;
+    Check(Center().Y > 0.99f && device.Statistics.Triangles == 1);
+    filter.Submesh = 1;
+    Check(Center().X > 0.99f && device.Statistics.Triangles == 1);
+    filter.Submesh = -1;
+    Center();
+    Check(device.Statistics is { DrawCalls: 2, Triangles: 2 });
+    Check(frame.Pick(new(0.5f)) == imported.Id);
+
     foreach (var node in world.Nodes) node.Active = false;
     Check(Vector4.Distance(Center(), world.Settings.Background) < 0.001f);
     Check(device.Statistics is { DrawCalls: 0, Textures: 0 } && assets.ResidentCount == 0);

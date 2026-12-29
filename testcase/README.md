@@ -12,6 +12,16 @@
 
 [Scene](Scene/Program.cs) 用 `dotnet run --project testcase/Scene -c Release` 验证层级变换与深度限制、跨场景引用、序列化、预制体、组件和 10,000 次固定更新，覆盖多选、操作失败回滚、合并拖动、撤销重做、暂停单步和播放还原。
 
+## 三维编辑器与独立启动
+
+[SceneSmokeTest](Editor/SceneSmokeTest.cs) 通过真实 Avalonia 窗口模拟检查器输入、三种手柄拖动、层级拖动和空间切换。还会检查多选、撤销、重复操作、隔离播放、暂停和单步。单独运行 `dotnet run --project Editor -c Release -- --demo --smoke-test` 即可。添加 `--test-output` 并指定一个新的空目录还会建立示例工程、应用贴图、保存、重新打开，核对编译后的场景与编辑存档。该选项保留输出，方便独立启动 Player。
+
+```powershell
+$project = Join-Path $env:USERPROFILE ("Documents/Codex/Toy3D-Scene-" + [guid]::NewGuid().ToString("N"))
+dotnet run --project Editor -c Release -- --demo --smoke-test --test-output $project
+dotnet run -c Release -- --project $project --profile-frames 60
+```
+
 ## 运行引擎基础模块测试
 
 [Core 测试程序](Core/Program.cs) 只需要 .NET 11 SDK。在仓库根目录运行第一条命令会执行所有测试组。第二条命令演示按组运行，支持一次选择多个组。任一断言失败时进程退出码为非零。

@@ -9,6 +9,7 @@ using Avalonia.Themes.Fluent;
 using Dock.Avalonia.Themes;
 using Dock.Avalonia.Themes.Fluent;
 using Toy3D.Editor.Theme;
+using Toy3D.Editor.Studio;
 using Toy3D.Editor.ViewModels;
 using Toy3D.Editor.Views;
 
@@ -32,9 +33,12 @@ public sealed class App : Application
         DockStyles.Apply(Styles);
 
         DataTemplates.Add(new FuncDataTemplate<ScenePanel>((p, _) => new SceneView { DataContext = p.Workspace }));
-        DataTemplates.Add(new FuncDataTemplate<HierarchyPanel>((p, _) => new HierarchyView { DataContext = p.Workspace }));
-        DataTemplates.Add(new FuncDataTemplate<InspectorPanel>((p, _) => new InspectorView { DataContext = p.Workspace }));
-        DataTemplates.Add(new FuncDataTemplate<ProjectPanel>((p, _) => new ProjectView { DataContext = p.Workspace }));
+        DataTemplates.Add(new FuncDataTemplate<HierarchyPanel>((p, _) => p.Workspace.Studio == null
+            ? new HierarchyView { DataContext = p.Workspace } : new StudioHierarchy { DataContext = p.Workspace }));
+        DataTemplates.Add(new FuncDataTemplate<InspectorPanel>((p, _) => p.Workspace.Studio == null
+            ? new InspectorView { DataContext = p.Workspace } : new StudioInspector { DataContext = p.Workspace }));
+        DataTemplates.Add(new FuncDataTemplate<ProjectPanel>((p, _) => p.Workspace.Studio == null
+            ? new ProjectView { DataContext = p.Workspace } : new StudioProject { DataContext = p.Workspace }));
         DataTemplates.Add(new FuncDataTemplate<ConsolePanel>((p, _) => new ConsoleView { DataContext = p.Workspace }));
         DataTemplates.Add(new FuncDataTemplate<EditorToolPanel>((panel, _) => ToolView(panel)));
     }

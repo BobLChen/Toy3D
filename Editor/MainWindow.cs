@@ -19,7 +19,7 @@ using Ellipse = Avalonia.Controls.Shapes.Ellipse;
 
 namespace Toy3D.Editor;
 
-public sealed class MainWindow : Window
+public sealed partial class MainWindow : Window
 {
     private readonly Workspace _workspace = new();
     private readonly EditorToolHost _tools;
@@ -63,6 +63,7 @@ public sealed class MainWindow : Window
             drawing.DrawImage(logo, new Rect(6, 3, 52, 58));
         Icon = new WindowIcon(icon);
         ConfigureCommands();
+        ConfigureStudio();
         ConfigureStyles();
         CreateGUI();
         Content = new Grid
@@ -88,7 +89,7 @@ public sealed class MainWindow : Window
         }
 
         _tools = new EditorToolHost(this, _workspace, directory);
-        if (smokeTest)
+        if (smokeTest && !StudioLaunch)
             Opened += async (_, _) => await new EditorSmokeTest(this, _workspace).RunAsync();
     }
 
@@ -166,7 +167,8 @@ public sealed class MainWindow : Window
             if (file == null || _shuttingDown) return;
             var path = file.TryGetLocalPath() ?? throw new IOException("Choose a local file.");
             if (save) _workspace.SaveScene(path);
-            else _workspace.OpenScene(path);
+            else if (SceneLoading.IsTriangle(path)) _workspace.OpenScene(path);
+            else OpenStudioScene(path);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or
             ArgumentException or InvalidOperationException or NotSupportedException)
@@ -177,6 +179,7 @@ public sealed class MainWindow : Window
 
     private Menu MainMenu()
     {
+        if (_workspace.Studio is { } session) return StudioMenu(session);
         var open = new MenuItem { Header = "Open scene…" };
         open.Click += async (_, _) => await ChooseSceneAsync(save: false);
         var save = new MenuItem { Header = "Save scene as…" };
@@ -191,7 +194,7 @@ public sealed class MainWindow : Window
                 new MenuItem
                 {
                     Header = "_File",
-                    Items = { open, save, new MenuItem { Header = "Reset scene", Command = _workspace.ResetSceneCommand }, new Separator(), exit },
+                    Items = { NewProjectMenu(), OpenProjectMenu(), NewSceneMenu(), DemoMenu(), new Separator(), open, save, new MenuItem { Header = "Reset scene", Command = _workspace.ResetSceneCommand }, new Separator(), exit },
                 },
                 new MenuItem
                 {
@@ -265,7 +268,7 @@ public sealed class MainWindow : Window
         Children =
         {
             new Glyph { Kind = "Scene", Classes = { "small" }, Foreground = Highlight, Margin = new Thickness(0, 0, 6, 0) },
-            new TextBlock { Text = "Main Scene", Classes = { "label" }, Margin = new Thickness(0, 0, 6, 0) },
+            new TextBlock { [!TextBlock.TextProperty] = Read(w => w.SceneName), Classes = { "label" }, Margin = new Thickness(0, 0, 6, 0) },
             new Border { Classes = { "divider" } },
             new Button
             {
@@ -321,6 +324,7 @@ public sealed class MainWindow : Window
         e.Cancel = true;
         if (_shuttingDown) return;
         _shuttingDown = true;
+        if (!await CanLeave()) { _shuttingDown = false; return; }
         try
         {
             _tools.Dispose();

@@ -1,10 +1,12 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Numerics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Dock.Model.Controls;
 using Toy3D.Core.Reflection;
 using Toy3D.Shaders;
+using Toy3D.Editor.Studio;
 using VulkanMemory;
 
 namespace Toy3D.Editor.ViewModels;
@@ -28,6 +30,36 @@ public sealed partial class Workspace : ObservableObject
     private readonly TriangleDocument _document = new();
     internal EngineTypeInfo TriangleSchema => _document.Schema;
     internal ShaderVariant TriangleVariant => _document.Variant;
+    internal StudioSession? Studio { get; private set; }
+    public string SceneName => Studio is { } studio ? studio.Name + (studio.Dirty ? " *" : "") : "Main Scene";
+    public int ViewRevision { get; private set; }
+    [ObservableProperty] public partial string Metrics { get; set; } = "";
+
+    internal void RedrawScene()
+    {
+        ViewRevision++;
+        OnPropertyChanged(nameof(ViewRevision));
+    }
+
+    internal async Task SwitchSceneAsync(StudioSession? next)
+    {
+        Playing = false;
+        var previous = Studio;
+        if (previous != null) previous.Changed -= UpdateSceneName;
+        foreach (var viewport in _viewports.ToArray()) await viewport.DisposeAsync();
+        if (previous != null) await previous.DisposeAsync();
+        Studio = next;
+        if (next != null) next.Changed += UpdateSceneName;
+        Tool = next == null ? SceneTool.Select : SceneTool.Move;
+        Metrics = "";
+        Error = null;
+        UpdateSceneName();
+        ResetLayout();
+        Log($"Opened {SceneName}", LogLevel.Ready);
+    }
+
+    private void UpdateSceneName() => OnPropertyChanged(nameof(SceneName));
+
     internal WorkspaceFactory DockFactory => _factory;
     private readonly HashSet<IAsyncDisposable> _viewports = [];
 
@@ -133,6 +165,16 @@ public sealed partial class Workspace : ObservableObject
 
     partial void OnPlayingChanged(bool value)
     {
+        if (Studio is { } session)
+        {
+            try { session.Play(value); }
+            catch (Exception error)
+            {
+                session.Error(error);
+                if (value) Playing = false;
+                return;
+            }
+        }
         _steps = 0;
         Paused = false;
         if (value) _preview.Restart();
@@ -154,6 +196,7 @@ public sealed partial class Workspace : ObservableObject
     {
         if (!Playing) return;
         Paused = !Paused;
+        Studio?.Pause(Paused);
         if (Paused) _preview.Stop();
         else _preview.Start();
         Log(Paused ? "Preview paused" : "Preview resumed");
@@ -164,6 +207,7 @@ public sealed partial class Workspace : ObservableObject
     {
         if (!Playing) return;
         if (!Paused) TogglePause();
+        if (Studio is { } session) { session.Guard(session.Step); return; }
         _steps++;
         OnPropertyChanged(nameof(Transform));
     }
@@ -229,14 +273,54 @@ public sealed partial class Workspace : ObservableObject
     [RelayCommand] public void ToggleHierarchy() => HierarchyOpen = !HierarchyOpen;
     [RelayCommand] public void ToggleResources() => ResourcesOpen = !ResourcesOpen;
     [RelayCommand] public void ClearFilter() => Filter = null;
-    [RelayCommand] public void ZoomIn() => Zoom = Math.Min(Zoom + 10, 300);
-    [RelayCommand] public void ZoomOut() => Zoom = Math.Max(Zoom - 10, 20);
-    [RelayCommand] public void ResetView() => Zoom = 100;
+    [RelayCommand] public void ZoomIn()
+    {
+        if (Studio != null) Studio.Zoom(1);
+        else Zoom = Math.Min(Zoom + 10, 300);
+    }
+    [RelayCommand] public void ZoomOut()
+    {
+        if (Studio != null) Studio.Zoom(-1);
+        else Zoom = Math.Max(Zoom - 10, 20);
+    }
+    [RelayCommand] public void ResetView()
+    {
+        if (Studio != null) Studio.Focus(reset: true);
+        else Zoom = 100;
+    }
     [RelayCommand] public void ClearConsole() => Messages.Clear();
+
+    public void Nudge(decimal x = 0, decimal y = 0, decimal degrees = 0)
+    {
+        if (Studio is { } studio)
+        {
+            studio.Edit(_ =>
+            {
+                var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, float.DegreesToRadians((float)degrees));
+                foreach (var node in studio.Roots())
+                {
+                    node.Transform.Position += new Vector3((float)x, (float)y, 0);
+                    node.Transform.Rotation = Quaternion.Normalize(node.Transform.Rotation * rotation);
+                }
+            });
+            return;
+        }
+        X = Math.Clamp(X + x, -2, 2);
+        Y = Math.Clamp(Y + y, -2, 2);
+        if (degrees != 0) Rotation = (Rotation + degrees) % 360;
+    }
 
     [RelayCommand]
     public void ResetTransform()
     {
+        if (Studio is { } studio)
+        {
+            studio.Edit(_ =>
+            {
+                foreach (var node in studio.Roots()) node.Transform.Local = Core.Geometry.Transform3.Identity;
+            });
+            return;
+        }
         X = Y = Rotation = 0;
         Scale = 1;
     }
@@ -300,6 +384,7 @@ public sealed partial class Workspace : ObservableObject
     {
         StopScripts();
         foreach (var viewport in _viewports.ToArray()) await viewport.DisposeAsync();
+        if (Studio != null) await Studio.DisposeAsync();
         _document.Dispose();
         if (Layout.Close.CanExecute(null)) Layout.Close.Execute(null);
     }

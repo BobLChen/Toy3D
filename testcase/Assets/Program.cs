@@ -2,12 +2,14 @@ using System.Text;
 using System.Text.Json;
 using Toy3D.Assets;
 using Toy3D.Assets.Build;
+using Toy3D.Scenes;
 using static Tests;
 
 Measure("cache", Cache);
 Measure("project", Project);
 Measure("PNG, JPEG and mipmaps", GraphicsCases.Texture);
 Measure("glTF and GLB", GraphicsCases.Models);
+Measure("Starter project", Starter);
 Measure("shader imports", Shader);
 Measure("live reload", () => Watch().GetAwaiter().GetResult());
 
@@ -92,6 +94,32 @@ static void Project()
     File.WriteAllText(source + ".meta", JsonSerializer.Serialize(new ImportSettings(first.Catalog["b.bin"].Id)));
     Reject<InvalidDataException>(() => builder.Build());
     Check(AssetCatalog.Open(project)[id].Path == "sub/new.bin");
+}
+
+static void Starter()
+{
+    using var temp = new TestDirectory();
+    var project = StarterProject.Create(temp.Root);
+    Reject<IOException>(() => StarterProject.Create(temp.Root));
+    var builder = new ProjectBuilder(project);
+    var build = builder.Build();
+    Check(build.Reused == 5 && build.Built == 0);
+    var catalog = build.Catalog;
+    var map = catalog["Textures/Weave.png"];
+    Check(catalog.Dependents(map.Id).Count() == 3);
+    Check(catalog[project.Settings.StartupScene!].Dependencies.Length == 2);
+    using var world = SceneWorld.Load(ProjectPaths.Resolve(project.Sources, project.Settings.StartupScene!));
+    var instance = world.Instantiate(ProjectPaths.Resolve(project.Sources, "Cube.prefab"));
+    var material = world.LoadMaterial(ProjectPaths.Resolve(project.Sources, "Coral.material"));
+    Check(instance.Get<MeshRenderer>()!.Material!.Texture == map.Id && material.Texture == map.Id);
+    Check(instance.Get<MeshRenderer>()!.Material != material);
+    builder.Move(map.Path, "Textures/Pattern.png");
+    Check(builder.Build().Catalog["Textures/Pattern.png"].Id == map.Id);
+    var path = ProjectPaths.Resolve(project.Sources, "Textures/Pattern.png.meta");
+    ProjectPaths.WriteAtomic(path, JsonSerializer.SerializeToUtf8Bytes(new ImportSettings(map.Id, true, false), ProjectPaths.Json));
+    Check(builder.Build().Built == 4);
+    File.Delete(ProjectPaths.Resolve(project.Sources, "Textures/Pattern.png"));
+    Reject<InvalidDataException>(() => builder.Build());
 }
 
 static void Shader()

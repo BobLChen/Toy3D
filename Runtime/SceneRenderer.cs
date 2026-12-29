@@ -109,6 +109,8 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         return _shared = image;
     }
 
+    public static void ValidateShader(Shaders.ShaderInterface shader) => _ = MeshPipelines.Validate(shader);
+
     public Task PrewarmAsync(SceneFrame frame, Format format)
     {
         CheckReady();

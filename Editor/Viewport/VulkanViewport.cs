@@ -166,7 +166,7 @@ public sealed class VulkanViewport : Control
             if (args.PropertyName is nameof(Workspace.X) or nameof(Workspace.Y) or nameof(Workspace.Scale)
                 or nameof(Workspace.Rotation) or nameof(Workspace.Zoom) or nameof(Workspace.Visible)
                 or nameof(Workspace.Animating) or nameof(Workspace.Transform) or nameof(Workspace.AllocatorIndex)
-                or nameof(Workspace.TriangleVariant))
+                or nameof(Workspace.TriangleVariant) or nameof(Workspace.ViewRevision))
                 RequestFrame();
         }
 

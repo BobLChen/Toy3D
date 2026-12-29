@@ -4,6 +4,11 @@
       "commandName": "Project",
       "hotReloadEnabled": true
     },
+    "Toy3D.Editor (3D)": {
+      "commandName": "Project",
+      "commandLineArgs": "--demo",
+      "hotReloadEnabled": true
+    },
     "Toy3D.Editor (Scripts)": {
       "commandName": "Project",
       "hotReloadEnabled": false,

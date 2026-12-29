@@ -10,6 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../testcase/Editor/SceneSmokeTest.cs" Link="SceneSmokeTest.cs" />
     <Compile Include="../testcase/EditorTools/EditorToolSmokeTest.cs" Link="EditorToolSmokeTest.cs" />
     <Compile Include="../Scripts/SceneScript.cs" Link="Scripts/SceneScript.cs" />
     <AssemblyMetadata Include="DevelopmentProject" Value="$(MSBuildProjectFullPath)" Condition="'$(Configuration)' == 'Debug'" />
@@ -19,6 +20,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../Tools/AssetBuilder/Toy3D.AssetBuilder.csproj" />
     <ProjectReference Include="../Runtime/Toy3D.Runtime.csproj" />
     <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />

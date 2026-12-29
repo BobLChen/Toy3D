@@ -1,0 +1,111 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Toy3D.Assets;
+using Toy3D.Scenes;
+using static Toy3D.Editor.Theme.Palette;
+using static Toy3D.Editor.Views.EditorUI;
+using static Toy3D.Editor.Studio.StudioUI;
+
+namespace Toy3D.Editor.Studio;
+
+internal sealed partial class StudioInspector
+{
+    private void Settings(StackPanel body)
+    {
+        var scene = Group(body, "Scene settings", "Scene");
+        Describe(scene, [Studio.World.Settings]);
+        var device = Group(body, "Rendering", "Gpu");
+        device.Children.Add(Field("Allocator", Choice(Scene.AllocatorNames, Scene.AllocatorIndex, i => Scene.AllocatorIndex = i)));
+        device.Children.Add(Note("GPU memory includes the geometry, upload and instance pools, textures and depth targets."));
+        if (Studio.Project is not { } project) return;
+        var group = Group(body, "Project settings", "Project");
+        var options = project.Settings;
+        var names = Studio.Assets.Catalog.Entries.Where(a => a.Kind == AssetKind.Scene).Select(a => a.Path).ToArray();
+        group.Children.Add(Field("Name", Input(options.Name, value => Save(value, options.StartupScene, options.CacheMB))));
+        group.Children.Add(Field("Startup", Choice(["None", .. names], Array.IndexOf(names, options.StartupScene) + 1,
+            i => Save(options.Name, i == 0 ? null : names[i - 1], options.CacheMB))));
+        group.Children.Add(Field("Cache MB", Input(options.CacheMB.ToString(), value =>
+            Studio.Guard(() => Save(options.Name, options.StartupScene, int.Parse(value))))));
+        group.Children.Add(Note(project.Root));
+
+        void Save(string name, string? path, int size) => Studio.Guard(() => Studio.Configure(name, path, size));
+    }
+
+    private void Asset(StackPanel body, AssetRecord asset)
+    {
+        var group = Group(body, asset.Kind.ToString(), "Project",
+            IconButton("Close", "Back to selection", () => Studio.Inspect(null)));
+        var path = Input(asset.Path, value => Studio.Guard(() => Studio.Move(asset, value)));
+        ToolTip.SetTip(path, "Rename or move relative to Assets, then press Enter");
+        group.Children.Add(Field("Path", path));
+        var identity = new SelectableTextBlock
+        {
+            Text = asset.Id.ToString(), FontFamily = CodeFont, TextWrapping = TextWrapping.Wrap,
+            Foreground = Secondary, FontSize = 10,
+        };
+        group.Children.Add(identity);
+        group.Children.Add(Note($"{asset.Length / 1024.0:F2} KB compiled  ·  {asset.Revision[..10]}"));
+        if (asset.Kind == AssetKind.Scene)
+        {
+            group.Children.Add(ActionButton("Open scene", () => Window(this).OpenStudioScene(Studio.Source(asset.Path)), "Scene"));
+            group.Children.Add(ActionButton("Set as startup", () => Studio.Guard(() =>
+            {
+                var settings = Studio.Project!.Settings;
+                Studio.Configure(settings.Name, asset.Path, settings.CacheMB);
+            }), "Ready"));
+        }
+        if (asset.Kind is AssetKind.Texture or AssetKind.Shader or AssetKind.Material or AssetKind.Prefab or AssetKind.Model)
+        {
+            var use = ActionButton(asset.Kind is AssetKind.Model or AssetKind.Prefab ? "Add to scene" : "Apply to selection",
+                () => Studio.Use(asset), "Plus", true);
+            use.HorizontalAlignment = HorizontalAlignment.Stretch;
+            group.Children.Add(use);
+        }
+
+        if (asset.Kind is AssetKind.Texture or AssetKind.Model)
+        {
+            var import = Group(body, "Import settings", "Tiles");
+            var settings = ProjectPaths.ReadJson<ImportSettings>(Studio.Source(asset.Path + ".meta"));
+            import.Children.Add(Flag("sRGB color", settings.Srgb, value =>
+                Studio.Guard(() => Studio.SetImport(asset, value, settings.GenerateMips))));
+            import.Children.Add(Flag("Generate mipmaps", settings.GenerateMips, value =>
+                Studio.Guard(() => Studio.SetImport(asset, settings.Srgb, value))));
+            if (asset.Kind == AssetKind.Model)
+            {
+                using var model = Studio.Assets.Acquire(asset.Id, MeshData.Decode);
+                import.Children.Add(Note($"{model.Value.Parts.Length} parts  ·  {model.Value.Vertices.Length:N0} vertices  ·  " +
+                    $"{model.Value.Indices.Length / 3:N0} triangles"));
+            }
+            else
+            {
+                using var texture = Studio.Assets.Acquire(asset.Id, TextureData.Decode);
+                import.Children.Add(Note($"{texture.Value.Width} × {texture.Value.Height}  ·  {texture.Value.Levels} levels"));
+            }
+        }
+        if (asset.Kind == AssetKind.Shader)
+        {
+            using var shader = Studio.Assets.Shader(asset.Id);
+            var data = shader.Value.Interface;
+            group.Children.Add(Note($"{data.Definition.Name}  ·  {data.Definition.VariantCount} variants"));
+            foreach (var set in data.Definition.KeywordSets)
+                group.Children.Add(Note($"{set.Kind}   {string.Join("  ", set.Keywords)}"));
+        }
+
+        var catalog = Studio.Assets.Catalog;
+        Links("Dependencies", asset.Dependencies.Select(id => catalog[id]));
+        Links("Used by", catalog.Dependents(asset.Id));
+        var trash = ActionButton("Move to project trash", () => Studio.Guard(() => Studio.MoveToTrash(asset)), "Clear");
+        trash.Margin = new Thickness(12);
+        body.Children.Add(trash);
+
+        void Links(string title, IEnumerable<AssetRecord> links)
+        {
+            var section = Group(body, title, "Hierarchy");
+            foreach (var link in links)
+                section.Children.Add(ActionButton(link.Path, () => Studio.Inspect(link), "Right"));
+            if (section.Children.Count == 0) section.Children.Add(Note("None"));
+        }
+    }
+}

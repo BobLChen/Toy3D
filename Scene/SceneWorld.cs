@@ -160,6 +160,22 @@ public sealed class SceneWorld : IDisposable
         return copy;
     }
 
+    public void SaveMaterial(Material material, string path)
+    {
+        Require(material);
+        using var preset = new SceneWorld(Schema);
+        Schema.Serializer.CopyTo([material], preset._store);
+        preset.Save(path);
+    }
+
+    public Material LoadMaterial(string path)
+    {
+        using var preset = Load(path, Schema);
+        if (preset.Nodes.Count != 0 || preset.Materials.Take(2).ToArray() is not [var source])
+            throw new InvalidDataException("Expected a single material.");
+        return (Material)Schema.Serializer.CopyTo([source], _store)[source.Id];
+    }
+
     public void SavePrefab(GameObject root, string path)
     {
         Require(root);

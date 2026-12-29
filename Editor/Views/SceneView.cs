@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Toy3D.Editor.ViewModels;
+using Toy3D.Editor.Studio;
 using Toy3D.Editor.Viewport;
 using static Toy3D.Editor.Theme.ControlStyles;
 using static Toy3D.Editor.Theme.Palette;
@@ -36,7 +37,7 @@ public sealed class SceneView : WorkspaceView
             (Border.BoxShadowProperty, BoxShadows.Parse("0 4 14 0 #54000000"))));
     }
 
-    protected override Control CreateGUI() => new Grid
+    protected override Control CreateGUI() => Scene.Studio is { } studio ? StudioViewport(studio) : new Grid
     {
         ClipToBounds = true,
         Background = new RadialGradientBrush
@@ -68,6 +69,87 @@ public sealed class SceneView : WorkspaceView
             ErrorMessage(),
         },
     };
+
+    private Control StudioViewport(StudioSession studio)
+    {
+        var scene = StudioUI.ActionButton("Scene", () => studio.SetGame(false), "Scene");
+        var game = StudioUI.ActionButton("Game", () => studio.SetGame(true), "Camera");
+        var projection = StudioUI.ActionButton("", () =>
+        {
+            studio.Orthographic = !studio.Orthographic;
+            studio.Refresh();
+        });
+        var space = StudioUI.ActionButton("", () =>
+        {
+            studio.Local = !studio.Local;
+            studio.Refresh();
+        });
+        var tools = Tools();
+        var grid = GridActions();
+        var status = new Border
+        {
+            Background = Brush.Parse("#D6171821"), CornerRadius = new CornerRadius(5), Padding = new Thickness(8, 5),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(12), IsHitTestVisible = false,
+            Child = new TextBlock { Classes = { "label" }, [!TextBlock.TextProperty] = Read(w => w.Metrics) },
+        };
+        var hint = new Border
+        {
+            Background = status.Background, CornerRadius = new CornerRadius(5), Padding = new Thickness(8, 5),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(12), IsHitTestVisible = false,
+            Child = Label("RMB orbit    ·    MMB pan    ·    F frame"),
+        };
+        var overlay = new StudioOverlay(Scene, studio);
+        var content = new Grid
+        {
+            RowDefinitions = new("39,*"), ClipToBounds = true,
+            Children =
+            {
+                new Border
+                {
+                    Background = Surface, Padding = new Thickness(8, 5), BorderBrush = Rule, BorderThickness = new Thickness(0, 0, 0, 1),
+                    Child = new DockPanel
+                    {
+                        Children =
+                        {
+                            new StackPanel
+                            {
+                                Orientation = Orientation.Horizontal, Spacing = 4,
+                                [DockPanel.DockProperty] = Avalonia.Controls.Dock.Right, Children = { projection, space },
+                            },
+                            Row(4, scene, game),
+                        },
+                    },
+                },
+                new Grid
+                {
+                    [Grid.RowProperty] = 1, ClipToBounds = true, Background = Brush.Parse("#222639"),
+                    Children =
+                    {
+                        new StudioOverlay(Scene, studio, true) { IsHitTestVisible = false },
+                        new VulkanViewport() { IsHitTestVisible = false }, overlay, tools, grid, status, hint, ErrorMessage(),
+                    },
+                },
+            },
+        };
+        content.SizeChanged += (_, _) => hint.IsVisible = !studio.Game && content.Bounds.Width >= 605;
+        content.AttachedToVisualTree += (_, _) => { studio.Changed += Update; Update(); };
+        content.DetachedFromVisualTree += (_, _) => studio.Changed -= Update;
+        return content;
+
+        void Update()
+        {
+            projection.Content = studio.Orthographic ? "Orthographic" : "Perspective";
+            space.Content = studio.Local ? "Local" : "World";
+            space.IsVisible = projection.IsVisible = grid.IsVisible = !studio.Game;
+            hint.IsVisible = !studio.Game && content.Bounds.Width >= 605;
+            tools.IsVisible = !studio.Game && !studio.Document.Playing;
+            scene.Classes.Set("primary", !studio.Game);
+            game.Classes.Set("primary", studio.Game);
+            overlay.IsHitTestVisible = !studio.Game;
+        }
+    }
 
     private static StackPanel Projection() => new()
     {

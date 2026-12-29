@@ -1,0 +1,193 @@
+using System.Numerics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
+using Toy3D.Assets;
+using Toy3D.Editor.Studio;
+using Toy3D.Editor.ViewModels;
+using Toy3D.Scenes;
+
+namespace Toy3D.Editor;
+
+internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
+{
+    public async Task RunAsync(bool saveCopy)
+    {
+        var studio = host.Studio ?? throw new InvalidOperationException("Expected the 3D workspace.");
+        await Frame(host.Frames);
+        await Task.Delay(400);
+        Check(window.GetVisualDescendants().OfType<StudioHierarchy>().Any(), "Hierarchy");
+        Check(window.GetVisualDescendants().OfType<StudioProject>().Any(), "Project");
+        var inspector = window.GetVisualDescendants().OfType<StudioInspector>().Single();
+        Check(inspector.GetVisualDescendants().OfType<TextBox>().Any(), "Inspector");
+        if (studio.World.Nodes.Any(n => n.Get<MeshFilter>()?.Shape == Primitive.Cube))
+            await Controls(studio, inspector);
+        var original = studio.World.Serialize();
+        long start = host.Frames;
+        studio.Create("Sphere");
+        var sphere = studio.Document.Selected.Single();
+        studio.Edit(_ =>
+        {
+            sphere.Name = "Pearl";
+            sphere.Transform.Position = new(0.4f, -0.35f, 1.55f);
+            sphere.Transform.Scale = new(0.95f);
+            sphere.Get<MeshRenderer>()!.Material!.Tint = new(0.28f, 0.95f, 0.64f, 1);
+        });
+        studio.Duplicate();
+        var other = studio.Document.Selected.Single();
+        studio.Reparent(sphere.Id);
+        Check(other.Parent == sphere, "Reparent");
+        studio.Select(sphere.Id, true);
+        Check(studio.Document.Selection.Count == 2 && studio.Roots().Length == 1, "Multi-selection");
+        studio.Delete();
+        studio.Undo();
+        Check(studio.Document.Selection.Count == 2, "Undo");
+        studio.Undo();
+        studio.Undo();
+        studio.Undo();
+        studio.Undo();
+        Check(original.SequenceEqual(studio.World.Serialize()), "Edit rollback");
+        studio.Undo(true);
+        studio.Undo(true);
+        Check(studio.Document.Selected.Single().Name == "Pearl", "Redo");
+        await Frame(start);
+        await Task.Delay(250);
+        var state = studio.World.Serialize();
+        host.TogglePreview();
+        await Frame(host.Frames + 6);
+        Check(studio.Game && studio.Document.Playing, "Game");
+        host.TogglePause();
+        host.Step();
+        await Task.Delay(200);
+        host.TogglePreview();
+        Check(!studio.Game && !studio.Document.Playing && studio.World.Serialize().SequenceEqual(state), "Restore scene");
+        studio.Navigate(14, -18, false);
+        studio.Zoom(1);
+        await Frame(host.Frames);
+        if (saveCopy)
+        {
+            string path = studio.FileName!;
+            var texture = studio.Assets.Catalog["Textures/Weave.png"];
+            studio.Use(texture);
+            studio.Save(path);
+            var saved = studio.World.Serialize();
+            using var assets = new AssetManager(studio.Project);
+            using var startup = SceneLoading.Startup(studio.Project!, assets);
+            Check(startup.Serialize().SequenceEqual(saved) && startup.Nodes.Any(n => n.Name == "Pearl"), "Compiled startup");
+            Check(assets.Catalog["Scenes/Main.toy3d"].Dependencies.Length == 2, "Scene dependencies");
+            long frame = host.Frames;
+            await window.ChangeScene(studio.Project, path);
+            await Frame(frame);
+            Check(host.Studio!.World.Serialize().SequenceEqual(saved), "Reopen scene");
+            host.Studio.SetGame(true);
+        }
+        await Task.Delay(650);
+        Check(host.Error == null && host.Messages.All(m => m.Level != LogLevel.Error), "Editor error log");
+        host.Log($"3D smoke passed  ·  {host.Frames} frames  ·  {host.Metrics}", LogLevel.Ready);
+        window.Close();
+    }
+
+    private async Task Controls(StudioSession studio, StudioInspector inspector)
+    {
+        var overlay = window.GetVisualDescendants().OfType<StudioOverlay>().Single(c => c.IsHitTestVisible);
+        var hierarchy = window.GetVisualDescendants().OfType<StudioHierarchy>().Single();
+        var cubeId = studio.World.Nodes.First(n => n.Get<MeshFilter>()?.Shape == Primitive.Cube).Id;
+        studio.Select(cubeId);
+        await Task.Delay(150);
+        var before = studio.World.Serialize();
+        var selected = studio.Document.Selected.Single();
+        var initial = selected.Transform.Position;
+        host.Nudge(0.5m, 0, 45);
+        Check(selected.Transform.Position.X == initial.X + 0.5f, "Editor tool target");
+        host.ResetTransform();
+        Check(selected.Transform.Position == Vector3.Zero, "Editor tool reset");
+        studio.Undo();
+        studio.Undo();
+        Check(before.SequenceEqual(studio.World.Serialize()), "Undo editor tool");
+        await Task.Delay(100);
+        var name = inspector.GetVisualDescendants().OfType<TextBox>().First();
+        name.Text = "Edited from inspector";
+        name.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        Check(studio.Document.Selected.Single().Name == name.Text, "Name field");
+        studio.Undo();
+        await Task.Delay(120);
+        foreach (var tool in new[] { SceneTool.Move, SceneTool.Rotate, SceneTool.Scale })
+        {
+            host.Tool = tool;
+            studio.Local = tool == SceneTool.Rotate;
+            studio.Refresh();
+            await Task.Delay(100);
+            var bounds = overlay.Bounds;
+            var camera = studio.View((float)(bounds.Width / bounds.Height));
+            var pivot = studio.Document.Selected.Single().World.Translation;
+            Point Project(Vector3 v)
+            {
+                var p = camera.Project(v);
+                return new Point(p.X * bounds.Width, p.Y * bounds.Height);
+            }
+            Point origin = Project(pivot);
+            var arrow = (Avalonia.Vector)(Project(pivot + Vector3.UnitX) - origin);
+            arrow /= arrow.Length;
+            Drag(overlay, origin + arrow * 55, origin + arrow * 86);
+            Check(studio.Document.CanUndo && !studio.Document.Editing && !before.SequenceEqual(studio.World.Serialize()),
+                $"Gizmo {tool}");
+            studio.Undo();
+            Check(before.SequenceEqual(studio.World.Serialize()), $"Undo {tool}");
+        }
+        host.Tool = SceneTool.Move;
+        studio.Local = false;
+        await Task.Delay(100);
+        var sphere = studio.World.Nodes.FirstOrDefault(n => n.Get<MeshFilter>()?.Shape == Primitive.Sphere);
+        if (sphere != null)
+        {
+            Border Row(Guid guid) => hierarchy.GetVisualDescendants().OfType<Border>().Single(b => b.Tag is Guid id && id == guid);
+            var source = Row(cubeId);
+            var destination = Row(sphere.Id);
+            var end = destination.TranslatePoint(new Point(55, 14), source)!.Value;
+            Drag(source, new Point(55, 14), end);
+            Check(studio.World.Find<GameObject>(cubeId)!.Parent == sphere, "Hierarchy drag");
+            studio.Undo();
+            Check(before.SequenceEqual(studio.World.Serialize()), "Undo hierarchy drag");
+        }
+        var button = window.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "World");
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(studio.Local, "Switch axes");
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        host.Log("3D controls passed  ·  Inspector, transform handles, hierarchy and axes", LogLevel.Ready);
+    }
+
+    private void Drag(Control view, Point start, Point end)
+    {
+        using var pointer = new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, true);
+        var pressed = new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed);
+        var moved = new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other);
+        var released = new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased);
+        var from = view.TranslatePoint(start, window)!.Value;
+        var to = view.TranslatePoint(end, window)!.Value;
+        var press = new PointerPressedEventArgs(view, pointer, window, from, 0, pressed, KeyModifiers.None, 1);
+        view.RaiseEvent(press);
+        if (view is StudioOverlay && !host.Studio!.Document.Editing)
+            throw new InvalidOperationException($"Handle not captured at {start} ({press.GetPosition(view)}). Tool {host.Tool}, " +
+                $"selection {host.Studio.Document.Selection.Count}, overlay {view.Bounds}.");
+        view.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, view, pointer, window, to, 1, moved, KeyModifiers.None));
+        view.RaiseEvent(new PointerReleasedEventArgs(view, pointer, window, to, 2, released, KeyModifiers.None, MouseButton.Left));
+    }
+
+    private async Task Frame(long previous)
+    {
+        for (int i = 0; i < 350; i++)
+        {
+            if (host.Error != null) throw new InvalidOperationException(host.Error);
+            if (host.Frames > previous && host.Metrics.Length > 0) return;
+            await Task.Delay(40);
+        }
+        throw new TimeoutException($"Expected a frame after {previous}, got {host.Frames}.");
+    }
+
+    private static void Check(bool ok, string name)
+    {
+        if (!ok) throw new InvalidOperationException($"Failed 3D smoke check: {name}.");
+    }
+}

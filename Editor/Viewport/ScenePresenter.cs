@@ -21,7 +21,9 @@ internal sealed class ScenePresenter : IAsyncDisposable
     private readonly ICompositionGpuInterop _interop;
     private readonly CompositionDrawingSurface _surface;
     private readonly Workspace _workspace;
-    private readonly TriangleRenderer _renderer;
+    private readonly TriangleRenderer? _renderer;
+    private readonly SceneRenderer? _scene;
+    private readonly Studio.StudioSession? _studio;
     private ICompositionImportedGpuImage? _image;
     private ICompositionImportedGpuSemaphore? _rendered;
     private ICompositionImportedGpuSemaphore? _released;
@@ -35,36 +37,62 @@ internal sealed class ScenePresenter : IAsyncDisposable
         _interop = interop;
         _surface = surface;
         _workspace = workspace;
-        _renderer = TriangleRenderer.CreateOffscreen(interop.DeviceLuid, interop.DeviceUuid,
-            new FrameProfiler(default), workspace.Allocator, workspace.TriangleVariant);
-        // Composite the mesh over the editor grid without drawing guides over the mesh itself.
-        _renderer.Background = default;
-        workspace.Device = _renderer.DeviceName;
+        _studio = workspace.Studio;
+        if (_studio != null)
+        {
+            _scene = SceneRenderer.CreateOffscreen(interop.DeviceLuid, interop.DeviceUuid,
+                new FrameProfiler(default), workspace.Allocator);
+            workspace.Device = _scene.DeviceName;
+        }
+        else
+        {
+            _renderer = TriangleRenderer.CreateOffscreen(interop.DeviceLuid, interop.DeviceUuid,
+                new FrameProfiler(default), workspace.Allocator, workspace.TriangleVariant);
+            _renderer.Background = default;
+            workspace.Device = _renderer.DeviceName;
+        }
         workspace.Log($"Vulkan 1.4  ·  {workspace.Device}");
     }
 
     public async Task PresentAsync(PixelSize size)
     {
-        if (_renderer.Strategy != _workspace.Allocator)
+        if ((_scene?.Strategy ?? _renderer!.Strategy) != _workspace.Allocator)
         {
-            _renderer.SwitchStrategy(_workspace.Allocator);
-            _workspace.Log($"Buffer allocator  ·  {_renderer.Strategy.Name}");
+            _renderer?.SwitchStrategy(_workspace.Allocator);
+            _scene?.SwitchStrategy(_workspace.Allocator);
+            _workspace.Log($"Buffer allocator  ·  {_workspace.Allocator.Name}");
         }
         if (size != _size)
         {
             await ReleaseImportsAsync();
-            var target = _renderer.ResizeOffscreen(size.Width, size.Height);
+            var target = _scene?.ResizeOffscreen(size.Width, size.Height) ??
+                _renderer!.ResizeOffscreen(size.Width, size.Height);
             await ImportAsync(target, size);
             _size = size;
             _workspace.Resolution = $"{size.Width} × {size.Height}";
         }
 
-        _renderer.SelectVariant(_workspace.TriangleVariant);
-        _renderer.Transform = _workspace.Transform;
-        _renderer.Visible = _workspace.Visible;
-        _renderer.RenderOffscreen();
+        if (_studio != null)
+        {
+            _studio.Build((float)size.Width / size.Height);
+            _scene!.Render(_studio.Frame, size.Width, size.Height);
+            if (!_workspace.Animating || _scene.FramesPresented % 15 == 1)
+            {
+                var stats = _scene.Statistics;
+                var gpu = stats.GpuMilliseconds is { } ms ? $"{ms:F2} ms" : "—";
+                _workspace.Metrics = $"{stats.DrawCalls} draws   ·   {stats.Triangles:N0} tris   ·   " +
+                    $"{(stats.BufferCapacity + stats.ImageBytes) / 1048576.0:F1} MB   ·   GPU {gpu}";
+            }
+        }
+        else
+        {
+            _renderer!.SelectVariant(_workspace.TriangleVariant);
+            _renderer.Transform = _workspace.Transform;
+            _renderer.Visible = _workspace.Visible;
+            _renderer.RenderOffscreen();
+        }
         await _surface.UpdateWithSemaphoresAsync(_image!, _rendered!, _released!);
-        if (_renderer.FramesPresented == 1) _workspace.Log("Scene ready  ·  shared Vulkan image", ViewModels.LogLevel.Ready);
+        if ((_scene?.FramesPresented ?? _renderer!.FramesPresented) == 1) _workspace.Log("Scene ready  ·  shared Vulkan image", ViewModels.LogLevel.Ready);
         _workspace.Error = null;
     }
 
@@ -114,6 +142,6 @@ internal sealed class ScenePresenter : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         try { await ReleaseImportsAsync(); }
-        finally { _renderer.Dispose(); }
+        finally { _renderer?.Dispose(); _scene?.Dispose(); }
     }
 }
