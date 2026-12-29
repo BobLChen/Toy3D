@@ -62,6 +62,15 @@ public sealed class BufferPool : IDisposable
     }
 
     public AllocationStrategy Strategy { get; private set; }
+    public ulong CapacityBytes
+    {
+        get
+        {
+            ulong bytes = 0;
+            foreach (var page in _pages) bytes += page.Capacity;
+            return bytes;
+        }
+    }
     public int BlockCount => _pages.Count;
     public int LiveCount => _live.Count;
     public int PendingCount => _pending.Count;

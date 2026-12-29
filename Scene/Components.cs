@@ -14,7 +14,12 @@ public sealed class GameObject : EngineObject
     public Transform Transform { get; private set; } = null!;
     [EngineProperty(Hidden = true, ReadOnly = true)] public GameObject? Parent { get; internal set; }
     [EngineProperty] public bool Active { get; set; } = true;
-    public T? Get<T>() where T : Component => _components.OfType<T>().FirstOrDefault();
+    public T? Get<T>() where T : Component
+    {
+        foreach (var part in _components)
+            if (part is T match) return match;
+        return null;
+    }
 
     public bool ActiveInHierarchy
     {

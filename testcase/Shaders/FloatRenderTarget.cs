@@ -9,7 +9,8 @@ using VulkanMemory;
 internal sealed unsafe class FloatRenderTarget : IDisposable
 {
     private const Format PixelFormat = Format.R32G32B32A32Sfloat;
-    private readonly TriangleRenderer _renderer;
+    private readonly TriangleRenderer? _renderer;
+    private readonly SceneRenderer? _scene;
     private readonly Vk _vk;
     private readonly Device _device;
     private readonly Image _image;
@@ -24,9 +25,13 @@ internal sealed unsafe class FloatRenderTarget : IDisposable
     public int Height => (int)_extent.Height;
 
     public FloatRenderTarget(TriangleRenderer renderer, int width, int height)
+        : this(renderer.Context, width, height) => _renderer = renderer;
+
+    public FloatRenderTarget(SceneRenderer renderer, int width, int height)
+        : this(renderer.Context, width, height) => _scene = renderer;
+
+    private FloatRenderTarget(VulkanContext context, int width, int height)
     {
-        _renderer = renderer;
-        var context = renderer.Context;
         _vk = context.Api;
         _device = context.Device;
         _extent = new((uint)width, (uint)height);
@@ -75,7 +80,14 @@ internal sealed unsafe class FloatRenderTarget : IDisposable
 
     public ReadOnlySpan<Vector4> Draw(ReadOnlySpan<byte> material)
     {
-        _renderer.RenderToImage(_image, _view, _extent, PixelFormat, material, CopyToHost);
+        _renderer!.RenderToImage(_image, _view, _extent, PixelFormat, material, CopyToHost);
+        _readback.Read(_pixels, MemoryMarshal.AsBytes(_colors.AsSpan()));
+        return _colors;
+    }
+
+    public ReadOnlySpan<Vector4> DrawScene(Toy3D.Rendering.SceneFrame frame)
+    {
+        _scene!.RenderToImage(frame, _image, _view, _extent, PixelFormat, CopyToHost);
         _readback.Read(_pixels, MemoryMarshal.AsBytes(_colors.AsSpan()));
         return _colors;
     }

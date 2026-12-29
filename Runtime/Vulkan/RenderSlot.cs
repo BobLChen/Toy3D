@@ -1,0 +1,233 @@
+using Silk.NET.Vulkan;
+using Toy3D.Assets;
+using VulkanMemory;
+using static Toy3D.Vulkan.VulkanApi;
+using Semaphore = Silk.NET.Vulkan.Semaphore;
+
+namespace Toy3D.Vulkan;
+
+internal sealed unsafe class ImageTarget : IDisposable
+{
+    private readonly VulkanContext _context;
+    private readonly VmaDevice.ImageBlock _memory;
+    public Image Image => _memory.Image;
+    public ulong Bytes => _memory.Bytes;
+    public ImageView View { get; }
+    public ImageSubresourceRange Range { get; }
+    public Extent2D Extent { get; }
+
+    public ImageTarget(VulkanContext context, Extent2D extent, Format format, uint levels, bool depth)
+    {
+        _context = context;
+        Extent = extent;
+        Range = new()
+        {
+            AspectMask = depth ? ImageAspectFlags.DepthBit : ImageAspectFlags.ColorBit,
+            LevelCount = levels, LayerCount = 1,
+        };
+        var info = new ImageCreateInfo
+        {
+            SType = StructureType.ImageCreateInfo,
+            ImageType = ImageType.Type2D, Format = format, Extent = new(extent.Width, extent.Height, 1),
+            MipLevels = levels, ArrayLayers = 1, Samples = SampleCountFlags.Count1Bit, Tiling = ImageTiling.Optimal,
+            Usage = depth ? ImageUsageFlags.DepthStencilAttachmentBit :
+                ImageUsageFlags.TransferDstBit | ImageUsageFlags.SampledBit,
+            SharingMode = SharingMode.Exclusive,
+        };
+        _memory = context.CreateImage(info);
+        try
+        {
+            var create = new ImageViewCreateInfo
+            {
+                SType = StructureType.ImageViewCreateInfo,
+                Image = Image, ViewType = ImageViewType.Type2D, Format = format, SubresourceRange = Range,
+            };
+            Check(context.Api.CreateImageView(context.Device, &create, null, out var view), "vkCreateImageView");
+            View = view;
+        }
+        catch { _memory.Dispose(); throw; }
+    }
+
+    public void Dispose()
+    {
+        _context.Api.DestroyImageView(_context.Device, View, null);
+        _memory.Dispose();
+    }
+}
+
+/// <summary>Only reset this slot after its fence. Swapchain presentation semaphores belong to their images.</summary>
+internal sealed unsafe class RenderSlot : IDisposable
+{
+    private readonly VulkanContext _context;
+    private readonly Vk _vk;
+    private readonly Device _device;
+    private readonly CommandPool _pool;
+    private readonly QueryPool _queries;
+    private readonly uint _validBits;
+    private readonly float _period;
+    private DescriptorPool _descriptors;
+    private uint _capacity;
+    private readonly Dictionary<(TextureData, Sampling), DescriptorSet> _sets = [];
+    private readonly Dictionary<int, ImageTarget> _targets = [];
+
+    public readonly CommandBuffer Command;
+    public readonly Semaphore Available;
+    public readonly Fence Fence;
+    public ulong Submission;
+    public ulong ImageBytes { get; private set; }
+    public BufferSlice Instances;
+
+    public RenderSlot(VulkanContext context, bool window)
+    {
+        _context = context;
+        _vk = context.Api;
+        _device = context.Device;
+        try
+        {
+            var pool = new CommandPoolCreateInfo
+            {
+                SType = StructureType.CommandPoolCreateInfo, QueueFamilyIndex = context.GraphicsFamily,
+            };
+            Check(_vk.CreateCommandPool(_device, &pool, null, out _pool), "vkCreateCommandPool");
+            var allocation = new CommandBufferAllocateInfo
+            {
+                SType = StructureType.CommandBufferAllocateInfo,
+                CommandPool = _pool, Level = CommandBufferLevel.Primary, CommandBufferCount = 1,
+            };
+            Check(_vk.AllocateCommandBuffers(_device, &allocation, out Command), "vkAllocateCommandBuffers");
+            if (window) Available = context.CreateSemaphore();
+            var fence = new FenceCreateInfo { SType = StructureType.FenceCreateInfo };
+            Check(_vk.CreateFence(_device, &fence, null, out Fence), "vkCreateFence");
+            uint count;
+            _vk.GetPhysicalDeviceQueueFamilyProperties(context.PhysicalDevice, &count, null);
+            var families = new QueueFamilyProperties[count];
+            fixed (QueueFamilyProperties* data = families)
+                _vk.GetPhysicalDeviceQueueFamilyProperties(context.PhysicalDevice, &count, data);
+            _validBits = families[context.GraphicsFamily].TimestampValidBits;
+            if (_validBits > 0)
+            {
+                _vk.GetPhysicalDeviceProperties(context.PhysicalDevice, out var properties);
+                _period = properties.Limits.TimestampPeriod;
+                var create = new QueryPoolCreateInfo
+                {
+                    SType = StructureType.QueryPoolCreateInfo, QueryType = QueryType.Timestamp, QueryCount = 2,
+                };
+                Check(_vk.CreateQueryPool(_device, &create, null, out _queries), "vkCreateQueryPool");
+            }
+        }
+        catch { Dispose(); throw; }
+    }
+
+    public ImageTarget Depth(int slot, Extent2D extent)
+    {
+        if (_targets.TryGetValue(slot, out var target))
+        {
+            if (target.Extent.Width == extent.Width && target.Extent.Height == extent.Height) return target;
+            _targets.Remove(slot);
+            ImageBytes -= target.Bytes;
+            target.Dispose();
+        }
+        target = new(_context, extent, MeshPipelines.DepthFormat, 1, true);
+        ImageBytes += target.Bytes;
+        _targets.Add(slot, target);
+        return target;
+    }
+
+    public double? Wait()
+    {
+        var fence = Fence;
+        Check(_vk.WaitForFences(_device, 1, &fence, true, ulong.MaxValue), "vkWaitForFences");
+        if (_queries.Handle == 0) return null;
+        var time = new NativePair<ulong>();
+        Check(_vk.GetQueryPoolResults(_device, _queries, 0, 2, (nuint)sizeof(NativePair<ulong>), &time, sizeof(ulong),
+            QueryResultFlags.Result64Bit | QueryResultFlags.ResultWaitBit), "vkGetQueryPoolResults");
+        ulong ticks = (time.Second - time.First) & (ulong.MaxValue >> (64 - (int)_validBits));
+        return ticks * (double)_period / 1_000_000;
+    }
+
+    public void Begin(int batches)
+    {
+        _sets.Clear();
+        if (_capacity < batches)
+        {
+            if (_descriptors.Handle != 0) _vk.DestroyDescriptorPool(_device, _descriptors, null);
+            _descriptors = default;
+            _capacity = 0;
+            uint capacity = Math.Max(64, System.Numerics.BitOperations.RoundUpToPowerOf2((uint)batches));
+            var size = new DescriptorPoolSize(DescriptorType.CombinedImageSampler, capacity);
+            var info = new DescriptorPoolCreateInfo
+            {
+                SType = StructureType.DescriptorPoolCreateInfo, MaxSets = capacity, PoolSizeCount = 1, PPoolSizes = &size,
+            };
+            Check(_vk.CreateDescriptorPool(_device, &info, null, out _descriptors), "vkCreateDescriptorPool");
+            _capacity = capacity;
+        }
+        else if (_capacity != 0) Check(_vk.ResetDescriptorPool(_device, _descriptors, 0), "vkResetDescriptorPool");
+        Check(_vk.ResetCommandPool(_device, _pool, 0), "vkResetCommandPool");
+        var begin = new CommandBufferBeginInfo
+        {
+            SType = StructureType.CommandBufferBeginInfo, Flags = CommandBufferUsageFlags.OneTimeSubmitBit,
+        };
+        Check(_vk.BeginCommandBuffer(Command, &begin), "vkBeginCommandBuffer");
+        if (_queries.Handle == 0) return;
+        _vk.CmdResetQueryPool(Command, _queries, 0, 2);
+        _vk.CmdWriteTimestamp2(Command, PipelineStageFlags2.TopOfPipeBit, _queries, 0);
+    }
+
+    public DescriptorSet Descriptor(DescriptorSetLayout layout, TextureData texture, Sampling sampling,
+        ImageView view, Sampler sampler)
+    {
+        if (_sets.TryGetValue((texture, sampling), out var set)) return set;
+        var info = new DescriptorSetAllocateInfo
+        {
+            SType = StructureType.DescriptorSetAllocateInfo, DescriptorPool = _descriptors,
+            DescriptorSetCount = 1, PSetLayouts = &layout,
+        };
+        Check(_vk.AllocateDescriptorSets(_device, &info, out set), "vkAllocateDescriptorSets");
+        var image = new DescriptorImageInfo(sampler, view, ImageLayout.ShaderReadOnlyOptimal);
+        var write = new WriteDescriptorSet
+        {
+            SType = StructureType.WriteDescriptorSet, DstSet = set, DescriptorCount = 1,
+            DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &image,
+        };
+        _vk.UpdateDescriptorSets(_device, 1, &write, 0, null);
+        _sets.Add((texture, sampling), set);
+        return set;
+    }
+
+    public void Submit(Semaphore available, Semaphore ready, ulong submission)
+    {
+        if (_queries.Handle != 0) _vk.CmdWriteTimestamp2(Command, PipelineStageFlags2.AllCommandsBit, _queries, 1);
+        Check(_vk.EndCommandBuffer(Command), "vkEndCommandBuffer");
+        var fence = Fence;
+        Check(_vk.ResetFences(_device, 1, &fence), "vkResetFences");
+        var wait = new SemaphoreSubmitInfo
+        {
+            SType = StructureType.SemaphoreSubmitInfo, Semaphore = available, StageMask = PipelineStageFlags2.AllCommandsBit,
+        };
+        var command = new CommandBufferSubmitInfo { SType = StructureType.CommandBufferSubmitInfo, CommandBuffer = Command };
+        var signal = new SemaphoreSubmitInfo
+        {
+            SType = StructureType.SemaphoreSubmitInfo, Semaphore = ready, StageMask = PipelineStageFlags2.AllCommandsBit,
+        };
+        var submit = new SubmitInfo2
+        {
+            SType = StructureType.SubmitInfo2,
+            WaitSemaphoreInfoCount = available.Handle == 0 ? 0u : 1u, PWaitSemaphoreInfos = &wait,
+            CommandBufferInfoCount = 1, PCommandBufferInfos = &command,
+            SignalSemaphoreInfoCount = ready.Handle == 0 ? 0u : 1u, PSignalSemaphoreInfos = &signal,
+        };
+        Check(_vk.QueueSubmit2(_context.GraphicsQueue, 1, &submit, fence), "vkQueueSubmit2");
+        Submission = submission;
+    }
+
+    public void Dispose()
+    {
+        foreach (var target in _targets.Values) target.Dispose();
+        if (_descriptors.Handle != 0) _vk.DestroyDescriptorPool(_device, _descriptors, null);
+        if (_queries.Handle != 0) _vk.DestroyQueryPool(_device, _queries, null);
+        if (Available.Handle != 0) _vk.DestroySemaphore(_device, Available, null);
+        if (Fence.Handle != 0) _vk.DestroyFence(_device, Fence, null);
+        if (_pool.Handle != 0) _vk.DestroyCommandPool(_device, _pool, null);
+    }
+}

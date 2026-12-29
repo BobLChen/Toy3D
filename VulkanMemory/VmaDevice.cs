@@ -59,6 +59,42 @@ public sealed unsafe class VmaDevice : IDisposable
         return new BufferPool(blockSize, strategy, size => new Block(this, size, usage, access));
     }
 
+    public ImageBlock CreateImage(ImageCreateInfo info)
+    {
+        ObjectDisposedException.ThrowIf(_allocator.IsNull, this);
+        return new ImageBlock(this, info);
+    }
+
+    public sealed class ImageBlock : IDisposable
+    {
+        private readonly VmaDevice _owner;
+        private Allocation _allocation;
+        public Image Image { get; }
+        public ulong Bytes { get; }
+
+        internal ImageBlock(VmaDevice owner, ImageCreateInfo info)
+        {
+            _owner = owner;
+            var request = new AllocationCreateInfo { Usage = MemoryUsage.AutoPreferDevice };
+            Image image;
+            Allocation allocation;
+            AllocationInfo details;
+            Check(VMA.CreateImage(owner._allocator, &info, &request, &image, &allocation, &details), "vmaCreateImage");
+            _allocation = allocation;
+            Image = image;
+            Bytes = details.Size;
+            owner._blockCount++;
+        }
+
+        public void Dispose()
+        {
+            if (_allocation.IsNull) return;
+            VMA.DestroyImage(_owner._allocator, Image, _allocation);
+            _allocation = default;
+            _owner._blockCount--;
+        }
+    }
+
     [System.Runtime.CompilerServices.InlineArray((int)Vk.MaxMemoryHeaps)]
     private struct HeapBudgets
     {
@@ -84,7 +120,7 @@ public sealed unsafe class VmaDevice : IDisposable
     {
         if (_blockCount != 0)
         {
-            throw new InvalidOperationException("Dispose all buffer pools before destroying the VMA allocator.");
+            throw new InvalidOperationException("Dispose all images and buffer pools before destroying the VMA allocator.");
         }
         if (!_allocator.IsNull)
         {

@@ -6,7 +6,10 @@ using Silk.NET.Input;
 using Silk.NET.Maths;
 using Silk.NET.Windowing;
 using Toy3D;
+using Toy3D.Assets;
 using Toy3D.Core;
+using Toy3D.Rendering;
+using Toy3D.Scenes;
 using Toy3D.Scripts;
 using VulkanMemory;
 
@@ -16,10 +19,25 @@ try
     if (Toy3D.HotReload.DevelopmentSession.Run(args) is int exitCode) return exitCode;
 #endif
     string? documentPath = null;
+    ProjectPaths? project = null;
+    bool threeD = false;
+    if (args is ["--project", var root, ..])
+    {
+        project = new(root);
+        threeD = true;
+        args = args[2..];
+    }
     if (args is ["--scene", var path, ..])
     {
-        documentPath = path;
+        documentPath = project == null ? path : ProjectPaths.Resolve(project.Sources, path);
+        threeD = !SceneLoading.IsTriangle(documentPath);
+        if (threeD) project ??= SceneLoading.FindProject(documentPath);
         args = args[2..];
+    }
+    else if (project == null && args is ["--demo", ..])
+    {
+        threeD = true;
+        args = args[1..];
     }
     var strategy = BufferAlgorithms.Tlsf;
     if (args is ["--allocator", ..])
@@ -42,7 +60,7 @@ try
     }
     var capture = CaptureRun.Parse(args);
     using var session = new ProfileSession();
-    Run(capture, new FrameProfiler(session.Profiler), strategy, keywords, documentPath);
+    Run(capture, new FrameProfiler(session.Profiler), strategy, keywords, documentPath, threeD, project);
     return 0;
 }
 catch (Exception exception)
@@ -52,13 +70,22 @@ catch (Exception exception)
 }
 
 static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy strategy,
-    IReadOnlyCollection<string> keywords, string? documentPath)
+    IReadOnlyCollection<string> keywords, string? documentPath, bool threeD, ProjectPaths? project)
 {
-    using var document = new TriangleDocument();
-    if (documentPath != null) document.Load(documentPath);
-    if (keywords.Count > 0) document.SelectKeywords(keywords);
+    using var document = threeD ? null : new TriangleDocument();
+    using var assets = threeD ? new AssetManager(project) : null;
+    using var world = !threeD ? null : documentPath != null ? SceneWorld.Load(documentPath) :
+        project != null ? SceneLoading.Startup(project, assets!) : SceneWorld.Demo();
+    using var frame = threeD ? new SceneFrame(assets!) : null;
+    if (documentPath != null) document?.Load(documentPath);
+    if (keywords.Count > 0)
+    {
+        document?.SelectKeywords(keywords);
+        if (world != null) foreach (var mat in world.Materials) mat.Keywords = [.. keywords];
+    }
     var options = WindowOptions.DefaultVulkan;
-    options.Title = "Toy3D Vulkan Triangle";
+    var title = threeD ? $"Toy3D  ·  {project?.Settings.Name ?? "3D Scene"}" : "Toy3D Vulkan Triangle";
+    options.Title = title;
     options.Size = new Vector2D<int>(960, 540);
     options.FramesPerSecond = 60;
     options.UpdatesPerSecond = 60;
@@ -66,8 +93,9 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     using var window = Window.Create(options);
     window.Initialize();
 
-    using var renderer = TriangleRenderer.CreateForWindow(
-        window.VkSurface ?? throw new InvalidOperationException("The window has no Vulkan surface provider."), frames, strategy, document.Variant);
+    var surface = window.VkSurface ?? throw new InvalidOperationException("The window has no Vulkan surface provider.");
+    using var renderer = document == null ? null : TriangleRenderer.CreateForWindow(surface, frames, strategy, document.Variant);
+    using var scene = world == null ? null : SceneRenderer.CreateForWindow(surface, frames, strategy);
     bool nextVariant = false;
     using var input = window.CreateInput();
     foreach (var keyboard in input.Keyboards)
@@ -84,7 +112,8 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     }
     using var engine = new EngineHost(log: entry =>
         (entry.Severity == LogSeverity.Error ? Console.Error : Console.Out).WriteLine($"[{entry.Category}] {entry.Message}"));
-    engine.Add(new PlayerScene(document, renderer));
+    if (world != null) engine.Add(new SceneSimulation(world));
+    else engine.Add(new PlayerScene(document!, renderer!));
     engine.Start();
     double previous = 0;
     window.Render += _ =>
@@ -92,29 +121,41 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         double now = window.Time;
         engine.Tick(Math.Max(0, now - previous));
         previous = now;
-        if (nextVariant)
+        if (nextVariant && renderer != null)
         {
             var definition = renderer.Shader.Definition;
             var index = (renderer.Variant.Index + 1) % definition.VariantCount;
-            renderer.SelectVariant(document.SelectKeywords(definition.Variant(index).EnabledKeywords));
+            renderer.SelectVariant(document!.SelectKeywords(definition.Variant(index).EnabledKeywords));
             nextVariant = false;
         }
-        if (strategy != renderer.Strategy)
+        if (strategy != (scene?.Strategy ?? renderer!.Strategy))
         {
-            renderer.SwitchStrategy(strategy);
+            renderer?.SwitchStrategy(strategy);
+            scene?.SwitchStrategy(strategy);
             ShowStrategy();
         }
-        if (window.WindowState != WindowState.Minimized) renderer.RenderWindow(window.FramebufferSize);
+        var size = window.FramebufferSize;
+        if (window.WindowState == WindowState.Minimized || size.X <= 0 || size.Y <= 0) return;
+        if (scene == null) renderer!.RenderWindow(size);
+        else
+        {
+            using (frames.Profiler.Begin("BuildScene")) frame!.Build(world!, (float)size.X / size.Y);
+            scene.Render(frame, size.X, size.Y);
+        }
     };
-    window.FramebufferResize += _ => renderer.RequestResize();
+    window.FramebufferResize += _ =>
+    {
+        renderer?.RequestResize();
+        scene?.RequestResize();
+    };
 
     void ShowStrategy()
     {
-        window.Title = $"Toy3D Vulkan Triangle [{strategy.Name}]";
+        window.Title = $"{title} [{strategy.Name}]";
         Console.WriteLine($"[Buffer allocator] {strategy.Name} (F1 TLSF, F2 First Fit, F3 Linear, F4 Buddy)");
     }
 
-    Console.WriteLine($"Toy3D | {RuntimeInformation.FrameworkDescription} | {renderer.DeviceName}");
+    Console.WriteLine($"Toy3D | {RuntimeInformation.FrameworkDescription} | {scene?.DeviceName ?? renderer!.DeviceName}");
     ShowStrategy();
     ExceptionDispatchInfo? frameError = null;
     window.Run(() =>
@@ -133,7 +174,7 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
                     window.DoUpdate();
                 }
                 window.DoRender();
-                capture?.Advance(window, renderer.FramesPresented, frames.Profiler);
+                capture?.Advance(window, scene?.FramesPresented ?? renderer!.FramesPresented, frames.Profiler);
             }
         }
         catch (Exception exception)
@@ -144,6 +185,7 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         }
     });
     frameError?.Throw();
+    if (scene != null) Console.WriteLine($"[Scene] {scene.FramesPresented} frames · {scene.Statistics}");
 }
 
 internal sealed class PlayerScene(TriangleDocument document, TriangleRenderer renderer) : IEngineModule
