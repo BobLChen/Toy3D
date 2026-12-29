@@ -1,6 +1,6 @@
-using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using RuntimeProfiling;
 using Silk.NET.Maths;
 using Silk.NET.Windowing;
 using Toy3D;
@@ -8,17 +8,8 @@ using Toy3D;
 try
 {
     var capture = CaptureRun.Parse(args);
-    var trace = RenderTrace.Log;
-    if (trace.IsEnabled())
-    {
-        trace.Session(Stopwatch.Frequency);
-    }
-    using var gc = trace.IsEnabled() ? new RuntimeGcListener() : null;
-    long presented = Run(capture, trace);
-    if (trace.IsEnabled())
-    {
-        trace.CaptureFinished(presented, GC.GetTotalAllocatedBytes(), trace.Errors);
-    }
+    using var session = new ProfileSession();
+    Run(capture, new FrameProfiler(session.Profiler));
     return 0;
 }
 catch (Exception exception)
@@ -27,7 +18,7 @@ catch (Exception exception)
     return 1;
 }
 
-static long Run(CaptureRun? capture, RenderTrace trace)
+static void Run(CaptureRun? capture, FrameProfiler frames)
 {
     var options = WindowOptions.DefaultVulkan;
     options.Title = "Toy3D Vulkan Triangle";
@@ -38,7 +29,7 @@ static long Run(CaptureRun? capture, RenderTrace trace)
     using var window = Window.Create(options);
     window.Initialize();
 
-    using var renderer = new TriangleRenderer(window);
+    using var renderer = new TriangleRenderer(window, frames);
     window.Render += renderer.Render;
     window.FramebufferResize += renderer.FramebufferResized;
 
@@ -49,18 +40,18 @@ static long Run(CaptureRun? capture, RenderTrace trace)
         try
         {
             window.IsEventDriven = window.WindowState == WindowState.Minimized;
-            var before = trace.IsEnabled() ? Stopwatch.GetTimestamp() : 0;
-            window.DoEvents();
+            using (frames.MeasureEvents())
+            {
+                window.DoEvents();
+            }
             if (!window.IsClosing)
             {
-                var afterEvents = before != 0 ? Stopwatch.GetTimestamp() : 0;
-                window.DoUpdate();
-                if (before != 0)
+                using (frames.MeasureUpdate())
                 {
-                    trace.Poll(before, afterEvents);
+                    window.DoUpdate();
                 }
                 window.DoRender();
-                capture?.Advance(window, renderer.FramesPresented);
+                capture?.Advance(window, renderer.FramesPresented, frames.Profiler);
             }
         }
         catch (Exception exception)
@@ -71,5 +62,4 @@ static long Run(CaptureRun? capture, RenderTrace trace)
         }
     });
     frameError?.Throw();
-    return renderer.FramesPresented;
 }

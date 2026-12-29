@@ -1,13 +1,25 @@
 using System.Diagnostics.Tracing;
 
-namespace Toy3D;
+namespace RuntimeProfiling;
 
 // CLR notifications arrive on a listener thread. Keep the runtime timestamp and OS thread.
 internal sealed class RuntimeGcListener : EventListener
 {
+    private readonly ProfileEvents? _trace;
+
+    public RuntimeGcListener(ProfileEvents trace)
+    {
+        // EventListener calls OnEventSourceCreated before the derived constructor runs.
+        _trace = trace;
+        foreach (var source in EventSource.GetSources())
+        {
+            OnEventSourceCreated(source);
+        }
+    }
+
     protected override void OnEventSourceCreated(EventSource source)
     {
-        if (source.Name == "Microsoft-Windows-DotNETRuntime")
+        if (_trace != null && source.Name == "Microsoft-Windows-DotNETRuntime")
         {
             EnableEvents(source, EventLevel.Verbose, (EventKeywords)1);
         }
@@ -15,8 +27,8 @@ internal sealed class RuntimeGcListener : EventListener
 
     protected override void OnEventWritten(EventWrittenEventArgs data)
     {
-        var trace = RenderTrace.Log;
-        if (!trace.IsEnabled())
+        var trace = _trace;
+        if (trace == null || !trace.IsEnabled())
         {
             return;
         }

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using RuntimeProfiling;
 using Silk.NET.Maths;
 using Silk.NET.Windowing;
 
@@ -24,7 +25,7 @@ internal sealed class CaptureRun(int frameCount, bool exercise)
         return new(frames, args.Length == 3);
     }
 
-    public void Advance(IWindow window, long frame)
+    public void Advance(IWindow window, long frame, Profiler profiler)
     {
         if (frame >= frameCount || _elapsed.Elapsed.TotalSeconds > 30 + frameCount / 10.0)
         {
@@ -46,7 +47,7 @@ internal sealed class CaptureRun(int frameCount, bool exercise)
         }
         if (frame == frameCount / 3 || frame == frameCount * 2 / 3)
         {
-            using var stage = RenderTrace.Log.Begin("ExerciseGC");
+            using var stage = profiler.Begin("ExerciseGC");
             GC.Collect(frame == frameCount / 3 ? GC.MaxGeneration : 0, GCCollectionMode.Forced, true, true);
         }
     }

@@ -27,6 +27,7 @@ dotnet run -c Release
 
 ### 代码与资源
 
+- [RuntimeProfiling](Profiling/README.md) 可单独引用，提供函数耗时和当前线程托管分配统计。运行 `dotnet run --project Examples/Profiling/ProfilingExample.csproj -c Release` 可查看[无窗口示例](Examples/Profiling/Program.cs)的输出。
 - [性能录制与回放](Tools/Profile/README.md) 说明如何用 profile-explorer 按帧查看 CPU 调度、函数耗时、GC、原生内存和 Vulkan 设备内存。
 - [Program.cs](Program.cs) 创建窗口并连接渲染、尺寸变化和关闭事件。
 - [TriangleRenderer.cs](TriangleRenderer.cs) 包含三角形所需的设备特性、管线、着色器加载、命令录制、提交和资源释放。Maintenance5 将 SPIR-V 直接传给图形管线，Maintenance6 的 `vkCmdPushConstants2` 向顶点着色器传递缩放系数。

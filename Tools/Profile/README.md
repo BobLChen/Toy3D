@@ -1,6 +1,6 @@
 # Toy3D 性能录制与回放
 
-Windows x64 主工程通过 `Toy3D-Rendering` 发布 ETW 事件。独立的 `Toy3D.Profile.exe` 使用 profile-explorer 的 `MemoryProfiler.Core` 录制、生成索引和回放，主工程和单文件示例不引用该工具。普通运行无需管理员权限、PIX 或 C++ 工具链。
+[RuntimeProfiling](../../Profiling/README.md) 是可直接引用的独立性能统计类库。Windows x64 上的可选工具 `Toy3D.Profile.exe` 使用 profile-explorer 的 `MemoryProfiler.Core` 录制、生成索引和回放。类库与目标程序都无需引用录制器。普通运行无需管理员权限、PIX 或 C++ 工具链。
 
 ## 构建
 
@@ -30,13 +30,25 @@ $out = Join-Path $pe ('artifacts\Toy3D\' + (Get-Date -Format yyyyMMdd-HHmmss))
 | `cpu` | 同上，同时请求周期、退休指令、数据缓存未命中和分支预测失败的调度区间计数，以及当前阈值的 CacheMisses 采样 |
 | `native` | Windows Heap、Virtual、Mapped 分层内存记录 |
 | `managed` | 启动时加载 CLR Profiler，通过 PIX 采集逐对象分配和 GC 回收 |
-| `all` | 依次运行以上四种模式，每种模式启动一次 Toy3D |
+| `all` | 依次运行以上四种模式，每种模式启动一次目标程序 |
 
 日常分析可用 `& $profile light $toy $out 600`。每次录制都包含渲染、GC 和驱动支持的设备内存事件。同一目录的各视图使用同一时间基准，不同目录来自独立的运行。可选的 `--exercise` 会主动调整窗口大小并恢复，并在约 1/3、2/3 进度强制收集垃圾，用于检查重建、对象移动和回收路径。基准测试省略该参数。手动提前关闭时帧数校验会失败。
 
+## 录制其他程序
+
+使用 `--app` 录制接入 `ProfileSession` 的可信本地程序。工具无参数启动指定的 exe，等待程序自行退出。无需帧计数或窗口。每次运行应至少创建并正常释放一个会话。托管录制器会核对目标进程的完整路径。以下命令使用仓库里的独立控制台示例。
+
+```powershell
+dotnet build Examples/Profiling/ProfilingExample.csproj -c Release
+$app = '.\Examples\Profiling\bin\Release\net11.0\ProfilingExample.exe'
+& $profile managed $app "$out\console" --app
+```
+
+独立程序只需在受测代码中使用 `using var stage = profiler.Begin("Sort");`。没有帧事件时，`stages.csv` 的帧号为 0。工具按提供程序 GUID 识别事件，可回放旧版 `Toy3D-Rendering` 的录制。
+
 ## 回放
 
-普通终端即可打开。每个模式目录的 `capture.midx` 是主视图，`gpu.midx` 是同一次运行的 Vulkan 设备内存视图。保留旁边的 `.mstream` 以便查看 ETW 事件和重新处理。
+普通终端即可打开。每个模式目录的 `capture.midx` 是主视图。采集到设备内存或预算事件时，还会生成同一次运行的 Vulkan 设备内存视图 `gpu.midx`。保留旁边的 `.mstream` 以便查看 ETW 事件和重新处理。
 
 ```powershell
 & "$pe\build\release\app\Profiler.exe" --open "$out\cpu\capture.midx"

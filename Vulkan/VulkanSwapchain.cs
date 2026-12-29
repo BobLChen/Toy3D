@@ -1,3 +1,4 @@
+using RuntimeProfiling;
 using Silk.NET.Maths;
 using Silk.NET.Vulkan;
 using static Toy3D.Vulkan.VulkanApi;
@@ -5,7 +6,7 @@ using Semaphore = Silk.NET.Vulkan.Semaphore;
 
 namespace Toy3D.Vulkan;
 
-internal sealed unsafe class VulkanSwapchain(VulkanContext context) : IDisposable
+internal sealed unsafe class VulkanSwapchain(VulkanContext context, FrameProfiler frames) : IDisposable
 {
     private static readonly CompositeAlphaFlagsKHR[] AlphaModes =
     [
@@ -35,7 +36,7 @@ internal sealed unsafe class VulkanSwapchain(VulkanContext context) : IDisposabl
 
         // Give the window event loop a chance to run when presentation stalls.
         const ulong timeoutNanoseconds = 100_000_000;
-        using var acquire = RenderTrace.Log.Begin("AcquireNextImage");
+        using var acquire = frames.Profiler.Begin("AcquireNextImage");
         var result = context.SwapchainApi.AcquireNextImage(
             context.Device, _swapchain, timeoutNanoseconds, available, default, ref imageIndex);
         switch (result)
@@ -70,14 +71,11 @@ internal sealed unsafe class VulkanSwapchain(VulkanContext context) : IDisposabl
             PImageIndices = &imageIndex,
         };
         Result result;
-        using (RenderTrace.Log.Begin("QueuePresent"))
+        using (frames.Profiler.Begin("QueuePresent"))
         {
             result = context.SwapchainApi.QueuePresent(context.PresentQueue, in present);
         }
-        if (RenderTrace.Log.IsEnabled())
-        {
-            RenderTrace.Log.Presented(RenderTrace.Log.FrameId, imageIndex, (int)result);
-        }
+        frames.ReportPresentation(imageIndex, (int)result);
         if (result is Result.ErrorOutOfDateKhr or Result.SuboptimalKhr)
         {
             _resizePending = true;
@@ -89,7 +87,7 @@ internal sealed unsafe class VulkanSwapchain(VulkanContext context) : IDisposabl
 
     private bool Recreate(Vector2D<int> size)
     {
-        using var recreate = RenderTrace.Log.Begin("RecreateSwapchain");
+        using var recreate = frames.Profiler.Begin("RecreateSwapchain");
         var capabilities = context.GetSurfaceCapabilities();
         var extent = capabilities.CurrentExtent;
         if (extent.Width == uint.MaxValue)
@@ -134,13 +132,13 @@ internal sealed unsafe class VulkanSwapchain(VulkanContext context) : IDisposabl
 
         if (_swapchain.Handle != 0)
         {
-            using var idle = RenderTrace.Log.Begin("DeviceWaitIdle");
+            using var idle = frames.Profiler.Begin("DeviceWaitIdle");
             Check(context.Api.DeviceWaitIdle(context.Device), "vkDeviceWaitIdle");
         }
 
         Result result;
         SwapchainKHR replacement;
-        using (RenderTrace.Log.Begin("CreateSwapchain"))
+        using (frames.Profiler.Begin("CreateSwapchain"))
         {
             result = context.SwapchainApi.CreateSwapchain(context.Device, in createInfo, null, out replacement);
         }
@@ -185,7 +183,7 @@ internal sealed unsafe class VulkanSwapchain(VulkanContext context) : IDisposabl
 
     private void CreateSwapchainImages()
     {
-        using var stage = RenderTrace.Log.Begin("CreateSwapchainImages");
+        using var stage = frames.Profiler.Begin("CreateSwapchainImages");
         var images = Enumerate<Image>("vkGetSwapchainImagesKHR",
             (count, list) => context.SwapchainApi.GetSwapchainImages(context.Device, _swapchain, count, list));
         _images = new SwapchainImage[images.Length];
@@ -212,7 +210,7 @@ internal sealed unsafe class VulkanSwapchain(VulkanContext context) : IDisposabl
 
     private void DestroySwapchain()
     {
-        using var stage = RenderTrace.Log.Begin("DestroySwapchain");
+        using var stage = frames.Profiler.Begin("DestroySwapchain");
         foreach (var image in _images)
         {
             if (image.ReadyToPresent.Handle != 0)

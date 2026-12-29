@@ -13,6 +13,7 @@
            Text="Set -p:ProfileExplorerRoot to a built profile-explorer checkout." />
   </Target>
   <ItemGroup>
+    <ProjectReference Include="../../Profiling/RuntimeProfiling.csproj" />
     <Reference Include="$(Recorder)\MemoryProfiler.Core.dll" />
     <Reference Include="$(Recorder)\Microsoft.Diagnostics.*.dll;$(Recorder)\Microsoft.Extensions.*.dll;$(Recorder)\Iced.dll;$(Recorder)\Dia2Lib.dll;$(Recorder)\TraceReloggerLib.dll;$(Recorder)\K4os.*.dll" />
     <None Include="$(Recorder)\amd64\*.dll" Link="amd64\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

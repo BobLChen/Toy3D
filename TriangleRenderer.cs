@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using RuntimeProfiling;
 using Silk.NET.Maths;
 using Silk.NET.Vulkan;
 using Silk.NET.Windowing;
@@ -11,6 +12,7 @@ namespace Toy3D;
 internal sealed unsafe class TriangleRenderer : IDisposable
 {
     private readonly IWindow _window;
+    private readonly FrameProfiler _frames;
     private readonly VulkanContext _context;
     private readonly VulkanSwapchain _swapchain;
     private readonly Vk _vk;
@@ -28,17 +30,18 @@ internal sealed unsafe class TriangleRenderer : IDisposable
     public string DeviceName => _context.DeviceName;
     public long FramesPresented { get; private set; }
 
-    public TriangleRenderer(IWindow window)
+    public TriangleRenderer(IWindow window, FrameProfiler frames)
     {
-        using var stage = RenderTrace.Log.Begin("Initialize");
+        using var stage = frames.Profiler.Begin("Initialize");
+        _frames = frames;
         _window = window;
         var profiles = VulkanProfileConfiguration.Load(
             VulkanFeature.DynamicRendering, VulkanFeature.Synchronization2,
             VulkanFeature.Maintenance5, VulkanFeature.Maintenance6);
-        _context = VulkanContext.Create(window, profiles);
+        _context = VulkanContext.Create(window, profiles, frames.Profiler);
         _vk = _context.Api;
         _device = _context.Device;
-        _swapchain = new VulkanSwapchain(_context);
+        _swapchain = new VulkanSwapchain(_context, frames);
         try
         {
             CreateFrameResources();
@@ -65,10 +68,10 @@ internal sealed unsafe class TriangleRenderer : IDisposable
             return;
         }
 
-        var trace = RenderTrace.Log;
-        using var frame = trace.BeginFrame();
+        var profiler = _frames.Profiler;
+        using var frame = _frames.BeginFrame();
         var fence = _submissionFence;
-        using (trace.Begin("WaitForFences"))
+        using (profiler.Begin("WaitForFences"))
         {
             Check(_vk.WaitForFences(_device, 1, &fence, true, ulong.MaxValue), "vkWaitForFences");
         }
@@ -78,15 +81,15 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         }
 
         var image = _swapchain[imageIndex];
-        using (trace.Begin("EnsurePipeline"))
+        using (profiler.Begin("EnsurePipeline"))
         {
             EnsurePipeline(_swapchain.Format);
         }
-        using (trace.Begin("RecordCommands"))
+        using (profiler.Begin("RecordCommands"))
         {
             RecordCommands(image, _swapchain.Extent);
         }
-        using (trace.Begin("QueueSubmit2"))
+        using (profiler.Begin("QueueSubmit2"))
         {
             Submit(fence, image.ReadyToPresent);
         }
@@ -94,7 +97,7 @@ internal sealed unsafe class TriangleRenderer : IDisposable
         {
             FramesPresented++;
         }
-        if (trace.IsEnabled() && trace.FrameId % 30 == 0)
+        if (profiler.IsEnabled && _frames.FrameId % 30 == 0)
         {
             _context.ReportMemoryBudget();
         }

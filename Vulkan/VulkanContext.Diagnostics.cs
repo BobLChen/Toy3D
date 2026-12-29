@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using RuntimeProfiling;
 using Silk.NET.Core.Native;
 using Silk.NET.Vulkan;
 using Silk.NET.Vulkan.Extensions.EXT;
@@ -12,7 +13,7 @@ internal sealed unsafe partial class VulkanContext
     private const string MemoryBudgetExtension = "VK_EXT_memory_budget";
     private PfnDeviceMemoryReportCallbackEXT _memoryCallback;
     private bool _memoryBudgetEnabled;
-    private readonly Dictionary<ulong, (ulong Bytes, int Heap)> _allocations = [];
+    private readonly DeviceMemoryTracker _memoryTracker;
 
 #if DEBUG
     private const string ValidationLayer = "VK_LAYER_KHRONOS_validation";
@@ -314,10 +315,7 @@ internal sealed unsafe partial class VulkanContext
         Api.GetPhysicalDeviceMemoryProperties2(_physicalDevice, &properties);
         for (var i = 0; i < properties.MemoryProperties.MemoryHeapCount; i++)
         {
-            if (RenderTrace.Log.IsEnabled())
-            {
-                RenderTrace.Log.HeapBudget(i, (long)budget.HeapUsage[i], (long)budget.HeapBudget[i]);
-            }
+            _memoryTracker.ReportBudget(i, (long)budget.HeapUsage[i], (long)budget.HeapBudget[i]);
 #if DEBUG
             const ulong bytesPerMiB = 1024 * 1024;
             Console.Error.WriteLine($"[Vulkan budget] heap={i} usage={budget.HeapUsage[i] / bytesPerMiB} MiB " +
@@ -361,59 +359,33 @@ internal sealed unsafe partial class VulkanContext
     {
         try
         {
-            // Free and unimport have no valid size or heap. Preserve each device's allocation record.
-            lock (_allocations)
+            var operation = data->Type switch
             {
-                var id = data->MemoryObjectId;
-                var kind = data->Type;
-                (ulong Bytes, int Heap) allocation;
-                switch (kind)
-                {
-                    case DeviceMemoryReportEventTypeEXT.AllocateExt:
-                    case DeviceMemoryReportEventTypeEXT.ImportExt:
-                        allocation = (data->Size, kind == DeviceMemoryReportEventTypeEXT.AllocateExt ? (int)data->HeapIndex : -1);
-                        if (!_allocations.TryAdd(id, allocation))
-                        {
-                            RenderTrace.Log.RecordError();
-                        }
-                        break;
-                    case DeviceMemoryReportEventTypeEXT.FreeExt:
-                    case DeviceMemoryReportEventTypeEXT.UnimportExt:
-                        if (!_allocations.Remove(id, out allocation))
-                        {
-                            allocation = (0, -1);
-                            RenderTrace.Log.RecordError();
-                        }
-                        break;
-                    case DeviceMemoryReportEventTypeEXT.AllocationFailedExt:
-                        allocation = (data->Size, (int)data->HeapIndex);
-                        break;
-                    default:
-                        return;
-                }
-                var trace = RenderTrace.Log;
-                if (trace.IsEnabled())
-                {
-                    var operation = kind switch
-                    {
-                        DeviceMemoryReportEventTypeEXT.AllocateExt => "Allocate",
-                        DeviceMemoryReportEventTypeEXT.FreeExt => "Free",
-                        DeviceMemoryReportEventTypeEXT.ImportExt => "Import",
-                        DeviceMemoryReportEventTypeEXT.UnimportExt => "Unimport",
-                        _ => "AllocationFailed",
-                    };
-                    trace.DeviceMemory(operation, id, allocation.Bytes, allocation.Heap,
-                        (int)data->ObjectType, data->ObjectHandle, trace.FrameId);
-                }
-#if DEBUG
-                Console.Error.WriteLine($"[Vulkan memory] {kind} id={id} bytes={allocation.Bytes} " +
-                                        $"object={data->ObjectType} heap={allocation.Heap}");
-#endif
+                DeviceMemoryReportEventTypeEXT.AllocateExt => MemoryOperation.Allocate,
+                DeviceMemoryReportEventTypeEXT.FreeExt => MemoryOperation.Free,
+                DeviceMemoryReportEventTypeEXT.ImportExt => MemoryOperation.Import,
+                DeviceMemoryReportEventTypeEXT.UnimportExt => MemoryOperation.Unimport,
+                DeviceMemoryReportEventTypeEXT.AllocationFailedExt => MemoryOperation.AllocationFailed,
+                _ => (MemoryOperation?)null,
+            };
+            if (operation == null)
+            {
+                return;
             }
+
+            // Free and unimport have no valid size or heap. Imported memory has no heap index.
+            ulong bytes = operation is MemoryOperation.Free or MemoryOperation.Unimport ? 0 : data->Size;
+            int heap = operation is MemoryOperation.Allocate or MemoryOperation.AllocationFailed ? (int)data->HeapIndex : -1;
+            var allocation = _memoryTracker.Record(operation.Value, data->MemoryObjectId, bytes, heap,
+                (int)data->ObjectType, data->ObjectHandle);
+#if DEBUG
+            Console.Error.WriteLine($"[Vulkan memory] {data->Type} id={data->MemoryObjectId} bytes={allocation.Bytes} " +
+                                    $"object={data->ObjectType} heap={allocation.Heap}");
+#endif
         }
         catch (Exception)
         {
-            RenderTrace.Log.RecordError();
+            _profiler.RecordError();
         }
     }
 

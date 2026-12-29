@@ -1,3 +1,4 @@
+using RuntimeProfiling;
 using Silk.NET.Core.Native;
 using Silk.NET.Vulkan;
 using Silk.NET.Vulkan.Extensions.KHR;
@@ -9,6 +10,7 @@ namespace Toy3D.Vulkan;
 
 internal sealed unsafe partial class VulkanContext : IDisposable
 {
+    private readonly Profiler _profiler;
     private readonly VulkanProfileConfiguration _profileConfiguration;
     private Instance _instance;
     private KhrSurface _surfaceApi = null!;
@@ -25,23 +27,26 @@ internal sealed unsafe partial class VulkanContext : IDisposable
     public Queue PresentQueue { get; private set; }
     public string DeviceName { get; }
 
-    public static VulkanContext Create(IWindow window, VulkanProfileConfiguration profileConfiguration)
+    public static VulkanContext Create(IWindow window, VulkanProfileConfiguration profileConfiguration, Profiler profiler)
     {
 #if DEBUG
         try
         {
-            return new VulkanContext(window, profileConfiguration, enableDiagnostics: true);
+            return new VulkanContext(window, profileConfiguration, profiler, enableDiagnostics: true);
         }
         catch (DebugInitializationException exception)
         {
             Console.Error.WriteLine($"[Vulkan diagnostics] {exception.Message} Retrying with diagnostics disabled.");
         }
 #endif
-        return new VulkanContext(window, profileConfiguration, enableDiagnostics: false);
+        return new VulkanContext(window, profileConfiguration, profiler, enableDiagnostics: false);
     }
 
-    private VulkanContext(IWindow window, VulkanProfileConfiguration profileConfiguration, bool enableDiagnostics)
+    private VulkanContext(IWindow window, VulkanProfileConfiguration profileConfiguration,
+        Profiler profiler, bool enableDiagnostics)
     {
+        _profiler = profiler;
+        _memoryTracker = new DeviceMemoryTracker(profiler);
         _profileConfiguration = profileConfiguration;
 #if DEBUG
         _enableDiagnostics = enableDiagnostics;

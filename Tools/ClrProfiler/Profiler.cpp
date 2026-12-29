@@ -13,7 +13,7 @@
 namespace
 {
     constexpr GUID ProfilerId{0x92fca961, 0x9919, 0x4b45, {0x92, 0xd0, 0xd2, 0x2c, 0x7d, 0xbf, 0x03, 0xf1}};
-    TRACELOGGING_DEFINE_PROVIDER(events, "Toy3D-Managed",
+    TRACELOGGING_DEFINE_PROVIDER(events, "RuntimeProfiling-Managed",
         (0x92fca961, 0x9919, 0x4b45, 0x92, 0xd0, 0xd2, 0x2c, 0x7d, 0xbf, 0x03, 0xf1));
 
     using PixEvent = void(WINAPI*)(UINT16, const void*, size_t, UINT64);
@@ -86,9 +86,11 @@ namespace
         HRESULT STDMETHODCALLTYPE Initialize(IUnknown* runtime) override try
         {
             WCHAR path[32768]{};
+            WCHAR target[32768]{};
             DWORD length = GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
-            if (!length || length == ARRAYSIZE(path) ||
-                _wcsicmp(std::filesystem::path(path).filename().c_str(), L"Toy3D.exe") != 0) return E_FAIL;
+            DWORD targetLength = GetEnvironmentVariableW(L"RUNTIMEPROFILING_TARGET_EXE", target, ARRAYSIZE(target));
+            if (!length || length >= ARRAYSIZE(path) || !targetLength || targetLength >= ARRAYSIZE(target) ||
+                _wcsicmp(path, target) != 0) return E_FAIL;
 
             HMODULE self = nullptr;
             if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
