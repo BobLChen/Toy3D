@@ -31,9 +31,10 @@ internal static class DockStyles
                 s.OfType<ToolTabStripItem>().Class(":pointerover").Descendant().OfType<TextBlock>().Class("label")),
             (TextBlock.ForegroundProperty, Text)));
         styles.Add(For(s => s.OfType<DocumentControl>(),
+            (DocumentControl.CornerRadiusProperty, new CornerRadius(7)), (DocumentControl.ClipToBoundsProperty, true),
             (DocumentControl.HeaderTemplateProperty, new FuncDataTemplate<IDockable>((_, _) => DocumentTab()))));
         styles.Add(For(s => s.OfType<DocumentTabStripItem>().Class(":selected").Template().OfType<Border>().Name("PART_TabBody"),
-            (Border.BorderThicknessProperty, new Thickness(0, 0, 0, 2)), (Border.BorderBrushProperty, Highlight)));
+            (Border.BorderThicknessProperty, new Thickness(0, 0, 0, 2)), (Border.BorderBrushProperty, Accent)));
     }
 
     private static Control ToolChrome(ToolChromeControl chrome, INameScope scope)
@@ -45,7 +46,7 @@ internal static class DockStyles
             {
                 new Glyph
                 {
-                    Classes = { "small" }, Margin = new Thickness(9, 0, 6, 0), Foreground = Secondary,
+                    Classes = { "small" }, Margin = new Thickness(13, 0, 8, 0), Foreground = Highlight,
                     [!Glyph.KindProperty] = CompiledBinding.Create((IToolDock dock) => dock.ActiveDockable!.Id),
                 },
                 new TextBlock
@@ -78,7 +79,7 @@ internal static class DockStyles
         }.RegisterInNameScope(scope);
         grip.SetValue(Grid.BackgroundProperty, Header, BindingPriority.Template);
 
-        return new Grid
+        var content = new Grid
         {
             RowDefinitions = new("Auto,*"),
             Children =
@@ -98,6 +99,7 @@ internal static class DockStyles
                 }.RegisterInNameScope(scope),
             },
         };
+        return new Border { CornerRadius = new CornerRadius(7), ClipToBounds = true, Child = content };
     }
 
     private static Control ToolTab() => new Border

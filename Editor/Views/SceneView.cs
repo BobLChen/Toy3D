@@ -2,7 +2,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
-using Avalonia.Controls.Shapes;
 using Avalonia.Controls.Templates;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -12,6 +11,7 @@ using Toy3D.Editor.Viewport;
 using static Toy3D.Editor.Theme.ControlStyles;
 using static Toy3D.Editor.Theme.Palette;
 using static Toy3D.Editor.Views.EditorUI;
+using Ellipse = Avalonia.Controls.Shapes.Ellipse;
 using Path = Avalonia.Controls.Shapes.Path;
 
 namespace Toy3D.Editor.Views;
@@ -21,19 +21,19 @@ public sealed class SceneView : WorkspaceView
     public SceneView()
     {
         Styles.Add(For(s => s.OfType<ListBoxItem>(),
-            (ListBoxItem.PaddingProperty, new Thickness(0)), (ListBoxItem.HeightProperty, ToolButtonSize),
-            (ListBoxItem.WidthProperty, ToolButtonSize), (ListBoxItem.MinHeightProperty, 0d),
-            (ListBoxItem.CornerRadiusProperty, new CornerRadius(3)), (ListBoxItem.MarginProperty, new Thickness(1, 0)),
+            (ListBoxItem.PaddingProperty, new Thickness(0)), (ListBoxItem.HeightProperty, 30d),
+            (ListBoxItem.WidthProperty, 30d), (ListBoxItem.MinHeightProperty, 0d),
+            (ListBoxItem.CornerRadiusProperty, new CornerRadius(5)), (ListBoxItem.MarginProperty, new Thickness(0, 2)),
             (ListBoxItem.ForegroundProperty, Secondary),
             (ListBoxItem.HorizontalContentAlignmentProperty, HorizontalAlignment.Center),
             (ListBoxItem.VerticalContentAlignmentProperty, VerticalAlignment.Center)));
         Styles.Add(For(s => s.OfType<ListBoxItem>().Class(":selected").Template().OfType<ContentPresenter>(),
-            (ContentPresenter.BackgroundProperty, Selected), (ContentPresenter.ForegroundProperty, Highlight)));
+            (ContentPresenter.BackgroundProperty, Highlight), (ContentPresenter.ForegroundProperty, Frame)));
         Styles.Add(For(s => s.OfType<ListBoxItem>().Template().OfType<Border>().Name("SelectionIndicator"),
             (IsVisibleProperty, false)));
         Styles.Add(For(s => s.OfType<Border>().Class("group"),
-            (Border.BackgroundProperty, Brush.Parse("#EE171B22")),
-            (Border.BoxShadowProperty, BoxShadows.Parse("0 2 5 0 #35000000"))));
+            (Border.BackgroundProperty, Brush.Parse("#F014151E")),
+            (Border.BoxShadowProperty, BoxShadows.Parse("0 4 14 0 #54000000"))));
     }
 
     protected override Control CreateGUI() => new Grid
@@ -41,14 +41,15 @@ public sealed class SceneView : WorkspaceView
         ClipToBounds = true,
         Background = new RadialGradientBrush
         {
-            Center = new RelativePoint(0.5, 0.48, RelativeUnit.Relative),
-            GradientOrigin = new RelativePoint(0.5, 0.48, RelativeUnit.Relative),
-            RadiusX = new RelativeScalar(0.74, RelativeUnit.Relative),
+            Center = new RelativePoint(0.52, 0.4, RelativeUnit.Relative),
+            GradientOrigin = new RelativePoint(0.52, 0.4, RelativeUnit.Relative),
+            RadiusX = new RelativeScalar(0.72, RelativeUnit.Relative),
             RadiusY = new RelativeScalar(0.84, RelativeUnit.Relative),
             GradientStops =
             {
-                new GradientStop(Color.Parse("#283343"), 0),
-                new GradientStop(Color.Parse("#171E29"), 1),
+                new GradientStop(Color.Parse("#2B2B43"), 0),
+                new GradientStop(Color.Parse("#1B1E30"), 0.5),
+                new GradientStop(Color.Parse("#10121B"), 1),
             },
         },
         Children =
@@ -59,6 +60,7 @@ public sealed class SceneView : WorkspaceView
                 IsHitTestVisible = false,
             },
             new VulkanViewport(),
+            Projection(),
             Tools(),
             GridActions(),
             Axes(),
@@ -67,10 +69,18 @@ public sealed class SceneView : WorkspaceView
         },
     };
 
+    private static StackPanel Projection() => new()
+    {
+        Orientation = Orientation.Horizontal, IsHitTestVisible = false, Spacing = 7,
+        VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left,
+        Margin = new Thickness(17, 19, 0, 0),
+        Children = { SmallIcon("Camera", Secondary), Label("Orthographic"), Label("XY", "note") },
+    };
+
     private Border Tools() => new()
     {
-        Classes = { "group" }, VerticalAlignment = VerticalAlignment.Top,
-        HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(10),
+        Classes = { "group" }, VerticalAlignment = VerticalAlignment.Center,
+        HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(14, 0),
         Child = new ListBox
         {
             ItemsSource = Scene.Tools, [!ListBox.SelectedItemProperty] = Edit(w => w.Tool),
@@ -78,10 +88,10 @@ public sealed class SceneView : WorkspaceView
             Padding = new Thickness(0), BorderThickness = new Thickness(0),
             [ScrollViewer.HorizontalScrollBarVisibilityProperty] = ScrollBarVisibility.Disabled,
             [ScrollViewer.VerticalScrollBarVisibilityProperty] = ScrollBarVisibility.Disabled,
-            ItemsPanel = new FuncTemplate<Avalonia.Controls.Panel?>(() => new StackPanel { Orientation = Orientation.Horizontal }),
+            ItemsPanel = new FuncTemplate<Avalonia.Controls.Panel?>(() => new StackPanel { Orientation = Orientation.Vertical }),
             ItemTemplate = new FuncDataTemplate<SceneTool>((tool, _) => new Glyph
             {
-                Kind = tool.ToString(), [ToolTip.TipProperty] = tool,
+                Kind = tool.ToString(), Width = 18, Height = 18, [ToolTip.TipProperty] = tool,
             }),
         },
     };
@@ -89,7 +99,7 @@ public sealed class SceneView : WorkspaceView
     private Border GridActions() => new()
     {
         Classes = { "group" }, VerticalAlignment = VerticalAlignment.Top,
-        HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(10),
+        HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(14),
         Child = Row(2,
             new ToggleButton
             {
@@ -101,40 +111,42 @@ public sealed class SceneView : WorkspaceView
 
     private static Canvas Axes() => new()
     {
-        Width = 42, Height = 42, HorizontalAlignment = HorizontalAlignment.Left,
-        VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(12),
+        Width = 52, Height = 52, HorizontalAlignment = HorizontalAlignment.Left,
+        VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(16),
         IsHitTestVisible = false, [!IsVisibleProperty] = Read(w => w.ShowGrid),
         Children =
         {
-            new Path { Stroke = Green, StrokeThickness = 1.4, Data = Geometry.Parse("M8 12V34") },
-            new Path { Stroke = Red, StrokeThickness = 1.4, Data = Geometry.Parse("M8 34H30") },
+            new Path { Stroke = Green, StrokeThickness = 1.5, Data = Geometry.Parse("M10 11V42") },
+            new Path { Stroke = Red, StrokeThickness = 1.5, Data = Geometry.Parse("M10 42H41") },
             new Ellipse
             {
-                [Canvas.LeftProperty] = 5d, [Canvas.TopProperty] = 31d,
-                Fill = Brush.Parse("#BBC9DA"), Width = 6, Height = 6,
+                [Canvas.LeftProperty] = 4d, [Canvas.TopProperty] = 36d,
+                Fill = Inset, Stroke = Highlight, StrokeThickness = 2, Width = 12, Height = 12,
             },
-            new TextBlock
-            {
-                [Canvas.LeftProperty] = 5d, [Canvas.TopProperty] = -4d, Text = "Y",
-                Foreground = Green, FontSize = 11, FontWeight = FontWeight.Bold,
-            },
-            new TextBlock
-            {
-                [Canvas.LeftProperty] = 33d, [Canvas.TopProperty] = 26d, Text = "X",
-                Foreground = Red, FontSize = 11, FontWeight = FontWeight.Bold,
-            },
+            AxisLabel("X", Red, 33, 33), AxisLabel("Y", Green, 1, 1),
+        },
+    };
+
+    private static Border AxisLabel(string label, IBrush color, double x, double y) => new()
+    {
+        [Canvas.LeftProperty] = x, [Canvas.TopProperty] = y, Background = color,
+        Width = 18, Height = 18, CornerRadius = new CornerRadius(9),
+        Child = new TextBlock
+        {
+            Text = label, FontSize = 10, Foreground = Frame, FontWeight = FontWeight.Bold,
+            VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
         },
     };
 
     private Border ZoomActions() => new()
     {
         Classes = { "group" }, VerticalAlignment = VerticalAlignment.Bottom,
-        HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(10),
+        HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(14),
         Child = Row(0,
             ToolButton("Minus", Scene.ZoomOutCommand, "Zoom out", small: true),
             new Button
             {
-                Classes = { "flat" }, Width = 44, Padding = new Thickness(0),
+                Classes = { "flat" }, Width = 52, Padding = new Thickness(0),
                 [!Button.ContentProperty] = Read(w => w.ZoomLabel), Command = Scene.ResetViewCommand,
                 [ToolTip.TipProperty] = "Reset zoom",
             },

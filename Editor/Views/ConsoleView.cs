@@ -15,7 +15,7 @@ public sealed class ConsoleView : WorkspaceView
 {
     protected override Control CreateGUI() => new Grid
     {
-        RowDefinitions = new("27,*"),
+        RowDefinitions = new("32,*"),
         Children =
         {
             new Border
@@ -23,18 +23,18 @@ public sealed class ConsoleView : WorkspaceView
                 BorderBrush = Rule, BorderThickness = new Thickness(0, 0, 0, 1),
                 Child = new Grid
                 {
-                    ColumnDefinitions = new("Auto,Auto,*,Auto"), Margin = new Thickness(9, 0, 3, 0),
+                    ColumnDefinitions = new("Auto,Auto,*,Auto"), Margin = new Thickness(14, 0, 6, 0),
                     Children =
                     {
                         Label("Runtime"),
                         new Border
                         {
-                            [Grid.ColumnProperty] = 1, Background = Hover, CornerRadius = new CornerRadius(3),
-                            Padding = new Thickness(5, 0), Margin = new Thickness(5, 0, 0, 0),
+                            [Grid.ColumnProperty] = 1, Background = Selected, CornerRadius = new CornerRadius(5),
+                            Padding = new Thickness(6, 1), Margin = new Thickness(7, 0, 0, 0),
                             VerticalAlignment = VerticalAlignment.Center,
                             Child = new TextBlock
                             {
-                                Classes = { "label" }, FontSize = 11, [!TextBlock.TextProperty] = Read(w => w.Messages.Count),
+                                Classes = { "label" }, Foreground = Highlight, FontWeight = FontWeight.SemiBold, [!TextBlock.TextProperty] = Read(w => w.Messages.Count),
                             },
                         },
                         new Button
@@ -64,22 +64,44 @@ public sealed class ConsoleView : WorkspaceView
         },
     };
 
-    private static Border Message(LogEntry entry) => new()
+    private static Grid Message(LogEntry entry)
     {
-        BorderBrush = Raised, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(9, 3),
-        Child = new Grid
+        var (text, fill) = entry.Level switch
         {
-            ColumnDefinitions = new("Auto,64,*"),
+            LogLevel.Ready => (Green, "#18332F"),
+            LogLevel.Error => (Red, "#402431"),
+            _ => (Highlight, "#2D2945"),
+        };
+        return new Grid
+        {
+            ColumnDefinitions = new("Auto,61,*"), ColumnSpacing = 14, Margin = new Thickness(14, 4),
             Children =
             {
-                new Glyph { Kind = entry.Level.ToString(), Classes = { "small" }, Margin = new Thickness(0, 0, 7, 0) },
-                new TextBlock { [Grid.ColumnProperty] = 1, Classes = { "note" }, FontFamily = CodeFont, Text = entry.Time },
+                new TextBlock { Classes = { "note" }, FontFamily = CodeFont, Text = entry.Time },
+                new Border
+                {
+                    [Grid.ColumnProperty] = 1, Background = Brush.Parse(fill), CornerRadius = new CornerRadius(4),
+                    Height = 18, VerticalAlignment = VerticalAlignment.Center,
+                    Child = new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center,
+                        Children =
+                        {
+                            new Glyph { Kind = entry.Level.ToString(), Width = 12, Height = 12, Foreground = text },
+                            new TextBlock
+                            {
+                                Text = entry.Level.ToString(), Foreground = text, FontSize = 10,
+                                FontWeight = FontWeight.Medium, VerticalAlignment = VerticalAlignment.Center,
+                            },
+                        },
+                    },
+                },
                 new SelectableTextBlock
                 {
                     [Grid.ColumnProperty] = 2, Text = entry.Message, TextWrapping = TextWrapping.Wrap,
-                    VerticalAlignment = VerticalAlignment.Center, Foreground = Text,
+                    VerticalAlignment = VerticalAlignment.Center, Foreground = entry.Level == LogLevel.Error ? Red : Text,
                 },
             },
-        },
-    };
+        };
+    }
 }

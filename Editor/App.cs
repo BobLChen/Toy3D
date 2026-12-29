@@ -22,7 +22,7 @@ public sealed class App : Application
         Styles.Add(new FluentTheme
         {
             DensityStyle = DensityStyle.Compact,
-            Palettes = { [ThemeVariant.Dark] = new ColorPaletteResources { Accent = Color.Parse("#5796FF") } },
+            Palettes = { [ThemeVariant.Dark] = new ColorPaletteResources { Accent = Color.Parse("#9F8AFF") } },
         });
         Styles.Add(new DockFluentTheme { DensityStyle = DockDensityStyle.Compact });
         new DockFluentThemeManager().SwitchPreset(0);

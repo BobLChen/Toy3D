@@ -29,7 +29,7 @@ public sealed class HierarchyView : WorkspaceView
                 [Grid.RowProperty] = 1, [!IsVisibleProperty] = Read(w => w.MatchesFilter),
                 Content = new StackPanel
                 {
-                    Margin = new Thickness(4, 0),
+                    Margin = new Thickness(8, 2),
                     Children =
                     {
                         TreeHeader("Main Scene", "Scene", Secondary, Scene.ToggleHierarchyCommand, w => w.HierarchyOpen),
@@ -40,7 +40,7 @@ public sealed class HierarchyView : WorkspaceView
             new Border
             {
                 [Grid.RowProperty] = 2, BorderBrush = Rule, BorderThickness = new Thickness(0, 1, 0, 0),
-                Padding = new Thickness(9, 4),
+                Padding = new Thickness(13, 8),
                 Child = new Grid
                 {
                     Children =
@@ -59,11 +59,11 @@ public sealed class HierarchyView : WorkspaceView
 
     private TextBox Search() => new()
     {
-        Classes = { "search" }, PlaceholderText = "Search hierarchy", Margin = new Thickness(7, 7, 7, 5),
+        Classes = { "search" }, PlaceholderText = "Search hierarchy", Margin = new Thickness(10, 10, 10, 6),
         [!TextBox.TextProperty] = Edit(w => w.Filter),
         InnerLeftContent = new Glyph
         {
-            Kind = "Search", Classes = { "small" }, Margin = new Thickness(5, 0, 0, 0), Foreground = Muted,
+            Kind = "Search", Classes = { "small" }, Margin = new Thickness(8, 0, 0, 0), Foreground = Muted,
         },
         InnerRightContent = new Button
         {
@@ -77,26 +77,26 @@ public sealed class HierarchyView : WorkspaceView
     {
         var select = new Button
         {
-            [Grid.ColumnSpanProperty] = 2, Classes = { "flat", "row" }, Padding = new Thickness(0),
+            [Grid.ColumnSpanProperty] = 2, Classes = { "flat", "row" }, Height = 30, Padding = new Thickness(0),
             Command = Scene.SelectTriangleCommand,
             Content = new Grid
             {
-                ColumnDefinitions = new("Auto,Auto,*"), Margin = new Thickness(9, 0, 22, 0),
+                ColumnDefinitions = new("Auto,Auto,*"), Margin = new Thickness(9, 0, 31, 0),
                 Children =
                 {
                     new Border
                     {
-                        BorderThickness = new Thickness(1, 0, 0, 1), BorderBrush = Brush.Parse("#59738CA8"),
-                        Width = 12, Height = 11, VerticalAlignment = VerticalAlignment.Top,
+                        BorderThickness = new Thickness(1, 0, 0, 1), BorderBrush = Brush.Parse("#506E7591"),
+                        Width = 11, Height = 15, VerticalAlignment = VerticalAlignment.Top,
                     },
                     new Glyph
                     {
-                        [Grid.ColumnProperty] = 1, Kind = "Triangle", Classes = { "small" },
-                        Margin = new Thickness(7, 0, 5, 0), Foreground = Highlight,
+                        [Grid.ColumnProperty] = 1, Kind = "Triangle", Width = 16, Height = 16,
+                        Margin = new Thickness(8, 0, 8, 0), Foreground = Highlight,
                     },
                     new TextBlock
                     {
-                        [Grid.ColumnProperty] = 2, Text = "Triangle", VerticalAlignment = VerticalAlignment.Center,
+                        [Grid.ColumnProperty] = 2, Text = "Triangle", FontWeight = FontWeight.Medium, VerticalAlignment = VerticalAlignment.Center,
                         TextTrimming = TextTrimming.CharacterEllipsis,
                     },
                 },
@@ -112,7 +112,7 @@ public sealed class HierarchyView : WorkspaceView
                 new Button
                 {
                     [Grid.ColumnProperty] = 1, Classes = { "flat", "tool" },
-                    Command = Scene.ToggleVisibilityCommand, [ToolTip.TipProperty] = "Toggle visibility",
+                    Margin = new Thickness(0, 0, 3, 0), Command = Scene.ToggleVisibilityCommand, [ToolTip.TipProperty] = "Toggle visibility",
                     Content = new Grid
                     {
                         Children =

@@ -11,7 +11,7 @@ using Toy3D.Editor.ViewModels;
 
 namespace Toy3D.Editor.Views;
 
-internal static class EditorUI
+internal static partial class EditorUI
 {
     public static CompiledBinding Read<T>(Expression<Func<Workspace, T>> path) => CompiledBinding.Create(path);
 
@@ -48,8 +48,8 @@ internal static class EditorUI
     public static Button TreeHeader(string title, string icon, IBrush color, ICommand toggle,
         Expression<Func<Workspace, bool>> open) => new()
     {
-        Classes = { "flat", "row" }, Padding = new Thickness(3, 0), Command = toggle,
-        Content = Row(5,
+        Classes = { "flat", "row" }, Height = 30, Padding = new Thickness(3, 0), Command = toggle,
+        Content = Row(7,
             new Glyph { Kind = "Down", Width = 12, Height = 12, Foreground = Palette.Muted, [!Visual.IsVisibleProperty] = Read(open) },
             new Glyph { Kind = "Right", Width = 12, Height = 12, Foreground = Palette.Muted, [!Visual.IsVisibleProperty] = Not(open) },
             SmallIcon(icon, color), Label(title, "section")),

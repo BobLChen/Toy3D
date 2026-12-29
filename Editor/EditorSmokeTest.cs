@@ -21,6 +21,7 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
             await CheckQuickActionsAsync();
             var initialSize = workspace.Resolution;
             await CheckFontSizesAsync();
+            await Task.Delay(180);
             var project = window.GetVisualDescendants().OfType<ProjectView>().First();
             var inspector = window.GetVisualDescendants().OfType<InspectorView>().Single();
             var manifest = project.GetVisualDescendants().OfType<Button>()
@@ -40,7 +41,14 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
             if (panel.IsEffectivelyVisible || !workspace.Source.Contains("Properties") ||
                 !inspector.GetVisualDescendants().OfType<SelectableTextBlock>().Single().IsEffectivelyVisible)
                 throw new InvalidOperationException("Shader source toggle failed.");
-            Console.WriteLine("[Editor] Shader properties, macro, Vulkan layout and source preview passed.");
+            await Task.Delay(150);
+            var preview = inspector.GetVisualDescendants().OfType<SourcePreview>().Single();
+            preview.SelectAll();
+            if (preview.SelectedText != workspace.Source)
+                throw new InvalidOperationException("Syntax coloring changed the selected shader text.");
+            preview.ClearSelection();
+            CheckProjectModes(project);
+            Console.WriteLine("[Editor] Shader properties, macro, Vulkan layout, source selection and asset modes passed.");
             var shader = project.GetVisualDescendants().OfType<Button>()
                 .First(button => button.CommandParameter is "triangle.vert");
             shader.Command?.Execute(shader.CommandParameter);
@@ -96,6 +104,7 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
             await CheckQuickActionsAsync();
             await Task.Delay(250);
             CheckEditorControls();
+            await CheckCompactInspectorAsync();
             Console.WriteLine($"[Editor] Smoke test passed. {workspace.Frames} frames, {workspace.Resolution}.");
         }
         catch (Exception ex)
@@ -104,6 +113,47 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
             Environment.ExitCode = 1;
         }
         finally { window.Close(); }
+    }
+
+    private void CheckProjectModes(ProjectView project)
+    {
+        foreach (var mode in new[] { "ListView", "TilesView" })
+        {
+            var toggle = project.GetVisualDescendants().OfType<Button>().Single(b => b.Name == mode);
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.UpdateLayout();
+            var assets = project.GetVisualDescendants().OfType<Button>()
+                .Where(b => b.Command == workspace.InspectCommand && b.IsEffectivelyVisible).ToArray();
+            if (!toggle.Classes.Contains("selected") || assets.Length != workspace.Assets.Length ||
+                assets.Single(b => b.Classes.Contains("selected")).CommandParameter is not "triangle.shader")
+                throw new InvalidOperationException($"Asset selection did not survive {mode}.");
+        }
+    }
+
+    private async Task CheckCompactInspectorAsync()
+    {
+        var project = window.GetVisualDescendants().OfType<ProjectView>().Single();
+        if (!project.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ListView").Classes.Contains("selected"))
+            throw new InvalidOperationException("Compact resource browser did not switch to the list.");
+        var manifest = project.GetVisualDescendants().OfType<Button>().Single(b => b.CommandParameter is "triangle.shader");
+        manifest.Command!.Execute(manifest.CommandParameter);
+        var sizes = window.FontSizeMenu.Items.OfType<MenuItem>().ToArray();
+        sizes[^1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await Task.Delay(250);
+        var properties = window.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "ShaderPanel");
+        if (!properties.IsEffectivelyVisible || properties.Bounds.Width <= 0)
+            throw new InvalidOperationException("Missing compact shader inspector.");
+        var labels = properties.GetVisualDescendants().OfType<TextBlock>().ToArray();
+        labels.Single(t => t.Text == "positionScale").BringIntoView();
+        await Task.Delay(200);
+        foreach (var text in new[] { "Tint", "Exposure", "Saturation", "material", "drawConstants", "positionScale", "position" })
+        {
+            var label = labels.Single(t => t.Text == text);
+            if (label.Bounds.Width <= 0 || label.TextLayout.TextLines.Any(line => line.HasCollapsed))
+                throw new InvalidOperationException($"Clipped label '{text}' in compact inspector ({label.Bounds.Width} DIP).");
+        }
+        Console.WriteLine("[Editor] Compact asset list and large shader labels passed.");
+        sizes[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
     }
 
     private void CheckEditorControls()

@@ -27,9 +27,10 @@ Editor 的[主窗口](Editor/MainWindow.cs)、[五个内置面板](Editor/Views)
 - **Tools → New C# Window…** 创建纯 C# 工具。编辑 [Scripts/Editor](Scripts/Editor/README.md) 下的源码并保存，Editor 自动编译并打开或更新停靠窗口。Debug 和 Release 都支持。可从 **Tools → Scene → Transform Nudge** 体验[移动与旋转工具](Scripts/Editor/TransformNudge.cs)。
 - **View → Font size** 可即时切换 Small（默认 11）、Medium（12）和 Large（13）。数字为正文的逻辑像素大小，跟随系统 DPI 缩放。Editor 会记住当前用户的选择，Scene 缩放单独控制。
 - **Hierarchy / Inspector** 搜索并选择 Triangle，用眼睛图标切换可见性。属性面板按 Transform、Mesh Renderer 和 Shaders 分组，可调整位置、角度、缩放及 Buffer 分配算法。属性改动仅在本次会话内生效。
-- **Scene** 左上角工具依次为选择、移动、旋转和缩放。选择变换工具后，在视口内按住左键拖动即可调整三角形。滚轮缩放视图，**Ctrl+0** 恢复 100%，**Ctrl+G** 切换网格。
+- **Scene** 左侧悬浮工具从上到下依次为选择、移动、旋转和缩放。选择变换工具后，在视口内按住左键拖动即可调整三角形。滚轮缩放视图，**Ctrl+0** 恢复 100%，**Ctrl+G** 切换网格。
 - **预览** 用 **F5** 播放或停止旋转，**F6** 暂停或继续，**F7** 暂停并前进一帧（1/60 秒）。停止后回到设定的角度，按需绘制。
-- **Project / Console** 选择 `resources/triangle.shader` 后，Inspector 显示已编译的属性默认值、范围、宏、阶段、描述符、推送常量和顶点输入。点 **Source** 查看声明，点 **Properties** 返回。GLSL 和 Vulkan 配置仍可只读预览。Console 显示设备、场景状态和分配器切换记录。
+- **Project** 可以在资源缩略图和文件列表间切换。窄窗口自动使用列表，手动选择的视图会保留到重置布局。选择 `resources/triangle.shader` 后，Inspector 显示已编译的属性默认值、范围、宏、阶段、描述符、推送常量和顶点输入。点 **Source** 查看声明，点 **Properties** 返回。Shader、GLSL 和 Vulkan 配置都可预览和复制。超过 65,536 个字符的源码按纯文本预览，其余显示语法高亮。缩略图是文件类型图标，实际渲染结果显示在 Scene。
+- **Console** 按消息类型标记设备、场景状态和分配器切换记录。
 
 [ScenePresenter](Editor/Viewport/ScenePresenter.cs) 将 [Runtime 的共享图像](Runtime/Vulkan/SharedVulkanImage.cs) 导入 Avalonia 合成器。两端使用同一块 GPU，以一对信号量同步写入和读取。窗口尺寸或 DPI 改变时按 Scene 的实际像素尺寸重建图像。此路径要求 Vulkan 合成器支持外部显存和信号量共享，Windows 使用 Win32 句柄，Linux X11 使用文件描述符。当前在 Windows、GeForce RTX 4080 上验证。
 

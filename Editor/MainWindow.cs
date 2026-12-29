@@ -22,11 +22,11 @@ public sealed class MainWindow : Window
 {
     private readonly Workspace _workspace = new();
     private readonly EditorToolHost _tools;
-    private readonly Grid _toolbar = new() { Background = Surface, Margin = new Thickness(0, 0, 0, 1) };
+    private readonly Grid _toolbar = new() { Background = Frame, Margin = new Thickness(3, 0, 3, 2) };
     private readonly Grid _status = new()
     {
         [Grid.RowProperty] = 2, ColumnDefinitions = new("Auto,Auto,Auto,*,Auto,Auto"),
-        Background = Header, Margin = new Thickness(0, 1, 0, 0),
+        Background = Frame, Margin = new Thickness(5, 0, 5, 0),
     };
     private bool _shuttingDown;
     private bool _disposed;
@@ -66,11 +66,11 @@ public sealed class MainWindow : Window
         CreateGUI();
         Content = new Grid
         {
-            RowDefinitions = new("38,*,22"),
+            RowDefinitions = new("52,*,29"),
             Children =
             {
                 _toolbar,
-                new DockControl { [Grid.RowProperty] = 1, [!DockControl.LayoutProperty] = Read(w => w.Layout) },
+                new DockControl { Margin = new Thickness(6, 0), [Grid.RowProperty] = 1, [!DockControl.LayoutProperty] = Read(w => w.Layout) },
                 _status,
             },
         };
@@ -104,13 +104,13 @@ public sealed class MainWindow : Window
     {
         static Selector Play(Selector? s) => s.OfType<Button>().Class("play");
         Styles.Add(For(s => s.OfType<Menu>().Child().OfType<MenuItem>(),
-            (MenuItem.ForegroundProperty, Secondary), (MenuItem.PaddingProperty, new Thickness(8, 4))));
-        Styles.Add(For(Play, (Button.ForegroundProperty, Brushes.White), (Button.BackgroundProperty, Accent)));
+            (MenuItem.ForegroundProperty, Secondary), (MenuItem.PaddingProperty, new Thickness(10, 6))));
+        Styles.Add(For(Play, (Button.ForegroundProperty, Brush.Parse("#19162E")), (Button.BackgroundProperty, Highlight)));
         Styles.Add(For(s => Play(s).Class(":pointerover").Template().OfType<ContentPresenter>(),
-            (ContentPresenter.BackgroundProperty, Brush.Parse("#4885ED"))));
-        Styles.Add(For(s => Play(s).Class("running"), (Button.BackgroundProperty, Brush.Parse("#BA4358"))));
+            (ContentPresenter.BackgroundProperty, Brush.Parse("#CABFFF"))));
+        Styles.Add(For(s => Play(s).Class("running"), (Button.BackgroundProperty, Red)));
         Styles.Add(For(s => Play(s).Class("running").Class(":pointerover").Template().OfType<ContentPresenter>(),
-            (ContentPresenter.BackgroundProperty, Brush.Parse("#D04E60"))));
+            (ContentPresenter.BackgroundProperty, Brush.Parse("#FF9EB2"))));
     }
 
     // Keep the live dock tree and the menu entries owned by the tool host and font settings.
@@ -133,13 +133,13 @@ public sealed class MainWindow : Window
             Margin = new Thickness(11, 0),
             Children =
             {
-                new Image { Name = "Logo", Source = (IImage)Application.Current!.Resources["Brand"]!, Width = 18, Height = 20 },
+                new Image { Name = "Logo", Source = (IImage)Application.Current!.Resources["Brand"]!, Width = 23, Height = 26 },
                 new TextBlock
                 {
-                    Text = "Toy3D", Margin = new Thickness(7, 0, 5, 0), FontSize = 15,
+                    Text = "Toy3D", Margin = new Thickness(9, 0, 10, 0), FontSize = 17, LetterSpacing = -0.5,
                     FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center,
                 },
-                new Border { Classes = { "divider" }, Height = 17 },
+                new Border { Classes = { "divider" }, Height = 20 },
                 MainMenu(),
             },
         },
@@ -194,7 +194,7 @@ public sealed class MainWindow : Window
     {
         var play = new Button
         {
-            Classes = { "flat", "play" }, Width = 62, Command = _workspace.TogglePreviewCommand,
+            Classes = { "flat", "play" }, Width = 76, Command = _workspace.TogglePreviewCommand,
             [ToolTip.TipProperty] = "Play or stop preview (F5)",
             Content = Row(6,
                 new PathIcon
@@ -222,22 +222,22 @@ public sealed class MainWindow : Window
         return new Border
         {
             Classes = { "group" }, HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center, Child = Row(2, play, pause, step),
+            VerticalAlignment = VerticalAlignment.Center, Child = Row(4, play, pause, step),
         };
     }
 
     private StackPanel LayoutActions() => new()
     {
         Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-        Margin = new Thickness(0, 0, 6, 0),
+        Margin = new Thickness(0, 0, 9, 0),
         Children =
         {
-            new Glyph { Kind = "Scene", Classes = { "small" }, Foreground = Muted, Margin = new Thickness(0, 0, 6, 0) },
+            new Glyph { Kind = "Scene", Classes = { "small" }, Foreground = Highlight, Margin = new Thickness(0, 0, 6, 0) },
             new TextBlock { Text = "Main Scene", Classes = { "label" }, Margin = new Thickness(0, 0, 6, 0) },
             new Border { Classes = { "divider" } },
             new Button
             {
-                Classes = { "flat" }, Command = _workspace.ResetLayoutCommand, [ToolTip.TipProperty] = "Restore default panel layout",
+                Classes = { "flat", "toolAction" }, Height = 29, Command = _workspace.ResetLayoutCommand, [ToolTip.TipProperty] = "Restore default panel layout",
                 Content = Row(6, new Glyph { Kind = "Layout" }, new TextBlock { Text = "Reset layout" }),
             },
         },
@@ -247,10 +247,10 @@ public sealed class MainWindow : Window
     [
         new StackPanel
         {
-            Orientation = Orientation.Horizontal, Margin = new Thickness(10, 0, 2, 0), Spacing = 6,
+            Orientation = Orientation.Horizontal, Margin = new Thickness(10, 0, 5, 0), Spacing = 8,
             Children =
             {
-                new Ellipse { Width = 6, Height = 6, Fill = Green, [!IsVisibleProperty] = Not(w => w.HasError) },
+                new Ellipse { Width = 7, Height = 7, Fill = Green, [!IsVisibleProperty] = Not(w => w.HasError) },
                 new Ellipse { Width = 6, Height = 6, Fill = Red, [!IsVisibleProperty] = Read(w => w.HasError) },
                 Label("Vulkan 1.4"),
             },
@@ -259,7 +259,7 @@ public sealed class MainWindow : Window
         new Glyph
         {
             [Grid.ColumnProperty] = 2, Kind = "Gpu", Classes = { "small" },
-            Foreground = Muted, Margin = new Thickness(2, 0, 6, 0),
+            Foreground = Muted, Margin = new Thickness(5, 0, 7, 0),
         },
         new DockPanel
         {
@@ -269,7 +269,7 @@ public sealed class MainWindow : Window
                 ToolError,
                 new TextBlock
                 {
-                    Classes = { "note" }, TextTrimming = TextTrimming.CharacterEllipsis,
+                    Classes = { "label" }, TextTrimming = TextTrimming.CharacterEllipsis,
                     [!TextBlock.TextProperty] = Read(w => w.Device),
                 },
             },

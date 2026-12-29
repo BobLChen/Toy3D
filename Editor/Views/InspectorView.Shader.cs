@@ -16,58 +16,43 @@ public sealed partial class InspectorView
     {
         var definition = shader.Definition;
         var panel = new StackPanel { Name = "ShaderPanel" };
-        var title = new StackPanel { Margin = new Thickness(10, 5, 10, 10), Spacing = 3 };
-        title.Children.Add(Pair(
-            new TextBlock
+        var details = new WrapPanel { ItemSpacing = 10, LineSpacing = 3 };
+        details.Children.Add(Row(5, SmallIcon("Ready", Green), Label(definition.Pass)));
+        details.Children.Add(Label("Vulkan 1.4", "note"));
+        details.Children.Add(Label("SPIR-V 1.6", "note"));
+        panel.Children.Add(new Grid
+        {
+            ColumnDefinitions = new("Auto,*"), ColumnSpacing = 12, Margin = new Thickness(14, 4, 14, 11),
+            Children =
             {
-                Text = definition.Name, FontWeight = FontWeight.SemiBold,
-                [!TextBlock.FontSizeProperty] = SizeResource("ObjectNameFontSize"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
+                AssetThumbnail("Code", 48, 48),
+                new StackPanel
+                {
+                    [Grid.ColumnProperty] = 1, Spacing = 4, VerticalAlignment = VerticalAlignment.Center,
+                    Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = definition.Name, FontWeight = FontWeight.SemiBold,
+                            [!TextBlock.FontSizeProperty] = SizeResource("ObjectNameFontSize"),
+                            TextTrimming = TextTrimming.CharacterEllipsis, [ToolTip.TipProperty] = definition.Name,
+                        },
+                        details,
+                    },
+                },
             },
-            Label("SPIR-V 1.6", "note")));
-        title.Children.Add(Row(5, SmallIcon("Ready", Green), Label($"{definition.Pass}   ·   Vulkan 1.4", "label")));
-        panel.Children.Add(title);
+        });
 
         var properties = GroupBody();
-        foreach (var property in definition.Properties)
-        {
-            var type = property.Kind == PropertyKind.Range
-                ? FormattableString.Invariant($"Range  {property.Minimum} – {property.Maximum}") : property.Kind.ToString();
-            var label = new TextBlock
-            {
-                Text = property.Label, TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Center, [ToolTip.TipProperty] = property.Name,
-            };
-            var defaults = string.Join(", ", property.Default.Select(v => v.ToString("G", CultureInfo.InvariantCulture)));
-            var value = Row(6);
-            if (property.Kind == PropertyKind.Color)
-            {
-                var rgba = property.Default.Select(v => (byte)Math.Round(Math.Clamp(v, 0, 1) * 255)).ToArray();
-                value.Children.Add(new Border
-                {
-                    Width = 18, Height = 12, CornerRadius = new CornerRadius(2),
-                    Background = new SolidColorBrush(Color.FromArgb(rgba[3], rgba[0], rgba[1], rgba[2])),
-                });
-            }
-            value.Children.Add(CodeValue(defaults, Highlight));
-            var hint = Label(type, "note");
-            Grid.SetColumn(hint, 1);
-            Grid.SetColumn(value, 2);
-            value.HorizontalAlignment = HorizontalAlignment.Right;
-            properties.Children.Add(new Grid
-            {
-                ColumnDefinitions = new("*,78,100"), ColumnSpacing = 5,
-                Children = { label, hint, value },
-            });
-        }
+        foreach (var property in definition.Properties) properties.Children.Add(PropertyRow(property));
         if (properties.Children.Count != 0)
             Section(panel, "PropertiesHeader", "Property Defaults", "Inspector", properties);
 
         var defines = GroupBody();
         foreach (var (name, value) in definition.Defines)
-            defines.Children.Add(Pair(CodeValue(name, Text), CodeValue(value.ToString(CultureInfo.InvariantCulture), Amber)));
+            defines.Children.Add(Pair(CodeValue(name, Text), ValueBox(value.ToString(CultureInfo.InvariantCulture), Amber)));
         if (defines.Children.Count != 0)
-            Section(panel, "DefinesHeader", "Defines", "Code", defines);
+            Section(panel, "DefinesHeader", "Defines", "Hash", defines);
 
         var stages = GroupBody();
         stages.Children.Add(Shader(definition.Vertex, "Vertex", Green));
@@ -78,8 +63,9 @@ public sealed partial class InspectorView
         foreach (var binding in shader.Bindings)
         {
             var count = binding.Count == 1 ? "" : $"[{binding.Count}]";
-            AddBlock(layout, binding.Name + count, $"Set {binding.Set}   ·   Binding {binding.Binding}",
-                binding.Type.ToString(), binding.Stages, binding.BlockSize, binding.Fields);
+            var type = binding.Type == Silk.NET.Vulkan.DescriptorType.UniformBuffer ? "Uniform buffer" : binding.Type.ToString();
+            AddBlock(layout, binding.Name + count, $"Set {binding.Set} · Binding {binding.Binding}",
+                type, binding.Stages, binding.BlockSize, binding.Fields);
         }
         foreach (var push in shader.PushConstants)
             AddBlock(layout, push.Name, $"Offset {push.Offset}", "Push constants", push.Stages, push.Size, push.Fields);
@@ -87,12 +73,77 @@ public sealed partial class InspectorView
 
         var inputs = GroupBody();
         foreach (var input in shader.Vertex.Inputs)
-            inputs.Children.Add(Pair(CodeValue(input.Name, Text), Label($"Location {input.Location}   ·   {input.Format}")));
+        {
+            var location = Label($"Location {input.Location}  ·  {input.Format}");
+            location.TextWrapping = TextWrapping.Wrap;
+            location.TextAlignment = TextAlignment.Right;
+            Grid.SetColumn(location, 1);
+            inputs.Children.Add(new Grid
+            {
+                ColumnDefinitions = new("0.34*,0.66*"), ColumnSpacing = 5,
+                Children = { CodeValue(input.Name, Text), location },
+            });
+        }
         if (inputs.Children.Count != 0) Section(panel, "InputHeader", "Vertex Inputs", "Vertex", inputs);
         return panel;
     }
 
-    private static StackPanel GroupBody() => new() { Margin = new Thickness(11, 8), Spacing = 6 };
+    private static StackPanel GroupBody() => new() { Margin = new Thickness(15, 1, 15, 8), Spacing = 5 };
+
+    private static Grid PropertyRow(ShaderProperty property)
+    {
+        var label = new TextBlock
+        {
+            Text = property.Label, TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center, [ToolTip.TipProperty] = property.Name,
+        };
+        var grid = new Grid { ColumnDefinitions = new("0.36*,0.64*"), Children = { label } };
+        var defaults = string.Join(", ", property.Default.Select(v => v.ToString("G", CultureInfo.InvariantCulture)));
+        Control display;
+        if (property.Kind == PropertyKind.Range)
+        {
+            var start = property.Minimum!.Value;
+            var end = property.Maximum!.Value;
+            var fraction = (property.Default[0] - start) / (end - start);
+            var range = FormattableString.Invariant($"Range  {start} – {end}");
+            var meter = new Grid
+            {
+                Height = 3, Margin = new Thickness(0, 0, 14, 0), Background = Edge,
+                ColumnDefinitions =
+                {
+                    new ColumnDefinition(new GridLength(fraction, GridUnitType.Star)),
+                    new ColumnDefinition(new GridLength(1 - fraction, GridUnitType.Star)),
+                },
+                Children = { new Border { Background = Highlight, CornerRadius = new CornerRadius(2) } },
+            };
+            var readout = new StackPanel { Spacing = 4, Children = { Label(range, "note"), meter } };
+            display = Pair(readout, ValueBox(defaults, Text));
+        }
+        else if (property.Kind == PropertyKind.Color)
+        {
+            var rgba = property.Default.Select(v => (byte)Math.Round(Math.Clamp(v, 0, 1) * 255)).ToArray();
+            var swatch = new Border
+            {
+                Height = 17, CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), BorderBrush = Edge,
+                Background = new SolidColorBrush(Color.FromArgb(rgba[3], rgba[0], rgba[1], rgba[2])),
+                [ToolTip.TipProperty] = "Color · RGBA",
+            };
+            display = Pair(swatch, ValueBox(defaults, Text));
+        }
+        else
+        {
+            display = Pair(Label(property.Kind.ToString(), "note"), ValueBox(defaults, Text));
+        }
+        Grid.SetColumn(display, 1);
+        grid.Children.Add(display);
+        return grid;
+    }
+
+    private static Border ValueBox(string value, IBrush color) => new()
+    {
+        MinWidth = 42, Height = 24, Padding = new Thickness(8, 0), Background = Raised,
+        CornerRadius = new CornerRadius(5), Child = CodeValue(value, color, HorizontalAlignment.Center),
+    };
 
     private static void AddBlock(StackPanel parent, string name, string slot, string type, ShaderStageFlags stages,
         uint size, ShaderField[] fields)
@@ -104,30 +155,50 @@ public sealed partial class InspectorView
             ShaderStageFlags.FragmentBit => "Fragment",
             _ => "Vertex + Fragment",
         };
-        block.Children.Add(Pair(CodeValue(name, Highlight), Label(slot)));
-        block.Children.Add(Pair(Label($"{type}   ·   {stage}", "note"), Label(size == 0 ? "" : $"{size} B", "note")));
+        var title = Label(name);
+        title.FontWeight = FontWeight.SemiBold;
+        title.Foreground = Text;
+        title.TextWrapping = TextWrapping.Wrap;
+        block.Children.Add(Pair(title, Label(slot, "note")));
+        var visibility = Label($"{type} · {stage}");
+        visibility.TextWrapping = TextWrapping.Wrap;
+        block.Children.Add(Pair(visibility, CodeValue(size == 0 ? "" : $"{size} B", Highlight)));
+        if (fields.Length != 0) block.Children.Add(new Border { Height = 1, Background = Rule, Margin = new Thickness(0, 2) });
         foreach (var field in fields)
         {
-            var label = CodeValue(field.Name, Text);
-            label.Margin = new Thickness(10, 0, 0, 0);
-            block.Children.Add(Pair(label, CodeValue($"{field.Type}   +{field.Offset,2} B", Secondary)));
+            var format = CodeValue(field.Type, Highlight);
+            var offset = CodeValue($"+{field.Offset} B", Muted);
+            offset.TextAlignment = TextAlignment.Right;
+            offset.MinWidth = 43;
+            var member = Label(field.Name);
+            member.TextTrimming = TextTrimming.CharacterEllipsis;
+            ToolTip.SetTip(member, field.Name);
+            Grid.SetColumn(format, 1);
+            Grid.SetColumn(offset, 2);
+            block.Children.Add(new Grid
+            {
+                ColumnDefinitions = new("*,0.48*,Auto"), ColumnSpacing = 4,
+                Children = { member, format, offset },
+            });
         }
         parent.Children.Add(new Border
         {
-            Child = block, Padding = new Thickness(8, 6), CornerRadius = new CornerRadius(3),
+            Child = block, Padding = new Thickness(9, 6), CornerRadius = new CornerRadius(6),
             Background = Inset, BorderBrush = Rule, BorderThickness = new Thickness(1),
         });
     }
 
-    private static TextBlock CodeValue(string text, IBrush color) => new()
+    private static TextBlock CodeValue(string text, IBrush color,
+        HorizontalAlignment alignment = HorizontalAlignment.Stretch) => new()
     {
         Text = text, FontFamily = CodeFont, Foreground = color, VerticalAlignment = VerticalAlignment.Center,
+        HorizontalAlignment = alignment, [!TextBlock.FontSizeProperty] = SizeResource("CodeFontSize"),
         TextTrimming = TextTrimming.CharacterEllipsis, [ToolTip.TipProperty] = text,
     };
 
     private static Grid Pair(Control left, Control right)
     {
         Grid.SetColumn(right, 1);
-        return new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6, Children = { left, right } };
+        return new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 9, Children = { left, right } };
     }
 }

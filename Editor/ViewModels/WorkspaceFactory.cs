@@ -38,16 +38,16 @@ internal sealed class WorkspaceFactory(Workspace workspace) : Factory
             ActiveDockable = scene,
             VisibleDockables = CreateList<IDockable>(scene),
         };
-        const double sidebar = 0.215;
-        var upper = Split(Orientation.Horizontal, 0.76,
-            Pane(new HierarchyPanel(workspace), "Hierarchy", Alignment.Left, sidebar), viewport);
+        // Give assets a column of their own. The console follows the viewport width.
         Console = new ConsolePanel(workspace);
-        var lower = Split(Orientation.Horizontal, 0.24,
-            Pane(new ProjectPanel(workspace), "Project", Alignment.Bottom, sidebar),
-            Pane(Console, "Console", Alignment.Bottom, 1 - sidebar));
-        var body = Split(Orientation.Horizontal, 1,
-            Split(Orientation.Vertical, 0.775, upper, lower),
-            Pane(new InspectorPanel(workspace), "Inspector", Alignment.Right, 0.225));
+        var browser = Split(Orientation.Vertical, 0.188,
+            Pane(new HierarchyPanel(workspace), "Hierarchy", Alignment.Left, 0.535),
+            Pane(new ProjectPanel(workspace), "Project", Alignment.Left, 0.465));
+        viewport.Proportion = 0.765;
+        var center = Split(Orientation.Vertical, 0.558,
+            viewport, Pane(Console, "Console", Alignment.Bottom, 0.235));
+        var body = Split(Orientation.Horizontal, 1, browser, center,
+            Pane(new InspectorPanel(workspace), "Inspector", Alignment.Right, 0.254));
         var root = CreateRootDock();
         root.Id = "Root";
         root.IsCollapsable = false;
@@ -56,12 +56,16 @@ internal sealed class WorkspaceFactory(Workspace workspace) : Factory
         return root;
     }
 
-    private ProportionalDock Split(Orientation direction, double proportion, IDockable a, IDockable b) => new()
+    private ProportionalDock Split(Orientation direction, double proportion, params IDockable[] panes)
     {
-        Orientation = direction,
-        Proportion = proportion,
-        VisibleDockables = CreateList<IDockable>(a, new ProportionalDockSplitter { ResizePreview = true }, b),
-    };
+        var items = CreateList<IDockable>();
+        foreach (var pane in panes)
+        {
+            if (items.Count != 0) items.Add(new ProportionalDockSplitter { ResizePreview = true });
+            items.Add(pane);
+        }
+        return new ProportionalDock { Orientation = direction, Proportion = proportion, VisibleDockables = items };
+    }
 
     private ToolDock Pane(Panel panel, string title, Alignment alignment, double proportion)
     {

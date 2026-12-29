@@ -13,10 +13,10 @@ internal static class Icons
             {
                 Children =
                 {
-                    Face("#8FC4FF", "M0 7L13 0L26 7L13 14Z"),
-                    Face("#518CF8", "M0 9L12 15.5V29L0 22.5Z"),
-                    Face("#826BFF", "M14 15.5L26 9V22.5L14 29Z"),
-                    Face("#93AFFF", "M14 15.5L26 9L14 29Z"),
+                    Face("#CFCAFF", "M0 7L13 0L26 7L13 14Z"),
+                    Face("#9678FF", "M0 9L12 15.5V29L0 22.5Z"),
+                    Face("#5F51E6", "M14 15.5L26 9V22.5L14 29Z"),
+                    Face("#ACA4FF", "M14 15.5L26 9L14 29Z"),
                 },
             },
         };
@@ -49,6 +49,11 @@ internal static class Icons
         resources["Glyph.Ready"] = StreamGeometry.Parse("M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12Z M7.5 12L11 15.5L17 9");
         resources["Glyph.Error"] = StreamGeometry.Parse("M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12Z M12 7V13M12 16.5V16.7");
         resources["Glyph.Clear"] = StreamGeometry.Parse("M4 6H20M9 6V3H15V6 M6 6L7 21H17L18 6M10 10V17M14 10V17");
+        resources["Glyph.Camera"] = StreamGeometry.Parse("M3 5H14Q16 5 16 7V17Q16 19 14 19H3Q2 19 2 18V6Q2 5 3 5Z M16 10L22 6V18L16 14");
+        resources["Glyph.List"] = StreamGeometry.Parse("M3 6H5M9 6H21M3 12H5M9 12H21M3 18H5M9 18H21");
+        resources["Glyph.Tiles"] = StreamGeometry.Parse("M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z");
+        resources["Glyph.Bolt"] = StreamGeometry.Parse("M14 2L4 14H11L10 22L20 10H13Z");
+        resources["Glyph.Hash"] = StreamGeometry.Parse("M9 3L6 21M18 3L15 21M3 9H21M2 15H20");
         resources["Glyph.Grid"] = StreamGeometry.Parse("M3 3H21V21H3Z M3 9H21M3 15H21 M9 3V21M15 3V21");
         resources["Glyph.Select"] = StreamGeometry.Parse("M4 3L10 21L13 13L21 10Z");
         resources["Glyph.Move"] = StreamGeometry.Parse("M2 12H22M12 2V22 M5 9L2 12L5 15M19 9L22 12L19 15 M9 5L12 2L15 5 M9 19L12 22L15 19");

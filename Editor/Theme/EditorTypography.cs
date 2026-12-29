@@ -62,8 +62,8 @@ internal static class EditorTypography
         resources["EditorFontSize"] = body;
         resources["DockFontSizeNormal"] = body;
         resources["SectionFontSize"] = body + 1;
-        resources["ObjectNameFontSize"] = body + 2;
+        resources["ObjectNameFontSize"] = body + 4;
         resources["CodeFontSize"] = body + 1;
-        resources["CodeLineHeight"] = body + 5;
+        resources["CodeLineHeight"] = body + 8;
     }
 }

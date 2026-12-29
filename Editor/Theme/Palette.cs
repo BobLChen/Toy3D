@@ -6,29 +6,30 @@ namespace Toy3D.Editor.Theme;
 
 internal static class Palette
 {
-    public static readonly IBrush Frame = Brush.Parse("#101216");
-    public static readonly IBrush Surface = Brush.Parse("#1C1F25");
-    public static readonly IBrush Header = Brush.Parse("#23262D");
-    public static readonly IBrush Raised = Brush.Parse("#282C34");
-    public static readonly IBrush Inset = Brush.Parse("#15181E");
-    public static readonly IBrush Text = Brush.Parse("#E5E9F1");
-    public static readonly IBrush Secondary = Brush.Parse("#ABB3C2");
-    public static readonly IBrush Muted = Brush.Parse("#8D97A9");
-    public static readonly IBrush Rule = Brush.Parse("#323741");
-    public static readonly IBrush Edge = Brush.Parse("#3A414D");
-    public static readonly IBrush Hover = Brush.Parse("#313741");
-    public static readonly IBrush Selected = Brush.Parse("#253C5C");
-    public static readonly IBrush Highlight = Brush.Parse("#86B8FF");
-    public static readonly IBrush Accent = Brush.Parse("#3976DF");
-    public static readonly IBrush Green = Brush.Parse("#6ED6AF");
-    public static readonly IBrush Purple = Brush.Parse("#B39CFF");
-    public static readonly IBrush Amber = Brush.Parse("#EEC080");
-    public static readonly IBrush Red = Brush.Parse("#FF8A94");
-    public static readonly FontFamily EditorFont = new("Segoe UI, avares://Avalonia.Fonts.Inter/Assets#Inter");
-    public static readonly FontFamily CodeFont = new("Consolas,monospace");
-    public const double ToolButtonSize = 22;
-    public const double FieldHeight = 23;
-    public const double PanelHeaderHeight = 27;
+    public static readonly IBrush Frame = Brush.Parse("#0D0E12");
+    public static readonly IBrush Surface = Brush.Parse("#191A20");
+    public static readonly IBrush Header = Brush.Parse("#1D1E25");
+    public static readonly IBrush Raised = Brush.Parse("#252731");
+    public static readonly IBrush Inset = Brush.Parse("#121319");
+    public static readonly IBrush Text = Brush.Parse("#F0F1F8");
+    public static readonly IBrush Secondary = Brush.Parse("#BAC0D0");
+    public static readonly IBrush Muted = Brush.Parse("#9298AC");
+    public static readonly IBrush Rule = Brush.Parse("#2C2E39");
+    public static readonly IBrush Edge = Brush.Parse("#393B49");
+    public static readonly IBrush Hover = Brush.Parse("#30323F");
+    public static readonly IBrush Selected = Brush.Parse("#373456");
+    public static readonly IBrush Highlight = Brush.Parse("#B6A8FF");
+    public static readonly IBrush Accent = Brush.Parse("#8F79FF");
+    public static readonly IBrush Green = Brush.Parse("#61DFBE");
+    public static readonly IBrush Purple = Brush.Parse("#C38AFB");
+    public static readonly IBrush Amber = Brush.Parse("#F0BA74");
+    public static readonly IBrush Red = Brush.Parse("#FF8197");
+    public static readonly FontFamily EditorFont = new("avares://Avalonia.Fonts.Inter/Assets#Inter, Segoe UI");
+    public static readonly FontFamily CodeFont = new("Cascadia Mono, Consolas, monospace");
+    public static readonly FontFamily SourceFont = new("Consolas, monospace");
+    public const double ToolButtonSize = 26;
+    public const double FieldHeight = 28;
+    public const double PanelHeaderHeight = 36;
 
     // Keep named resources available to floating docks and C# extensions.
     public static void Register(IResourceDictionary resources)
@@ -52,13 +53,15 @@ internal static class Palette
         resources[nameof(Amber)] = Amber;
         resources[nameof(Red)] = Red;
         resources[nameof(EditorFont)] = EditorFont;
+        resources[nameof(CodeFont)] = CodeFont;
+        resources[nameof(SourceFont)] = SourceFont;
         resources[nameof(ToolButtonSize)] = ToolButtonSize;
         resources[nameof(FieldHeight)] = FieldHeight;
         resources[nameof(PanelHeaderHeight)] = PanelHeaderHeight;
 
         resources["DockSurfacePanelBrush"] = Surface;
         resources["DockSurfaceHeaderBrush"] = Header;
-        resources["DockSurfaceHeaderActiveBrush"] = Brush.Parse("#242932");
+        resources["DockSurfaceHeaderActiveBrush"] = Brush.Parse("#22232D");
         resources["DockDocumentTabStripBackgroundBrush"] = Header;
         resources["DockSeparatorBrush"] = Rule;
         resources["DockDocumentContentBorderBrush"] = Frame;
@@ -66,14 +69,14 @@ internal static class Palette
         resources["DockBorderSubtleBrush"] = Frame;
         resources["DockBorderStrongBrush"] = Frame;
         resources["DockSplitterIdleBrush"] = Frame;
-        resources["DockSplitterHoverBrush"] = Brush.Parse("#41699E");
-        resources["DockTabActiveBackgroundBrush"] = Brush.Parse("#282E38");
-        resources["DockTabActiveIndicatorBrush"] = Rule;
+        resources["DockSplitterHoverBrush"] = Accent;
+        resources["DockTabActiveBackgroundBrush"] = Header;
+        resources["DockTabActiveIndicatorBrush"] = Accent;
         resources["DockTabActiveForegroundBrush"] = Text;
         resources["DockChromeButtonForegroundBrush"] = Secondary;
         resources["DockDocumentContentBorderThickness"] = new Thickness(0);
-        resources["DockDocumentTabItemPadding"] = new Thickness(10, 0);
-        resources["DockDocumentTabItemMinHeight"] = 26d;
+        resources["DockDocumentTabItemPadding"] = new Thickness(14, 0);
+        resources["DockDocumentTabItemMinHeight"] = PanelHeaderHeight - 1;
         resources["DockDocumentTabStripSeparatorSize"] = 1d;
     }
 }
