@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -16,9 +15,9 @@ public sealed class ShaderCompiler(string glslc = "glslc")
     private sealed record Stage(GlslSource Source, ShaderBytecode Bytecode);
     private sealed record ProgramData(ShaderDefinition Definition, Stage Vertex, Stage Fragment);
 
-    public CompiledShader Compile(string path, IReadOnlyDictionary<string, int>? overrides = null)
+    public CompiledShader Compile(string path, IReadOnlyCollection<string>? keywords = null)
     {
-        var compile = Prepare(path, overrides, out var definition);
+        var compile = Prepare(path, keywords, out var definition);
         var program = compile(definition);
         var vertex = program.Vertex;
         var fragment = program.Fragment;
@@ -28,7 +27,7 @@ public sealed class ShaderCompiler(string glslc = "glslc")
     }
 
     public ShaderVariantStats CompileVariants(string path, string outputDirectory,
-        IReadOnlyDictionary<string, int>? defaults = null)
+        IReadOnlyCollection<string>? defaults = null)
     {
         var compile = Prepare(path, defaults, out var definition);
         Directory.CreateDirectory(outputDirectory);
@@ -40,32 +39,18 @@ public sealed class ShaderCompiler(string glslc = "glslc")
         });
     }
 
-    private Func<ShaderDefinition, ProgramData> Prepare(string path, IReadOnlyDictionary<string, int>? defaults,
+    private Func<ShaderDefinition, ProgramData> Prepare(string path, IReadOnlyCollection<string>? defaults,
         out ShaderDefinition definition)
     {
         var source = ShaderSource.Read(path);
-        (definition, int end) = ShaderParser.ParseHeader(source);
-        if (defaults != null)
-        {
-            foreach (var (name, value) in defaults)
-            {
-                if (!definition.Defines.ContainsKey(name)) throw new InvalidDataException($"Unknown macro '{name}'.");
-                if (definition.DefineOptions.TryGetValue(name, out var options))
-                {
-                    int index = Array.IndexOf(options, value);
-                    if (index < 0) throw new InvalidDataException($"Invalid value for '{name}': {value}.");
-                    (options[0], options[index]) = (options[index], options[0]);
-                }
-                definition.Defines[name] = value;
-            }
-        }
+        (definition, int end) = ShaderParser.ParseHeader(ref source);
+        if (defaults != null) definition = definition.Variant(definition.VariantIndex(defaults));
 
         var cache = new Dictionary<(string, string), Stage>();
         return selected =>
         {
-            var expanded = Preprocess(path, source, end, selected.Defines);
-            var (active, vs, fs) = ShaderParser.ParseProgram(expanded);
-            active = active with { Defines = selected.Defines, DefineOptions = selected.DefineOptions };
+            var expanded = Preprocess(path, source, end, selected.EnabledKeywords);
+            var (active, vs, fs) = ShaderParser.ParseProgram(expanded, selected);
             return new(active, CompileStage("vert", vs), CompileStage("frag", fs));
         };
 
@@ -84,12 +69,12 @@ public sealed class ShaderCompiler(string glslc = "glslc")
         }
     }
 
-    internal string Preprocess(string path, string source, int headerEnd, Dictionary<string, int> defines)
+    internal string Preprocess(string path, string source, int headerEnd, string[] keywords)
     {
         // The GLSL preprocessor needs string tokens for labels and pass names. Enable them
         // for this pass only, before the manifest and individual stages are parsed.
         const string preamble = "#version 450\n#extension GL_EXT_debug_printf : enable\n";
-        var expanded = Utf8.GetString(Run(path, preamble + source[headerEnd..], "vert", defines)).ReplaceLineEndings("\n");
+        var expanded = Utf8.GetString(Run(path, preamble + source[headerEnd..], "vert", keywords)).ReplaceLineEndings("\n");
         var secondLine = expanded.IndexOf('\n', expanded.IndexOf('\n') + 1);
         if (secondLine < 0) throw new InvalidDataException("Incomplete shader preprocessor output.");
         return source[..headerEnd] + expanded[(secondLine + 1)..];
@@ -114,7 +99,7 @@ public sealed class ShaderCompiler(string glslc = "glslc")
         return code[..(next * sizeof(uint))];
     }
 
-    private byte[] Run(string file, string source, string stage, Dictionary<string, int>? defines)
+    private byte[] Run(string file, string source, string stage, string[]? keywords)
     {
         var start = new ProcessStartInfo(glslc)
         {
@@ -126,11 +111,10 @@ public sealed class ShaderCompiler(string glslc = "glslc")
             RedirectStandardError = true,
             ArgumentList = { "--target-env=vulkan1.4", "-fshader-stage=" + stage, "-o", "-", "-" },
         };
-        if (defines != null)
+        if (keywords != null)
         {
             start.ArgumentList.Add("-E");
-            foreach (var (name, value) in defines)
-                start.ArgumentList.Add($"-D{name}={value.ToString(CultureInfo.InvariantCulture)}");
+            foreach (var keyword in keywords) start.ArgumentList.Add($"-D{keyword}=1");
         }
         else
         {
@@ -139,7 +123,7 @@ public sealed class ShaderCompiler(string glslc = "glslc")
         }
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not launch glslc.");
         var diagnostics = ReadOutput(process.StandardError.BaseStream, 1024 * 1024);
-        var output = ReadOutput(process.StandardOutput.BaseStream, (defines == null ? 16 : 1) * 1024 * 1024);
+        var output = ReadOutput(process.StandardOutput.BaseStream, (keywords == null ? 16 : 1) * 1024 * 1024);
         try
         {
             Task.WhenAll(WriteSource(), process.WaitForExitAsync(), output, diagnostics)

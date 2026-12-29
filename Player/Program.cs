@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Globalization;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using BufferRanges;
@@ -29,17 +28,15 @@ try
         } : throw new ArgumentException("Missing --allocator value.");
         args = args[2..];
     }
-    var defines = new Dictionary<string, int>(StringComparer.Ordinal);
+    var keywords = new List<string>();
     while (args.Length > 0 && args[0].StartsWith("-D", StringComparison.Ordinal))
     {
-        if (args[0][2..].Split('=') is not [var name, var text] ||
-            !int.TryParse(text, CultureInfo.InvariantCulture, out var value) || !defines.TryAdd(name, value))
-            throw new ArgumentException($"Invalid or duplicate macro '{args[0]}'.");
+        keywords.Add(args[0][2..]);
         args = args[1..];
     }
     var capture = CaptureRun.Parse(args);
     using var session = new ProfileSession();
-    Run(capture, new FrameProfiler(session.Profiler), strategy, defines);
+    Run(capture, new FrameProfiler(session.Profiler), strategy, keywords);
     return 0;
 }
 catch (Exception exception)
@@ -48,9 +45,9 @@ catch (Exception exception)
     return Environment.ExitCode = 1;
 }
 
-static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy strategy, IReadOnlyDictionary<string, int> defines)
+static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy strategy, IReadOnlyCollection<string> keywords)
 {
-    var variant = TriangleRenderer.LoadVariant(defines);
+    var variant = TriangleRenderer.LoadVariant(keywords.Count == 0 ? null : keywords);
     var options = WindowOptions.DefaultVulkan;
     options.Title = "Toy3D Vulkan Triangle";
     options.Size = new Vector2D<int>(960, 540);
@@ -87,7 +84,7 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         {
             var definition = renderer.Shader.Definition;
             var index = (renderer.Variant.Index + 1) % definition.VariantCount;
-            renderer.SelectVariant(TriangleRenderer.LoadVariant(definition.Variant(index).Defines));
+            renderer.SelectVariant(TriangleRenderer.LoadVariant(definition.Variant(index).EnabledKeywords));
             nextVariant = false;
         }
         if (strategy != renderer.Strategy)

@@ -20,11 +20,18 @@ public sealed record ShaderProperty(string Name, string Label, PropertyKind Kind
     }
 }
 
-public sealed record ShaderDefinition(string Name, ShaderProperty[] Properties, Dictionary<string, int> Defines,
+public enum ShaderKeywordKind { MultiCompile, ShaderFeature }
+
+public sealed record ShaderKeywordSet(ShaderKeywordKind Kind, string[] Keywords)
+{
+    public const string Off = "_";
+}
+
+public sealed record ShaderDefinition(string Name, ShaderProperty[] Properties, ShaderKeywordSet[] KeywordSets,
     string Pass, string Vertex, string Fragment)
 {
     public const int MaxVariants = 1024;
-    public Dictionary<string, int[]> DefineOptions { get; init; } = new(StringComparer.Ordinal);
+    public int SelectedVariant { get; init; }
 
     [JsonIgnore]
     public int VariantCount
@@ -32,50 +39,67 @@ public sealed record ShaderDefinition(string Name, ShaderProperty[] Properties, 
         get
         {
             int count = 1;
-            foreach (var options in DefineOptions.Values)
+            foreach (var set in KeywordSets)
             {
-                if (options == null || options.Length < 2 || options.Length > MaxVariants / count)
-                    throw new InvalidDataException($"Expected at least two choices per macro and at most {MaxVariants} variants.");
-                count *= options.Length;
+                if (set == null || set.Keywords.Length == 0 || set.Keywords.Length > MaxVariants / count)
+                    throw new InvalidDataException($"Expected nonempty keyword sets and at most {MaxVariants} variants.");
+                count *= set.Keywords.Length;
             }
             return count;
         }
     }
 
-    // A mixed-radix index keeps the on-disk lookup independent of dictionary iteration order.
-    public int VariantIndex(IReadOnlyDictionary<string, int> overrides)
+    [JsonIgnore]
+    public string[] EnabledKeywords
     {
-        foreach (var (name, value) in overrides)
+        get
         {
-            if (!Defines.TryGetValue(name, out var current))
-                throw new InvalidDataException($"Unknown macro '{name}'.");
-            if (!DefineOptions.ContainsKey(name) && value != current)
-                throw new InvalidDataException($"Macro '{name}' is fixed at {current}.");
+            var names = new List<string>();
+            int index = SelectedVariant;
+            for (int i = KeywordSets.Length - 1; i >= 0; i--)
+            {
+                var options = KeywordSets[i].Keywords;
+                var keyword = options[index % options.Length];
+                if (keyword != ShaderKeywordSet.Off) names.Add(keyword);
+                index /= options.Length;
+            }
+            names.Reverse();
+            return names.ToArray();
         }
+    }
+
+    // Each pragma contributes one digit in declaration order. A missing set uses its
+    // disabled state when available, otherwise the first keyword is mandatory.
+    public int VariantIndex(IEnumerable<string> keywords)
+    {
+        var remaining = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var keyword in keywords)
+            if (keyword == ShaderKeywordSet.Off || !remaining.Add(keyword))
+                throw new InvalidDataException($"Invalid or duplicate shader keyword '{keyword}'.");
 
         int index = 0;
-        foreach (var name in DefineOptions.Keys.Order(StringComparer.Ordinal))
+        foreach (var set in KeywordSets)
         {
-            var options = DefineOptions[name];
-            var value = overrides.TryGetValue(name, out var selected) ? selected : options[0];
-            var digit = Array.IndexOf(options, value);
-            if (digit < 0) throw new InvalidDataException($"Invalid value for '{name}': {value}.");
+            var options = set.Keywords;
+            int digit = -1;
+            for (int i = 0; i < options.Length; i++)
+            {
+                if (!remaining.Remove(options[i])) continue;
+                if (digit >= 0)
+                    throw new InvalidDataException($"Shader keywords '{options[digit]}' and '{options[i]}' are mutually exclusive.");
+                digit = i;
+            }
+            if (digit < 0) digit = Math.Max(0, Array.IndexOf(options, ShaderKeywordSet.Off));
             index = index * options.Length + digit;
         }
+        if (remaining.Count > 0) throw new InvalidDataException($"Unknown shader keyword '{remaining.First()}'.");
         return index;
     }
 
     public ShaderDefinition Variant(int index)
     {
         if ((uint)index >= VariantCount) throw new ArgumentOutOfRangeException(nameof(index));
-        var selected = new Dictionary<string, int>(Defines, StringComparer.Ordinal);
-        foreach (var name in DefineOptions.Keys.OrderDescending(StringComparer.Ordinal))
-        {
-            var options = DefineOptions[name];
-            selected[name] = options[index % options.Length];
-            index /= options.Length;
-        }
-        return this with { Defines = selected };
+        return this with { SelectedVariant = index };
     }
 
     public void Validate()
@@ -83,12 +107,23 @@ public sealed record ShaderDefinition(string Name, ShaderProperty[] Properties, 
         if (string.IsNullOrWhiteSpace(Name) || string.IsNullOrWhiteSpace(Pass) ||
             string.IsNullOrWhiteSpace(Vertex) || string.IsNullOrWhiteSpace(Fragment))
             throw new InvalidDataException("A named shader, pass and both entry points are required.");
-        _ = VariantCount;
-        foreach (var (name, options) in DefineOptions)
-            if (!Defines.TryGetValue(name, out var value) || !options.Contains(value) ||
-                options.Distinct().Count() != options.Length)
-                throw new InvalidDataException($"Invalid or duplicate choices for macro '{name}'.");
-        var names = new HashSet<string>(Defines.Keys, StringComparer.Ordinal);
+        if ((uint)SelectedVariant >= VariantCount)
+            throw new InvalidDataException("Invalid shader variant index.");
+
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var set in KeywordSets)
+        {
+            if (!Enum.IsDefined(set.Kind) || set.Keywords is [ShaderKeywordSet.Off] ||
+                set.Keywords.Count(k => k == ShaderKeywordSet.Off) > 1)
+                throw new InvalidDataException("Invalid shader keyword set.");
+            foreach (var keyword in set.Keywords)
+            {
+                if (keyword == ShaderKeywordSet.Off) continue;
+                if (string.IsNullOrEmpty(keyword) || char.IsAsciiDigit(keyword[0]) || keyword.All(c => c == '_') ||
+                    keyword.Any(c => c != '_' && !char.IsAsciiLetterOrDigit(c)) || !names.Add(keyword))
+                    throw new InvalidDataException($"Invalid or duplicate shader keyword '{keyword}'.");
+            }
+        }
         foreach (var property in Properties)
         {
             if (property is null || !names.Add(property.Name))

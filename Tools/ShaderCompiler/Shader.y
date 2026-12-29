@@ -2,7 +2,7 @@
 %visibility internal
 %partial
 %YYSTYPE string
-%token SHADER PROPERTIES DEFINES PASS VERTEX FRAGMENT BLOCK
+%token SHADER PROPERTIES PASS VERTEX FRAGMENT BLOCK
 %token ID TEXT NUMBER OP LAYOUT STORAGE QUALIFIER STRUCT PRECISION
 %start document
 
@@ -16,7 +16,7 @@ document
     ;
 
 header
-    : SHADER TEXT '{' defines { Header = new($2, [], defines, "Forward", "main", "main") { DefineOptions = defineOptions }; }
+    : SHADER TEXT '{' { Header = new($2, [], [], "Forward", "main", "main"); }
     ;
 properties
     : /* empty */
@@ -43,19 +43,6 @@ number
     : NUMBER
     | '-' NUMBER { $$ = "-" + $2; }
     | '+' NUMBER { $$ = $2; }
-    ;
-defines
-    : /* empty */
-    | DEFINES '{' define_list '}'
-    ;
-define_list
-    : /* empty */
-    | define_list ID '=' number { AddDefine($2, $4); }
-    | define_list ID '=' '[' choices ']' { AddOptions($2); }
-    ;
-choices
-    : number { AddChoice($1); }
-    | choices ',' number { AddChoice($3); }
     ;
 
 // GLSL interface declarations. glslc checks expressions and executable statements.

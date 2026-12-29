@@ -48,30 +48,30 @@ public sealed partial class InspectorView
         if (properties.Children.Count != 0)
             Section(panel, "PropertiesHeader", "Property Defaults", "Inspector", properties);
 
-        var defines = GroupBody();
-        foreach (var (name, value) in definition.Defines)
+        var keywords = GroupBody();
+        var enabled = definition.EnabledKeywords;
+        foreach (var set in definition.KeywordSets)
         {
-            Control field;
-            if (definition.DefineOptions.TryGetValue(name, out var choices))
+            var directive = set.Kind == ShaderKeywordKind.MultiCompile ? "multi_compile" : "shader_feature";
+            var current = set.Keywords.FirstOrDefault(enabled.Contains) ?? ShaderKeywordSet.Off;
+            var selector = new ComboBox
             {
-                var selector = new ComboBox
-                {
-                    Name = "Define_" + name, Classes = { "field" }, ItemsSource = choices,
-                    SelectedItem = value, MinWidth = 74, Foreground = Amber,
-                    [ToolTip.TipProperty] = $"{name} · Default {choices[0]}",
-                };
-                selector.SelectionChanged += (_, _) =>
-                {
-                    if (selector.SelectedItem is int selected && Scene.InspectedShader == shader)
-                        Scene.SetDefine(name, selected);
-                };
-                field = selector;
-            }
-            else field = ValueBox(value.ToString(CultureInfo.InvariantCulture), Amber);
-            defines.Children.Add(Pair(CodeValue(name, Text), field));
+                Name = "Keywords_" + set.Keywords.First(k => k != ShaderKeywordSet.Off),
+                Classes = { "field" }, Width = 136, Foreground = Amber,
+                ItemsSource = set.Keywords.Select(k => k == ShaderKeywordSet.Off ? "Off" : k).ToArray(),
+                SelectedIndex = Array.IndexOf(set.Keywords, current),
+                [ToolTip.TipProperty] = $"#pragma {directive} {string.Join(" ", set.Keywords)}",
+            };
+            selector.SelectionChanged += (_, _) =>
+            {
+                int index = selector.SelectedIndex;
+                if (index >= 0 && Scene.InspectedShader == shader)
+                    Scene.SelectKeyword(set, set.Keywords[index]);
+            };
+            keywords.Children.Add(Pair(CodeValue(directive, Text), selector));
         }
-        if (defines.Children.Count != 0)
-            Section(panel, "DefinesHeader", "Defines", "Hash", defines);
+        if (keywords.Children.Count != 0)
+            Section(panel, "KeywordsHeader", "Keywords", "Hash", keywords);
 
         var stages = GroupBody();
         stages.Children.Add(Pair(Row(6, SmallIcon("Vertex", Green), Label("Vertex")), CodeValue(definition.Vertex, Text)));

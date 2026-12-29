@@ -12,7 +12,7 @@ public sealed class SpirvShader
     internal const int MaxBytes = 16 * 1024 * 1024;
     private const int HeaderWords = 5;
     private const ushort OpEntryPoint = 15, OpModuleProcessed = 330;
-    private static ReadOnlySpan<byte> Marker => "Toy3D/1 "u8;
+    private static ReadOnlySpan<byte> Marker => "Toy3D/2 "u8;
     internal static readonly JsonSerializerOptions Options = new()
     {
         RespectNullableAnnotations = true,

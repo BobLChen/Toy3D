@@ -29,7 +29,7 @@ Editor 的[主窗口](Editor/MainWindow.cs)、[五个内置面板](Editor/Views)
 - **Hierarchy / Inspector** 搜索并选择 Triangle，用眼睛图标切换可见性。属性面板按 Transform、Mesh Renderer 和 Shaders 分组，可调整位置、角度、缩放及 Buffer 分配算法。属性改动仅在本次会话内生效。
 - **Scene** 左侧悬浮工具从上到下依次为选择、移动、旋转和缩放。选择变换工具后，在视口内按住左键拖动即可调整三角形。滚轮缩放视图，**Ctrl+0** 恢复 100%，**Ctrl+G** 切换网格。
 - **预览** 用 **F5** 播放或停止旋转，**F6** 暂停或继续，**F7** 暂停并前进一帧（1/60 秒）。停止后回到设定的角度，按需绘制。
-- **Project** 可以在资源缩略图和文件列表间切换。窄窗口自动使用列表，手动选择的视图会保留到重置布局。选择 `resources/triangle.shader` 后，Inspector 显示已编译的属性默认值、范围、宏、阶段、描述符、推送常量和顶点输入。在 **Defines** 切换预编译组合，Scene 和 Inspector 同步更新。点 **Source** 查看包含两个阶段的源码，点 **Properties** 返回。Shader、GLSL 和 Vulkan 配置都可预览和复制。超过 65,536 个字符的源码按纯文本预览，其余显示语法高亮。缩略图是文件类型图标，实际渲染结果显示在 Scene。
+- **Project** 可以在资源缩略图和文件列表间切换。窄窗口自动使用列表，手动选择的视图会保留到重置布局。选择 `resources/triangle.shader` 后，Inspector 显示已编译的属性默认值、范围、宏、阶段、描述符、推送常量和顶点输入。在 **Keywords** 切换预编译组合，Scene 和 Inspector 同步更新。点 **Source** 查看包含两个阶段的源码，点 **Properties** 返回。Shader、GLSL 和 Vulkan 配置都可预览和复制。超过 65,536 个字符的源码按纯文本预览，其余显示语法高亮。缩略图是文件类型图标，实际渲染结果显示在 Scene。
 - **Console** 按消息类型标记设备、场景状态和分配器切换记录。
 
 [ScenePresenter](Editor/Viewport/ScenePresenter.cs) 将 [Runtime 的共享图像](Runtime/Vulkan/SharedVulkanImage.cs) 导入 Avalonia 合成器。两端使用同一块 GPU，以一对信号量同步写入和读取。窗口尺寸或 DPI 改变时按 Scene 的实际像素尺寸重建图像。此路径要求 Vulkan 合成器支持外部显存和信号量共享，Windows 使用 Win32 句柄，Linux X11 使用文件描述符。当前在 Windows、GeForce RTX 4080 上验证。
@@ -42,14 +42,14 @@ dotnet run --project Editor/Toy3D.Editor.csproj -c Release -- --smoke-test
 
 ### GLSL 着色器
 
-[triangle.shader](resources/triangle.shader) 集中声明宏、材质属性、Pass 和两个阶段的 GLSL。共享代码可以用 `#include "common.glsl"` 引入。修改源码后重新构建。编译器枚举 `Defines` 中所有取值组合，分别去重 SPIR-V、属性和阶段布局。运行时按索引读取选中的组合，[创建 Vulkan 布局](Runtime/Vulkan/VulkanShaderLayout.cs) 和管线，随即释放字节码。
+[triangle.shader](resources/triangle.shader) 集中声明宏、材质属性、Pass 和两个阶段的 GLSL。共享代码可以用 `#include "common.glsl"` 引入。修改源码后重新构建。编译器枚举 `#pragma multi_compile` 和 `#pragma shader_feature` 声明的全部关键字组合，分别去重 SPIR-V、属性和阶段布局。运行时按索引读取选中的组合，[创建 Vulkan 布局](Runtime/Vulkan/VulkanShaderLayout.cs) 和管线，随即释放字节码。
 
-Player 按 **V** 循环切换，也可以在启动时用 `-D` 指定宏。未指定的宏使用列表首项。`COLOR_MODE` 的 0、1、2 分别为原色、灰度和交换红蓝通道。灰度分支会移除 Saturation，并将材质绑定从 0 切换到 1。
+Player 按 **V** 循环切换，也可以在启动时用 `-D` 启用关键字。默认显示原色，`GRAYSCALE` 和 `BGR` 分别切换到灰度和交换红蓝通道，两者互斥。`UNCLAMPED` 独立控制是否关闭输出限幅。灰度分支会移除 Saturation，并将材质绑定从 0 切换到 1。
 
 [方案比较、语法、C# API 和格式约束](Shaders/README.md) · [解析器](Tools/ShaderCompiler/Shader.y) · [测试](testcase/Shaders/Program.cs)
 
 ```powershell
-dotnet run -c Release -- -DCOLOR_MODE=1 -DCLAMP_OUTPUT=0
+dotnet run -c Release -- -DGRAYSCALE -DUNCLAMPED
 dotnet run --project testcase/Shaders -c Release
 ```
 

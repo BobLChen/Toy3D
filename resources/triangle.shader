@@ -1,22 +1,19 @@
 Shader "Toy3D/Triangle"
 {
-    Defines
-    {
-        CLAMP_OUTPUT = [1, 0]
-        COLOR_MODE = [0, 1, 2]
-    }
-
     Properties
     {
         tint ("Tint", Color) = (1, 1, 1, 1)
         exposure ("Exposure", Range(0, 4)) = 1
-#if COLOR_MODE != 1
+#ifndef GRAYSCALE
         saturation ("Saturation", Range(0, 2)) = 1
 #endif
     }
 
     Pass "Forward"
     {
+        #pragma multi_compile _ GRAYSCALE BGR
+        #pragma shader_feature UNCLAMPED
+
         Vertex
         {
             layout(location = 0) in vec2 position;
@@ -44,7 +41,7 @@ Shader "Toy3D/Triangle"
             layout(location = 0) in vec3 vertexColor;
             layout(location = 0) out vec4 outputColor;
 
-            #if COLOR_MODE == 1
+            #ifdef GRAYSCALE
             #define MATERIAL_BINDING 1
             #else
             #define MATERIAL_BINDING 0
@@ -53,7 +50,7 @@ Shader "Toy3D/Triangle"
             {
                 vec4 tint;
                 float exposure;
-            #if COLOR_MODE != 1
+            #ifndef GRAYSCALE
                 float saturation;
             #endif
             } material;
@@ -61,16 +58,16 @@ Shader "Toy3D/Triangle"
             void main()
             {
                 float luminance = dot(vertexColor, vec3(0.2126, 0.7152, 0.0722));
-            #if COLOR_MODE == 1
+            #ifdef GRAYSCALE
                 vec3 color = vec3(luminance);
             #else
                 vec3 color = mix(vec3(luminance), vertexColor, material.saturation);
-            #if COLOR_MODE == 2
+            #ifdef BGR
                 color = color.bgr;
             #endif
             #endif
                 outputColor = vec4(color * material.exposure, 1.0) * material.tint;
-            #if CLAMP_OUTPUT
+            #ifndef UNCLAMPED
                 outputColor = clamp(outputColor, 0.0, 1.0);
             #endif
             }

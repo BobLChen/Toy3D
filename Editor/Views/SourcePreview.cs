@@ -38,7 +38,7 @@ internal sealed class SourcePreview : SelectableTextBlock
                 >= '0' and <= '9' => number,
                 _ => part switch
                 {
-                    "Shader" or "Properties" or "Pass" or "Defines" or "Fragment" or "Vertex" or
+                    "Shader" or "Properties" or "Pass" or "multi_compile" or "shader_feature" or "Fragment" or "Vertex" or
                     "in" or "out" or "uniform" or "layout" or "const" or "void" or "return" => keyword,
                     "vec2" or "vec3" or "vec4" or "mat2" or "mat3" or "mat4" or "float" or "int" or
                     "Float" or "Range" or "Color" or "Int" or "Vector" or "true" or "false" or "null" => literal,

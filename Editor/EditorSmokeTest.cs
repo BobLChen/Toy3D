@@ -31,27 +31,31 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
             var panel = inspector.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "ShaderPanel");
             var labels = panel.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible)
                 .Select(t => t.Text).ToHashSet();
-            string[] expected = ["Toy3D/Triangle", "Tint", "Exposure", "Saturation", "Range  0 – 4", "CLAMP_OUTPUT",
+            string[] expected = ["Toy3D/Triangle", "Tint", "Exposure", "Saturation", "Range  0 – 4", "multi_compile", "shader_feature",
                 "material", "drawConstants", "32 B", "24 B", "position", "color"];
             if (!workspace.ShowingShader || !manifest.Classes.Contains("selected") || !expected.All(labels.Contains))
                 throw new InvalidOperationException($"Missing shader properties: {string.Join(", ", expected.Except(labels))}.");
             var original = workspace.TriangleVariant;
-            await SelectMode(1);
+            await SelectKeyword("GRAYSCALE", "GRAYSCALE");
             if (workspace.InspectedShader?.Material?.Binding != 1 ||
                 workspace.InspectedShader.Definition.Properties.Any(p => p.Name == "saturation") ||
                 workspace.TriangleVariant.Interface != workspace.InspectedShader)
                 throw new InvalidOperationException("The grayscale variant did not update the material layout.");
-            await SelectMode(2);
-            await SelectMode(0);
+            await SelectKeyword("UNCLAMPED", "UNCLAMPED");
+            if (!workspace.TriangleVariant.Interface.Definition.EnabledKeywords.SequenceEqual(["GRAYSCALE", "UNCLAMPED"]))
+                throw new InvalidOperationException("Selecting a feature changed the other keyword set.");
+            await SelectKeyword("GRAYSCALE", "BGR");
+            await SelectKeyword("UNCLAMPED", "Off");
+            await SelectKeyword("GRAYSCALE", "Off");
             if (workspace.TriangleVariant.Index != original.Index || workspace.InspectedShader?.Material?.Binding != 0)
                 throw new InvalidOperationException("Failed to restore the default shader variant.");
             Console.WriteLine("[Editor] Switched color, grayscale, BGR and default shader layouts.");
 
-            async Task SelectMode(int mode)
+            async Task SelectKeyword(string set, string option)
             {
                 long frames = workspace.Frames;
-                var choice = inspector.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "Define_COLOR_MODE");
-                choice.SelectedItem = mode;
+                var choice = inspector.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "Keywords_" + set);
+                choice.SelectedItem = option;
                 await WaitForFrameAsync(frames);
                 await Task.Delay(180);
                 panel = inspector.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "ShaderPanel");

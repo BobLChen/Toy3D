@@ -63,8 +63,8 @@ public sealed unsafe class TriangleRenderer : IDisposable
     public bool Visible { get; set; } = true;
     public ClearColorValue Background { get; set; } = new(0.012f, 0.020f, 0.033f, 1);
 
-    public static ShaderVariant LoadVariant(IReadOnlyDictionary<string, int>? defines = null) =>
-        ShaderVariant.Load(Path.Combine(AppContext.BaseDirectory, "resources", "triangle"), defines);
+    public static ShaderVariant LoadVariant(IReadOnlyCollection<string>? keywords = null) =>
+        ShaderVariant.Load(Path.Combine(AppContext.BaseDirectory, "resources", "triangle"), keywords);
 
     public static TriangleRenderer CreateForWindow(IVkSurface surface, FrameProfiler frames, AllocationStrategy strategy,
         ShaderVariant? variant = null)
@@ -323,8 +323,8 @@ public sealed unsafe class TriangleRenderer : IDisposable
             CreateMaterial();
             _pipeline = CreatePipeline(format);
             _pipelineFormat = format;
-            var macros = string.Join(", ", Shader.Definition.Defines.Select(p => $"{p.Key}={p.Value}"));
-            Console.WriteLine($"[Shader] {Shader.Definition.Name}/{Shader.Definition.Pass} [{macros}] · " +
+            var keywords = string.Join(", ", Shader.Definition.EnabledKeywords);
+            Console.WriteLine($"[Shader] {Shader.Definition.Name}/{Shader.Definition.Pass} [{keywords}] · " +
                 $"{Shader.Definition.Properties.Length} properties · {Shader.SetCount} sets · {Shader.PushConstants.FirstOrDefault()?.Size ?? 0} B push");
         }
         catch

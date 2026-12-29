@@ -15,6 +15,30 @@ internal static class ShaderSource
         """^\s*#\s*include\s*"([a-zA-Z0-9_./-]+\.(?:glsl|inc))"\s*$""",
         RegexOptions.NonBacktracking);
 
+    private static readonly Regex KeywordPragma = new(
+        @"^[ \t]*#[ \t]*pragma[ \t]+(multi_compile|shader_feature)\b([^\n]*)",
+        RegexOptions.Multiline | RegexOptions.NonBacktracking);
+
+    // Collect sets before preprocessing so a keyword can control even Properties or an entire Pass.
+    // Consume only the directive, keeping its newline and all ordinary GLSL preprocessor directives.
+    public static ShaderKeywordSet[] ExtractKeywordSets(ref string source)
+    {
+        var sets = new List<ShaderKeywordSet>();
+        source = KeywordPragma.Replace(source, match =>
+        {
+            var kind = match.Groups[1].Value == "multi_compile"
+                ? ShaderKeywordKind.MultiCompile : ShaderKeywordKind.ShaderFeature;
+            var keywords = match.Groups[2].Value.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < keywords.Length; i++)
+                if (keywords[i].All(c => c == '_')) keywords[i] = ShaderKeywordSet.Off;
+            if (kind == ShaderKeywordKind.ShaderFeature && keywords.Length == 1)
+                keywords = [ShaderKeywordSet.Off, keywords[0]];
+            sets.Add(new(kind, keywords));
+            return "";
+        });
+        return sets.ToArray();
+    }
+
     public static bool HasInclude(string source) => Regex.IsMatch(source, @"#\s*include\b", RegexOptions.NonBacktracking);
 
     public static string Normalize(string source) =>

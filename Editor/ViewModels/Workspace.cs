@@ -170,15 +170,18 @@ public sealed partial class Workspace : ObservableObject
         }
     }
 
-    internal void SetDefine(string name, int value)
+    internal void SelectKeyword(ShaderKeywordSet set, string keyword)
     {
         if (InspectedShader is not { } shader || SelectedAsset is not { } asset ||
-            !shader.Definition.Defines.TryGetValue(name, out var current) || current == value) return;
-        var defines = new Dictionary<string, int>(shader.Definition.Defines) { [name] = value };
+            !shader.Definition.KeywordSets.Contains(set) || !set.Keywords.Contains(keyword)) return;
+        var enabled = shader.Definition.EnabledKeywords;
+        if ((enabled.FirstOrDefault(set.Keywords.Contains) ?? ShaderKeywordSet.Off) == keyword) return;
+        var keywords = enabled.Except(set.Keywords).ToList();
+        if (keyword != ShaderKeywordSet.Off) keywords.Add(keyword);
         try
         {
             var stem = Path.Combine(AppContext.BaseDirectory, "resources", Path.GetFileNameWithoutExtension(asset));
-            var selected = ShaderVariant.Load(stem, defines);
+            var selected = ShaderVariant.Load(stem, keywords);
             InspectedShader = selected.Interface;
             if (asset == "triangle.shader")
             {
@@ -188,7 +191,7 @@ public sealed partial class Workspace : ObservableObject
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            Log($"Cannot select {name}={value}: {ex.Message}", LogLevel.Error);
+            Log($"Cannot select keyword '{keyword}': {ex.Message}", LogLevel.Error);
         }
     }
 
@@ -226,7 +229,7 @@ public sealed partial class Workspace : ObservableObject
         Playing = false;
         Visible = true;
         SelectTriangle();
-        if (_triangleVariant is { Index: not 0 })
+        if (_triangleVariant is { IsDefault: false })
         {
             _triangleVariant = null;
             OnPropertyChanged(nameof(TriangleVariant));

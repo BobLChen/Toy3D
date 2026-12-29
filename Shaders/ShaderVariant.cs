@@ -8,7 +8,7 @@ namespace Toy3D.Shaders;
 // A resolved variant owns its layout and two file ranges. It never retains shader code or file handles.
 public sealed partial class ShaderVariant
 {
-    private static ReadOnlySpan<byte> Magic => "T3DVAR01"u8;
+    private static ReadOnlySpan<byte> Magic => "T3DVAR02"u8;
     // Pass, properties, vertex/fragment layouts, vertex/fragment code.
     private const int References = 6;
     private const int RowBytes = References * sizeof(long) + SHA256.HashSizeInBytes;
@@ -18,19 +18,20 @@ public sealed partial class ShaderVariant
 
     private readonly Location _vertex, _fragment;
     public ShaderInterface Interface { get; }
-    public int Index { get; }
+    public int Index => Interface.Definition.SelectedVariant;
+    public bool IsDefault { get; }
     public int VertexBytes => _vertex.Record.Size;
     public int FragmentBytes => _fragment.Record.Size;
 
-    private ShaderVariant(int index, ShaderInterface metadata, Location vertex, Location fragment)
+    private ShaderVariant(int defaultIndex, ShaderInterface metadata, Location vertex, Location fragment)
     {
-        Index = index;
+        IsDefault = metadata.Definition.SelectedVariant == defaultIndex;
         _vertex = vertex;
         _fragment = fragment;
         Interface = metadata;
     }
 
-    public static ShaderVariant Load(string stem, IReadOnlyDictionary<string, int>? defines = null)
+    public static ShaderVariant Load(string stem, IReadOnlyCollection<string>? keywords = null)
     {
         stem = Path.GetFullPath(stem);
         var path = stem + ".variants";
@@ -46,7 +47,7 @@ public sealed partial class ShaderVariant
                 throw new InvalidDataException("Damaged shader definition.");
             var definition = Deserialize<ShaderDefinition>(header);
             definition.Validate();
-            int index = defines == null ? 0 : definition.VariantIndex(defines);
+            int index = keywords == null ? definition.SelectedVariant : definition.VariantIndex(keywords);
 
             // Direct lookup. Never read other rows, reflection records or bytecode to resolve a variant.
             long start = stream.Position + definition.VariantCount * RowBytes;
@@ -68,7 +69,7 @@ public sealed partial class ShaderVariant
                 throw new InvalidDataException($"Damaged shader variant {index}.");
             var metadata = new ShaderInterface(selected, vs with { CodeHash = vertex.Record.Hash },
                 fs with { CodeHash = fragment.Record.Hash });
-            return new(index, metadata, vertex, fragment);
+            return new(definition.SelectedVariant, metadata, vertex, fragment);
 
             T Read<T>(int slot) where T : class
             {

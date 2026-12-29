@@ -20,7 +20,7 @@ internal sealed class CaptureRun(int frameCount, bool exercise)
         if (args is not (["--profile-frames", _] or ["--profile-frames", _, "--exercise"]) ||
             !int.TryParse(args[1], out var frames) || frames is < 1 or > 216000)
         {
-            throw new ArgumentException("Usage: Toy3D [--allocator tlsf|first-fit|linear|buddy] [-DNAME=value ...] [--profile-frames 1..216000 [--exercise]]");
+            throw new ArgumentException("Usage: Toy3D [--allocator tlsf|first-fit|linear|buddy] [-DKEYWORD ...] [--profile-frames 1..216000 [--exercise]]");
         }
         return new(frames, args.Length == 3);
     }

@@ -8,7 +8,7 @@ using Toy3D.Shaders.Compiler;
 const string manifest = """
     Shader "Test/Interface"
     {
-        Defines { USE_MAPS = 1 }
+        #pragma shader_feature USE_MAPS
         Properties {
             tint ("颜色", Color) = (1, .5, 0, 1)
             mode ("Mode", Int) = 16777217
@@ -46,12 +46,12 @@ const string common = """
 const string fragment = """
     layout(location=0) in vec2 uv;
     layout(location=0) out vec4 outputColor;
-    #if USE_MAPS
+    #ifdef USE_MAPS
     layout(set=2, binding=9) uniform sampler2D maps[3];
     #endif
     void main() {
         vec4 c = material.tint * pc.scale * material.gain;
-    #if USE_MAPS
+    #ifdef USE_MAPS
         c *= texture(maps[1], uv);
     #endif
         outputColor = c;
@@ -76,9 +76,11 @@ try
     var inline = manifest.Replace("#include \"shared.glsl\"", common).Replace("#include \"shade.inc\"", "void main() {}");
     var definition = ShaderParser.ParseShader("/* GLSL */ " + inline);
     Check(definition.Properties is [{ Label: "颜色" }, _, { Minimum: -2, Maximum: 2 }, _, _], "property types and labels");
-    Check(definition.Defines["USE_MAPS"] == 1 && definition.Pass == "Main", "pass and defines");
+    Check(definition.KeywordSets is [{ Kind: ShaderKeywordKind.ShaderFeature, Keywords: ["_", "USE_MAPS"] }] &&
+        definition.VariantCount == 2 && definition.EnabledKeywords.Length == 0 && definition.Pass == "Main",
+        "single shader_feature supplies a disabled state");
     var glsl = ShaderParser.ParseGlsl("#define COUNT 3\n// fixture\n" + common + fragment);
-    Check(glsl.Defines["COUNT"] == "3", "GLSL define");
+    Check(glsl.Macros["COUNT"] == "3", "GLSL define");
     Check(glsl.Declarations.Single(d => d.Name == "maps") is { Type: "sampler2D", Array: "[3]" } sampler &&
         sampler.Layout["binding"] == "9" && sampler.Layout["set"] == "2", "GLSL descriptor declaration");
     Check(glsl.Declarations.Single(d => d.Name == "pc").Layout.ContainsKey("push_constant") &&
@@ -89,7 +91,8 @@ try
         block.Declarations[0].Layout["binding"] == "(BASE+1)", "precision, expressions and grouped fields");
     Reject(() => ShaderParser.ParseShader(inline.Replace("Range(-2, 2)", "Range(1, 2)")), "out of range");
     Reject(() => ShaderParser.ParseShader(inline.Replace("gain (", "mode (")), "duplicate property");
-    Reject(() => ShaderParser.ParseShader(inline.Replace("USE_MAPS = 1", "USE_MAPS = 1 USE_MAPS = 0")), "duplicate macro");
+    const string pragma = "#pragma shader_feature USE_MAPS";
+    Reject(() => ShaderParser.ParseShader(inline.Replace(pragma, "Defines { USE_MAPS = 1 }")), "legacy macro block");
     Reject(() => ShaderParser.ParseShader(inline.Replace("Color", "BadType")), "invalid type");
     Reject(() => ShaderParser.ParseShader(inline.Replace("(1, .5, 0, 1)", "(1, 1, 1)")), "component count");
     Reject(() => ShaderParser.ParseShader(inline.Replace("16777217", "2147483648")), "integer overflow");
@@ -98,10 +101,26 @@ try
     Reject(() => ShaderParser.ParseGlsl("layout(location=0) in vec3 p"), "missing statement terminator");
     Reject(() => ShaderParser.ParseGlsl("void main() { /*"), "unterminated comment");
 
-    foreach (string invalid in new[] { "[]", "[1]", "[1, 1]", "[0, 0.5]", "[-1, 2147483648]" })
-        Reject(() => ShaderParser.ParseShader(inline.Replace("USE_MAPS = 1", $"USE_MAPS = {invalid}")), "invalid options");
-    var tooMany = string.Join(" ", Enumerable.Range(0, 11).Select(i => $"M{i} = [0, 1]"));
-    Reject(() => ShaderParser.ParseShader(inline.Replace("USE_MAPS = 1", tooMany)), "excessive combinations");
+    foreach (string invalid in new[] { "multi_compile", "shader_feature", "multi_compile _ __",
+        "shader_feature A A", "multi_compile A 1B", "shader_feature A = 1", "multi_compile A,B",
+        "multi_compile _ A\n#pragma shader_feature A", "multi_compile _ A\n#pragma multi_compile _ A" })
+        Reject(() => ShaderParser.ParseShader(inline.Replace(pragma, "#pragma " + invalid)), "invalid keyword sets");
+    var tooMany = string.Join("\n", Enumerable.Range(0, 11).Select(i => $"#pragma shader_feature M{i}"));
+    Reject(() => ShaderParser.ParseShader(inline.Replace(pragma, tooMany)), "excessive combinations");
+    var noSets = ShaderParser.ParseShader(inline.Replace(pragma, "// #pragma shader_feature COMMENTED"));
+    Check(noSets.VariantCount == 1 && noSets.EnabledKeywords.Length == 0, "no keyword declarations");
+    var choices = ShaderParser.ParseShader(inline.Replace(pragma, """
+        /* #pragma multi_compile FOO BAR */
+        # pragma multi_compile __ SHADOWS // optional
+        #pragma shader_feature RED GREEN BLUE
+        #pragma multi_compile ALWAYS
+        """));
+    Check(choices.VariantCount == 6 && choices.EnabledKeywords.SequenceEqual(["RED", "ALWAYS"]) &&
+        choices.Variant(choices.VariantIndex(["BLUE", "SHADOWS"])).EnabledKeywords.SequenceEqual(["SHADOWS", "BLUE", "ALWAYS"]),
+        "explicit blank, mandatory keyword sets and declaration order");
+    Reject(() => choices.VariantIndex(["RED", "GREEN"]), "mutually exclusive keywords");
+    Reject(() => choices.VariantIndex(["SHADOWS", "SHADOWS"]), "duplicate selection");
+    Reject(() => choices.VariantIndex(["_"]), "blank is not a macro");
 
     File.WriteAllText(shared, common);
     File.WriteAllText(shade, fragment);
@@ -111,15 +130,15 @@ try
     File.WriteAllText(source, manifest.Replace("shared.glsl", "C:/outside.glsl"));
     Reject(() => compiler.Compile(source), "absolute include");
     File.WriteAllText(source, manifest);
-    Reject(() => compiler.Compile(source, new Dictionary<string, int> { ["UNKNOWN"] = 2 }), "undeclared macro");
+    Reject(() => compiler.Compile(source, ["UNKNOWN"]), "undeclared macro");
     File.WriteAllText(shared, "# /* skip */ include \"shared.glsl\"");
     Reject(() => compiler.Compile(source), "recursive include");
     File.WriteAllText(shared, common);
-    var enabled = compiler.Compile(source);
-    var disabled = compiler.Compile(source, new Dictionary<string, int> { ["USE_MAPS"] = 0 });
+    var enabled = compiler.Compile(source, ["USE_MAPS"]);
+    var disabled = compiler.Compile(source);
     Check(enabled.Fragment.Source.Declarations.Any(d => d.Name == "maps") &&
         !disabled.Fragment.Source.Declarations.Any(d => d.Name == "maps"), "active GLSL branches");
-    Check(disabled.Interface.Definition.Defines["USE_MAPS"] == 0 && disabled.Interface.Bindings.Length == 1,
+    Check(disabled.Interface.Definition.EnabledKeywords.Length == 0 && disabled.Interface.Bindings.Length == 1,
         "macro removes descriptor");
     File.WriteAllBytes(vs, enabled.Vertex.Spirv);
     File.WriteAllBytes(fs, enabled.Fragment.Spirv);
@@ -156,7 +175,7 @@ try
     damaged[22] = damaged[23] = 0;
     Reject(() => SpirvShader.Read(damaged), "zero-length instruction");
     damaged = bytes.ToArray();
-    damaged[damaged.AsSpan().IndexOf("Toy3D/1 "u8)] ^= 1;
+    damaged[damaged.AsSpan().IndexOf("Toy3D/2 "u8)] ^= 1;
     Reject(() => SpirvShader.Read(damaged), "missing record");
     damaged = bytes.ToArray();
     damaged[damaged.AsSpan().IndexOf("Test/Interface"u8)] ^= 1;
@@ -165,30 +184,30 @@ try
     damaged[^4] ^= 1;
     Reject(() => SpirvShader.Read(damaged), "damaged shader code");
 
-    var variants = manifest.Replace("USE_MAPS = 1", "USE_MAPS = [1, 0] QUALITY = [-2, 1, 5] FIXED = 7")
+    var variants = manifest.Replace(pragma, pragma + "\n#pragma multi_compile QUALITY_LOW QUALITY_MEDIUM QUALITY_HIGH")
         .Replace("cutoff (\"Cutoff\", Float) = 0.3", """
-            #if QUALITY == 1
+            #if defined(QUALITY_MEDIUM)
                 cutoff ("Cutoff", Float) = 0.6
             #else
                 cutoff ("Cutoff", Float) = 0.3
             #endif
             """)
         .Replace("Pass \"Main\" {", """
-            #if QUALITY == 5
+            #ifdef QUALITY_HIGH
                 Pass "Alternate" {
             #else
                 Pass "Main" {
             #endif
             """)
         .Replace("gl_Position = material.tint * pc.scale;", """
-            #if QUALITY == 5
+            #ifdef QUALITY_HIGH
                 gl_Position = -material.tint * pc.scale;
             #else
                 gl_Position = material.tint * pc.scale;
             #endif
             """);
     File.WriteAllText(source, variants);
-    var stats = compiler.CompileVariants(source, root);
+    var stats = compiler.CompileVariants(source, root, ["USE_MAPS"]);
     Check(stats is { Variants: 6, UniqueStages: 4, StageLayouts: 3, PropertySets: 2 } &&
         stats.UniqueBytes < stats.TotalBytes, $"independent code, properties and layout indexing: {stats}");
     var original = File.ReadAllBytes(archive);
@@ -200,26 +219,28 @@ try
     File.Delete(shade);
 
     var initial = ShaderVariant.Load(stem);
-    Check(initial.Index == 0 && initial.Interface.Definition.Defines["QUALITY"] == -2, "signed first choice is default");
-    Reject(() => ShaderVariant.Load(stem, new Dictionary<string, int> { ["QUALITY"] = 0 }), "uncompiled value");
-    Reject(() => ShaderVariant.Load(stem, new Dictionary<string, int> { ["quality"] = 1 }), "unknown runtime macro");
-    Reject(() => ShaderVariant.Load(stem, new Dictionary<string, int> { ["FIXED"] = 0 }), "changing fixed macro");
+    Check(initial.IsDefault && initial.Index != 0 && initial.Interface.Definition.EnabledKeywords.SequenceEqual(["USE_MAPS", "QUALITY_LOW"]) &&
+        ShaderProgram.Load(vs, fs).Interface.Definition.SelectedVariant == initial.Index, "custom default selection and standalone stages");
+    Reject(() => ShaderVariant.Load(stem, ["QUALITY_LOW", "QUALITY_HIGH"]), "conflicting runtime keywords");
+    Reject(() => ShaderVariant.Load(stem, ["quality_low"]), "unknown runtime keyword");
     var ids = new HashSet<int>();
     var hashes = new HashSet<string>();
-    foreach (var quality in new[] { -2, 1, 5 })
-    foreach (var maps in new[] { 0, 1 })
+    foreach (var quality in new[] { "QUALITY_LOW", "QUALITY_MEDIUM", "QUALITY_HIGH" })
+    foreach (bool maps in new[] { false, true })
     {
-        var variant = ShaderVariant.Load(stem, new Dictionary<string, int> { ["USE_MAPS"] = maps, ["QUALITY"] = quality });
+        var variant = ShaderVariant.Load(stem, maps ? [quality, "USE_MAPS"] : [quality]);
         var info = variant.Interface;
-        Check(ids.Add(variant.Index) && info.Definition.VariantIndex(info.Definition.Defines) == variant.Index &&
-            info.Definition.Pass == (quality == 5 ? "Alternate" : "Main") && info.Bindings.Length == maps + 1 &&
-            info.Definition.Properties.Last().Default[0] == (quality == 1 ? 0.6 : 0.3), "active pass, properties and descriptors");
+        Check(ids.Add(variant.Index) && info.Definition.VariantIndex(info.Definition.EnabledKeywords) == variant.Index &&
+            info.Definition.Pass == (quality == "QUALITY_HIGH" ? "Alternate" : "Main") &&
+            info.Bindings.Length == (maps ? 2 : 1) &&
+            info.Definition.Properties.Last().Default[0] == (quality == "QUALITY_MEDIUM" ? 0.6 : 0.3),
+            "active pass, properties and descriptors");
         VerifyCode(variant);
     }
     Check(hashes.Count == stats.UniqueStages, "number of distinct stage payloads");
-    var off = new Dictionary<string, int> { ["USE_MAPS"] = 0 };
+    string[] off = [];
     var withoutMaps = ShaderVariant.Load(stem, off);
-    Check(withoutMaps.Interface.Definition.Defines["QUALITY"] == -2, "partial selection uses defaults");
+    Check(!withoutMaps.IsDefault && withoutMaps.Interface.Definition.EnabledKeywords is ["QUALITY_LOW"], "explicitly disable optional keywords");
     var words = new uint[withoutMaps.FragmentBytes / 4];
     withoutMaps.ReadFragment(words);
     var unselected = MemoryMarshal.AsBytes(words.AsSpan());
@@ -246,14 +267,14 @@ try
     // reflection without changing executable code. A third pass needs no resources at all.
     const string isolated = """
         Shader "Test/Isolation" {
-            Defines { MODE = [0, 1, 2] }
-        #if MODE == 2
+            #pragma shader_feature BRIGHTNESS CONTRAST PROCEDURAL
+        #ifdef PROCEDURAL
             Pass "Procedural" {
                 Vertex { void main() { gl_Position = vec4(1.0); } }
                 Fragment { layout(location=0) out vec4 c; void main() { c = vec4(1.0); } }
             }
         #else
-            #if MODE == 1
+            #ifdef CONTRAST
             #define FIELD contrast
             #else
             #define FIELD brightness
@@ -272,10 +293,10 @@ try
         """;
     Check(ShaderParser.ParseShader(isolated).Properties is [{ Name: "brightness" }], "preprocessed inline manifest");
     File.WriteAllText(source, isolated);
-    stats = compiler.CompileVariants(source, root, new Dictionary<string, int> { ["MODE"] = 1 });
+    stats = compiler.CompileVariants(source, root, ["CONTRAST"]);
     var contrast = ShaderVariant.Load(stem);
-    var brightness = ShaderVariant.Load(stem, new Dictionary<string, int> { ["MODE"] = 0 });
-    var procedural = ShaderVariant.Load(stem, new Dictionary<string, int> { ["MODE"] = 2 });
+    var brightness = ShaderVariant.Load(stem, ["BRIGHTNESS"]);
+    var procedural = ShaderVariant.Load(stem, ["PROCEDURAL"]);
     Check(stats.Variants == 3 && contrast.Interface.Material!.Fields.Single().Name == "contrast" &&
         brightness.Interface.Material!.Fields.Single().Name == "brightness" &&
         contrast.Interface.Fragment.CodeHash == brightness.Interface.Fragment.CodeHash, "same executable, independent names and layouts");
@@ -293,12 +314,18 @@ try
         "MSBuild triangle and host ABI");
     var triangleStem = Path.Combine(resources, "triangle");
     hashes.Clear();
-    foreach (int clamp in new[] { 1, 0 })
-    foreach (int mode in new[] { 0, 1, 2 })
+    Check(triangle.Interface.Definition.KeywordSets is
+        [{ Kind: ShaderKeywordKind.MultiCompile }, { Kind: ShaderKeywordKind.ShaderFeature }] &&
+        triangle.Interface.Definition.EnabledKeywords.Length == 0, "compiled keyword sets and default");
+    foreach (bool unclamped in new[] { false, true })
+    foreach (string mode in new[] { "", "GRAYSCALE", "BGR" })
     {
-        var item = ShaderVariant.Load(triangleStem, new Dictionary<string, int> { ["CLAMP_OUTPUT"] = clamp, ["COLOR_MODE"] = mode });
-        Check(item.Interface.Material!.Binding == (mode == 1 ? 1u : 0u) &&
-            item.Interface.Definition.Properties.Length == (mode == 1 ? 2 : 3), "triangle conditional interface");
+        var keywords = new List<string>();
+        if (unclamped) keywords.Add("UNCLAMPED");
+        if (mode != "") keywords.Add(mode);
+        var item = ShaderVariant.Load(triangleStem, keywords);
+        Check(item.Interface.Material!.Binding == (mode == "GRAYSCALE" ? 1u : 0u) &&
+            item.Interface.Definition.Properties.Length == (mode == "GRAYSCALE" ? 2 : 3), "triangle conditional interface");
         VerifyCode(item);
     }
     Check(hashes.Count == 7, "triangle shares one vertex across six fragment combinations");

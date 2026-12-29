@@ -38,14 +38,16 @@ public sealed partial class ShaderVariant
                 long table = writer.BaseStream.Position;
                 writer.BaseStream.Position += count * RowBytes;
                 byte[]? vertexFile = null, fragmentFile = null;
-                for (int i = 0; i < count; i++)
+                // Store the standalone default modules first, even when a build selected a nonzero row.
+                for (int n = 0; n < count; n++)
                 {
+                    int i = (definition.SelectedVariant + n) % count;
                     var selected = definition.Variant(i);
                     try
                     {
                         var (active, vertex, fragment) = compile(selected);
                         var layout = new ShaderInterface(active, vertex.Info, fragment.Info);
-                        if (i == 0)
+                        if (n == 0)
                         {
                             vertexFile = SpirvShader.Pack(vertex.Code, layout);
                             fragmentFile = SpirvShader.Pack(fragment.Code, layout);
@@ -56,8 +58,8 @@ public sealed partial class ShaderVariant
                             Store(active.Properties),
                             Store(vertex.Info with { CodeHash = "" }),
                             Store(fragment.Info with { CodeHash = "" }),
-                            StoreCode(vertex, i == 0 ? vertexFile : null),
-                            StoreCode(fragment, i == 0 ? fragmentFile : null),
+                            StoreCode(vertex, n == 0 ? vertexFile : null),
+                            StoreCode(fragment, n == 0 ? fragmentFile : null),
                         ];
                         var offsets = row.Select(item => item.Offset).ToArray();
                         long end = writer.BaseStream.Position;
@@ -73,8 +75,8 @@ public sealed partial class ShaderVariant
                     }
                     catch (InvalidDataException ex)
                     {
-                        var macros = string.Join(", ", selected.Defines.Select(p => $"{p.Key}={p.Value}"));
-                        throw new InvalidDataException($"Shader variant [{macros}]: {ex.Message}", ex);
+                        var keywords = string.Join(", ", selected.EnabledKeywords);
+                        throw new InvalidDataException($"Shader variant [{keywords}]: {ex.Message}", ex);
                     }
                 }
 

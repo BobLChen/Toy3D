@@ -20,12 +20,10 @@
 ```glsl
 Shader "Example/Tint"
 {
-    Defines
-    {
-        USE_TINT = [1, 0]
-        INVERT = [0, 1]
-    }
-#if USE_TINT
+    #pragma multi_compile _ USE_TINT
+    #pragma shader_feature INVERT
+
+#ifdef USE_TINT
     Properties { tint ("Tint", Color) = (1, 1, 1, 1) }
 #endif
     Pass "Forward"
@@ -38,16 +36,16 @@ Shader "Example/Tint"
         Fragment
         {
             layout(location = 0) out vec4 outputColor;
-#if USE_TINT
+#ifdef USE_TINT
             layout(set = 0, binding = 0, std140) uniform Material { vec4 tint; } material;
 #endif
             void main()
             {
                 vec3 color = vec3(0.1, 0.4, 0.9);
-#if USE_TINT
+#ifdef USE_TINT
                 color *= material.tint.rgb;
 #endif
-#if INVERT
+#ifdef INVERT
                 color = 1.0 - color;
 #endif
                 outputColor = vec4(color, 1.0);
@@ -57,8 +55,10 @@ Shader "Example/Tint"
 }
 ```
 
-- `Defines` 可省略。使用时放在具名 Shader 的开头。`NAME = [1, 0]` 声明可枚举的取值，首项为默认值。`NAME = 1` 声明固定值。宏名区分大小写，值是 32 位有符号整数。列表中至少要有两个不同值，不能重复。每个着色器最多 1024 个组合，超限会在编译前报错。
-- 每一组宏都会先预处理整个正文，再解析活动分支。可以用 `#if`、`#elif`、`#else` 包住属性、资源声明、函数、阶段或整个 Pass。每个组合最终须有一个具名 Pass，顺序为 `Vertex { ... }` 和 `Fragment { ... }`，入口均为 `main`。编译器统一添加 `#version 450`。两个阶段共享正文中的预处理宏，需要限制作用域时使用 `#undef`。
+- 每条 `#pragma multi_compile` 或 `#pragma shader_feature` 声明一组互斥关键字。不同组之间取笛卡尔积。关键字区分大小写，启用时定义为 1，未启用时保持未定义。每组可用 `_` 或 `__` 表示全关。单关键字的 `#pragma shader_feature INVERT` 等价于 `#pragma shader_feature _ INVERT`。多个关键字时要显式写出空选项。普通常量仍使用 GLSL `#define`。
+- Toy3D 采用 [Unity 的关键字声明规则](https://docs.unity3d.com/cn/6000.0/Manual/SL-MultipleProgramVariants-declare.html)。当前两个指令都保留全部组合，供运行时自由切换，未按材质使用情况剔除 `shader_feature` 变体。每个着色器最多 1024 个组合，超限会在编译前报错。关键字名不能跨组重用。
+- 关键字指令独占一行，作用于整份着色器。编译器在处理条件分支前收集所有声明，所以可在 Pass 中声明关键字，在前面的 Properties 里使用。
+- 编译器按组合预处理整个正文，再解析活动分支。可以用 `#if`、`#elif`、`#else` 包住属性、资源声明、函数、阶段或整个 Pass。每个组合最终须有一个具名 Pass，顺序为 `Vertex { ... }` 和 `Fragment { ... }`，入口均为 `main`。编译器统一添加 `#version 450`。两个阶段共享正文中的预处理宏，需要限制作用域时使用 `#undef`。
 - 在需要共享代码的位置单独写一行 `#include "common/color.glsl"`。编译器相对当前文件展开同目录及子目录的 `.glsl` 和 `.inc`，随后处理条件编译。所有被引用的文件都须存在。禁止绝对路径、向上跳转、链接和循环包含。包含栈至多 32 层，展开前所有输入累计至多 1 MB。构建会跟踪这些文件的修改。
 - `Properties` 可省略。声明的属性须对应活动的 `material` uniform 块中的同名字段。运行时按反射偏移写入默认值，填充字节及未公开字段置零。
 
@@ -77,10 +77,10 @@ Shader "Example/Tint"
 dotnet build Toy3D.slnx -c Release
 dotnet run --project testcase/Shaders -c Release
 dotnet run --project Tools/ShaderCompiler -c Release -- resources/triangle.shader Runtime/obj/variants
-dotnet run -c Release -- -DCOLOR_MODE=1 -DCLAMP_OUTPUT=0
+dotnet run -c Release -- -DGRAYSCALE -DUNCLAMPED
 ```
 
-构建工具的 `-DNAME=value` 更改默认组合，保留全部枚举值。Player 的同名选项从已编译的组合中选择，放在可选的 `--allocator` 后、`--profile-frames` 前。按 **V** 循环切换。Editor 在 **Project → resources → triangle.shader → Defines** 中选择，**Reset scene** 恢复默认值。Inspector 会同步显示所选组合的属性、材质字段、阶段和实际绑定。修改源码后需重新构建。
+构建工具的 `-DKEYWORD` 选择默认组合，可重复指定不同组的关键字。Player 的同名选项从已编译的组合中选择，放在可选的 `--allocator` 后、`--profile-frames` 前。按 **V** 循环切换。Editor 在 **Project → resources → triangle.shader → Keywords** 中选择，**Reset scene** 恢复默认值。Inspector 会同步显示所选组合的属性、材质字段、阶段和实际绑定。修改源码后需重新构建。
 
 ## 对外 API
 
@@ -91,18 +91,18 @@ using Toy3D.Shaders.Compiler;
 
 var compiler = new ShaderCompiler();
 var stats = compiler.CompileVariants("resources/triangle.shader", "Runtime/obj/variants");
-var preview = compiler.Compile("resources/triangle.shader", new Dictionary<string, int> { ["COLOR_MODE"] = 1 });
+var preview = compiler.Compile("resources/triangle.shader", ["GRAYSCALE"]);
 var declarations = preview.Fragment.Source.Declarations;
 var bindings = preview.Interface.Bindings;
 ```
 
-程序运行时只需 [Toy3D.Shaders](Toy3D.Shaders.csproj) 和构建产物。使用无扩展名的资源路径和宏字典选择组合，未指定的项使用默认值。未知宏、未编译值、改变固定宏都会报错。
+程序运行时只需 [Toy3D.Shaders](Toy3D.Shaders.csproj) 和构建产物。使用无扩展名的资源路径和关键字列表选择组合。省略列表时读取构建默认组合。显式传入列表时，未选中的组优先使用空选项，必选组使用首项。未知、重复或同组冲突的关键字都会报错。
 
 ```csharp
 using Toy3D.Shaders;
 
 var stem = Path.Combine(AppContext.BaseDirectory, "resources", "triangle");
-var variant = ShaderVariant.Load(stem, new Dictionary<string, int> { ["COLOR_MODE"] = 1 });
+var variant = ShaderVariant.Load(stem, ["GRAYSCALE"]);
 var layout = variant.Interface;
 var defaults = layout.CreateMaterialDefaults();
 ```
@@ -111,8 +111,8 @@ var defaults = layout.CreateMaterialDefaults();
 
 ## 存储、内存和校验
 
-- `triangle.variants` 保存宏表、定长索引行和去重数据。根据按名称排序的宏及各自的取值顺序计算混合进制索引。每行的六个偏移分别指向 Pass 名、属性表、顶点与片元布局、顶点与片元代码记录。每类记录按 SHA-256 查找并逐字节核对，两个代码不同的阶段可共享布局，字段名不同的布局也可共享可执行代码。统计中的字节数仅计可执行 SPIR-V。
+- `triangle.variants` 保存关键字组、定长索引行和去重数据。根据指令和组内关键字的声明顺序计算混合进制索引。每行的六个偏移分别指向 Pass 名、属性表、顶点与片元布局、顶点与片元代码记录。每类记录按 SHA-256 查找并逐字节核对，两个代码不同的阶段可共享布局，字段名不同的布局也可共享可执行代码。统计中的字节数仅计可执行 SPIR-V。
 - `triangle.vert.spv` 和 `triangle.frag.spv` 保存默认组合的两个标准模块，包含可独立读取的接口。使用 `SpirvShader.Load` 读取单个文件，用 `ShaderProgram.Load` 核对默认配对。变体索引复用这两个模块的代码，并在读取时跳过内嵌的默认接口。其余独有代码直接存放在 `.variants` 中。发布时应将三份产物一起部署。
-- [ShaderVariant.Load](ShaderVariant.cs) 只读取宏表、一行索引和所引用的元数据。创建管线时通过 `ReadVertex`、`ReadFragment` 填充调用方提供的精确大小的 `Span<uint>`。Runtime 在 Vulkan 调用返回后释放临时内存，不保留字节码或文件句柄。切换或隐藏时，在上一帧的 fence 完成后释放旧管线、布局、描述符池及材质分配。
+- [ShaderVariant.Load](ShaderVariant.cs) 只读取关键字组、一行索引和所引用的元数据。创建管线时通过 `ReadVertex`、`ReadFragment` 填充调用方提供的精确大小的 `Span<uint>`。Runtime 在 Vulkan 调用返回后释放临时内存，不保留字节码或文件句柄。切换或隐藏时，在上一帧的 fence 完成后释放旧管线、布局、描述符池及材质分配。
 - 目标为 Vulkan 1.4、SPIR-V 1.6，小端序。单个模块最多 16 MB，单项元数据最多 65535 字节。摘要用于发现损坏和混用，不能证明来源。只加载可信构建产物。
 - [测试](../testcase/Shaders/Program.cs) 覆盖完整组合、条件 Pass、独立去重、按需读取、损坏文件、包含路径、稀疏 set、共享绑定、描述符数组、非零推送偏移、材质对齐和阶段匹配。
