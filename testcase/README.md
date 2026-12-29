@@ -6,6 +6,8 @@
 
 [EditorTools](EditorTools/EditorToolSmokeTest.cs) 使用真实的 Editor 窗口和临时脚本目录，检查从菜单新建 C# 工具、更新按钮及回调、修改子目录中的辅助类、错误恢复、保留输入值、浮动、重新停靠和删除。运行 `dotnet run --project Editor -c Debug -- --smoke-test --tools`，需要 Vulkan 1.4 设备。
 
+[GraphicsCases](Assets/GraphicsCases.cs) 随 Assets 组运行。覆盖 PNG/JPEG、非二次幂及单像素边长、线性和 sRGB Mip、glTF/GLB、交错数据、三种索引宽度、子网格、贴图、采样器、依赖和损坏文件。
+
 [Scene](Scene/Program.cs) 用 `dotnet run --project testcase/Scene -c Release` 验证层级变换与深度限制、跨场景引用、序列化、预制体、组件和 10,000 次固定更新，覆盖多选、操作失败回滚、合并拖动、撤销重做、暂停单步和播放还原。
 
 ## 运行引擎基础模块测试

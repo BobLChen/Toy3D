@@ -6,6 +6,8 @@ using static Tests;
 
 Measure("cache", Cache);
 Measure("project", Project);
+Measure("PNG, JPEG and mipmaps", GraphicsCases.Texture);
+Measure("glTF and GLB", GraphicsCases.Models);
 Measure("shader imports", Shader);
 Measure("live reload", () => Watch().GetAwaiter().GetResult());
 

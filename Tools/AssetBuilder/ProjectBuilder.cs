@@ -19,7 +19,16 @@ public sealed record BuildResult(AssetCatalog Catalog, int Built, int Reused);
 public sealed class ProjectBuilder(ProjectPaths paths, params IAssetImporter[] importers)
 {
     private sealed record Source(string Path, string File, ImportSettings Settings, AssetKind Kind, string Hash);
-    private readonly Dictionary<AssetKind, IAssetImporter> _importers = importers.ToDictionary(i => i.Kind);
+    private readonly Dictionary<AssetKind, IAssetImporter> _importers = Defaults(importers);
+
+    private static Dictionary<AssetKind, IAssetImporter> Defaults(IAssetImporter[] overrides)
+    {
+        var result = overrides.ToDictionary(i => i.Kind);
+        result.TryAdd(AssetKind.Texture, new TextureImporter());
+        result.TryAdd(AssetKind.Model, new GltfImporter());
+        return result;
+    }
+
     public ProjectPaths Paths => paths;
 
     public static AssetKind KindOf(string path) => Path.GetExtension(path).ToLowerInvariant() switch
