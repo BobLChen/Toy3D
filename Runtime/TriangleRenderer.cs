@@ -77,6 +77,11 @@ public sealed unsafe class TriangleRenderer : IDisposable
         FrameProfiler frames, AllocationStrategy strategy, ShaderVariant? variant = null) =>
         new(null, new SharedAdapter(deviceLuid, deviceUuid), frames, strategy, variant);
 
+    internal static TriangleRenderer CreateHeadless(FrameProfiler frames, AllocationStrategy strategy) =>
+        new(null, null, frames, strategy, null);
+
+    internal VulkanContext Context => _context;
+
     private TriangleRenderer(IVkSurface? surface, SharedAdapter? adapter, FrameProfiler frames, AllocationStrategy strategy,
         ShaderVariant? variant)
     {
@@ -87,7 +92,7 @@ public sealed unsafe class TriangleRenderer : IDisposable
         var profiles = VulkanProfileConfiguration.Load(
             VulkanFeature.DynamicRendering, VulkanFeature.Synchronization2,
             VulkanFeature.Maintenance5, VulkanFeature.Maintenance6);
-        if (adapter != null) profiles = profiles.ForSharedImages();
+        if (surface == null) profiles = profiles.ForOffscreen(shared: adapter != null);
         _context = VulkanContext.Create(surface, adapter, profiles, frames.Profiler);
         _vk = _context.Api;
         _device = _context.Device;
@@ -186,6 +191,27 @@ public sealed unsafe class TriangleRenderer : IDisposable
         Draw(image.Handle, image.View, image.Extent, SharedVulkanImage.ViewFormat,
             image.Submitted ? image.Released : default, image.Rendered);
         image.Submitted = true;
+        FramesPresented++;
+    }
+
+    // Synchronous offscreen draws use the same pipeline and draw commands as the Player.
+    // The caller owns the image and records its transfer while it is in TransferSrcOptimal.
+    internal void RenderToImage(Image image, ImageView view, Extent2D extent, Format format,
+        ReadOnlySpan<byte> material, Action<CommandBuffer> readback)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_swapchain != null || _shared != null) throw new InvalidOperationException("Expected a local offscreen target.");
+        WaitForSubmission();
+        EnsurePipeline(format);
+        if (Visible && !material.IsEmpty)
+        {
+            if ((ulong)material.Length != _material.Size) throw new ArgumentException("Material size mismatch.", nameof(material));
+            _buffers.Write(_material, material);
+        }
+        RecordCommands(image, view, extent, readback);
+        Submit(_submissionFence, default, default);
+        _lastSubmission++;
+        WaitForSubmission();
         FramesPresented++;
     }
 
@@ -478,7 +504,7 @@ public sealed unsafe class TriangleRenderer : IDisposable
         }
     }
 
-    private void RecordCommands(Image image, ImageView view, Extent2D extent)
+    private void RecordCommands(Image image, ImageView view, Extent2D extent, Action<CommandBuffer>? readback = null)
     {
         Check(_vk.ResetCommandBuffer(_commandBuffer, 0), "vkResetCommandBuffer");
         var beginInfo = new CommandBufferBeginInfo
@@ -549,16 +575,17 @@ public sealed unsafe class TriangleRenderer : IDisposable
 
         barrier.SrcStageMask = PipelineStageFlags2.ColorAttachmentOutputBit;
         barrier.SrcAccessMask = AccessFlags2.ColorAttachmentWriteBit;
-        barrier.DstStageMask = PipelineStageFlags2.None;
-        barrier.DstAccessMask = AccessFlags2.None;
+        barrier.DstStageMask = readback == null ? PipelineStageFlags2.None : PipelineStageFlags2.CopyBit;
+        barrier.DstAccessMask = readback == null ? AccessFlags2.None : AccessFlags2.TransferReadBit;
         barrier.OldLayout = ImageLayout.ColorAttachmentOptimal;
-        barrier.NewLayout = _shared == null ? ImageLayout.PresentSrcKhr : ImageLayout.TransferSrcOptimal;
+        barrier.NewLayout = _swapchain != null ? ImageLayout.PresentSrcKhr : ImageLayout.TransferSrcOptimal;
         if (_shared != null)
         {
             barrier.SrcQueueFamilyIndex = _context.GraphicsFamily;
             barrier.DstQueueFamilyIndex = Vk.QueueFamilyExternal;
         }
         _vk.CmdPipelineBarrier2(_commandBuffer, &dependency);
+        readback?.Invoke(_commandBuffer);
         Check(_vk.EndCommandBuffer(_commandBuffer), "vkEndCommandBuffer");
     }
 
@@ -630,7 +657,7 @@ public sealed unsafe class TriangleRenderer : IDisposable
             PWaitSemaphoreInfos = &wait,
             CommandBufferInfoCount = 1,
             PCommandBufferInfos = &command,
-            SignalSemaphoreInfoCount = 1,
+            SignalSemaphoreInfoCount = readyToPresent.Handle == 0 ? 0u : 1u,
             PSignalSemaphoreInfos = &signal,
         };
         Check(_vk.QueueSubmit2(_context.GraphicsQueue, 1, &submit, fence), "vkQueueSubmit2");

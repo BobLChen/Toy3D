@@ -10,6 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Toy3D.ShaderTests" />
     <ProjectReference Include="../Shaders/Toy3D.Shaders.csproj" />
     <ProjectReference Include="../Tools/ShaderCompiler/Toy3D.ShaderCompiler.csproj"
                       ReferenceOutputAssembly="false" Private="false" OutputItemType="ShaderCompilerPath" />

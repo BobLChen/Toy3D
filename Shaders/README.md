@@ -76,6 +76,7 @@ Shader "Example/Tint"
 ```powershell
 dotnet build Toy3D.slnx -c Release
 dotnet run --project testcase/Shaders -c Release
+dotnet run --project testcase/Shaders -c Debug -- --gpu
 dotnet run --project Tools/ShaderCompiler -c Release -- resources/triangle.shader Runtime/obj/variants
 dotnet run -c Release -- -DGRAYSCALE -DUNCLAMPED
 ```
@@ -115,4 +116,4 @@ var defaults = layout.CreateMaterialDefaults();
 - `triangle.vert.spv` 和 `triangle.frag.spv` 保存默认组合的两个标准模块，包含可独立读取的接口。使用 `SpirvShader.Load` 读取单个文件，用 `ShaderProgram.Load` 核对默认配对。变体索引复用这两个模块的代码，并在读取时跳过内嵌的默认接口。其余独有代码直接存放在 `.variants` 中。发布时应将三份产物一起部署。
 - [ShaderVariant.Load](ShaderVariant.cs) 只读取关键字组、一行索引和所引用的元数据。创建管线时通过 `ReadVertex`、`ReadFragment` 填充调用方提供的精确大小的 `Span<uint>`。Runtime 在 Vulkan 调用返回后释放临时内存，不保留字节码或文件句柄。切换或隐藏时，在上一帧的 fence 完成后释放旧管线、布局、描述符池及材质分配。
 - 目标为 Vulkan 1.4、SPIR-V 1.6，小端序。单个模块最多 16 MB，单项元数据最多 65535 字节。摘要用于发现损坏和混用，不能证明来源。只加载可信构建产物。
-- [测试](../testcase/Shaders/Program.cs) 覆盖完整组合、条件 Pass、独立去重、按需读取、损坏文件、包含路径、稀疏 set、共享绑定、描述符数组、非零推送偏移、材质对齐和阶段匹配。
+- [着色器测试](../testcase/README.md#运行着色器测试) 覆盖关键字组合、条件 Pass、独立去重、按需读取、损坏文件、包含路径、稀疏 set、共享绑定、描述符数组、非零推送偏移、材质对齐和阶段匹配。加上 `--gpu` 可验证三角形六种组合的浮点像素结果、管线重建和材质释放。

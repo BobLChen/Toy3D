@@ -6,6 +6,20 @@
 
 [EditorTools](EditorTools/EditorToolSmokeTest.cs) 使用真实的 Editor 窗口和临时脚本目录，检查从菜单新建 C# 工具、更新按钮及回调、修改子目录中的辅助类、错误恢复、保留输入值、浮动、重新停靠和删除。运行 `dotnet run --project Editor -c Debug -- --smoke-test --tools`，需要 Vulkan 1.4 设备。
 
+## 运行着色器测试
+
+[着色器测试](Shaders/Program.cs) 使用 .NET 11 SDK 和 PATH 中的 `glslc`、`spirv-val`。第一条命令无需 GPU。第二条包含全部 CPU 测试，还需要支持 Vulkan 1.4 和 RGBA32F 颜色附件的设备。Debug 构建会尝试启用 Vulkan 校验层。指定 `--gpu` 时设备不可用会导致测试失败。
+
+```powershell
+dotnet run --project testcase/Shaders -c Release
+dotnet run --project testcase/Shaders -c Debug -- --gpu
+```
+
+- [语法与编译](Shaders/Program.cs) 检查关键字互斥、1,024 种组合的索引往返、超限拒绝、包含路径、条件 Pass、阶段匹配、描述符数组和编译失败后保留旧产物。
+- [三角形变体](Shaders/TriangleShaderCases.cs) 重新编译 [triangle.shader](../resources/triangle.shader)，逐一对照构建产物的六种组合。核对七份独立 SPIR-V、三份阶段布局、两套属性的索引复用，以及材质默认字节、绑定和推送常量。缺失、截断和损坏测试只改动临时输出。
+- [GPU 读回](Shaders/TriangleGpuCases.cs) 通过 Runtime 在横、竖两种尺寸的浮点图像上绘制。每种组合检查默认值、着色与透明度、曝光和饱和度边界、变换、隐藏及恢复。CPU 在像素中心计算颜色，跳过可能受光栅化舍入影响的三角形边缘，要求每个 RGBA 通道的绝对误差不超过 0.0015。浮点读回可以区分 `UNCLAMPED` 保留的负值和超出 1 的亮度。
+- GPU 测试同时跟踪顶点和材质的 TLSF 分配。它会移除临时变体文件，检查已有管线复用、隐藏后释放、重建失败后的回收，以及文件恢复后的重试。测试退出时核对所有上传区间均已释放。
+
 ## 运行显存测试
 
 在仓库根目录执行。第一条运行 CPU 端用例，依赖 NuGet 包中的 VMA 原生库，无需创建 Vulkan 设备。第二条包含全部 CPU 用例，另在支持 Vulkan 1.4 的设备上运行无窗口测试。

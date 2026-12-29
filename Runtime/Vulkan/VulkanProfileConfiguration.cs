@@ -49,19 +49,22 @@ internal sealed record VulkanProfileConfiguration(Version32 ApiVersion, VulkanDe
 
     public string ApiVersionText => $"{ApiVersion.Major}.{ApiVersion.Minor}.{ApiVersion.Patch}";
 
-    public VulkanProfileConfiguration ForSharedImages()
+    public VulkanProfileConfiguration ForOffscreen(bool shared)
     {
-        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+        if (shared && !OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
             throw new PlatformNotSupportedException("Shared Vulkan images require Windows or Linux.");
-        var shared = Profiles.Select(profile =>
+        var offscreen = Profiles.Select(profile =>
         {
             var extensions = new HashSet<string>(profile.Extensions, StringComparer.Ordinal);
             extensions.Remove(KhrSwapchain.ExtensionName);
-            extensions.Add(OperatingSystem.IsWindows() ? KhrExternalMemoryWin32.ExtensionName : KhrExternalMemoryFd.ExtensionName);
-            extensions.Add(OperatingSystem.IsWindows() ? KhrExternalSemaphoreWin32.ExtensionName : KhrExternalSemaphoreFd.ExtensionName);
+            if (shared)
+            {
+                extensions.Add(OperatingSystem.IsWindows() ? KhrExternalMemoryWin32.ExtensionName : KhrExternalMemoryFd.ExtensionName);
+                extensions.Add(OperatingSystem.IsWindows() ? KhrExternalSemaphoreWin32.ExtensionName : KhrExternalSemaphoreFd.ExtensionName);
+            }
             return profile with { Extensions = extensions };
         }).ToArray();
-        return this with { Profiles = shared };
+        return this with { Profiles = offscreen };
     }
 
     public static VulkanProfileConfiguration Load(params VulkanFeature[] requiredFeatures)

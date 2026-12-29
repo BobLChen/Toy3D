@@ -34,7 +34,7 @@ internal sealed unsafe partial class VulkanContext
             return null;
         }
 
-        if (_adapter == null)
+        if (Surface.Handle != 0)
         {
             uint formatCount = 0;
             Check(_surfaceApi.GetPhysicalDeviceSurfaceFormats(device, Surface, ref formatCount, null),
@@ -105,7 +105,7 @@ internal sealed unsafe partial class VulkanContext
             }
 
             var canDraw = (families[i].QueueFlags & QueueFlags.GraphicsBit) != 0;
-            if (_adapter != null)
+            if (Surface.Handle == 0)
             {
                 if (!canDraw) continue;
                 graphics = present = i;
@@ -176,7 +176,7 @@ internal sealed unsafe partial class VulkanContext
 #endif
         Device = device;
 
-        if (_adapter == null)
+        if (Surface.Handle != 0)
         {
             if (!Api.TryGetDeviceExtension(_instance, Device, out KhrSwapchain swapchainApi))
                 throw new InvalidOperationException("Failed to load VK_KHR_swapchain.");

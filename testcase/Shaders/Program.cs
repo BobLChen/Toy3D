@@ -4,6 +4,9 @@ using System.Security.Cryptography;
 using Silk.NET.Vulkan;
 using Toy3D.Shaders;
 using Toy3D.Shaders.Compiler;
+using static ShaderChecks;
+
+if (args is not ([] or ["--gpu"])) throw new ArgumentException("Usage: Toy3D.ShaderTests [--gpu]");
 
 const string manifest = """
     Shader "Test/Interface"
@@ -58,7 +61,6 @@ const string fragment = """
     }
     """;
 
-var checks = 0;
 var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
     "Documents", "Codex", $"Toy3D-Shaders-{Guid.NewGuid():N}");
 Directory.CreateDirectory(root);
@@ -105,8 +107,12 @@ try
         "shader_feature A A", "multi_compile A 1B", "shader_feature A = 1", "multi_compile A,B",
         "multi_compile _ A\n#pragma shader_feature A", "multi_compile _ A\n#pragma multi_compile _ A" })
         Reject(() => ShaderParser.ParseShader(inline.Replace(pragma, "#pragma " + invalid)), "invalid keyword sets");
-    var tooMany = string.Join("\n", Enumerable.Range(0, 11).Select(i => $"#pragma shader_feature M{i}"));
-    Reject(() => ShaderParser.ParseShader(inline.Replace(pragma, tooMany)), "excessive combinations");
+    var limit = string.Join("\n", Enumerable.Range(0, 10).Select(i => $"#pragma shader_feature M{i}"));
+    var maximum = ShaderParser.ParseShader(inline.Replace(pragma, limit));
+    Check(maximum.VariantCount == 1024 && Enumerable.Range(0, 1024).All(i =>
+        maximum.VariantIndex(maximum.Variant(i).EnabledKeywords.Reverse()) == i), "all 1024 indices at the keyword limit");
+    Reject(() => ShaderParser.ParseShader(inline.Replace(pragma, limit + "\n#pragma shader_feature EXTRA")),
+        "excessive combinations");
     var noSets = ShaderParser.ParseShader(inline.Replace(pragma, "// #pragma shader_feature COMMENTED"));
     Check(noSets.VariantCount == 1 && noSets.EnabledKeywords.Length == 0, "no keyword declarations");
     var choices = ShaderParser.ParseShader(inline.Replace(pragma, """
@@ -307,29 +313,9 @@ try
     VerifyCode(brightness);
     VerifyCode(procedural);
 
-    var resources = Path.Combine(AppContext.BaseDirectory, "resources");
-    var triangle = ShaderProgram.Load(Path.Combine(resources, "triangle.vert.spv"), Path.Combine(resources, "triangle.frag.spv"));
-    Check(triangle.Interface.Vertex.Inputs is [{ Format: Format.R32G32Sfloat }, { Format: Format.R32G32B32Sfloat }] &&
-        triangle.Interface.Material is { BlockSize: 32 } && triangle.Interface.PushConstants is [{ Size: 24 }],
-        "MSBuild triangle and host ABI");
-    var triangleStem = Path.Combine(resources, "triangle");
     hashes.Clear();
-    Check(triangle.Interface.Definition.KeywordSets is
-        [{ Kind: ShaderKeywordKind.MultiCompile }, { Kind: ShaderKeywordKind.ShaderFeature }] &&
-        triangle.Interface.Definition.EnabledKeywords.Length == 0, "compiled keyword sets and default");
-    foreach (bool unclamped in new[] { false, true })
-    foreach (string mode in new[] { "", "GRAYSCALE", "BGR" })
-    {
-        var keywords = new List<string>();
-        if (unclamped) keywords.Add("UNCLAMPED");
-        if (mode != "") keywords.Add(mode);
-        var item = ShaderVariant.Load(triangleStem, keywords);
-        Check(item.Interface.Material!.Binding == (mode == "GRAYSCALE" ? 1u : 0u) &&
-            item.Interface.Definition.Properties.Length == (mode == "GRAYSCALE" ? 2 : 3), "triangle conditional interface");
-        VerifyCode(item);
-    }
-    Check(hashes.Count == 7, "triangle shares one vertex across six fragment combinations");
-    Console.WriteLine($"PASS · {checks} shader checks");
+    TriangleShaderCases.Run(root, VerifyCode, runGpu: args.Length != 0);
+    Console.WriteLine($"PASS · {Count} shader checks · GPU {(args.Length == 0 ? "not requested" : "passed")}");
 
     void VerifyCode(ShaderVariant item)
     {
@@ -356,19 +342,6 @@ finally
     Directory.Delete(root);
 }
 
-void Check(bool success, string name)
-{
-    if (!success) throw new InvalidDataException("Failed: " + name);
-    checks++;
-}
-
-void Reject(Action invalid, string name)
-{
-    try { invalid(); }
-    catch (InvalidDataException) { checks++; return; }
-    throw new InvalidOperationException("Accepted: " + name);
-}
-
 void Validate(string path)
 {
     using var tool = Process.Start(new ProcessStartInfo("spirv-val")
@@ -377,4 +350,24 @@ void Validate(string path)
     })!;
     tool.WaitForExit();
     Check(tool.ExitCode == 0, Path.GetFileName(path));
+}
+
+internal static class ShaderChecks
+{
+    internal static int Count { get; private set; }
+
+    internal static void Check(bool success, string name)
+    {
+        if (!success) throw new InvalidDataException("Failed: " + name);
+        Count++;
+    }
+
+    internal static void Reject(Action invalid, string name) => Reject<InvalidDataException>(invalid, name);
+
+    internal static void Reject<T>(Action invalid, string name) where T : Exception
+    {
+        try { invalid(); }
+        catch (T) { Count++; return; }
+        throw new InvalidOperationException("Accepted: " + name);
+    }
 }
