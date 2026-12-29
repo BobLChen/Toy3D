@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- IntelliSense and build checks only. The running editor compiles these sources itself. -->
+    <ProjectReference Include="../../Editor/Toy3D.Editor.csproj" />
+  </ItemGroup>
+
+</Project>

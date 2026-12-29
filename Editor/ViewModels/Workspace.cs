@@ -23,6 +23,7 @@ public sealed partial class Workspace : ObservableObject
     private readonly Stopwatch _preview = new();
     private int _steps;
     private readonly WorkspaceFactory _factory;
+    internal WorkspaceFactory DockFactory => _factory;
     private readonly HashSet<IAsyncDisposable> _viewports = [];
 
     public Workspace()

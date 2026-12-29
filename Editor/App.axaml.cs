@@ -12,6 +12,11 @@ public sealed partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            // Carry smoke test and rendering failures through Avalonia's normal shutdown.
+            desktop.Exit += (_, e) =>
+            {
+                if (Environment.ExitCode != 0) e.ApplicationExitCode = Environment.ExitCode;
+            };
             desktop.MainWindow = new MainWindow();
         }
         base.OnFrameworkInitializationCompleted();

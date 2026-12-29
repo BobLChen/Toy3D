@@ -10,6 +10,7 @@ namespace Toy3D.Editor;
 public sealed partial class MainWindow : Window
 {
     private readonly Workspace _workspace = new();
+    private readonly EditorToolHost _tools;
     private bool _shuttingDown;
     private bool _disposed;
 
@@ -26,6 +27,18 @@ public sealed partial class MainWindow : Window
             drawing.DrawImage(Logo.Source!, new Rect(6, 3, 52, 58));
         Icon = new WindowIcon(icon);
         DataContext = _workspace;
+        var directory = Directory.Exists(HotReload.ScriptSources.Root)
+            ? Path.Combine(HotReload.ScriptSources.Root, "Editor")
+            : Path.Combine(AppContext.BaseDirectory, "Scripts", "Editor");
+        if (smokeTest && Environment.GetCommandLineArgs().Contains("--tools"))
+        {
+            var test = new EditorToolSmokeTest(this, _workspace);
+            _tools = new EditorToolHost(this, _workspace, test.Prepare(directory));
+            Opened += async (_, _) => await test.RunAsync();
+            return;
+        }
+
+        _tools = new EditorToolHost(this, _workspace, directory);
         if (smokeTest)
             Opened += async (_, _) => await new EditorSmokeTest(this, _workspace).RunAsync();
     }
@@ -39,7 +52,11 @@ public sealed partial class MainWindow : Window
         e.Cancel = true;
         if (_shuttingDown) return;
         _shuttingDown = true;
-        try { await _workspace.ShutdownAsync(); }
+        try
+        {
+            _tools.Dispose();
+            await _workspace.ShutdownAsync();
+        }
         catch (Exception ex)
         {
             Console.Error.WriteLine(ex);

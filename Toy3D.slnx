@@ -4,6 +4,7 @@
     <Project Path="Examples/Triangle/Triangle.csproj" />
   </Folder>
   <Folder Name="/Scripts/">
+    <Project Path="Scripts/Editor/Toy3D.EditorTools.csproj" />
     <Project Path="Scripts/Inspector/Toy3D.Inspector.csproj" />
     <Project Path="Scripts/Scene/Toy3D.Scene.csproj" />
   </Folder>

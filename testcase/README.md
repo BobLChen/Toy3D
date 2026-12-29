@@ -4,6 +4,8 @@
 
 [HotReload](HotReload/HotReload.csproj) 先递归核对 Player 和 Editor 的 MSBuild 编译项与 SDK 监听清单，再在临时目录写入 C# 源码，验证脚本模式的连续保存、原子替换、编译和激活失败恢复、增删文件、关闭时丢弃排队中的更新及旧程序集回收。运行 `dotnet run --project testcase/HotReload -c Release`，不需要 GPU。另见[编辑器测试与断点调试](../HotReload/README.md)。
 
+[EditorTools](EditorTools/EditorToolSmokeTest.cs) 使用真实的 Editor 窗口和临时脚本目录，检查从菜单新建 C# 工具、更新按钮及回调、修改子目录中的辅助类、错误恢复、保留输入值、浮动、重新停靠和删除。运行 `dotnet run --project Editor -c Debug -- --smoke-test --tools`，需要 Vulkan 1.4 设备。
+
 ## 运行显存测试
 
 在仓库根目录执行。第一条运行 CPU 端用例，依赖 NuGet 包中的 VMA 原生库，无需创建 Vulkan 设备。第二条包含全部 CPU 用例，另在支持 Vulkan 1.4 的设备上运行无窗口测试。

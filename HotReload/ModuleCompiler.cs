@@ -7,28 +7,34 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace Toy3D.HotReload;
 
-internal sealed record ModuleImage(byte[] Dll, byte[] Pdb, int ChangedFiles);
+internal sealed record ModuleImage(byte[] Dll, byte[] Pdb, IReadOnlySet<string> ChangedFiles);
 
 internal sealed class ModuleCompiler(string directory)
 {
-    // Both modules share the host's framework and already resolved application dependencies.
+    // Modules share the host's framework and already resolved application dependencies.
     private static readonly Lazy<ImmutableArray<MetadataReference>> References = new(() =>
         ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Where(path => Path.GetFileName(path) is not ("Toy3D.Inspector.dll" or "Toy3D.Scene.dll"))
             .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path)).ToImmutableArray());
 
-    private static readonly CSharpParseOptions ParseOptions = new(preprocessorSymbols: ["DEBUG", "TRACE", "NET", "NET11_0", "NET11_0_OR_GREATER"]);
+    private static readonly CSharpParseOptions ParseOptions = new(preprocessorSymbols: [
+#if DEBUG
+        "DEBUG",
+#endif
+        "TRACE", "NET", "NET11_0", "NET11_0_OR_GREATER",
+    ]);
     private readonly string _name = $"Toy3D.{Path.GetFileName(directory)}.Live";
     private CSharpCompilation? _compilation;
 
     public ModuleImage? Compile(CancellationToken cancellation)
     {
+        bool first = _compilation == null;
         _compilation ??= CSharpCompilation.Create(_name, references: References.Value,
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
                 optimizationLevel: OptimizationLevel.Debug, nullableContextOptions: NullableContextOptions.Enable));
         var next = _compilation;
         var previous = next.SyntaxTrees.ToDictionary(tree => tree.FilePath);
-        int changed = 0;
+        var changed = new HashSet<string>(StringComparer.Ordinal);
         foreach (var path in Sources(directory))
         {
             cancellation.ThrowIfCancellationRequested();
@@ -44,10 +50,10 @@ internal sealed class ModuleCompiler(string directory)
             {
                 next = next.AddSyntaxTrees(CSharpSyntaxTree.ParseText(text, ParseOptions, path, cancellation));
             }
-            changed++;
+            changed.Add(path);
         }
-        changed += previous.Count;
-        if (changed == 0 && !next.SyntaxTrees.IsEmpty) return null;
+        changed.UnionWith(previous.Keys);
+        if (!first && changed.Count == 0) return null;
         _compilation = next.RemoveSyntaxTrees(previous.Values);
 
         using var dll = new MemoryStream();

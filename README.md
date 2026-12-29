@@ -23,6 +23,7 @@ Runtime 类库不依赖窗口框架。Player 可以独立构建和运行，无�
 
 [工作区](Editor/ViewModels/WorkspaceFactory.cs) 使用 Avalonia、Dock.Avalonia 和 CommunityToolkit.Mvvm。面板可拖动停靠，点击 **Reset layout** 恢复初始布局。
 
+- **Tools → New C# Window…** 创建纯 C# 工具。编辑 [Scripts/Editor](Scripts/Editor/README.md) 下的源码并保存，Editor 自动编译并打开或更新停靠窗口。Debug 和 Release 都支持。可从 **Tools → Scene → Transform Nudge** 体验[移动与旋转工具](Scripts/Editor/TransformNudge.cs)。
 - **View → Font size** 可即时切换 Small（默认 11）、Medium（12）和 Large（13）。数字为正文的逻辑像素大小，跟随系统 DPI 缩放。Editor 会记住当前用户的选择，Scene 缩放单独控制。
 - **Hierarchy / Inspector** 搜索并选择 Triangle，用眼睛图标切换可见性。属性面板按 Transform、Mesh Renderer 和 Shaders 分组，可调整位置、角度、缩放及 Buffer 分配算法。属性改动仅在本次会话内生效。
 - **Scene** 左上角工具依次为选择、移动、旋转和缩放。选择变换工具后，在视口内按住左键拖动即可调整三角形。滚轮缩放视图，**Ctrl+0** 恢复 100%，**Ctrl+G** 切换网格。

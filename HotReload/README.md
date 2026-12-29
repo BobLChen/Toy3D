@@ -9,18 +9,21 @@
 | Visual Studio 2026 默认配置，Debug + F5 | 一边修改一边断点调试。要在运行时每次保存就应用，在 IDE 的 Hot Reload 设置中启用一次 **Apply on file save** |
 | 普通 Debug 启动 | [DevelopmentSession](DevelopmentSession.cs) 自动启动 SDK 的 `dotnet watch`，关闭窗口时一并退出。内层构建放在各自的 `obj/watch`，避免 Windows 文件锁 |
 | `dotnet watch --project Editor` 或 `dotnet watch --project Toy3D.csproj` | 直接使用 SDK 监听。关闭窗口后 SDK 继续等待改动，按 Ctrl+C 退出 |
-| Release | 静态编译，不携带运行时编译器或启动文件监听 |
+| Release | 宿主静态编译。Editor 仍会编译和监听自定义工具，Player 不携带运行时编译器 |
+
+**自定义工具有独立的保存流程。** 无论使用哪种启动配置，[Scripts/Editor](../Scripts/Editor/README.md) 中的 C# 都由 Editor 自动编译，无需启用 IDE 的 Hot Reload 选项。新增窗口只需一个带有 `[MenuItem]` 的 `EditorWindow` 类。下面的项目引用规则适用于宿主代码。
 
 [dotnet watch](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-watch) 以 MSBuild 的 `Compile` 项和递归的 `ProjectReference` 为依据。Visual Studio 使用解决方案中对应的项目。以后新增代码只需遵循正常的编译规则。
 
 - 在 Editor、Runtime、Player、Memory、Profiling、VulkanMemory、HotReload 或已有脚本项目内新增子目录和 `.cs`，无需登记文件、类型或回调。Player 源码位于 `Player/**/*.cs`。修改共享代码会更新引用它的运行实例。
-- 新库按正常依赖关系添加 `ProjectReference`，重新构建启动后自动纳入范围。独立的 Examples、testcase、Tools 不会加载进 Editor 或 Player。放在编译项以外的文件、`bin` 和 `obj` 也不属于业务源码。
+- 新库按正常依赖关系添加 `ProjectReference`，重新构建启动后自动纳入范围。独立的 Examples、testcase、Tools 项目不会加载进 Editor 或 Player。放在编译项以外的文件、`bin` 和 `obj` 也不属于业务源码。
 - 冒烟测试和定帧采集参数 `--smoke-test`、`--profile-frames` 跳过自动启动器，按原命令结束。
 
 ## 如何确认生效
 
 | 修改位置 | 可以尝试的改动 | 预期结果 |
 | --- | --- | --- |
+| [TransformNudge.cs](../Scripts/Editor/TransformNudge.cs) | 把 `"Rotate right"` 改成 `"Clockwise"` | **Transform Nudge** 自动显示，按钮文字更新 |
 | [Workspace.cs](../Editor/ViewModels/Workspace.cs) | 修改 `ZoomLabel` 的返回文本 | Scene 右下角的缩放标签更新 |
 | [QuickActions.cs](../Scripts/Inspector/QuickActions.cs) | 把 `"+15°"` 与 `rotate(15)` 一起改成 30 度 | Inspector 重新创建 **Quick Actions**，新按钮可直接点击 |
 | [Motion.cs](../Scripts/Scene/Motion.cs) | 把最后的 `: 0` 改成 `: 50` | 停止预览时，Scene 和 Player 里的三角形偏转 50 度 |
@@ -36,17 +39,18 @@ SDK 或 Visual Studio 生成增量 IL、元数据和调试信息。[SceneScript]
 2. 在断点暂停时编辑、保存并继续，下一次调用会使用更新后的代码。也可以在运行中使用[保存时应用更改](https://learn.microsoft.com/en-us/visualstudio/debugger/edit-and-continue)或点击火焰按钮。
 3. `dotnet watch` 已经给进程应用原生补丁后，Visual Studio 可能[拒绝再附加调试器](https://github.com/dotnet/AspNetCore.Docs/issues/23864)。需要全项目断点调试时请从 F5 开始。
 
-保留 **Toy3D.Editor (Scripts)** 和 **Toy3D (Scripts)** 启动配置，适合需要先重载脚本再附加到进程的场景。命令行示例为 `dotnet run --project Editor -c Debug --launch-profile "Toy3D.Editor (Scripts)"`。只有这个可选模式把范围限制在 `Scripts/Inspector` 和 `Scripts/Scene`，Player 只加载场景脚本。
+保留 **Toy3D.Editor (Scripts)** 和 **Toy3D (Scripts)** 启动配置，适合需要先重载脚本再附加到进程的场景。命令行示例为 `dotnet run --project Editor -c Debug --launch-profile "Toy3D.Editor (Scripts)"`。此配置下 Editor 监听 `Scripts/Inspector`、`Scripts/Scene` 和 `Scripts/Editor`，Player 只加载场景脚本。
 
 这个模式用 [Roslyn](ModuleCompiler.cs) 复用未改动的语法树，合并 120 ms 内的保存事件，在后台重新发射受影响模块和 Portable PDB。[LiveModule](LiveModule.cs) 通过[可回收的 AssemblyLoadContext](https://learn.microsoft.com/en-us/dotnet/standard/assembly/unloadability) 替换入口。编译、入口绑定或首次构造 UI 失败时保留上一版。需要跨版本保留的数据放在宿主中，避免旧代码持有外部事件订阅或计时器。用 Visual Studio 附加到 `Toy3D.Editor.exe` 或 `Toy3D.exe` 后，如果旧断点不再命中，在新源码行用 F9 重新设置。
 
-只对可信工程开启开发模式，脚本与宿主拥有相同的进程权限。
+脚本与宿主拥有相同的进程权限。只在可信工程中运行 Editor 或启用 Player 的开发模式。
 
 ## 自动检查
 
 ```powershell
 dotnet run --project testcase/HotReload -c Release
 dotnet run --project Editor -c Debug -- --smoke-test
+dotnet run --project Editor -c Debug -- --smoke-test --tools
 ```
 
-第一条从两个启动项目递归读取实际编译项，逐项对照 SDK 的监听清单，再检查脚本模式的连续保存、错误恢复和旧版本回收。第二条在 Vulkan 窗口里操作 Inspector，并在重置布局后再次检查。
+第一条从两个启动项目递归读取实际编译项，逐项对照 SDK 的监听清单，再检查脚本模式的连续保存、错误恢复和旧版本回收。第二条在 Vulkan 窗口里操作 Inspector，并在重置布局后再次检查。第三条验证自定义窗口的新建、保存、错误恢复、停靠和删除。

@@ -17,6 +17,11 @@
     <DataTemplate DataType="vm:ProjectPanel">
       <views:ProjectView DataContext="{Binding Workspace}" />
     </DataTemplate>
+    <DataTemplate DataType="vm:EditorToolPanel">
+      <ScrollViewer Background="{StaticResource Surface}" HorizontalScrollBarVisibility="Auto">
+        <ContentControl Content="{Binding View}" HorizontalContentAlignment="Stretch" />
+      </ScrollViewer>
+    </DataTemplate>
     <DataTemplate DataType="vm:ConsolePanel">
       <views:ConsoleView DataContext="{Binding Workspace}" />
     </DataTemplate>

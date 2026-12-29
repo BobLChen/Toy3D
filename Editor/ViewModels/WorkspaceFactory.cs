@@ -23,6 +23,8 @@ public sealed class ConsolePanel(Workspace workspace) : Panel(workspace);
 
 internal sealed class WorkspaceFactory(Workspace workspace) : Factory
 {
+    internal ConsolePanel Console { get; private set; } = null!;
+
     public override IRootDock CreateLayout()
     {
         var scene = new ScenePanel(workspace)
@@ -39,9 +41,10 @@ internal sealed class WorkspaceFactory(Workspace workspace) : Factory
         const double sidebar = 0.215;
         var upper = Split(Orientation.Horizontal, 0.76,
             Pane(new HierarchyPanel(workspace), "Hierarchy", Alignment.Left, sidebar), viewport);
+        Console = new ConsolePanel(workspace);
         var lower = Split(Orientation.Horizontal, 0.24,
             Pane(new ProjectPanel(workspace), "Project", Alignment.Bottom, sidebar),
-            Pane(new ConsolePanel(workspace), "Console", Alignment.Bottom, 1 - sidebar));
+            Pane(Console, "Console", Alignment.Bottom, 1 - sidebar));
         var body = Split(Orientation.Horizontal, 1,
             Split(Orientation.Vertical, 0.775, upper, lower),
             Pane(new InspectorPanel(workspace), "Inspector", Alignment.Right, 0.225));

@@ -59,6 +59,7 @@
             <Separator />
             <MenuItem Header="Reset layout" Command="{Binding ResetLayoutCommand}" />
           </MenuItem>
+          <MenuItem x:Name="ToolsMenu" Header="_Tools" />
         </Menu>
       </StackPanel>
       <Border Classes="group" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -100,7 +101,11 @@
       </StackPanel>
       <Border Grid.Column="1" Classes="divider" Height="13" />
       <ui:Glyph Grid.Column="2" Kind="Gpu" Classes="small" Foreground="{StaticResource Muted}" Margin="2,0,6,0" />
-      <TextBlock Grid.Column="3" Text="{Binding Device}" Classes="note" TextTrimming="CharacterEllipsis" />
+      <DockPanel Grid.Column="3">
+        <Button x:Name="ToolError" DockPanel.Dock="Right" Classes="flat" IsVisible="False"
+                Foreground="{StaticResource Red}" Height="19" Margin="0,0,8,0" Content="C# error · Show console" />
+        <TextBlock Text="{Binding Device}" Classes="note" TextTrimming="CharacterEllipsis" />
+      </DockPanel>
       <ui:Glyph Grid.Column="4" Kind="Renderer" Classes="small" Foreground="{StaticResource Muted}" />
       <TextBlock Grid.Column="5" Text="{Binding Resolution}" Classes="label" Margin="6,0,10,0" />
     </Grid>
