@@ -7,6 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="BufferMemory" />
     <ProjectReference Include="../Memory/BufferRanges.csproj" />
     <PackageReference Include="Silk.NET.Vulkan" Version="2.23.0" />
     <PackageReference Include="piko.VulkanMemoryAllocator.Silk.NET" Version="0.0.6" />

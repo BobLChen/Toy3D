@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
 using BufferRanges;
 using VulkanMemory;
 
@@ -5,14 +7,24 @@ if (args is not ([] or ["--gpu"]))
 {
     throw new ArgumentException("Expected no arguments or --gpu.");
 }
+CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+Console.WriteLine("# Buffer 分配算法实测\n");
+#if DEBUG
+Console.WriteLine("Debug 构建，仅供功能检查。性能对比请使用 Release。\n");
+#else
+Console.WriteLine("Release 构建，关闭分层编译。\n");
+#endif
+Console.WriteLine($"{RuntimeInformation.FrameworkDescription} · {RuntimeInformation.OSDescription} · {RuntimeInformation.ProcessArchitecture} · {Environment.ProcessorCount} 个逻辑处理器\n");
 AllocationStrategy[] strategies = [BufferAlgorithms.Tlsf, BufferAlgorithms.FirstFit, BufferAlgorithms.Linear];
 foreach (var strategy in strategies)
 {
     CheckRanges(strategy);
-    Console.WriteLine($"{strategy.Name} aligned allocations and releases passed.");
 }
 CheckPool();
-Console.WriteLine("Strategy changes, deferred release and stale slice checks passed.");
+Console.WriteLine("三种算法的基础回归、运行中切换、延迟回收和失效句柄检查通过。\n");
+StressCases.Run(strategies);
+PerformanceCases.Run(strategies);
+MemoryCases.Run(strategies);
 if (args.Length != 0)
 {
     GpuCopy.Run(strategies);

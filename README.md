@@ -35,7 +35,7 @@ dotnet run -c Release
 dotnet run -c Release -- --allocator first-fit
 ```
 
-[显存管理与测试](VulkanMemory/README.md) 说明如何为不同用途的池选择算法、接入自定义策略，以及按 Fence 完成进度释放区间。
+[显存管理与测试](VulkanMemory/README.md) 说明如何为不同用途的池选择算法、接入自定义策略，以及按 Fence 完成进度释放区间。查看 [testcase 测试说明](testcase/README.md) 和[三种分配算法的实测报告](testcase/BufferMemory/RESULTS.md)，可比较分配与释放耗时、CPU 元数据开销和设备内存峰值。
 
 ### 代码与资源
 

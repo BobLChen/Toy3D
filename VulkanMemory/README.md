@@ -31,7 +31,7 @@ pool.Collect(completedSubmission);
 - 长度和偏移按字节计算，对齐值须为 2 的幂。池会考虑 Uniform、Storage 偏移和非一致性映射的缓存粒度。其他用途的额外对齐由调用方指定。
 - 在同一线程操作设备分配器和池。每个池使用一条单调递增的完成时间线，提交序号从 1 开始。多个队列共享时，先合并完成信号，确保该序号及以前的所有使用都已结束。
 - `Retire` 后所有副本均失效。只有从未提交的区间才能传 0。每次确认完成进度后调用 `Collect`，不能用刚提交的序号代替完成序号。
-- 退出时确认 GPU 完成，归还所有区间并回收，再依次释放池、`VmaDevice` 和 Vulkan 逻辑设备。完整用例见 [TriangleRenderer](../TriangleRenderer.cs) 和 [GPU 复制测试](../Tests/BufferMemory/GpuCopy.cs)。
+- 退出时确认 GPU 完成，归还所有区间并回收，再依次释放池、`VmaDevice` 和 Vulkan 逻辑设备。完整用例见 [TriangleRenderer](../TriangleRenderer.cs) 和 [GPU 复制测试](../testcase/BufferMemory/GpuCopy.cs)。
 
 ### 增加算法或替换后端
 
@@ -46,11 +46,11 @@ pool.SwitchStrategy(strategy);
 
 ### 验证
 
-在仓库根目录运行。第一条命令覆盖三种算法的随机分配、对齐、切换、延迟释放和失效句柄，无需 GPU。第二条增加 Vulkan 1.4 无窗口测试，将切换前后分配的区间放在同一次提交里复制，等待 Fence 后逐字节比对。
+在仓库根目录运行。第一条命令覆盖三种算法的边界、随机分配、切换和延迟释放，输出各算法的耗时和元数据开销，无需 GPU。第二条增加 Vulkan 1.4 设备 Buffer 压力测试与 Fence 同步读回。详见[测试方法](../testcase/README.md)和[实测报告](../testcase/BufferMemory/RESULTS.md)。
 
 ```powershell
-dotnet run --project Tests/BufferMemory/BufferMemory.csproj -c Release
-dotnet run --project Tests/BufferMemory/BufferMemory.csproj -c Release -- --gpu
+dotnet run --project testcase/BufferMemory/BufferMemory.csproj -c Release
+dotnet run --project testcase/BufferMemory/BufferMemory.csproj -c Release -- --gpu
 ```
 
 本项目通过第三方绑定 [piko.VulkanMemoryAllocator.Silk.NET 0.0.6](https://www.nuget.org/packages/piko.VulkanMemoryAllocator.Silk.NET/0.0.6) 调用 AMD VMA。包内包含 `win-x64`、`linux-x64` 和 `osx-arm64` 原生库。TLSF 和 Linear 使用 [VMA Virtual Allocator](https://gpuopen-librariesandsdks.github.io/VulkanMemoryAllocator/html/virtual_allocator.html) 管理偏移量。

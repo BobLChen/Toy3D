@@ -6,7 +6,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <DefaultItemExcludes>$(DefaultItemExcludes);Examples/**;Memory/**;Profiling/**;Tests/**;Tools/**;VulkanMemory/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Examples/**;Memory/**;Profiling/**;testcase/**;Tests/**;Tools/**;VulkanMemory/**</DefaultItemExcludes>
     <SilkNetVersion>2.23.0</SilkNetVersion>
     <VulkanShaderCompiler Condition="'$(VulkanShaderCompiler)' == ''">glslc</VulkanShaderCompiler>
   </PropertyGroup>

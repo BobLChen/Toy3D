@@ -7,6 +7,7 @@ internal static unsafe class GpuCopy
 {
     public static void Run(AllocationStrategy[] strategies)
     {
+        Console.WriteLine("## 实际 Vulkan Buffer 测试\n");
         using var vk = Vk.GetApi();
         var app = new ApplicationInfo { SType = StructureType.ApplicationInfo, ApiVersion = Vk.MakeVersion(1, 4, 0) };
         var create = new InstanceCreateInfo { SType = StructureType.InstanceCreateInfo, PApplicationInfo = &app };
@@ -27,8 +28,18 @@ internal static unsafe class GpuCopy
             Check(vk.CreateDevice(gpu, &deviceInfo, null, out var device));
             try
             {
-                using var memory = new VmaDevice(vk, instance, gpu, device, app.ApiVersion);
-                Copy(vk, device, family, memory, strategies);
+                Console.WriteLine("\n每轮填满 512 个槽位，隔项释放和回填 3 次，再全部释放。容量单位为 MB，分别取各次填充后的峰值。\n");
+                Console.WriteLine("| 算法 | 分配 | 释放 | 有效数据峰值 | VMA 分配峰值 | VkDeviceMemory 峰值 | 池清空后 VMA 分配 |");
+                Console.WriteLine("|---|---:|---:|---:|---:|---:|---:|");
+                foreach (var strategy in strategies)
+                {
+                    using var memory = new VmaDevice(vk, instance, gpu, device, app.ApiVersion);
+                    GpuPoolCases.Run(memory, strategy);
+                    if (memory.GetMemoryUsage().AllocationBytes != 0)
+                        throw new InvalidOperationException("VMA allocations survived pool disposal.");
+                }
+                using var transfers = new VmaDevice(vk, instance, gpu, device, app.ApiVersion);
+                Copy(vk, device, family, transfers, strategies);
             }
             finally
             {
@@ -39,7 +50,6 @@ internal static unsafe class GpuCopy
         {
             vk.DestroyInstance(instance, null);
         }
-        Console.WriteLine("GPU copies across live allocator changes and fence collection passed.");
     }
 
     private static (PhysicalDevice, uint) FindDevice(Vk vk, Instance instance, uint version)
@@ -76,8 +86,8 @@ internal static unsafe class GpuCopy
 
     private static void Copy(Vk vk, Device device, uint family, VmaDevice memory, AllocationStrategy[] strategies)
     {
-        using var upload = memory.CreatePool(4096, BufferUsageFlags.TransferSrcBit, BufferAccess.Upload, strategies[0]);
-        using var readback = memory.CreatePool(4096, BufferUsageFlags.TransferDstBit, BufferAccess.Readback, strategies[0]);
+        using var upload = memory.CreatePool(2UL << 20, BufferUsageFlags.TransferSrcBit, BufferAccess.Upload, strategies[0]);
+        using var readback = memory.CreatePool(2UL << 20, BufferUsageFlags.TransferDstBit, BufferAccess.Readback, strategies[0]);
         var transfers = new List<(BufferSlice Source, BufferSlice Target, byte[] Expected)>();
         var poolInfo = new CommandPoolCreateInfo { SType = StructureType.CommandPoolCreateInfo, QueueFamilyIndex = family };
         Check(vk.CreateCommandPool(device, &poolInfo, null, out var pool));
@@ -95,14 +105,17 @@ internal static unsafe class GpuCopy
             var begin = new CommandBufferBeginInfo { SType = StructureType.CommandBufferBeginInfo };
             Check(vk.BeginCommandBuffer(command, &begin));
             var random = new Random(42);
+            int[] sizes = [4, 12, 16, 24, 64, 192, 252, 256, 260, 768, 4092, 4096, 4100, 16_384, 65_536, 262_144];
             foreach (var strategy in strategies)
             {
                 upload.SwitchStrategy(strategy);
-                for (int i = 0; i < 2; i++)
+                readback.SwitchStrategy(strategy);
+                for (int i = 0; i < 256; i++)
                 {
-                    var source = upload.Allocate(64, 16);
-                    var target = readback.Allocate(64, 16);
-                    var data = new byte[64];
+                    int size = sizes[i % sizes.Length];
+                    var source = upload.Allocate((ulong)size, 16);
+                    var target = readback.Allocate((ulong)size, 256);
+                    var data = new byte[size];
                     transfers.Add((source, target, data));
                     random.NextBytes(data);
                     upload.Write(source, data);
@@ -133,13 +146,15 @@ internal static unsafe class GpuCopy
             upload.Collect(1);
             if (upload.PendingCount != 0 || upload.BlockCount != 1)
                 throw new InvalidOperationException("Inactive blocks survived collection.");
-            var bytes = new byte[64];
+            var scratch = new byte[sizes.Max()];
             foreach (var transfer in transfers)
             {
+                var bytes = scratch.AsSpan(0, transfer.Expected.Length);
                 readback.Read(transfer.Target, bytes);
-                if (!bytes.AsSpan().SequenceEqual(transfer.Expected))
+                if (!bytes.SequenceEqual(transfer.Expected))
                     throw new InvalidOperationException("Incorrect GPU readback.");
             }
+            Console.WriteLine($"\n三种算法共复制 {transfers.Count} 个区间，覆盖 {sizes.Length} 档尺寸。切换算法、Fence 延迟回收和逐字节比对通过。");
         }
         finally
         {

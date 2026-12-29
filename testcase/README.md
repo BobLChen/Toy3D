@@ -1,0 +1,41 @@
+# Toy3D 测试用例
+
+[BufferMemory](BufferMemory/BufferMemory.csproj) 集中测试 TLSF、First Fit 和 Linear，包含原来的 Buffer 回归测试。[本机实测报告](BufferMemory/RESULTS.md) 包含分配、释放、内存占用和 GPU 读回结果。
+
+## 运行
+
+在仓库根目录执行。第一条运行 CPU 端用例，依赖 NuGet 包中的 VMA 原生库，无需创建 Vulkan 设备。第二条包含全部 CPU 用例，另在支持 Vulkan 1.4 的设备上运行无窗口测试。
+
+```powershell
+dotnet run --project testcase/BufferMemory -c Release
+dotnet run --project testcase/BufferMemory -c Release -- --gpu
+```
+
+程序在控制台输出 Markdown 表格，断言失败时返回非零退出码。性能比较请使用 Release 构建，测试项目已关闭分层编译。机器负载、CPU 频率、运行库与驱动版本都会影响读数。每项测量使用 1024 进制的 KB 和 MB。
+
+## 分配行为
+
+- [基础回归](BufferMemory/Program.cs) 检查中间空洞、非法对齐、重复释放、失效句柄、跨池误用、算法切换和提交序号乱序回收。
+- [边界测试](BufferMemory/StressCases.cs) 逐字节覆盖 1 至 4,096 B，并增加 2 的幂附近和 1.5 倍的尺寸，最大 64 MB。每个尺寸在 1 B 至 64 KB 的 17 档对齐下都先放一个 1 B 前缀，强制测试非零偏移。单独检查跨 4 GB 的 64 位偏移。这些都是虚拟区间。
+- [压力测试](BufferMemory/StressCases.cs) 分为 1–256 B、257 B–4 KB、4–64 KB、64 KB–1 MB、1–16 MB、16–64 MB、跨数量级混合七组。每组跑四种释放顺序，每种使用种子 1234 至 1237。每条轨迹有 128 个槽位、16,384 次申请。每次检查对齐、边界和重叠，结束后申请整个块验证回收。
+- 每种算法接收相同的尺寸、对齐和槽位序列。固定容量下，申请未满足时该槽位留空，后续轨迹不变。每八轮清空一次，栈模式每轮逆序释放。FIFO 依次替换，Random 随机替换，Holes 保留奇数槽位、重复替换偶数槽位。每种算法的压力测试共 1,835,008 次申请。表中未满足的请求包含可用空间不足、对齐、碎片及复用规则的影响。
+
+## 耗时与内存口径
+
+[性能测试](BufferMemory/PerformanceCases.cs) 直接调用生产代码的 `IRangeAllocator.TryAllocate` 和 `Free`，包含 C# 容器和原生调用开销。各算法重放种子 2026 预先生成的同一批请求。容量按最坏对齐填充预留，任何一次分配失败都会终止计时。计时期间不生成随机数、不做重叠扫描、不调用 GPU。每组预热 16 批，正式测 320 批。
+
+- 常规批次分配 512 次后全部释放。回填批次分配 512 个区间，释放偶数项，再申请 256 个区间，最后打乱剩余区间的释放顺序。七组计时合计每种算法各分配和释放 1,228,800 次。
+- 计时以批次为单位，用 `Stopwatch.GetTimestamp` 的差值除以实际操作数。P50 和 P95 描述一批操作的平均耗时分布。吞吐量取分配与释放总次数除以总计时时长。热循环新增量只统计当前线程的托管分配，不能据此推断原生分配量。
+
+[内存测试](BufferMemory/MemoryCases.cs) 单独测量 32 MB 虚拟块的分配器状态，使用 0、64、1,024、4,096 个活跃区间。分别放大到 256、256、64、16 个分配器再取平均。调用方的偏移数组预先分配，并保留到最后一个快照之后。
+
+- 托管存活量用 [GC.GetTotalMemory](https://learn.microsoft.com/dotnet/api/system.gc.gettotalmemory) 在基线、填充后和全部释放后三个阶段分别执行完整 GC，再按堆大小差值估算。托管累计新增量来自 `GC.GetAllocatedBytesForCurrentThread`，包含创建、填充和释放期间已经废弃的旧数组。
+- TLSF 和 Linear 的原生占用取 [Windows HeapSummary](https://learn.microsoft.com/windows/win32/api/heapapi/nf-heapapi-heapsummary) 的默认进程堆已分配字节差值。它包含运行库开销，也可能受同进程其他原生分配影响。报告列出销毁后相对基线的差值，供判断噪声。系统不支持该接口时以“—”标注缺失值。First Fit 只使用托管容器。
+- [VMA 3.4.0 虚拟块源码](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/blob/v3.4.0/include/vk_mem_alloc.h#L9555-L9572) 为内部元数据分配器传入空回调。只统计虚拟块创建回调会漏掉增长的内部存储。
+- 释放后保留量在全部区间归还、分配器仍存活时采样。容器和内部元数据池可保留容量供复用。平均每区间包含分配器固定成本。以上数据均不包含 Buffer 内容、设备内存和 `BufferPool` 的提交回收队列。
+
+## GPU 验证
+
+[设备内存测试](BufferMemory/GpuPoolCases.cs) 为每种算法单独创建 VMA 分配器和 2 MB 一块的设备 Buffer 池，128 轮共分配并释放 163,840 个真实区间。每轮有一个整块请求，其余尺寸随机覆盖 1 B 至 256 KB 的多个数量级。每轮完整填充一次，再隔项释放、回填三次。分别记录各次填充后的用户有效字节、[VMA 分配字节和底层设备内存块字节](https://gpuopen-librariesandsdks.github.io/VulkanMemoryAllocator/html/statistics.html)。采样局限于该 VMA 实例，不能用于推断整张显卡的驻留量。
+
+[GPU 复制测试](BufferMemory/GpuCopy.cs) 在同一次提交里复制三种算法的 768 个区间，尺寸从 4 B 到 256 KB。切换策略后检查未完成的区间仍被保留，等待 Fence，再逐字节核对每次读回。
