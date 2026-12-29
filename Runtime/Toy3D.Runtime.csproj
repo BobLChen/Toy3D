@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Toy3D.ShaderTests" />
+    <ProjectReference Include="../Assets/Toy3D.Assets.csproj" />
     <ProjectReference Include="../Core/Toy3D.Core.csproj" />
     <ProjectReference Include="../Shaders/Toy3D.Shaders.csproj" />
     <ProjectReference Include="../Tools/ShaderCompiler/Toy3D.ShaderCompiler.csproj"

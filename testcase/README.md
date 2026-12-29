@@ -27,6 +27,10 @@ dotnet run --project testcase/Core -c Debug -- objects reflection serialization
 
 另运行 `dotnet run --project Editor -c Debug -- --smoke-test` 可验证真实 Inspector、场景读写、非法关键字回滚和 Player 文档，需 Vulkan 1.4 设备。测试生成的文件位于用户目录下的 `Documents/Codex`，路径输出到终端，用毕自动清理。
 
+## 运行资源测试
+
+`dotnet run --project testcase/Assets -c Release` 测试 128 次并发请求的单次加载、取消、引用释放和预算回收。临时工程覆盖同内容去重、路径越界拒绝、重命名、增量构建、损坏文件、依赖图校验、真实 Shader 包含文件变化、失败保留上一版以及文件监视。需要 PATH 中的 `glslc`。输出的分配量只统计调用线程。
+
 ## 运行着色器测试
 
 [着色器测试](Shaders/Program.cs) 使用 .NET 11 SDK 和 PATH 中的 `glslc`、`spirv-val`。第一条命令无需 GPU。第二条包含全部 CPU 测试，还需要支持 Vulkan 1.4 和 RGBA32F 颜色附件的设备。Debug 构建会尝试启用 Vulkan 校验层。指定 `--gpu` 时设备不可用会导致测试失败。

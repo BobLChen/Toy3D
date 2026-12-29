@@ -9,14 +9,17 @@
     <Project Path="Scripts/Scene/Toy3D.Scene.csproj" />
   </Folder>
   <Folder Name="/Tools/">
+    <Project Path="Tools/AssetBuilder/Toy3D.AssetBuilder.csproj" />
     <Project Path="Tools/ShaderCompiler/Toy3D.ShaderCompiler.csproj" />
   </Folder>
   <Folder Name="/testcase/">
+    <Project Path="testcase/Assets/Toy3D.AssetTests.csproj" />
     <Project Path="testcase/BufferMemory/BufferMemory.csproj" />
     <Project Path="testcase/Core/Toy3D.CoreTests.csproj" />
     <Project Path="testcase/HotReload/HotReload.csproj" />
     <Project Path="testcase/Shaders/Toy3D.ShaderTests.csproj" />
   </Folder>
+  <Project Path="Assets/Toy3D.Assets.csproj" />
   <Project Path="Core/Toy3D.Core.csproj" />
   <Project Path="Editor/Toy3D.Editor.csproj" />
   <Project Path="HotReload/Toy3D.HotReload.csproj" />

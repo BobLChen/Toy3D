@@ -1,0 +1,108 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Toy3D.Assets;
+
+public sealed record ProjectSettings(string Name, string? StartupScene = null, int Version = 1, int CacheMB = 64);
+
+public sealed class ProjectPaths
+{
+    public const string SettingsFile = "Project.toyproject";
+    public const int MaxFile = 256 * 1024 * 1024;
+    public static JsonSerializerOptions Json { get; } = new()
+    {
+        WriteIndented = true, AllowDuplicateProperties = false, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        MaxDepth = 32, Converters = { new JsonStringEnumConverter() },
+    };
+
+    public string Root { get; }
+    public string Sources => Resolve(Root, "Assets");
+    public string Library => Resolve(Root, "Library");
+    public string Manifest => Resolve(Library, "catalog.json");
+    public ProjectSettings Settings { get; private set; }
+
+    public ProjectPaths(string root)
+    {
+        Root = Path.GetFullPath(root);
+        Settings = ReadJson<ProjectSettings>(Resolve(Root, SettingsFile));
+        Validate(Settings);
+    }
+
+    public static ProjectPaths Create(string root, string name)
+    {
+        var settings = new ProjectSettings(name);
+        Validate(settings);
+        Directory.CreateDirectory(root);
+        using (var file = new FileStream(Resolve(root, SettingsFile), FileMode.CreateNew, FileAccess.Write))
+            JsonSerializer.Serialize(file, settings, Json);
+        var project = new ProjectPaths(root);
+        Directory.CreateDirectory(project.Sources);
+        Directory.CreateDirectory(project.Library);
+        return project;
+    }
+
+    public void Configure(ProjectSettings settings)
+    {
+        Validate(settings);
+        WriteAtomic(Resolve(Root, SettingsFile), JsonSerializer.SerializeToUtf8Bytes(settings, Json));
+        Settings = settings;
+    }
+
+    private static void Validate(ProjectSettings settings)
+    {
+        if (settings.Version != 1 || string.IsNullOrWhiteSpace(settings.Name) || settings.CacheMB is < 0 or > 4096)
+            throw new InvalidDataException("Invalid project configuration.");
+        if (settings.StartupScene != null) Normalize(settings.StartupScene);
+    }
+
+    public static string Normalize(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || Path.IsPathRooted(path)) throw new InvalidDataException("Expected a relative path.");
+        string normalized = path.Replace('\\', '/');
+        foreach (var part in normalized.Split('/'))
+            if (part is "" or "." or ".." || part.EndsWith('.') || part.EndsWith(' ') ||
+                part.IndexOfAny([':', '*', '?', '"', '<', '>', '|']) >= 0 || part.Any(char.IsControl))
+                throw new InvalidDataException("Invalid project path.");
+        return normalized;
+    }
+
+    public static string Resolve(string root, string relative)
+    {
+        string path = Path.GetFullPath(root);
+        foreach (var part in Normalize(relative).Split('/'))
+        {
+            path = Path.Combine(path, part);
+            if ((File.Exists(path) || Directory.Exists(path)) && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidDataException("Project paths cannot follow links.");
+        }
+        return path;
+    }
+
+    public static T ReadJson<T>(string path) where T : class
+    {
+        try { return JsonSerializer.Deserialize<T>(ReadBytes(path, 16 * 1024 * 1024), Json)
+            ?? throw new InvalidDataException("Missing JSON object."); }
+        catch (JsonException ex) { throw new InvalidDataException($"Invalid {Path.GetFileName(path)}.", ex); }
+    }
+
+    public static byte[] ReadBytes(string path, int max = MaxFile)
+    {
+        using var input = File.OpenRead(path);
+        if (input.Length > max) throw new InvalidDataException("File exceeds size limit.");
+        var bytes = new byte[checked((int)input.Length)];
+        input.ReadExactly(bytes);
+        return bytes;
+    }
+
+    public static void WriteAtomic(string path, ReadOnlySpan<byte> bytes)
+    {
+        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                output.Write(bytes);
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally { File.Delete(temporary); }
+    }
+}

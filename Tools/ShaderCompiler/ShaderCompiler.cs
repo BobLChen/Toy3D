@@ -15,6 +15,14 @@ public sealed class ShaderCompiler(string glslc = "glslc")
     private sealed record Stage(GlslSource Source, ShaderBytecode Bytecode);
     private sealed record ProgramData(ShaderDefinition Definition, Stage Vertex, Stage Fragment);
 
+    public static string[] Dependencies(string path)
+    {
+        var sources = new HashSet<string>(StringComparer.Ordinal);
+        ShaderSource.Read(path, file => sources.Add(file));
+        sources.Remove(Path.GetFullPath(path));
+        return sources.Order(StringComparer.Ordinal).ToArray();
+    }
+
     public CompiledShader Compile(string path, IReadOnlyCollection<string>? keywords = null)
     {
         var compile = Prepare(path, keywords, out var definition);

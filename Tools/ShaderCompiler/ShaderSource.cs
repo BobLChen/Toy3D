@@ -45,7 +45,7 @@ internal static class ShaderSource
         Comments.Replace(source.ReplaceLineEndings("\n").Replace("\\\n", ""),
             m => m.Groups[1].Success ? m.Value : " " + new string('\n', m.Value.Count(c => c == '\n')));
 
-    public static string Read(string path)
+    public static string Read(string path, Action<string>? visited = null)
     {
         var stack = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var result = new StringBuilder();
@@ -57,6 +57,7 @@ internal static class ShaderSource
         {
             if (stack.Count >= 32 || !stack.Add(file))
                 throw new InvalidDataException($"Cyclic or excessively nested include '{file}'.");
+            visited?.Invoke(file);
             using var input = File.OpenRead(file);
             if (input.Length > budget) throw new InvalidDataException("Shader sources exceed 1 MB.");
             budget -= (int)input.Length;

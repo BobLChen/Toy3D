@@ -203,13 +203,9 @@ public sealed partial class Workspace : ObservableObject
         try
         {
             var stem = Path.Combine(AppContext.BaseDirectory, "resources", Path.GetFileNameWithoutExtension(asset));
-            var selected = ShaderVariant.Load(stem, keywords);
+            var selected = asset == "triangle.shader" ? _document.SelectKeywords(keywords) : ShaderVariant.Load(stem, keywords);
             InspectedShader = selected.Interface;
-            if (asset == "triangle.shader")
-            {
-                _document.SelectVariant(selected);
-                OnPropertyChanged(nameof(TriangleVariant));
-            }
+            if (asset == "triangle.shader") OnPropertyChanged(nameof(TriangleVariant));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -273,7 +269,7 @@ public sealed partial class Workspace : ObservableObject
         SelectTriangle();
         if (!TriangleVariant.IsDefault)
         {
-            _document.SelectVariant(TriangleRenderer.LoadVariant());
+            _document.SelectKeywords();
             OnPropertyChanged(nameof(TriangleVariant));
         }
         ResetView();

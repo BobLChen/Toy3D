@@ -1,3 +1,4 @@
+using Toy3D.Assets;
 using Toy3D.Core.Objects;
 using Toy3D.Core.Reflection;
 using Toy3D.Core.Serialization;
@@ -28,10 +29,11 @@ public sealed class TriangleDocument : IDisposable
 {
     private readonly ObjectSerializer _serializer;
     private ObjectStore _objects = new();
-    private ShaderVariant? _variant;
+    private readonly AssetManager _assets = new();
+    private AssetLease<ShaderVariant>? _variant;
     public EngineTypeInfo Schema { get; }
     public TriangleObject Triangle { get; private set; }
-    public ShaderVariant Variant => _variant ??= TriangleRenderer.LoadVariant();
+    public ShaderVariant Variant => (_variant ??= _assets.BuiltInShader("triangle")).Value;
 
     public TriangleDocument()
     {
@@ -41,10 +43,15 @@ public sealed class TriangleDocument : IDisposable
         Triangle = _objects.Create<TriangleObject>("Triangle");
     }
 
-    public void SelectVariant(ShaderVariant variant)
+    public void SelectVariant(ShaderVariant variant) => SelectKeywords(variant.Interface.Definition.EnabledKeywords);
+
+    public ShaderVariant SelectKeywords(IReadOnlyCollection<string>? keywords = null)
     {
-        _variant = variant;
-        Triangle.Keywords = variant.Interface.Definition.EnabledKeywords;
+        var next = _assets.BuiltInShader("triangle", keywords);
+        _variant?.Dispose();
+        _variant = next;
+        Triangle.Keywords = next.Value.Interface.Definition.EnabledKeywords;
+        return next.Value;
     }
 
     public void Save(string path)
@@ -62,7 +69,8 @@ public sealed class TriangleDocument : IDisposable
             if (candidate.Objects.SingleOrDefault() is not TriangleObject triangle)
                 throw new InvalidDataException("Expected one triangle.");
             // Resolve persisted keyword names before replacing any live state.
-            var variant = TriangleRenderer.LoadVariant(triangle.Keywords);
+            var variant = _assets.BuiltInShader("triangle", triangle.Keywords);
+            _variant?.Dispose();
             _objects.Dispose();
             _objects = candidate;
             Triangle = triangle;
@@ -75,5 +83,10 @@ public sealed class TriangleDocument : IDisposable
         }
     }
 
-    public void Dispose() => _objects.Dispose();
+    public void Dispose()
+    {
+        _variant?.Dispose();
+        _assets.Dispose();
+        _objects.Dispose();
+    }
 }

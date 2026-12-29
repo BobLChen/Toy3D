@@ -56,7 +56,7 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
 {
     using var document = new TriangleDocument();
     if (documentPath != null) document.Load(documentPath);
-    if (keywords.Count > 0) document.SelectVariant(TriangleRenderer.LoadVariant(keywords));
+    if (keywords.Count > 0) document.SelectKeywords(keywords);
     var options = WindowOptions.DefaultVulkan;
     options.Title = "Toy3D Vulkan Triangle";
     options.Size = new Vector2D<int>(960, 540);
@@ -96,8 +96,7 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         {
             var definition = renderer.Shader.Definition;
             var index = (renderer.Variant.Index + 1) % definition.VariantCount;
-            document.SelectVariant(TriangleRenderer.LoadVariant(definition.Variant(index).EnabledKeywords));
-            renderer.SelectVariant(document.Variant);
+            renderer.SelectVariant(document.SelectKeywords(definition.Variant(index).EnabledKeywords));
             nextVariant = false;
         }
         if (strategy != renderer.Strategy)

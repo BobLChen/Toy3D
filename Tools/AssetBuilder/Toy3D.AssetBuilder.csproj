@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../Assets/Toy3D.Assets.csproj" />
+    <ProjectReference Include="../ShaderCompiler/Toy3D.ShaderCompiler.csproj" />
+  </ItemGroup>
+
+</Project>
