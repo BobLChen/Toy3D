@@ -21,8 +21,9 @@ Runtime 类库不依赖窗口框架。Player 可以独立构建和运行，无�
 
 ### Editor
 
-[工作区](Editor/ViewModels/WorkspaceFactory.cs) 使用 Avalonia、Dock.Avalonia 和 CommunityToolkit.Mvvm。面板可拖动停靠，点击 **Reset layout** 恢复初始布局。
+Editor 的[主窗口](Editor/MainWindow.cs)、[五个内置面板](Editor/Views)、[主题和图标](Editor/Theme)都用 C# 构建。[工作区](Editor/ViewModels/WorkspaceFactory.cs) 使用 Avalonia、Dock.Avalonia 和 CommunityToolkit.Mvvm。面板可拖动停靠，点击 **Reset layout** 恢复初始布局。
 
+- **编辑内置面板** 在 Debug 模式下修改面板的 `CreateGUI()` 或其调用的方法。应用热更新后，Editor 会重新构建对应界面。可从 [InspectorView.cs](Editor/Views/InspectorView.cs) 开始，详见[热重载说明](HotReload/README.md)。
 - **Tools → New C# Window…** 创建纯 C# 工具。编辑 [Scripts/Editor](Scripts/Editor/README.md) 下的源码并保存，Editor 自动编译并打开或更新停靠窗口。Debug 和 Release 都支持。可从 **Tools → Scene → Transform Nudge** 体验[移动与旋转工具](Scripts/Editor/TransformNudge.cs)。
 - **View → Font size** 可即时切换 Small（默认 11）、Medium（12）和 Large（13）。数字为正文的逻辑像素大小，跟随系统 DPI 缩放。Editor 会记住当前用户的选择，Scene 缩放单独控制。
 - **Hierarchy / Inspector** 搜索并选择 Triangle，用眼睛图标切换可见性。属性面板按 Transform、Mesh Renderer 和 Shaders 分组，可调整位置、角度、缩放及 Buffer 分配算法。属性改动仅在本次会话内生效。

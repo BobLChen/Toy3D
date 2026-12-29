@@ -116,6 +116,8 @@ internal sealed class EditorToolSmokeTest(MainWindow window, Workspace workspace
             Open("Scene/Spin");
             await WaitAsync(() => Active != original && FindButton("Rotate +90°") != null, "reopen");
             var reopened = Active!;
+            var input = reopened.View!.GetVisualDescendants().OfType<NumericUpDown>().Single();
+            input.Value = 8;
             workspace.DockFactory.FloatDockable(reopened);
             await WaitAsync(() => TopLevel.GetTopLevel(reopened.View!) is Window floating && floating != window &&
                 floating.IsVisible && FindButtonIn(reopened, "Rotate +90°") != null, "floating window");
@@ -123,6 +125,9 @@ internal sealed class EditorToolSmokeTest(MainWindow window, Workspace workspace
             Open("Scene/Spin");
             await WaitAsync(() => Active == reopened && TopLevel.GetTopLevel(reopened.View!) == window &&
                 FindButton("Rotate +90°") != null, "dock after floating");
+            Check(input.Value == 8 && TopLevel.GetTopLevel(input) == window, "Re-docking lost the tool's input.");
+            Click("Rotate +90°");
+            Check(workspace.Rotation == 0, "Re-docking lost the callback.");
             File.Delete(Script);
             File.Delete(Helper);
             await WaitAsync(() => Menu("Scene/Spin") == null && Dock.VisibleDockables!.Count == 2, "delete");

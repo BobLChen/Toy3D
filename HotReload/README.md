@@ -24,6 +24,8 @@
 | 修改位置 | 可以尝试的改动 | 预期结果 |
 | --- | --- | --- |
 | [TransformNudge.cs](../Scripts/Editor/TransformNudge.cs) | 把 `"Rotate right"` 改成 `"Clockwise"` | **Transform Nudge** 自动显示，按钮文字更新 |
+| [InspectorView.cs](../Editor/Views/InspectorView.cs) | 把 `Label("Mesh", "note")` 改为 `Label("Live mesh", "note")` | Inspector 标题下的文字更新，保留场景变换 |
+| [MainWindow.cs](../Editor/MainWindow.cs) | 修改 `LayoutActions()` 里的 `"Main Scene"` | 顶部工具栏更新，停靠区保留 |
 | [Workspace.cs](../Editor/ViewModels/Workspace.cs) | 修改 `ZoomLabel` 的返回文本 | Scene 右下角的缩放标签更新 |
 | [QuickActions.cs](../Scripts/Inspector/QuickActions.cs) | 把 `"+15°"` 与 `rotate(15)` 一起改成 30 度 | Inspector 重新创建 **Quick Actions**，新按钮可直接点击 |
 | [Motion.cs](../Scripts/Scene/Motion.cs) | 把最后的 `: 0` 改成 `: 50` | 停止预览时，Scene 和 Player 里的三角形偏转 50 度 |
@@ -31,7 +33,9 @@
 
 SDK 或 Visual Studio 生成增量 IL、元数据和调试信息。[SceneScript](../Scripts/SceneScript.cs) 通过 [MetadataUpdateHandler](https://learn.microsoft.com/en-us/dotnet/api/system.reflection.metadata.metadataupdatehandlerattribute) 接收通知。Player 在帧边界应用刷新。Editor 回到 UI 线程刷新属性绑定、重建 Quick Actions、请求 Scene 出图并让窗口中的控件重新测量和绘制，不按程序集名称过滤。
 
-**源码覆盖与修改类型有区别。** 常规方法体修改在下次调用时执行，新类型需要有代码调用它。已经执行过的构造器、初始化和 GPU 资源创建不会自动重放。更改继承关系、部分签名、包含 `stackalloc` 的方法等可能需要重启。参考微软的[支持的 C# 编辑](https://learn.microsoft.com/en-us/visualstudio/debugger/supported-code-changes-csharp)。工程配置、NuGet、AXAML、原生库和着色器不在 C# 增量更新保证范围内。
+内置界面由 C# 构建。[ViewRefresh](../Editor/Development/ViewRefresh.cs) 在收到 Debug 热更新后，按改动的类型调用相应 [WorkspaceView](../Editor/Views/WorkspaceView.cs) 的 `CreateGUI()`。更新 [EditorUI](../Editor/Views/EditorUI.cs) 中的公共方法会刷新工具栏、状态栏和已显示的内置面板。场景数据和停靠布局归工作区管理，重新构建的控件可能恢复默认的焦点或折叠状态。Release 下的内置界面随工程编译，独立工具仍可在保存时更新。
+
+**源码覆盖与修改类型有区别。** 常规方法体修改在下次调用时执行，新类型需要有代码调用它。已经执行过的构造器、初始化和 GPU 资源创建不会自动重放。更改继承关系、部分签名、包含 `stackalloc` 的方法等可能需要重启。参考微软的[支持的 C# 编辑](https://learn.microsoft.com/en-us/visualstudio/debugger/supported-code-changes-csharp)。工程配置、NuGet、原生库和着色器不在 C# 增量更新保证范围内。
 
 ## 调试与兼容模式
 

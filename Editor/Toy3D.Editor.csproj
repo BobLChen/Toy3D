@@ -5,7 +5,6 @@
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <AvaloniaVersion>12.2.2</AvaloniaVersion>
     <DockVersion>12.2.0</DockVersion>
   </PropertyGroup>

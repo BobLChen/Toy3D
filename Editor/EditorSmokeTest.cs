@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
@@ -27,7 +28,12 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
             if (!workspace.InspectingAsset || !workspace.Source.Contains("gl_Position"))
                 throw new InvalidOperationException("Vertex shader preview failed.");
             await Task.Delay(200);
-            workspace.SelectTriangle();
+            var inspector = window.GetVisualDescendants().OfType<InspectorView>().Single();
+            var source = inspector.GetVisualDescendants().OfType<SelectableTextBlock>().Single();
+            if (!source.IsEffectivelyVisible || source.Text != workspace.Source || !shader.Classes.Contains("selected"))
+                throw new InvalidOperationException("Shader preview or project selection failed.");
+            inspector.GetVisualDescendants().OfType<Button>().Single(b => b.Command == workspace.SelectTriangleCommand)
+                .Command!.Execute(null);
             var scene = window.GetVisualDescendants().OfType<SceneView>().First();
             var tools = scene.GetVisualDescendants().OfType<ListBox>().Single();
             var viewport = scene.GetVisualDescendants().OfType<VulkanViewport>().Single();
@@ -71,6 +77,7 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
             await WaitForFrameAsync(frame);
             await CheckQuickActionsAsync();
             await Task.Delay(250);
+            CheckEditorControls();
             Console.WriteLine($"[Editor] Smoke test passed. {workspace.Frames} frames, {workspace.Resolution}.");
         }
         catch (Exception ex)
@@ -79,6 +86,57 @@ internal sealed class EditorSmokeTest(MainWindow window, Workspace workspace)
             Environment.ExitCode = 1;
         }
         finally { window.Close(); }
+    }
+
+    private void CheckEditorControls()
+    {
+#if DEBUG
+        var viewport = window.GetVisualDescendants().OfType<VulkanViewport>().Single();
+        Development.ViewRefresh.Invalidate([typeof(MainWindow), typeof(InspectorView)]);
+        window.UpdateLayout();
+        if (window.GetVisualDescendants().OfType<VulkanViewport>().Single() != viewport ||
+            window.ToolsMenu.Items.Count == 0 || window.FontSizeMenu.Items.Count != 3)
+            throw new InvalidOperationException("Refreshing the toolbar or inspector replaced the scene or lost a menu.");
+#endif
+        var hierarchy = window.GetVisualDescendants().OfType<HierarchyView>().Single();
+        var search = hierarchy.GetVisualDescendants().OfType<TextBox>().Single();
+        var clear = (Button)search.InnerRightContent!;
+        search.SetCurrentValue(TextBox.TextProperty, "missing");
+        if (workspace.MatchesFilter || !clear.IsVisible)
+            throw new InvalidOperationException("Hierarchy search did not filter the scene.");
+        clear.Command!.Execute(null);
+        if (!workspace.MatchesFilter || clear.IsVisible)
+            throw new InvalidOperationException("Clearing the hierarchy search failed.");
+
+        var inspector = window.GetVisualDescendants().OfType<InspectorView>().Single();
+        var header = inspector.GetVisualDescendants().OfType<ToggleButton>().Single(b => b.Name == "TransformHeader");
+        var x = inspector.GetVisualDescendants().OfType<NumericUpDown>().First();
+        header.IsChecked = false;
+        if (x.IsEffectivelyVisible) throw new InvalidOperationException("Transform section did not collapse.");
+        header.IsChecked = true;
+        x.SetCurrentValue(NumericUpDown.ValueProperty, (decimal?)0.25m);
+        if (!x.IsEffectivelyVisible || workspace.X != 0.25m)
+            throw new InvalidOperationException("Position input did not update the scene.");
+        workspace.ResetTransform();
+        if (x.Value != 0) throw new InvalidOperationException("Reset did not update the position input.");
+
+        var toggle = inspector.GetVisualDescendants().OfType<ToggleSwitch>().Single();
+        toggle.SetCurrentValue(ToggleSwitch.IsCheckedProperty, (bool?)false);
+        if (workspace.Visible) throw new InvalidOperationException("Inspector visibility binding failed.");
+        workspace.Visible = true;
+        var grid = window.GetVisualDescendants().OfType<SceneGrid>().Single();
+        var gridToggle = window.GetVisualDescendants().OfType<SceneView>().Single()
+            .GetVisualDescendants().OfType<ToggleButton>().Single(b => b.Classes.Contains("tool"));
+        gridToggle.SetCurrentValue(ToggleButton.IsCheckedProperty, (bool?)false);
+        if (workspace.ShowGrid || grid.IsVisible || toggle.IsChecked != true)
+            throw new InvalidOperationException("Visibility controls are out of sync.");
+        workspace.ShowGrid = true;
+        var console = window.GetVisualDescendants().OfType<ConsoleView>().Single();
+        console.GetVisualDescendants().OfType<Button>().Single(b => b.Command == workspace.ClearConsoleCommand)
+            .Command!.Execute(null);
+        if (workspace.Messages.Count != 0 || !console.GetVisualDescendants().OfType<TextBlock>()
+            .Any(t => t.Text == "No messages" && t.IsVisible))
+            throw new InvalidOperationException("Clearing the console failed.");
     }
 
     private async Task CheckQuickActionsAsync()

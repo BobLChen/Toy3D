@@ -49,7 +49,8 @@ public sealed partial class Workspace
         // A change in any project can affect computed properties or the UI builder.
         OnPropertyChanged(string.Empty);
         BuildCompiledInspector();
-        Development.ViewRefresh.Invalidate();
+        try { Development.ViewRefresh.Invalidate(types); }
+        catch (Exception ex) { Log($"Failed to refresh editor UI  ·  {ex.Message}", LogLevel.Error); }
         var assembly = types?.FirstOrDefault()?.Assembly.GetName().Name;
         Log($"Hot Reload  ·  {assembly ?? "changes applied"}", LogLevel.Ready);
 #endif
