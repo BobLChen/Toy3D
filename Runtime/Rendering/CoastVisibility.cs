@@ -53,12 +53,16 @@ internal sealed class CoastVisibility
                     Overlap++;
                 }
             }
-            if (!diagnostic) continue;
-            int x = (int)MathF.Floor(center.X - eye.X + 128);
-            int z = (int)MathF.Floor(center.Z - eye.Z + 128);
-            if ((uint)x >= 256 || (uint)z >= 256) continue;
-            int cell = x + 256 * z;
-            Map[cell] = Math.Max(Map[cell], visible ? 1u : 2u);
+            if (diagnostic) Mark(center, eye, visible);
         }
+    }
+
+    public void Mark(Vector3 center, Vector3 eye, bool visible)
+    {
+        int x = (int)MathF.Floor(center.X - eye.X + 128);
+        int z = (int)MathF.Floor(center.Z - eye.Z + 128);
+        if ((uint)x >= 256 || (uint)z >= 256) return;
+        int cell = x + 256 * z;
+        Map[cell] = Math.Max(Map[cell], visible ? 1u : 2u);
     }
 }

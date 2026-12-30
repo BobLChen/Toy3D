@@ -117,12 +117,14 @@ public sealed unsafe partial class SceneRenderer
         _vk.CmdEndRendering(command);
     }
 
-    private void DrawCoastObjects(RenderSlot slot, IReadOnlyList<DrawBatch> batches, PipelineLayout layout, DescriptorSetLayout material)
+    private void DrawCoastObjects(RenderSlot slot, IReadOnlyList<DrawBatch> batches, PipelineLayout layout,
+        DescriptorSetLayout material, CoastRenderer.IndirectMeshes indirect)
     {
-        foreach (var batch in batches) DrawMesh(slot, batch, layout, material, 1);
+        for (int i = 0; i < batches.Count; i++) DrawMesh(slot, batches[i], layout, material, 1, indirect, i);
     }
 
-    private void DrawMesh(RenderSlot slot, DrawBatch batch, PipelineLayout layout, DescriptorSetLayout material, uint setIndex)
+    private void DrawMesh(RenderSlot slot, DrawBatch batch, PipelineLayout layout, DescriptorSetLayout material, uint setIndex,
+        CoastRenderer.IndirectMeshes indirect = default, int batchIndex = 0)
     {
         var command = slot.Command;
         var streams = new NativePair<Buffer> { Second = slot.Instances.Buffer };
@@ -133,8 +135,21 @@ public sealed unsafe partial class SceneRenderer
         var mesh = _meshes[batch.Mesh];
         streams.First = mesh.Slice.Buffer;
         offsets.First = mesh.Slice.Offset;
+        var gpu = indirect.Slice;
+        if (gpu.Size != 0)
+        {
+            // Bind the batch range directly so firstInstance remains zero even on the minimum profile.
+            streams.Second = gpu.Buffer;
+            offsets.Second = gpu.Offset + indirect.Vertices + (ulong)batch.FirstInstance * (ulong)sizeof(InstanceData);
+        }
         _vk.CmdBindVertexBuffers(command, 0, 2, &streams.First, &offsets.First);
         _vk.CmdBindIndexBuffer(command, mesh.Slice.Buffer, mesh.Slice.Offset + mesh.IndexOffset, IndexType.Uint32);
+        if (gpu.Size != 0)
+        {
+            uint stride = (uint)sizeof(DrawIndexedIndirectCommand);
+            _vk.CmdDrawIndexedIndirect(command, gpu.Buffer, gpu.Offset + indirect.Commands + 2UL * (uint)batchIndex * stride, 1, stride);
+            return;
+        }
         var part = batch.Mesh.Parts[batch.Part];
         _vk.CmdDrawIndexed(command, (uint)part.IndexCount, (uint)batch.Count, (uint)part.FirstIndex, 0, (uint)batch.FirstInstance);
     }

@@ -63,6 +63,12 @@ internal sealed class CoastFixture : IDisposable
         return pixels;
     }
 
+    public void Render()
+    {
+        Frame.Build(Scene, (float)W / H);
+        _target.RenderScene(Frame);
+    }
+
     public void Save(string name, Vector4[] pixels)
     {
         if (_directory != null) VisibilityCases.Save(_directory, name, pixels, W, H);

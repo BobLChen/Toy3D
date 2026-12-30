@@ -27,10 +27,22 @@ internal sealed unsafe partial class CoastRenderer
         Span<uint> entries = stackalloc uint[CounterCount];
         entries.Clear();
         entries[104] = (uint)_world.Items.Count;
-        entries[106] = (uint)frame.Instances.Length;
-        foreach (var batch in frame.TransparentBatches) entries[106] += (uint)batch.Count;
         entries[107] = (uint)frame.Culled;
-        entries[108] = (uint)frame.Triangles;
+        if (_meshCount > 0)
+        {
+            // Off-camera casters re-enter the GPU frustum test. Count them only once.
+            entries[107] -= (uint)(_meshCount - frame.Instances.Length);
+            entries[127] = (uint)_meshCount;
+            foreach (var batch in frame.TransparentBatches)
+                entries[108] += (uint)(batch.Mesh.Parts[batch.Part].IndexCount / 3 * batch.Count);
+        }
+        else
+        {
+            entries[106] = (uint)frame.Instances.Length;
+            entries[108] = (uint)frame.Triangles;
+            entries[126] = (uint)frame.Instances.Length;
+        }
+        foreach (var batch in frame.TransparentBatches) entries[106] += (uint)batch.Count;
         for (int i = 0; i < 13; i++)
         {
             entries[i * 8] = VertexCount((uint)i % 6);
@@ -59,7 +71,12 @@ internal sealed unsafe partial class CoastRenderer
                     Upload(3, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(instances)), stage, (256UL + (ulong)i * CoastTerrain.MaxObjects) * 4);
             }
             entries[109] = _cpuVisibility.Overlap;
-            if (diagnostic) Upload(3, MemoryMarshal.AsBytes(_cpuVisibility.Map.AsSpan()), stage, DebugMapStart);
+            if (diagnostic)
+            {
+                for (int i = 0; i < frame.OpaqueCount; i++)
+                    _cpuVisibility.Mark(frame.OpaqueBounds(i).Center - _world.Origin, eye, i < frame.Instances.Length);
+                Upload(3, MemoryMarshal.AsBytes(_cpuVisibility.Map.AsSpan()), stage, DebugMapStart);
+            }
         }
         else if (diagnostic)
             _vk.CmdFillBuffer(_cmd, _buffers[3].Buffer, _buffers[3].Offset + DebugMapStart, ParticleBinsStart - DebugMapStart, 0);
@@ -121,13 +138,15 @@ internal sealed unsafe partial class CoastRenderer
                 else _vk.CmdDrawIndirect(_cmd, buffer.Buffer, offset, 1, 16);
                 Draws++;
             }
-            int batches = shadow ? frame.ShadowBatches.Count : frame.Batches.Count;
-            if (pass != GeometryPass.Detail && batches > 0)
+            bool gpuMeshes = !shadow && _meshCount > 0;
+            var batches = shadow || gpuMeshes ? frame.ShadowBatches : frame.Batches;
+            if ((pass != GeometryPass.Detail || gpuMeshes) && batches.Count > 0)
             {
                 _vk.CmdBindPipeline(_cmd, PipelineBindPoint.Graphics, Program(shadow ? "ObjectShadow" : "SceneObject"));
                 Push(0, layer);
-                drawObjects(slot, shadow ? frame.ShadowBatches : frame.Batches, _layout, _materialLayout);
-                Draws += batches;
+                drawObjects(slot, batches, _layout, _materialLayout,
+                    gpuMeshes ? MeshCommands(pass == GeometryPass.Detail) : default);
+                Draws += batches.Count;
             }
         }
         _vk.CmdEndRendering(_cmd);

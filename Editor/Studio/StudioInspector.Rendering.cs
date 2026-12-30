@@ -268,7 +268,7 @@ internal sealed partial class StudioInspector
         HiZ => "Maximum depth by block. Select the level with Depth Mip. Disabled shows full depth.",
         RenderGraph => "Rows depend on columns in cyan. Green graphics, blue compute, orange transfer, gray fixed schedule.",
         Deferred => "Top row shows color and normals. Bottom shows roughness / metal and motion / depth.",
-        GPUDriven => "Instance counts per draw, on a log scale. Camera groups, shadow groups and far terrain. Blue GPU, orange CPU.",
+        GPUDriven => "Log instance counts. Plain scenes show total, visible, outside and hidden. Terrain adds camera and shadow groups. Blue GPU, orange CPU.",
         FrustumCulling => "Top down. White camera, green visible, red outside the frustum.",
         OcclusionCulling => "Top down. White camera, green visible, orange hidden by current depth.",
         MeshShader => "Green marks grass drawn with mesh shaders. Gray indicates vertex fallback.",

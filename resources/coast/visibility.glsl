@@ -16,11 +16,25 @@ vec3 graphView(vec2 uv)
 // Each row is an indirect command. Bar length is logarithmic in instance count.
 vec3 commandView(vec2 uv)
 {
-    uint group = min(12u,uint(uv.y*13.0));
-    float value = log2(1.0+float(draws.values[group*8u+1u]))/16.0;
+    if (scene.counts.x==0.0)
+    {
+        uint visible = draws.values[126], rejected = draws.values[107], hidden = min(rejected,draws.values[105]);
+        uint counts[4] = uint[4](visible+rejected,visible,rejected-hidden,hidden);
+        vec3 colors[4] = vec3[4](vec3(0.63,0.71,0.85),draws.values[127]>0u ? vec3(0.16,0.73,1) :
+            vec3(0.9,0.36,0.09),vec3(0.94,0.23,0.15),vec3(1,0.5,0.055));
+        uint group = min(3u,uint(uv.y*4.0));
+        float value = log2(1.0+float(counts[group]))/max(1.0,log2(1.0+float(counts[0])));
+        if (abs(fract(uv.y*4.0)-0.5)>0.27) return vec3(0.01);
+        return uv.x<value ? colors[group] : vec3(0.035,0.052,0.067);
+    }
+    float rows = draws.values[126]+draws.values[127]>0u ? 14.0 : 13.0;
+    uint group = min(uint(rows)-1u,uint(uv.y*rows));
+    uint instances = group==13u ? draws.values[126] : draws.values[group*8u+1u];
+    float value = log2(1.0+float(instances))/16.0;
     vec3 activeColor = enabled(F_GPUDriven) ? vec3(0.16,0.73,1) : vec3(0.9,0.36,0.09);
     if (group>=6u && group<12u) activeColor *= vec3(0.51,1,0.51);
-    if (fract(uv.y*13.0)>0.90) return vec3(0.01);
+    if (group==13u && draws.values[127]==0u) activeColor = vec3(0.9,0.36,0.09);
+    if (fract(uv.y*rows)>0.90) return vec3(0.01);
     return uv.x < value ? activeColor : vec3(0.035,0.052,0.067);
 }
 

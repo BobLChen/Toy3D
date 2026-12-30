@@ -83,7 +83,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         _output = format;
         if (!context.SupportsCompute) throw new NotSupportedException("Coast requires a graphics queue with compute.");
         _pool = context.CreateBufferPool(4 * 1024 * 1024, BufferUsageFlags.StorageBufferBit |
-            BufferUsageFlags.TransferDstBit | BufferUsageFlags.TransferSrcBit | BufferUsageFlags.IndirectBufferBit,
+            BufferUsageFlags.TransferDstBit | BufferUsageFlags.TransferSrcBit | BufferUsageFlags.IndirectBufferBit | BufferUsageFlags.VertexBufferBit,
             BufferAccess.Device, strategy);
         try
         {
@@ -145,8 +145,10 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         Buffer(0, 2048);
         Buffer(1, (ulong)((_terrain ? CoastTerrain.MaxObjects : 1) * sizeof(CoastTerrain.Item)));
         Buffer(2, _terrain ? (TreeBase + TreeTexels) * 16UL : 16);
-        Buffer(3, ParticleBinsStart + Math.Max(4UL * CoastTerrain.MaxObjects,
-            CoastParticles.TileWords * 4UL * ((_size.Width + 15) / 16) * ((_size.Height + 15) / 16)));
+        _drawLimit = limits.MaxStorageBufferRange;
+        _meshStart = (ParticleBinsStart + Math.Max(4UL * CoastTerrain.MaxObjects,
+            CoastParticles.TileWords * 4UL * ((_size.Width + 15) / 16) * ((_size.Height + 15) / 16)) + 15) & ~15UL;
+        Buffer(3, _meshStart + InitialMeshCapacity * BytesPerMesh);
         Buffer(4, (ulong)(Math.Max(1, _beacon.Length) * sizeof(BeaconMesh.Point)));
         Buffer(5, _pyramid[^1].End * 4UL);
         Buffer(6, 3 * WaveSide * WaveSide * 16);

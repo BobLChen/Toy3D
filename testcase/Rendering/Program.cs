@@ -16,10 +16,22 @@ if (args is ["--gallery", var directory])
     return;
 }
 
+if (args is ["--load"] or ["--load", _])
+{
+    string? output = args.Length == 2 ? args[1] : null;
+    Measure("Render feature transitions", () => LoadCases.Switches(output));
+    Measure("720p TAA steady state", () => LoadCases.Sequence(output, 1280, 720, Reconstruction.TAA));
+    Measure("1080p TAAU steady state", () => LoadCases.Sequence(output, 1920, 1080, Reconstruction.TAAU));
+    Measure("1080p TAA steady state", () => LoadCases.Sequence(output, 1920, 1080, Reconstruction.TAA));
+    return;
+}
+
 if (args is ["--scene"] or ["--scene", _])
 {
     Measure("Scene rendering controls and migrations", SceneRenderingCases.RoundTrip);
     Measure("Real-time pipeline without sample content", () => SceneRenderingCases.OrdinaryScene(args.Length == 2 ? args[1] : null));
+    Measure("Indexed indirect scene meshes", () => SceneRenderingCases.MeshVisibility(args.Length == 2 ? args[1] : null));
+    Measure("Minimum Vulkan profile scene meshes", () => SceneRenderingCases.MeshVisibility(null, "triangle"));
     return;
 }
 

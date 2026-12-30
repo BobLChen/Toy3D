@@ -133,4 +133,106 @@ internal static class SceneRenderingCases
         settings.Enabled = true;
         Check(CoastFixture.Difference(Draw(), background) < 0.0001);
     }
+
+    public static void MeshVisibility(string? directory, string? profile = null)
+    {
+        using var scene = new SceneWorld();
+        using var assets = new AssetManager();
+        using var frame = new SceneFrame(assets);
+        using var device = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf, profile);
+        const int w = 513, h = 289;
+        using var target = new FloatRenderTarget(device, w, h);
+        var camera = scene.Add<Camera>(scene.Create("Camera"));
+        camera.Node.Transform.Position = new(0,0,4);
+        scene.Settings.MainCamera = camera;
+        var node = scene.Create("Settings");
+        var world = scene.Add<Coast>(node);
+        var film = scene.Add<CoastFilm>(node);
+        film.Reconstruction = Reconstruction.Native;
+        film.FilmGrain = 0;
+        film.AutoExposure = false;
+        var mat = scene.CreateMaterial("Instances");
+        var wall = scene.CreateMesh(Primitive.Cube, mat);
+        wall.Transform.Scale = new(2.5f, 2.5f, 0.1f);
+        wall.Get<MeshRenderer>()!.TintOverride = new(0.9f,0.15f,0.05f,1);
+        var sphere = scene.CreateMesh(Primitive.Sphere, mat);
+        sphere.Transform.Position = new(2.1f,0,0.3f);
+        sphere.Transform.Scale = new(0.3f);
+        sphere.Get<MeshRenderer>()!.TintOverride = new(0.14f,0.9f,0.1f,1);
+        var cubes = new List<GameObject>();
+        for (int i = 0; i < 4096; i++)
+        {
+            var box = scene.CreateMesh(Primitive.Cube, mat);
+            box.Transform.Position = i < 2048
+                ? new((i%64-31.5f)*0.037f,(i/64-15.5f)*0.064f,-2.2f)
+                : new(12 + i%64, i/64-32, -3);
+            box.Transform.Scale = new(0.027f,0.047f,0.03f);
+            box.Get<MeshRenderer>()!.TintOverride = new(i%7/7f,0.42f,i%19/19f,1);
+            cubes.Add(box);
+        }
+
+        Vector4[] Draw(bool gpu)
+        {
+            world.SetFeature(F.GPUDriven, gpu);
+            frame.Build(scene,(float)w/h);
+            var pixels = target.DrawScene(frame).ToArray();
+            Check(pixels.All(p => float.IsFinite(p.LengthSquared()) && p.W == 1));
+            Check(device.Landscape!.IndirectInstances == (gpu ? frame.OpaqueCount : 0));
+            return pixels;
+        }
+        world.View = CoastView.Albedo;
+        var cpu = Draw(false);
+        Check(device.Statistics is { Instances: 2050, Culled: 2048 });
+        var gpu = Draw(true);
+        Console.WriteLine($"[Check] {profile ?? "default"} {device.Statistics.Instances} visible, {device.OccludedInstances} occluded, {device.Statistics.Culled} culled, max error {MaxError(cpu,gpu):F6}");
+        Check(device.Statistics is { Instances: 2, Culled: 4096 } && device.OccludedInstances == 2048);
+        Check(MaxError(cpu,gpu) < 0.0001);
+        Check(gpu.Any(p => p.Y>0.8f && p.X<0.2f));
+        if (directory != null) VisibilityCases.Save(directory,"MeshCulling",gpu,w,h);
+        world.SetFeature(F.HiZ,false);
+        var full = Draw(true);
+        Check(MaxError(cpu,full) < 0.0001 && device.OccludedInstances > 0);
+        world.SetFeature(F.HiZ,true);
+        world.SetFeature(F.OcclusionCulling,false);
+        Check(MaxError(cpu,Draw(true)) < 0.0001 && device.Statistics.Instances == 2050);
+        world.SetFeature(F.FrustumCulling,false);
+        Check(MaxError(cpu,Draw(true)) < 0.0001 && device.Statistics.Instances == 4098);
+        world.SetFeature(F.OcclusionCulling,true);
+        world.SetFeature(F.FrustumCulling,true);
+        wall.Transform.Position = new(12,0,0);
+        Check(MaxError(Draw(false), Draw(true)) < 0.0001 && device.Statistics.Instances == 2049);
+        Check(device.OccludedInstances == 0);
+        wall.Transform.Position = default;
+        wall.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.64f);
+        camera.Orthographic = true;
+        Check(MaxError(Draw(false),Draw(true)) < 0.0001);
+        camera.Orthographic = false;
+        for (int i=0; i<8; i++)
+        {
+            camera.Node.Transform.Position = new(i*0.35f-1.2f,0,4);
+            world.SetFeature(F.RenderGraph, i%2==0);
+            Check(MaxError(Draw(false),Draw(true)) < 0.0001, $"Compaction mismatch at step {i}.");
+        }
+        world.View = CoastView.Beauty;
+        world.DebugFeature = F.GPUDriven;
+        var view = Draw(true);
+        Check(CoastFixture.Difference(view,Draw(false)) > 0.00001);
+        if (directory != null) VisibilityCases.Save(directory,"MeshCommands",view,w,h);
+        world.DebugFeature = F.None;
+        foreach (var box in cubes) box.Active = false;
+        Draw(true);
+        ulong before = device.Landscape!.DrawCommands.Size;
+        target.DrawScene(frame,120);
+        Check(device.Landscape.DrawCommands.Size < before && device.Landscape.IndirectInstances == 2);
+        foreach (var box in cubes) box.Active = true;
+        Draw(true);
+        Check(device.Landscape.DrawCommands.Size == before && device.Landscape.IndirectInstances == 4098);
+
+        static float MaxError(Vector4[] a, Vector4[] b)
+        {
+            float error = 0;
+            for (int i = 0; i < a.Length; i++) error = Math.Max(error,Vector4.Distance(a[i],b[i]));
+            return error;
+        }
+    }
 }

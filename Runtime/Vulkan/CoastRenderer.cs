@@ -12,7 +12,8 @@ namespace Toy3D.Vulkan;
 
 internal sealed unsafe partial class CoastRenderer
 {
-    internal delegate void DrawObjects(RenderSlot slot, IReadOnlyList<DrawBatch> batches, PipelineLayout layout, DescriptorSetLayout material);
+    internal delegate void DrawObjects(RenderSlot slot, IReadOnlyList<DrawBatch> batches, PipelineLayout layout, DescriptorSetLayout material,
+        IndirectMeshes indirect = default);
     internal delegate BufferSlice StageData(ReadOnlySpan<byte> bytes);
     private CoastGraph _graph;
     private CommandBuffer _cmd;
@@ -105,6 +106,7 @@ internal sealed unsafe partial class CoastRenderer
         _lastProjection = frame.Camera.Projection;
         var features = CoastFeatures.From(frame, _context.SupportsPathTracing);
         if (_graph.Features != features) Configure(CoastGraph.Get(features), waitForSlots);
+        ReserveMeshes(features.GpuDriven ? frame.OpaqueCount : 0, waitForSlots);
         if (!_initialized) Initialize();
         foreach (var pass in _graph.Steps)
         {
@@ -113,7 +115,10 @@ internal sealed unsafe partial class CoastRenderer
                 TraceScene.Barrier(_vk, _cmd, pass.Before, Access.MemoryWriteBit, pass.After, Access.MemoryReadBit | Access.MemoryWriteBit);
             switch (pass.Name)
             {
-                case "Stream": Stream(frame, coast, stage); break;
+                case "Stream":
+                    Stream(frame, coast, stage);
+                    if (_meshCount > 0) UploadMeshes(slot, frame, stage);
+                    break;
                 case "Acceleration": UpdateAcceleration(frame, stage, waitForSlots, serial); break;
                 case "VirtualTexture":
                     if (_terrain && _treeNoise != coast.On(RenderFeature.Noise) && coast.World.Foliage && coast.On(RenderFeature.Foliage) && coast.On(RenderFeature.Impostor))
@@ -127,8 +132,13 @@ internal sealed unsafe partial class CoastRenderer
                 case "Cull" when !features.GpuDriven: break;
                 case "Cull":
                 case "CullDetail":
-                    Push(pass.Name == "CullDetail" ? 2u : features.Occlusion ? 1u : 0u);
-                    if (_world.Items.Count > 0) Dispatch("cull", (uint)(_world.Items.Count + 63) / 64, 1);
+                    if (_meshCount > 0 && pass.Name == "CullDetail")
+                        TraceScene.Barrier(_vk, _cmd, Stage.VertexInputBit | Stage.DrawIndirectBit,
+                            Access.VertexAttributeReadBit | Access.IndirectCommandReadBit, Stage.ComputeShaderBit, Access.ShaderStorageWriteBit);
+                    Push(pass.Name == "CullDetail" ? 2u : features.Occlusion ? 1u : 0u,
+                        (uint)_meshCount, (uint)(_meshStart / 4), (uint)sizeof(InstanceData) / 4);
+                    uint jobs = (uint)(_world.Items.Count + _meshCount);
+                    if (jobs != 0) Dispatch("cull", (jobs + 63) / 64, 1);
                     break;
                 case "CSM": Geometry(GeometryPass.Shadows, slot, frame, drawObjects); break;
                 case "Moments": Screen("variance", _targets[14].Extent); break;
@@ -201,7 +211,7 @@ internal sealed unsafe partial class CoastRenderer
                     break;
                 case "Emit":
                     var bins = _buffers[3];
-                    _vk.CmdFillBuffer(command, bins.Buffer, bins.Offset + ParticleBinsStart, bins.Size - ParticleBinsStart, 0);
+                    _vk.CmdFillBuffer(command, bins.Buffer, bins.Offset + ParticleBinsStart, _meshStart - ParticleBinsStart, 0);
                     Barrier();
                     Dispatch("emit", 128 + (_cpuSegments + 63) / 64, 1);
                     break;
@@ -238,7 +248,7 @@ internal sealed unsafe partial class CoastRenderer
         _frame++;
     }
 
-    private const int FeedbackStart = 112, CounterCount = FeedbackStart + CoastTerrain.VirtualPages / 32;
+    private const int FeedbackStart = 112, CounterCount = 128;
 
     private void CopyCounters(RenderSlot slot)
     {
@@ -269,7 +279,7 @@ internal sealed unsafe partial class CoastRenderer
         ActiveSprites = entries[110];
         BusiestTile = entries[111];
         VisiblePages = 0;
-        foreach (var mask in entries[FeedbackStart..]) VisiblePages += BitOperations.PopCount(mask);
+        foreach (var mask in entries[FeedbackStart..(FeedbackStart + CoastTerrain.VirtualPages / 32)]) VisiblePages += BitOperations.PopCount(mask);
         visible -= (int)entries[109];
         Visible = visible + (int)entries[106];
         Rejected = (int)entries[104] - visible + (int)entries[107];

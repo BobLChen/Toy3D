@@ -52,10 +52,59 @@ void mark(vec3 center, uint reason)
         atomicMax(draws.values[DEBUG_MAP + uint(cell.x + cell.y * 256)],reason);
 }
 
+vec3 streamVector(uint start)
+{
+    return uintBitsToFloat(uvec3(draws.values[start],draws.values[start+1u],draws.values[start+2u]));
+}
+
+// Each mesh/material batch owns its own compact output range. No readback or drawIndirectFirstInstance required.
+void cullMesh(uint id)
+{
+    uint phase=cmd.value.x, count=cmd.value.y, start=cmd.value.z, stride=cmd.value.w;
+    uint b=start+id*8u;
+    vec3 center=streamVector(b), extent=streamVector(b+4u);
+    float radius=length(extent);
+    bool large=radius>=0.15*length(center-scene.eyeTime.xyz);
+    if ((phase==1u && !large) || (phase==2u && large)) return;
+    mat4 planes=transpose(scene.vp);
+    if (enabled(F_FrustumCulling))
+    for (int i=0;i<6;i++)
+    {
+        vec4 plane=i==4 ? planes[2] : planes[3]+(i%2==0 ? 1.0 : -1.0)*planes[i/2];
+        if (dot(plane,vec4(center,1))+dot(abs(plane.xyz),extent)<-0.00001)
+        {
+            mark(center,2u);
+            atomicAdd(draws.values[107],1u);
+            return;
+        }
+    }
+    if (phase==2u && hidden(center,radius,planes))
+    {
+        mark(center,3u);
+        atomicAdd(draws.values[105],1u);
+        atomicAdd(draws.values[107],1u);
+        return;
+    }
+    mark(center,1u);
+    uint command=draws.values[b+3u]+(phase==2u ? 5u : 0u);
+    uint index=draws.values[b+7u]+atomicAdd(draws.values[command+1u],1u);
+    uint source=start+8u*count+stride*id;
+    uint target=start+8u*count+stride*(count+index);
+    for (uint i=0u;i<stride;i++) draws.values[target+i]=draws.values[source+i];
+    atomicAdd(draws.values[106],1u);
+    atomicAdd(draws.values[108],draws.values[command]/3u);
+    atomicAdd(draws.values[126],1u);
+}
+
 void main()
 {
     uint id = gl_GlobalInvocationID.x;
-    if (id >= uint(scene.counts.x)) return;
+    if (id >= uint(scene.counts.x))
+    {
+        uint mesh = id - uint(scene.counts.x);
+        if (mesh < cmd.value.y) cullMesh(mesh);
+        return;
+    }
     Item obj = objects.values[id];
     vec3 center = obj.bounds.xyz;
     float r = obj.bounds.w;

@@ -77,6 +77,9 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
     public IReadOnlyList<DrawBatch> Batches => _batches;
     public ReadOnlySpan<InstanceData> Instances => UploadInstances[.._visible.Count];
     internal ReadOnlySpan<InstanceData> UploadInstances => CollectionsMarshal.AsSpan(_instances);
+    internal int OpaqueCount => _visible.Count + _casters.Count;
+    internal Bounds OpaqueBounds(int index) =>
+        index < _visible.Count ? _visible[index].Bounds : _casters[index - _visible.Count].Bounds;
     internal IReadOnlyList<DrawBatch> TransparentBatches => _transparentBatches;
     internal IReadOnlyList<DrawBatch> UploadBatches => _transparent.Count == 0 ? ShadowBatches : _uploads;
     internal IReadOnlyList<DrawBatch> ShadowBatches => _casters.Count == 0 ? _batches : _shadowBatches;
