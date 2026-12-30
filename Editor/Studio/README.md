@@ -61,6 +61,16 @@
 
 alloc 和每个阶段的 KB 统计当前线程的新托管分配。悬停在汇总行可看资源缓存、图形缓冲及图像容量、三角形数、物理体和声源数。容量以 1024 换算，范围不含进程其他部分及驱动内部开销。冻结只影响采集，游戏仍可运行。
 
+### 渲染图检查
+
+在 **Profiler** 选中已完成的帧，点 **Graph**。左侧按执行顺序列出各通道的 CPU 录制时间和 GPU 时间。右上角可以切换分屏合成和各相机。关闭窗口会恢复打开前的采集状态。
+
+![Signal Run 第 150 帧的实际通道与资源访问](RenderGraph.png)
+
+选择左侧通道、点击矩阵某列或按左右方向键逐步查看。紫色表示写入，蓝色表示读取或交接，橙色表示加载已有颜色再写回。行内细线连接同一资源的多次使用。不同资源标有相同的 S 编号，表示它们分时复用同一临时槽。点下方 **Depends on** 里的名称可以回到上游通道。Unchanged 表示仍使用原状态，连续采样会保留在表中。
+
+参考 [Unity Render Graph Viewer](https://docs.unity3d.com/6000.0/Documentation/Manual/urp/render-graph-viewer-reference.html) 的通道和资源视图。这里记录编译后的图、队列计时和当前线程分配，不复制图像。单次 Draw 的纹理、管线状态和回放仍需用 RenderDoc 等工具查看。
+
 ## 刚体与碰撞
 
 在 Inspector 点 **Add component → Collider** 创建静态碰撞体。选 **Rigid Body** 可添加刚体，并在缺少碰撞体时自动补上。球体默认使用球形，平面使用上表面与网格对齐的薄盒。用 **Is Kinematic** 让脚本通过 Transform 控制运动，勾选 **Is Trigger** 可检测穿过而不阻挡。清空选择后在 **Scene settings → Gravity** 设置重力。播放、暂停和单步都在场景副本中执行，停止后恢复编辑状态。可直接打开 [PhysX 示例](../../Examples/Physics/README.md)。

@@ -50,10 +50,22 @@ internal static class SplitCases
             Check(gpu.Statistics.Instances == count && gpu.Statistics.DrawCalls == (count == 1 ? 1 : count * 2));
             Check(gpu.LastPassTimings.ToArray().Count(t => t.Name.StartsWith("View ")) == (count == 1 ? 0 : count));
             Check(gpu.LastGraph.Any(p => p.Name == "Split screen") == (count > 1));
+            Check(gpu.CompletedGraphs.Length == (count == 1 ? 1 : count + 1));
+            Check(gpu.CompletedGraphs[0].Graph.Composite == (count > 1));
+            foreach (var profile in gpu.CompletedGraphs)
+            {
+                Check(profile.Graph.Passes.Count == profile.Timings.Length);
+                for (int j = 0; j < profile.Timings.Length; j++)
+                    Check(profile.Timings.Span[j].Name == profile.Graph.Passes[j].Name);
+            }
             int pixels = 0;
             for (int i = 0; i < count; ++i)
             {
                 var v = frame.Viewport(i);
+                var graph = gpu.CompletedGraphs[count == 1 ? 0 : i + 1].Graph;
+                Check(graph.Width == (int)(w * (v.X + v.Z)) - (int)(w * v.X));
+                Check(graph.Height == (int)(h * (v.Y + v.W)) - (int)(h * v.Y));
+                Check(!graph.Composite && graph.Passes.Any(p => p.Name == "Forward"));
                 Check(frame.View(i).Camera.World == cameras[i].Node.World);
                 Check(frame.Pick(new(v.X + v.Z / 2, v.Y + v.W / 2)) == cards[i].Id);
                 for (int y = (int)(h * v.Y); y < (int)(h * (v.Y + v.W)); y++)

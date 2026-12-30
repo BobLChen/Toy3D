@@ -86,6 +86,7 @@ internal sealed unsafe partial class RenderSlot : IDisposable
     public readonly Semaphore Available;
     public readonly Fence Fence;
     public ulong Submission;
+    public RenderGraphInfo? ProfileGraph;
     public ulong ImageBytes { get; private set; }
 
     public BufferSlice Instances;

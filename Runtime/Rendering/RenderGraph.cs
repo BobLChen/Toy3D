@@ -10,8 +10,15 @@ public enum ResourceState
 
 public readonly record struct ResourceUse(string Name, ResourceState State);
 public readonly record struct Transition(string Name, ResourceState From, ResourceState To, int Slot);
+/// <summary>Immutable graph metadata without native resources or user callbacks.</summary>
+public sealed record RenderGraphInfo(int Width, int Height, string Format, RenderPath Path, bool Composite,
+    bool History, IReadOnlyList<RenderPassPlan> Passes);
+
 public sealed record RenderPassPlan(string Name, IReadOnlyList<Transition> Transitions)
 {
+    /// <summary>All declared accesses, including repeated reads that need no state transition.</summary>
+    public IReadOnlyList<ResourceUse> Uses { get; init; } = [];
+
     /// <summary>Techniques implemented by this pass, including shared work. Actual activation depends on the camera.</summary>
     public IReadOnlyList<RenderFeature> Techniques { get; init; } = [];
 
@@ -151,7 +158,10 @@ public sealed class RenderGraph
                     barriers.Add(new(name, states[name], use.State, slot));
                 states[name] = use.State;
             }
-            plans.Add(new(pass.Name, barriers.AsReadOnly()) { Dependencies = Array.AsReadOnly(dependencies.Order().ToArray()) });
+            plans.Add(new(pass.Name, barriers.AsReadOnly())
+            {
+                Uses = Array.AsReadOnly(pass.Uses), Dependencies = Array.AsReadOnly(dependencies.Order().ToArray()),
+            });
         }
         return plans.AsReadOnly();
 

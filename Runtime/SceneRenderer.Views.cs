@@ -67,6 +67,28 @@ public sealed unsafe partial class SceneRenderer
         }
     }
 
+    // A new graph may already have been compiled when a fence completes. Read the plan on the
+    // submitted slot and keep the per-pass samples separate from the per-view totals in LastPassTimings.
+    private void CaptureProfiles(RenderSlot slot)
+    {
+        Array.Clear(_profiles, 0, _profileCount);
+        _profileCount = 0;
+        if (slot.ProfileGraph is not { } main) return;
+        int required = _timingCount;
+        foreach (var view in slot.Views) required += view.Slot.Timings.Length;
+        if (_timings.Length < required) Array.Resize(ref _timings, required);
+        if (_profiles.Length < slot.Views.Count + 1) Array.Resize(ref _profiles, slot.Views.Count + 1);
+        _profiles[_profileCount++] = new(main, _timings.AsMemory(0, slot.Timings.Length));
+        int offset = _timingCount;
+        foreach (var view in slot.Views)
+        {
+            var child = view.Slot;
+            child.Timings.CopyTo(_timings.AsSpan(offset));
+            _profiles[_profileCount++] = new(child.ProfileGraph!, _timings.AsMemory(offset, child.Timings.Length));
+            offset += child.Timings.Length;
+        }
+    }
+
     private void IncludeViewStatistics()
     {
         var total = Statistics with { Culled = 0 };

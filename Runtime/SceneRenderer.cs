@@ -52,6 +52,10 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
     private double? _gpuTime;
     private RenderPassTiming[] _timings = [];
     private int _timingCount;
+    private RenderGraphProfile[] _profiles = [];
+    private int _profileCount;
+    /// <summary>Graphs for CompletedSubmission. The output graph comes first, followed by the individual views.</summary>
+    public ReadOnlySpan<RenderGraphProfile> CompletedGraphs => _profiles.AsSpan(0, _profileCount);
     /// <summary>Opt in to timestamp pairs. Disable this for representative whole-frame measurements.</summary>
     public bool ProfilePasses { get; set; }
     /// <summary>Available until the next completed frame. GPU times are null on queues without timestamps.</summary>
@@ -215,6 +219,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         if (_timings.Length < _timingCount) Array.Resize(ref _timings, _timingCount);
         slot.Timings.CopyTo(_timings);
         if (slot.Views.Count > 0) CompleteViews(slot);
+        CaptureProfiles(slot);
         _coast?.Complete(slot);
         if (_coast != null) Statistics = Statistics with
         {
@@ -265,6 +270,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         slot.Begin((trace || replay || !plan.UsesScene ? 0 : frame.UploadBatches.Count) + plan.Blits +
             frame.Overlays.Count + _viewRenderers.Count, ProfilePasses, canvasDraws, replay || !plan.UsesScene ? 0 : frame.Skins.Count);
         if (!replay) Prepare(slot, frame, trace, extent, format, plan.UsesScene);
+        slot.ProfileGraph = ProfilePasses ? plan.Info : null;
         _execution.Run(slot, frame, image, view, extent, readback);
         using (_frames.Profiler.Begin("QueueSubmit2")) slot.Submit(wait, signal, _serial);
         _faulted = false;

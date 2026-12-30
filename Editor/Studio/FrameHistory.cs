@@ -19,6 +19,32 @@ internal sealed class FrameHistory
         public SkinningStatistics Skinning;
         public RenderPassTiming[] Passes = [];
         public int PassCount;
+        private RenderPassTiming[] _views = [];
+        public RenderGraphProfile[] Graphs = [];
+
+        public void Complete(SceneRenderer renderer)
+        {
+            var passes = renderer.LastPassTimings;
+            if (Passes.Length < passes.Length) Array.Resize(ref Passes, passes.Length);
+            passes.CopyTo(Passes);
+            PassCount = passes.Length;
+            var graphs = renderer.CompletedGraphs;
+            if (Graphs.Length != graphs.Length) Array.Resize(ref Graphs, graphs.Length);
+            if (graphs.IsEmpty) return;
+            Graphs[0] = new(graphs[0].Graph, Passes.AsMemory(0, graphs[0].Timings.Length));
+            int length = 0;
+            foreach (var view in graphs[1..]) length += view.Timings.Length;
+            if (_views.Length < length) Array.Resize(ref _views, length);
+            int start = 0;
+            for (int i = 1; i < graphs.Length; i++)
+            {
+                var view = graphs[i];
+                var destination = _views.AsMemory(start, view.Timings.Length);
+                view.Timings.CopyTo(destination);
+                Graphs[i] = new(view.Graph, destination);
+                start += destination.Length;
+            }
+        }
     }
 
     public const int Capacity = 240;
@@ -74,6 +100,7 @@ internal sealed class FrameHistory
         frame.Voices = session.World.Audio.Voices;
         Array.Clear(frame.Passes, 0, frame.PassCount);
         frame.PassCount = 0;
+        Array.Clear(frame.Graphs);
         _head = (_head + 1) % Capacity;
         Count = Math.Min(Count + 1, Capacity);
         for (int i = Count - 1; i >= 0; i--)
@@ -82,10 +109,7 @@ internal sealed class FrameHistory
             if (completed.Id < renderer.CompletedSubmission) break;
             if (completed.Id != renderer.CompletedSubmission) continue;
             completed.Gpu = stats.GpuMilliseconds;
-            var passes = renderer.LastPassTimings;
-            if (completed.Passes.Length < passes.Length) Array.Resize(ref completed.Passes, passes.Length);
-            passes.CopyTo(completed.Passes);
-            completed.PassCount = passes.Length;
+            completed.Complete(renderer);
             break;
         }
     }
@@ -111,6 +135,17 @@ internal sealed class FrameHistory
 
     public byte[] Export()
     {
+        Dictionary<RenderGraphInfo, int> layouts = new(ReferenceEqualityComparer.Instance);
+        object Describe(RenderGraphProfile entry, int index)
+        {
+            bool known = layouts.TryGetValue(entry.Graph, out int id);
+            if (!known) layouts.Add(entry.Graph, id = layouts.Count);
+            return new
+            {
+                id, layout = known ? null : entry.Graph,
+                timings = index == 0 ? null : entry.Timings.ToArray(),
+            };
+        }
         var rows = Enumerable.Range(0, Count).Select(i =>
         {
             var s = this[i];
@@ -120,8 +155,12 @@ internal sealed class FrameHistory
                 gpuMs = s.Gpu, threadAllocatedBytes = s.Allocated, cachedAssetBytes = s.Assets,
                 renderResourceBytes = s.Graphics, draws = s.Draws, triangles = s.Triangles,
                 bodies = s.Bodies, voices = s.Voices, skinning = s.Skinning, passes = s.Passes.Take(s.PassCount),
+                graphs = s.PassCount == 0 ? [] : s.Graphs.Select(Describe).ToArray(),
             };
         });
-        return JsonSerializer.SerializeToUtf8Bytes(rows);
+        return JsonSerializer.SerializeToUtf8Bytes(rows, new JsonSerializerOptions
+        {
+            Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() },
+        });
     }
 }

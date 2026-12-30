@@ -71,7 +71,9 @@ internal static class PipelineCases
         g.Add("read 2", new ResourceUse("a", State.Sampled));
         g.Add("reuse", new ResourceUse("b", State.Color));
         g.Add("store", new ResourceUse("c", State.Color));
-        Check(g.Compile()[3].Dependencies.SequenceEqual([1, 2]));
+        var compiled = g.Compile();
+        Check(compiled[3].Dependencies.SequenceEqual([1, 2]));
+        Check(compiled[2].Transitions.Count == 0 && compiled[2].Uses.SequenceEqual([new ResourceUse("a", State.Sampled)]));
         var plan = g.CompileFor("a", "b", "c");
         Check(plan.Select(p => p.Transitions.Single().Slot).Distinct().Count() == 3);
         var layout = new CameraLayout(RenderPath.Forward, default, 257, 129, Format.R16G16B16A16Sfloat,
@@ -90,6 +92,13 @@ internal static class PipelineCases
         var full = (layout with { Path = RenderPath.Realtime, Features = all }).Record(new RenderPipeline());
         var tags = full.Plan.SelectMany(pass => pass.Techniques).Distinct().Order().ToArray();
         Check(tags.SequenceEqual(Enum.GetValues<F>().Skip(1)));
+        Check(full.Info.Passes == full.Plan && full.Info is { Width: 257, Height: 129, Path: RenderPath.Realtime });
+        foreach (var step in full.Plan)
+        {
+            Check(step.Uses.Count >= step.Transitions.Count && step.Uses.Count > 0);
+            foreach (var transition in step.Transitions)
+                Check(step.Uses.Contains(new(transition.Name, transition.To)));
+        }
         var lean = (layout with { Path = RenderPath.Realtime, Features = all with { Transparent = false, Indirect = false, Lattice = false } })
             .Record(new RenderPipeline());
         Check(!lean.Steps.Any(pass => pass.Name is "Transparency" or "Indirect" or "CloudLattice"));
@@ -124,6 +133,9 @@ internal static class PipelineCases
             Check(device.LastPassTimings.ToArray().Select(t => t.Name).SequenceEqual(device.LastGraph.Select(p => p.Name)));
             f.Render();
             Check(pipeline.Recorded == 1 && pipeline.Executed == 2 && pipeline.Configured >= 3);
+            var saved = device.CompletedGraphs[0].Graph;
+            Check(saved.Passes == device.LastGraph && saved.Passes.Count == 6);
+            Check(device.CompletedGraphs[0].Timings.Span.SequenceEqual(device.LastPassTimings));
             var transient = device.Statistics.ImageBytes;
             pipeline.Replace = pipeline.Post = false;
             pipeline.Invalidate();
@@ -131,6 +143,7 @@ internal static class PipelineCases
             f.Render();
             Check(device.LastGraph.Select(p => p.Name).SequenceEqual(["Upload", "Forward", "Output"]));
             Check(device.Statistics.ImageBytes < transient);
+            Check(saved.Passes.Count == 6 && device.CompletedGraphs[0].Graph.Passes.Count == 3);
             pipeline.ForceForward = false;
             f.Render();
             Check(device.ActiveCoast is { Active: Reconstruction.Native } && pipeline.Recorded == 3);
@@ -167,7 +180,7 @@ internal static class PipelineCases
             pipeline.Toggle = F.None;
             device.ProfilePasses = false;
             f.Render();
-            Check(device.LastPassTimings.IsEmpty && device.ActiveCoast?.Disabled == 0);
+            Check(device.LastPassTimings.IsEmpty && device.CompletedGraphs.IsEmpty && device.ActiveCoast?.Disabled == 0);
             f.Coast.Film.FrameGeneration = true;
             f.Draw(samples: 4);
             int frames = device.GeneratedFrames;

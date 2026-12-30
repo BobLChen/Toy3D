@@ -48,3 +48,9 @@ dotnet run --project testcase/Rendering -c Release -- --compare-frames $referenc
 ```
 
 在自己的宿主中设置 `SceneRenderer.ProfilePasses = true`，下一次已完成帧的 `LastPassTimings` 会给出 CPU 录制和 GPU 时间。队列没有时间戳能力时 GPU 列为空。关闭查询后再测整帧。性能报告中的 GPU 时长按时间戳有效位与设备周期换算。`ThreadAllocatedBytes` 只统计调用线程在该通道录制期间的托管分配，不含图构建、工作线程、驱动和显存。CPU 录制不含围栏等待，端到端串行时间包含场景构建、提交和等待。
+
+## 已完成帧的渲染图
+
+开启 `ProfilePasses` 后，`CompletedGraphs` 和 `CompletedSubmission` 对应同一次已完成的提交。第 0 项是最终输出图，其余为分屏相机，每张图的 Timings 与 Graph.Passes 一一对应。Graph 只含只读元数据，可以长期引用。Timings 的底层缓冲区会复用，保留数据需在下一次完成前复制。关闭采集后，新完成的未采集帧返回空表。`LastGraph` 仍指最近录制的图，在异步提交时可能比已完成帧新。
+
+`RenderPassPlan.Uses` 包含每次资源访问，连续只读操作可能不需要 Transitions。编辑器的 JSON 导出按布局对象共享元数据，graphs 中同一个 id 仅在首次出现时写出 layout。输出图复用帧顶层的 passes 前缀，长度为 layout.Passes 的数量，后面是各视图总计。各相机的逐通道时间在对应的 graphs 条目内。

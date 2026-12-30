@@ -28,6 +28,7 @@ internal sealed class CompiledCameraGraph
     public bool UsesScene { get; }
     public bool ReuseLighting { get; }
     public IReadOnlyList<RenderPassPlan> Plan { get; }
+    public RenderGraphInfo Info { get; }
     public Step[] Steps { get; }
     public int[] CameraSlots { get; }
     public string Output { get; }
@@ -41,6 +42,7 @@ internal sealed class CompiledCameraGraph
         Layout = layout;
         var annotated = new RenderPassPlan[plan.Count];
         Plan = Array.AsReadOnly(annotated);
+        Info = new(layout.Width, layout.Height, layout.Format.ToString(), layout.Path, layout.Composite, layout.History, Plan);
         Output = output;
         Steps = new Step[plan.Count];
         var slots = new Dictionary<string, int>();

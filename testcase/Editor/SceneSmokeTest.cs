@@ -299,9 +299,18 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         split.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         await Frame(host.Frames);
         Check(studio.World.Settings.MainCamera.Node.Get<SplitScreen>() != null && studio.Frame.ViewCount == 1, "Scene view stays single");
+        host.DockFactory.SetActiveDockable(host.DockFactory.Profiler!);
         host.TogglePreview();
         await Frame(host.Frames, "2 views");
         Check(studio.Game && studio.Frame.ViewCount == 2, "Split cameras in Game view");
+        var history = studio.Profile;
+        for (int i = 0; i < 120 && (history.Display < 0 || history[history.Display].Graphs.Length != 3); i++)
+            await Task.Delay(20);
+        Check(history.Display >= 0 && history[history.Display].Graphs.Length == 3, "Two camera graphs plus compositor");
+        await InspectGraph(studio, false);
+        Check(history.Recording, "Resume automatic recording after inspecting frame");
+        host.DockFactory.SetActiveDockable(host.DockFactory.Console);
+        history.Clear();
         host.TogglePreview();
         await Frame(host.Frames, "visible");
         studio.Undo();
@@ -723,6 +732,87 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         await Refresh();
     }
 
+    private async Task InspectGraph(StudioSession studio, bool frozen)
+    {
+        var history = studio.Profile;
+        var panel = window.GetVisualDescendants().OfType<StudioProfiler>().Single();
+        var graph = panel.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Graph");
+        for (int i = 0; i < 15 && !graph.IsEnabled; i++) await Task.Delay(30);
+        graph.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        if (Application.Current?.ApplicationLifetime is not Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop)
+            throw new InvalidOperationException("Expected a desktop application.");
+        var dialog = desktop.Windows.OfType<RenderGraphWindow>().Single();
+        try
+        {
+            var frame = history[history.Display];
+            Check(!history.Recording && frame.PassCount > 0, "Inspect completed submission");
+            var cameras = dialog.GetVisualDescendants().OfType<ComboBox>().Single();
+            Check(cameras.Items.Count == frame.Graphs.Length, "Camera selector");
+            for (int i = frame.Graphs.Length - 1; i >= 0; i--)
+            {
+                cameras.SelectedIndex = i;
+                dialog.UpdateLayout();
+                var trace = frame.Graphs[i];
+                var passes = trace.Graph.Passes;
+                Check(passes.Select(p => p.Name).SequenceEqual(trace.Timings.ToArray().Select(t => t.Name)), "Pass mapping");
+                var buttons = dialog.GetVisualDescendants().OfType<Button>().Where(b => b.Tag is int).ToArray();
+                Check(buttons.Length == passes.Count, "Pass list");
+                int index = Enumerable.Range(0, passes.Count).MaxBy(j => passes[j].Dependencies.Count);
+                buttons.Single(b => (int)b.Tag! == index).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                dialog.UpdateLayout();
+                Check(dialog.Pass == index && passes[index].Dependencies.Count > 0, "Select pass");
+                if (i == 0 && Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } folder)
+                {
+                    var root = (Control)dialog.Content!;
+                    using var image = new Avalonia.Media.Imaging.RenderTargetBitmap(new((int)root.Bounds.Width, (int)root.Bounds.Height));
+                    image.Render(root);
+                    string path = Path.Combine(folder, frozen ? "RenderGraph.png" : "Composite.png");
+                    using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+                    image.Save(stream, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+                }
+                int upstream = passes[index].Dependencies[0];
+                dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == $"Dependency {upstream}")
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(dialog.Pass == upstream, "Follow pass dependency");
+                buttons[0].RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right });
+                Check(dialog.Pass == upstream + 1, $"Step forward from {upstream}, got {dialog.Pass}");
+                var grid = dialog.GetVisualDescendants().OfType<Control>().Single(c => c.Tag as string == "Lifetimes");
+                dialog.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Left });
+                Check(dialog.Pass == upstream, "Step back");
+                var scroll = grid.GetVisualAncestors().OfType<ScrollViewer>().First();
+                scroll.Offset = default;
+                dialog.UpdateLayout();
+                Drag(grid, new(215, 12), new(215, 12));
+                Check(dialog.Pass == 0, "Select lifetime column");
+                if (i == 0 && frozen)
+                {
+                    dialog.Width = 875;
+                    await Task.Delay(100);
+                    dialog.UpdateLayout();
+                    buttons.Single(b => (int)b.Tag! == passes.Count - 1).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    dialog.UpdateLayout();
+                    Check(dialog.Pass == passes.Count - 1 && scroll.Offset.X > 0, "Scroll to final pass");
+                    scroll.Offset = new(scroll.Offset.X, 150);
+                    dialog.UpdateLayout();
+                    Check(scroll.Offset.Y > 0, "Scroll to more resource accesses");
+                    if (Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } output)
+                    {
+                        var root = (Control)dialog.Content!;
+                        using var image = new Avalonia.Media.Imaging.RenderTargetBitmap(new((int)root.Bounds.Width, (int)root.Bounds.Height));
+                        image.Render(root);
+                        using var stream = new FileStream(Path.Combine(output, "Pinned.png"), FileMode.CreateNew, FileAccess.Write);
+                        image.Save(stream, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+                    }
+                }
+            }
+            Console.WriteLine($"[Graph] Frame {frame.Id}, {frame.Graphs.Length} graphs, {frame.Graphs.Sum(g => g.Timings.Length)} passes");
+        }
+        finally { dialog.Close(); }
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        Check((history.Selected >= 0) == frozen, "Restore profiler selection");
+    }
+
     private async Task VerifyProfile(StudioSession studio)
     {
         var history = studio.Profile;
@@ -740,6 +830,14 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         using var capture = System.Text.Json.JsonDocument.Parse(history.Export());
         Check(capture.RootElement.GetArrayLength() == count &&
             capture.RootElement[history.Display].GetProperty("passes").GetArrayLength() == sample.PassCount, "JSON export");
+        var graphs = capture.RootElement.EnumerateArray().SelectMany(f => f.GetProperty("graphs").EnumerateArray()).ToArray();
+        var plans = graphs.Where(g => g.GetProperty("layout").ValueKind == System.Text.Json.JsonValueKind.Object)
+            .ToDictionary(g => g.GetProperty("id").GetInt32(), g => g.GetProperty("layout"));
+        Check(plans.Count > 0 && plans.Count < graphs.Length && graphs.All(g => plans.ContainsKey(g.GetProperty("id").GetInt32())),
+            "Layout sharing in exported frame trace");
+        foreach (var plan in plans.Values)
+            Check(plan.GetProperty("Passes").EnumerateArray().All(p => p.GetProperty("Uses").GetArrayLength() > 0), "Resource access export");
+        await InspectGraph(studio, true);
         Console.WriteLine($"[Profile] {count} frames, {sample.PassCount} passes, {sample.Gpu:F2} ms GPU, {sample.Allocated} B");
         if (Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } directory)
         {

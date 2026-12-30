@@ -31,6 +31,18 @@ internal sealed class StudioProfiler : WorkspaceView
         var next = Command("›");
         var clear = Command("Clear");
         var export = Command("Export");
+        var graph = Command("Graph");
+        ToolTip.SetTip(graph, "Inspect pass order, dependencies and resource lifetimes");
+        graph.Click += async (_, _) =>
+        {
+            if (history.Display < 0 || history[history.Display].PassCount == 0 ||
+                TopLevel.GetTopLevel(this) is not Window window) return;
+            int previousSelection = history.Selected;
+            Select(history.Display);
+            try { await new RenderGraphWindow(history[history.Display]).ShowDialog(window); }
+            catch (Exception error) { studio.Error(error); }
+            finally { Select(previousSelection); }
+        };
         pause.Click += (_, _) => Select(history.Selected >= 0 ? -1 : history.Display);
         previous.Click += (_, _) => Select(Math.Max(0, history.Display - 1));
         next.Click += (_, _) => Select(history.Display + 1);
@@ -39,7 +51,7 @@ internal sealed class StudioProfiler : WorkspaceView
         var bar = new Grid
         {
             Margin = new(10, 0, 5, 0), ColumnDefinitions = new("*,Auto"),
-            Children = { Row(12, cpu, gpu, cursor), Row(2, pause, previous, next, clear, export) },
+            Children = { Row(12, cpu, gpu, cursor), Row(2, pause, previous, next, graph, clear, export) },
         };
         Grid.SetColumn(bar.Children[1], 1);
         var list = new Grid
@@ -89,8 +101,8 @@ internal sealed class StudioProfiler : WorkspaceView
         root.SizeChanged += (_, _) =>
         {
             list.IsVisible = root.Bounds.Width >= 603;
-            cursor.IsVisible = root.Bounds.Width >= 535;
-            previous.IsVisible = next.IsVisible = root.Bounds.Width >= 475;
+            cursor.IsVisible = root.Bounds.Width >= 595;
+            previous.IsVisible = next.IsVisible = root.Bounds.Width >= 523;
         };
         chart.PointerPressed += (_, e) =>
         {
@@ -112,6 +124,7 @@ internal sealed class StudioProfiler : WorkspaceView
             chart.InvalidateVisual();
             pause.Content = history.Selected < 0 ? "Freeze" : "Resume";
             export.IsEnabled = pause.IsEnabled = history.Count > 0;
+            graph.IsEnabled = history.Display >= 0 && history[history.Display].PassCount > 0;
             previous.IsEnabled = history.Display > 0;
             next.IsEnabled = history.Display < history.Count - 1;
             if (history.Display < 0)
