@@ -82,7 +82,8 @@ public sealed unsafe partial class SceneRenderer
         {
             SType = StructureType.RenderingAttachmentInfo,
             ImageView = depthView, ImageLayout = ImageLayout.DepthStencilAttachmentOptimal,
-            LoadOp = AttachmentLoadOp.Clear, StoreOp = AttachmentStoreOp.DontCare,
+            LoadOp = AttachmentLoadOp.Clear,
+            StoreOp = frame.Overlays.Exists(l => l.DepthTest) ? AttachmentStoreOp.Store : AttachmentStoreOp.DontCare,
             ClearValue = new ClearValue { DepthStencil = new(1, 0) },
         };
         var scissor = new Rect2D { Extent = extent };

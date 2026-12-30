@@ -8,6 +8,8 @@
 
 [Rendering](Rendering/Program.cs) 用 `dotnet run --project testcase/Rendering -c Debug` 检查渲染图、1,001 个对象的剔除和批处理、三角面拾取、Vulkan 浮点目标的像素、深度、纹理热更新、分配算法切换、变体预热与资源回收。[MeshStreamingCases](Rendering/MeshStreamingCases.cs) 用带外部材质的双子网格 glTF 验证按需预取、冻结、负坐标、快速折返、目录刷新、错误资源隔离和 24 份贴图的并发加载与回收。加 `-- --cpu` 只执行 CPU 检查。窗口缩放测试使用 `dotnet run -c Debug -- --demo --profile-frames 60 --exercise`。
 
+[UiCases](Rendering/UiCases.cs) 用 `dotnet run --project testcase/Rendering -c Debug -- --ui` 测试 UI 控件、光标和焦点、裁剪、缩放、世界空间投影与深度拾取。逐项点击 84 个开关和对应诊断按钮，核对场景、相机与 Vulkan 渲染状态，再修改并恢复灯塔场景的 95 个参数控件。末尾可追加一个新目录，保存屏幕和世界空间面板的实机图。用 `dotnet run -c Release -- --showcase --profile-frames 60 --exercise` 检查 Player 在交换链重建后继续呈现。
+
 [SceneRenderingCases](Rendering/SceneRenderingCases.cs) 用 `dotnet run --project testcase/Rendering -c Debug -- --scene` 在没有示例资源的空场景中增加、切换和移除渲染内容。核对 84 组保存与重开、旧组件迁移、空加速结构、透明与不透明切换、地形池回收和原渲染器恢复。另以 4,098 个实例对照 CPU 和 GPU 绘制、帧内遮挡、两种相机、缓冲收缩与扩容，并在最低 Vulkan 配置重复。正交相机额外核对不同距离下的 TAA 与 TAAU 运动误差、平面深度和高度雾。Debug 构建收到校验层报告的规范错误时，用例直接失败。另用 `dotnet run --project Editor -c Release -- --demo --smoke-test` 验证实际设置入口及撤销。
 
 [PipelineCases](Rendering/PipelineCases.cs) 用 `dotnet run --project testcase/Rendering -c Debug -- --srp` 检查自定义管线、全部 84 个覆盖值、通道剔除、临时资源复用、历史回放、显式失效重录与 GPU 读回。[FeatureProfileCases](Rendering/FeatureProfileCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --profile-features "$env:USERPROFILE\Documents\Codex\Toy3D-Profiles" --steady` 逐项测量正常成像的开关对照，输出逐帧、逐通道和汇总 CSV。每次使用新目录。省略 `--steady` 可快速检查覆盖。时间戳、回退和统计方法见 [性能报告](../Runtime/Rendering/PROFILES.md)。

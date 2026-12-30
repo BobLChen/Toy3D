@@ -21,7 +21,14 @@ try
     string? documentPath = null;
     ProjectPaths? project = null;
     bool threeD = false;
-    if (args is ["--project", var root, ..])
+    bool showcase = args.Length == 0 || args[0] is "--showcase" or "--no-ui";
+    if (args is ["--showcase" or "--triangle", ..]) args = args[1..];
+    if (showcase)
+    {
+        documentPath = Path.Combine(AppContext.BaseDirectory, "resources", "Headland.toy3d");
+        threeD = true;
+    }
+    else if (args is ["--project", var root, ..])
     {
         project = new(root);
         threeD = true;
@@ -39,6 +46,8 @@ try
         threeD = true;
         args = args[1..];
     }
+    bool hideUI = args is ["--no-ui", ..];
+    if (hideUI) args = args[1..];
     var strategy = BufferAlgorithms.Tlsf;
     if (args is ["--allocator", ..])
     {
@@ -60,7 +69,8 @@ try
     }
     var capture = CaptureRun.Parse(args);
     using var session = new ProfileSession();
-    Run(capture, new FrameProfiler(session.Profiler), strategy, keywords, documentPath, threeD, project);
+    Run(capture, new FrameProfiler(session.Profiler), strategy, keywords, documentPath, threeD, project,
+        !hideUI && (capture == null || showcase));
     return 0;
 }
 catch (Exception exception)
@@ -70,7 +80,7 @@ catch (Exception exception)
 }
 
 static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy strategy,
-    IReadOnlyCollection<string> keywords, string? documentPath, bool threeD, ProjectPaths? project)
+    IReadOnlyCollection<string> keywords, string? documentPath, bool threeD, ProjectPaths? project, bool showUI)
 {
     using var document = threeD ? null : new TriangleDocument();
     using var assets = threeD ? new AssetManager(project) : null;
@@ -85,7 +95,7 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     }
     var coast = CoastControls.Create(world);
     var options = WindowOptions.DefaultVulkan;
-    var title = threeD ? $"Toy3D  ·  {project?.Settings.Name ?? "3D Scene"}" : "Toy3D Vulkan Triangle";
+    var title = threeD ? $"Toy3D  ·  {project?.Settings.Name ?? world?.Settings.Name ?? "3D Scene"}" : "Toy3D Vulkan Triangle";
     options.Title = title;
     options.Size = coast == null ? new Vector2D<int>(960, 540) : new Vector2D<int>(1600, 900);
     if (world?.Settings is { PathTracing: true, MainCamera.AspectRatio: > 0 } settings)
@@ -103,19 +113,25 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     var surface = window.VkSurface ?? throw new InvalidOperationException("The window has no Vulkan surface provider.");
     using var renderer = document == null ? null : TriangleRenderer.CreateForWindow(surface, frames, strategy, document.Variant);
     using var scene = world == null ? null : SceneRenderer.CreateForWindow(surface, frames, strategy);
+    using var panel = showUI && coast != null ? new RenderPanel(world!, coast.Controls, scene!.IsCanvasPointVisible) : null;
     bool nextVariant = false;
     using var input = window.CreateInput();
+    if (panel != null) PanelInput.Connect(panel, input, window);
     foreach (var keyboard in input.Keyboards)
     {
-        if (coast != null && capture == null) keyboard.KeyDown += (_, key, _) => coast.Press(key);
-        keyboard.KeyDown += (_, key, _) => { if (key == Key.V) nextVariant = true; };
-        keyboard.KeyDown += (_, key, _) => strategy = key switch
+        keyboard.KeyDown += (device, key, _) =>
         {
-            Key.F1 => BufferAlgorithms.Tlsf,
-            Key.F2 => BufferAlgorithms.FirstFit,
-            Key.F3 => BufferAlgorithms.Linear,
-            Key.F4 => BufferAlgorithms.Buddy,
-            _ => strategy,
+            if (panel != null && PanelInput.HandleKey(panel, device, key)) return;
+            if (capture == null && coast?.Press(key) == true) panel?.Canvas.Invalidate();
+            if (key == Key.V) nextVariant = true;
+            strategy = key switch
+            {
+                Key.F1 => BufferAlgorithms.Tlsf,
+                Key.F2 => BufferAlgorithms.FirstFit,
+                Key.F3 => BufferAlgorithms.Linear,
+                Key.F4 => BufferAlgorithms.Buddy,
+                _ => strategy,
+            };
         };
     }
     using var engine = new EngineHost(log: entry =>
@@ -128,7 +144,8 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     {
         double now = window.Time;
         double delta = Math.Max(0, now - previous);
-        if (coast != null && capture == null && input.Keyboards.Count > 0) coast.Fly(input.Keyboards[0], (float)delta);
+        if (coast != null && capture == null && input.Keyboards.Count > 0 && panel?.BlocksCamera != true)
+            coast.Fly(input.Keyboards[0], (float)delta, panel?.Canvas.Focused?.StartsWith("parameter/", StringComparison.Ordinal) != true);
         engine.Tick(delta);
         previous = now;
         if (nextVariant && renderer != null)
@@ -150,6 +167,11 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         else
         {
             using (frames.Profiler.Begin("BuildScene")) frame!.Build(world!, (float)size.X / size.Y);
+            if (panel != null)
+            {
+                using var scope = frames.Profiler.Begin("BuildUI");
+                panel.AddTo(frame, size.X, size.Y, scene.ActiveCoast, (float)size.X / Math.Max(1, window.Size.X));
+            }
             scene.Render(frame, size.X, size.Y);
         }
     };

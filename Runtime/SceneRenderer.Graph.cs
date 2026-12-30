@@ -25,7 +25,8 @@ public sealed unsafe partial class SceneRenderer
         private RenderPipeline? _pipeline;
         private CompiledCameraGraph? _normal, _history;
         private Action<CommandBuffer>? _readback;
-        private ImageView _depth, _input;
+        private ImageView _input;
+        private ImageTarget? _depth;
         private Extent2D _extent;
 
         public CompiledCameraGraph Select(SceneFrame frame, Extent2D size, Format format)
@@ -52,6 +53,8 @@ public sealed unsafe partial class SceneRenderer
             Frame = frame;
             _readback = readback;
             _extent = extent;
+            _depth = null;
+            slot.TrimCanvases(frame.Overlays.Count);
             slot.ReserveColors(Graph.CameraSlots, extent, Graph.Layout.Format, Graph.UsesScene && Graph.Layout.Path == RenderPath.Forward);
             foreach (var pass in Graph.Steps)
             {
@@ -63,7 +66,11 @@ public sealed unsafe partial class SceneRenderer
                 foreach (var barrier in pass.Attachments)
                 {
                     if (barrier.Name == Graph.Output)
+                    {
+                        if (barrier.To == output && frame.Overlays.Count != 0)
+                            owner.CompositeCanvases(slot, frame, view, extent, Graph.Layout.Format, _depth);
                         owner.Barrier(slot.Command, image, VulkanSwapchain.ColorRange, barrier, output: true);
+                    }
                     else if (barrier.Name == "geometry")
                     {
                         if (Graph.Layout.Path != RenderPath.PathTracing && barrier.To == ResourceState.VertexIndex && owner._copies.Count != 0)
@@ -78,7 +85,7 @@ public sealed unsafe partial class SceneRenderer
                     {
                         bool depth = barrier.Name == "depth";
                         var target = depth ? slot.Depth(barrier.Slot, extent) : slot.Color(barrier.Slot);
-                        if (depth) _depth = target.View;
+                        if (depth) _depth = target;
                         owner.Barrier(slot.Command, target.Image, target.Range, barrier);
                     }
                 }
@@ -91,7 +98,7 @@ public sealed unsafe partial class SceneRenderer
         }
 
         public void Upload() => owner.Upload(Slot.Command);
-        public void Forward() => owner.Forward(Slot, Frame, Target, _depth, _extent);
+        public void Forward() => owner.Forward(Slot, Frame, Target, _depth!.View, _extent);
         public void Trace() => owner._tracer!.Draw(Slot.Command, Frame, Target, _extent, owner._serial);
         public void Output() => _readback?.Invoke(Slot.Command);
 

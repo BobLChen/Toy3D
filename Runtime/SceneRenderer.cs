@@ -201,7 +201,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         _coast?.Complete(slot);
         if (_coast != null) Statistics = Statistics with
         {
-            Triangles = _coast.Triangles, Instances = _coast.Visible, Culled = _coast.Rejected,
+            Triangles = _coast.Triangles + 2 * slot.CanvasCount, Instances = _coast.Visible, Culled = _coast.Rejected,
         };
         _completed = slot.Submission;
         _geometry.Collect(_completed);
@@ -214,6 +214,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         Semaphore wait, Semaphore signal, Action<CommandBuffer>? readback = null)
     {
         _faulted = true;
+        _canvasDepth = null;
         _serial++;
         _programs.Clear();
         var plan = _execution.Select(frame, extent, format);
@@ -238,7 +239,8 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
             foreach (var batch in frame.Batches) _programs.Add(_pipelines.Request(batch.Shader, format, _serial));
         }
         bool replay = plan.UsesScene && plan.Layout.History;
-        slot.Begin((trace || replay || !plan.UsesScene ? 0 : frame.UploadBatches.Count) + plan.Blits, ProfilePasses);
+        slot.Begin((trace || replay || !plan.UsesScene ? 0 : frame.UploadBatches.Count) + plan.Blits +
+            2 * frame.Overlays.Count, ProfilePasses);
         if (!replay) Prepare(slot, frame, trace, extent, format, plan.UsesScene);
         _execution.Run(slot, frame, image, view, extent, readback);
         using (_frames.Profiler.Begin("QueueSubmit2")) slot.Submit(wait, signal, _serial);
@@ -266,6 +268,10 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         if (plan.Blits != 0 || !plan.UsesScene)
             Statistics = Statistics with { DrawCalls = (plan.UsesScene ? Statistics.DrawCalls : 0) + plan.Blits,
                 Triangles = (plan.UsesScene ? Statistics.Triangles : 0) + plan.Blits };
+        if (frame.Overlays.Count != 0)
+            Statistics = Statistics with { DrawCalls = Statistics.DrawCalls + frame.Overlays.Count,
+                Triangles = Statistics.Triangles + 2 * frame.Overlays.Count,
+                Pipelines = Statistics.Pipelines + _canvasPrograms.Count, Textures = Statistics.Textures + frame.Overlays.Count };
         if (_frames.Profiler.IsEnabled && _frames.FrameId % 30 == 0) _context.ReportMemoryBudget();
     }
 
@@ -294,6 +300,11 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         }
         _coast?.Dispose();
         _tracer?.Dispose();
+        foreach (var program in _canvasPrograms.Values)
+        {
+            _vk.DestroyPipeline(_device, program.Pipeline, null);
+            program.Layout.Dispose();
+        }
         _pipelines?.Dispose();
         foreach (var sampler in _samplers.Values) _vk.DestroySampler(_device, sampler, null);
         foreach (var image in _textures.Values) image.Target.Dispose();

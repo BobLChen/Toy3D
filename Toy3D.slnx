@@ -31,5 +31,6 @@
   <Project Path="Scene/Toy3D.SceneGraph.csproj" />
   <Project Path="Shaders/Toy3D.Shaders.csproj" />
   <Project Path="Toy3D.csproj" />
+  <Project Path="UI/Toy3D.UI.csproj" />
   <Project Path="VulkanMemory/VulkanMemory.csproj" />
 </Solution>

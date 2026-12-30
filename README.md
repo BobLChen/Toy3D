@@ -8,7 +8,7 @@ Toy3D 使用 C#、.NET 11 CoreCLR 和 Silk.NET 2.23.0 渲染 Vulkan 1.4 三维�
 
 | 启动项目 | 命令 | 窗口和渲染方式 |
 | --- | --- | --- |
-| [Toy3D](Toy3D.csproj) | `dotnet run -c Release` | Player 独立运行 Runtime，通过 Silk.NET 窗口和 Vulkan 交换链呈现 |
+| [Toy3D](Toy3D.csproj) | `dotnet run -c Release` | 海岬灯塔与[渲染控制面板](UI/README.md)，通过 Silk.NET 窗口和 Vulkan 交换链呈现 |
 | [Toy3D.Editor](Editor/Toy3D.Editor.csproj) | `dotnet run --project Editor/Toy3D.Editor.csproj -c Release` | Avalonia 桌面窗口，Scene 显示 Runtime 的离屏渲染结果 |
 
 构建 Editor 和 AssetBuilder 还需要 C11 编译器来编译随仓库提供的 ufbx。Windows 可安装 Visual Studio 的 C++ 桌面开发工具或 clang。详见[资源导入要求](Assets/README.md)。
@@ -21,11 +21,13 @@ Runtime 类库不依赖窗口框架。Player 可以独立构建和运行，无�
 
 ### 海岬灯塔
 
+直接运行 `dotnet run -c Release`，Player 会加载随程序分发的灯塔场景。右侧面板提供 13 组、[84 项渲染功能](Runtime/Rendering/PLAN.md)的开关和调试视图。按 **Ctrl+F** 搜索编号或名称，用滚轮查看参数，点击数值直接输入。按 **H** 隐藏或显示面板，按 **B** 在屏幕与世界空间切换。查看[操作说明和实机截图](UI/README.md)。
+
 在 Visual Studio 选择 **Toy3D.Editor (Headland)**。打开 [Windward Headland](Examples/Headland/README.md) 查看沿岸地形、松林、灯塔、动态海洋与天气。Editor 和 Player 共用 GPU 驱动的延迟渲染、硬件光追和时域重建。请先看[实际画面](Examples/Headland/Preview.png)与[技术说明](Runtime/Rendering/README.md#海岬渲染路径)。默认 TAA，Windows x64 上可按[安装步骤](Tools/Dlss/README.md)启用 NVIDIA DLSS。
 
 ### 创建三维工程
 
-Visual Studio 的 **Toy3D (3D)** 和 **Toy3D.Editor (3D)** 启动配置直接打开三维示例。默认配置仍打开原三角形。也可以在 Editor 选择 **File → New project…** 并指定一个空目录，在 Hierarchy 添加物体，使用 Inspector 设置材质和纹理，按 Ctrl+S 保存。
+Visual Studio 的 **Toy3D (3D)** 和 **Toy3D.Editor (3D)** 启动配置直接打开三维示例。Editor 默认打开原三角形。Player 的三角形入口为 **Toy3D (Triangle)** 或 `dotnet run -c Release -- --triangle`。也可以在 Editor 选择 **File → New project…** 并指定一个空目录，在 Hierarchy 添加物体，使用 Inspector 设置材质和纹理，按 Ctrl+S 保存。
 
 ```powershell
 # 直接预览三维示例

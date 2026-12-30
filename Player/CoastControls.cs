@@ -4,6 +4,7 @@ using Toy3D.Scenes;
 
 internal sealed class CoastControls
 {
+    public RenderControls Controls { get; }
     private readonly Transform _camera;
     private readonly Vector3 _home;
     private readonly Quaternion _orientation;
@@ -15,6 +16,7 @@ internal sealed class CoastControls
 
     private CoastControls(SceneWorld scene, Coast coast, Transform camera)
     {
+        Controls = new(scene, coast);
         _world = coast;
         _camera = camera;
         _home = camera.Position;
@@ -33,7 +35,7 @@ internal sealed class CoastControls
         scene?.Settings.MainCamera is { } camera && Find<Coast>(scene) is { } coast ?
             new CoastControls(scene, coast, camera.Node.Transform) : null;
 
-    public void Press(Key key)
+    public bool Press(Key key)
     {
         switch (key)
         {
@@ -46,15 +48,23 @@ internal sealed class CoastControls
             case Key.F6 when _sky != null: _sky.Hour = (_sky.Hour + 3) % 24; break;
             case Key.F7 when _lighting != null: _lighting.Shadows = Next(_lighting.Shadows); break;
             case Key.F8 when _lighting != null: _lighting.Occlusion = Next(_lighting.Occlusion); break;
-            case Key.G when _lighting != null: _lighting.RayGI = !_lighting.RayGI; break;
-            case Key.F9: _world.View = Next(_world.View); break;
+            case Key.G when _lighting != null: Controls.Set(RenderFeature.GI, !Controls.Enabled(RenderFeature.GI)); break;
+            case Key.F9: _world.DebugFeature = RenderFeature.None; _world.View = Next(_world.View); break;
             case Key.F10 when _film != null: _film.Reconstruction = Next(_film.Reconstruction); break;
-            case Key.F11 when _film != null: _film.FrameGeneration = !_film.FrameGeneration; break;
+            case Key.F11 when _film != null:
+                Controls.Set(RenderFeature.FrameGeneration, !Controls.Enabled(RenderFeature.FrameGeneration));
+                break;
             case Key.F12: _world.Animate = !_world.Animate; break;
-            default: return;
+            default: return false;
         }
+        if (key == Key.F5 && _sky != null) RenderingParameters.EnableSelection(_world, _sky.Weather);
+        if (key == Key.F7 && _lighting != null) RenderingParameters.EnableSelection(_world, _lighting.Shadows);
+        if (key == Key.F8 && _lighting != null) RenderingParameters.EnableSelection(_world, _lighting.Occlusion);
+        if (key == Key.F10 && _film != null) RenderingParameters.EnableSelection(_world, _film.Reconstruction);
         Console.WriteLine($"[Headland] {_sky?.Weather} at {_sky?.Hour:F2} · {_lighting?.Shadows} · {_lighting?.Occlusion} · Ray GI={_lighting?.RayGI} · " +
             $"{_world.View} · requested {_film?.Reconstruction} · frame generation={_film?.FrameGeneration} · animate={_world.Animate}");
+
+        return true;
 
         static T Next<T>(T value) where T : struct, Enum
         {
@@ -63,11 +73,11 @@ internal sealed class CoastControls
         }
     }
 
-    public void Fly(IKeyboard keyboard, float seconds)
+    public void Fly(IKeyboard keyboard, float seconds, bool look)
     {
         float dt = Math.Min(seconds, 0.1f);
         float yaw = Axis(Key.Left, Key.Right), pitch = Axis(Key.Up, Key.Down);
-        if (yaw != 0 || pitch != 0)
+        if (look && (yaw != 0 || pitch != 0))
         {
             _yaw += yaw * dt;
             _pitch = Math.Clamp(_pitch + pitch * dt, -1.5f, 1.5f);

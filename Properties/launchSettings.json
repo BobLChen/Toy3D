@@ -4,6 +4,11 @@
       "commandName": "Project",
       "hotReloadEnabled": true
     },
+    "Toy3D (Triangle)": {
+      "commandName": "Project",
+      "commandLineArgs": "--triangle",
+      "hotReloadEnabled": true
+    },
     "Toy3D (3D)": {
       "commandName": "Project",
       "commandLineArgs": "--demo",
@@ -21,6 +26,7 @@
     },
     "Toy3D (Scripts)": {
       "commandName": "Project",
+      "commandLineArgs": "--triangle",
       "hotReloadEnabled": false,
       "environmentVariables": {
         "TOY3D_HOT_RELOAD": "scripts"

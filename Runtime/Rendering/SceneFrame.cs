@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Toy3D.Assets;
+using Toy3D.Core;
 using Toy3D.Core.Geometry;
 using Toy3D.Scenes;
 using Toy3D.Shaders;
@@ -77,6 +78,8 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
     private Comparison<Item>? _sort;
 
     internal AssetManager Assets => assets;
+    /// <summary>Append after Build, back to front. Layers are composited after camera post-processing.</summary>
+    public List<CanvasLayer> Overlays { get; } = [];
     public CameraView Camera { get; private set; }
     public SceneData Scene { get; private set; }
     public Vector4 ClearColor { get; private set; }
@@ -128,6 +131,7 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
         _images.Clear();
         Triangles = Culled = 0;
         TraceObjects.Clear();
+        Overlays.Clear();
         var settings = world.Settings;
         var lens = camera == null && settings.MainCamera is { Enabled: true } main && main.Node.ActiveInHierarchy
             ? main : null;
@@ -350,6 +354,7 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
         _images.Clear();
         _batches.Clear();
         TraceObjects.Clear();
+        Overlays.Clear();
         Coast = null;
     }
 

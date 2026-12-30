@@ -9,6 +9,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../../Player/RenderPanel.cs;../../Player/RenderingParameters.cs" Link="Player/%(Filename)%(Extension)" />
+    <ProjectReference Include="../../UI/Toy3D.UI.csproj" />
     <Compile Include="../Assets/ModelFixture.cs" Link="ModelFixture.cs" />
     <Compile Include="../TestSupport.cs" Link="TestSupport.cs" />
     <Compile Include="../Shaders/FloatRenderTarget.cs" Link="FloatRenderTarget.cs" />

@@ -1,0 +1,310 @@
+using System.Numerics;
+using RuntimeProfiling;
+using SkiaSharp;
+using Toy3D;
+using Toy3D.Assets;
+using Toy3D.Core;
+using Toy3D.Core.Geometry;
+using Toy3D.Rendering;
+using Toy3D.Scenes;
+using Toy3D.UI;
+using VulkanMemory;
+using static Tests;
+using F = Toy3D.Scenes.RenderFeature;
+
+internal static class UiCases
+{
+    private static SceneWorld Headland() => SceneWorld.Load("Examples/Headland/Assets/Headland.toy3d");
+
+    public static void Widgets()
+    {
+        using var ui = new UiCanvas();
+        bool check = false;
+        int presses = 0, menu = 0;
+        double value = 0;
+        float scroll = 0;
+        string text = "34";
+        var size = new Vector2(260, 320);
+        CanvasBitmap Draw() => ui.Render(size, 1.25f, c =>
+        {
+            var rows = new StackLayout(new(10, 10, 240, 300), 4);
+            c.CheckBox("check", rows.Next(30), "Toggle", check, b => check = b);
+            c.Slider("slide", rows.Next(30), value, -1, 1, 0.01, v => value = v);
+            c.TextBox("field", rows.Next(30), text, s => text = s, limit: 5);
+            c.Button("disabled", rows.Next(30), "Disabled", () => presses++, enabled: false);
+            c.DropDown("menu", rows.Next(30), ["Alpha", "Beta", "Gamma"], menu, n => menu = n);
+            c.Tabs("tabs", rows.Next(30), ["Alpha", "Beta", "Gamma"], menu, n => menu = n);
+            c.ScrollView("list", rows.Next(80), 160, scroll, v => scroll = v,
+                r => c.Button("clipped", new(r.X, r.Y + 130, 100, 30), "Action", () => presses++));
+        });
+        void Click(Vector2 p) { ui.Down(p); ui.Up(p); Draw(); }
+        var first = Draw();
+        Check(ReferenceEquals(first, Draw()) && first.Width == 325 && first.Height == 400);
+        Reject<ArgumentException>(() => new CanvasBitmap(3, 2, new byte[6]));
+        Click(new(20, 24));
+        Check(check && first.Version != Draw().Version);
+        Check(ui.Key(UiKey.Tab) && ui.Focused == "slide");
+        ui.Key(UiKey.Right);
+        Check(Math.Abs(value - 0.01) < 1e-6);
+        Draw();
+        ui.Down(new(35, 50));
+        Check(ui.Captured && value < -0.5);
+        ui.Move(new(400, 50));
+        ui.Up(new(400, 50));
+        Check(!ui.Captured && value == 1);
+        Click(new(20, 88));
+        ui.Input('9');
+        ui.Key(UiKey.Escape);
+        Check(text == "34");
+        Draw();
+        Click(new(20, 88));
+        foreach (char ch in "123456") ui.Input(ch);
+        ui.Key(UiKey.Backspace);
+        ui.Key(UiKey.Left, true);
+        ui.Input('7');
+        ui.Key(UiKey.Enter);
+        Check(text == "1237" && !ui.Editing);
+        Click(new(20, 121));
+        Check(presses == 0);
+        Click(new(20, 158));
+        Check(ui.MenuOpen);
+        ui.Key(UiKey.Down);
+        ui.Key(UiKey.Enter);
+        Check(menu == 1 && !ui.MenuOpen);
+        Draw();
+        Click(new(230, 194));
+        Check(menu == 2);
+        Click(new(25, 350));
+        Check(presses == 0);
+        ui.Move(new(25, 250));
+        ui.Wheel(-10);
+        Draw();
+        Click(new(25, 282));
+        Check(scroll == 80 && presses == 1);
+        ui.Invalidate();
+        ui.Render(size, 1, c =>
+        {
+            c.RadioButton("radio", new(8, 8, 120, 32), "First", false, () => menu = 0);
+            c.RadioButton("radio2", new(8, 48, 120, 32), "Second", true, () => menu = 1);
+        });
+        ui.Down(new(14, 23));
+        ui.Up(new(14, 23));
+        Check(menu == 0);
+        var camera = new CameraView(Matrix4x4.Identity, 1.6f, 0.1f, 500, 1);
+        var viewport = new Vector2(1280, 800);
+        var world = CanvasPlacement.World(viewport, size, camera, Matrix4x4.CreateRotationY(0.3f) *
+            Matrix4x4.CreateTranslation(0, 1, -4), 1.5f);
+        var behind = CanvasPlacement.World(viewport, size, camera, Matrix4x4.CreateTranslation(0, 0, 2), 1.5f);
+        Check(!behind.TryLocal(viewport / 2, out _));
+        foreach (var placement in new[] { world, CanvasPlacement.Screen(viewport, size, new(22, 35), 1.75f) })
+        foreach (var p in new[] { Vector2.Zero, size / 2, size, new Vector2(72, 23) })
+            Check(placement.TryLocal(placement.Project(p), out var local) && Vector2.Distance(p, local) < 0.01f);
+    }
+
+    public static void Controls()
+    {
+        using var scene = Headland();
+        using var assets = new AssetManager();
+        using var frame = new SceneFrame(assets);
+        using var gpu = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
+        using var target = new FloatRenderTarget(gpu, 480, 270);
+        frame.Build(scene, 16f / 9);
+        var coast = frame.Coast!;
+        var world = coast.World;
+        var controls = new RenderControls(scene, world);
+        using var panel = new RenderPanel(scene, controls);
+        var ui = panel.Canvas;
+        var original = scene.Serialize();
+        var seen = new HashSet<F>();
+        void Layout()
+        {
+            frame.Build(scene, 16f / 9);
+            panel.AddTo(frame, 1600, 900, gpu.ActiveCoast);
+        }
+        Box BoxOf(string id) => ui.BoundsOf(id) ?? throw new InvalidOperationException("Missing " + id);
+        void Click(string id)
+        {
+            var point = panel.Placement.Project(BoxOf(id).Center);
+            panel.Down(point);
+            panel.Up(point);
+            Layout();
+        }
+        void Select(int index)
+        {
+            Click("group");
+            Click("group/item/" + index);
+        }
+        void Submit(F f, bool enabled)
+        {
+            Check(controls.Enabled(f) == enabled && world.IsEnabled(f) == enabled, $"UI {f} {enabled}");
+            Check(coast.On(f) == enabled, $"Camera {f} {enabled}");
+            target.RenderScene(frame);
+            Check(gpu.ActiveCoast!.Value.Disabled == world.DisabledMask, $"GPU {f} {enabled}");
+        }
+
+        Layout();
+        for (int i = 0; i < RenderControls.FeatureGroups.Count; i++)
+        {
+            Select(i);
+            foreach (var f in RenderControls.FeatureGroups[i].Features)
+            {
+                Check(seen.Add(f));
+                var id = "feature/" + (int)f;
+                bool initial = controls.Enabled(f);
+                Click(id);
+                Submit(f, !initial);
+                Click(id);
+                Submit(f, initial);
+                Click("debug/" + (int)f);
+                target.RenderScene(frame);
+                Check(world.DebugFeature == f && gpu.ActiveCoast?.Debug == f, $"Debug {f}");
+                Click("beauty");
+                Check(world.DebugFeature == F.None);
+            }
+            Click("reset");
+            Check(original.SequenceEqual(scene.Serialize()), "Restore original scene");
+        }
+        Check(seen.Count == 84 && seen.SetEquals(Enum.GetValues<F>().Skip(1)));
+
+        var parameters = panel.Parameters.All;
+        Check(parameters.Select(p => p.Id).Distinct().Count() == parameters.Count);
+        foreach (var item in parameters)
+        {
+            Select(item.Group);
+            string id = "parameter/" + item.Id;
+            Check(ui.Focus(id), id);
+            Layout();
+            object before = item.Value;
+            if (before is bool) ui.Key(UiKey.Space);
+            else if (before is Enum)
+            {
+                ui.Key(UiKey.Enter);
+                Layout();
+                ui.Key(UiKey.Down);
+                ui.Key(UiKey.Enter);
+            }
+            else if (before is string)
+            {
+                foreach (var ch in "test.cube") ui.Input(ch);
+                ui.Key(UiKey.Enter);
+            }
+            else
+            {
+                var (min, max, step) = item.Range;
+                Check(double.IsFinite(min + max + step) && min < max && step > 0, id);
+                ui.Key(item.Number < max ? UiKey.Right : UiKey.Left);
+            }
+            Check(!Equals(before, item.Value), "Change " + id);
+            Layout();
+            Click("reset");
+            Check(Equals(before, item.Value));
+        }
+        panel.Search();
+        foreach (char c in "ssr") ui.Input(c);
+        Layout();
+        Check(ui.BoundsOf("feature/19") != null && ui.BoundsOf("feature/1") == null);
+        Click("clear");
+        Select(6);
+        Click("parameter/Hour/value");
+        foreach (char c in "NaN") ui.Input(c);
+        ui.Key(UiKey.Enter);
+        Check(panel.Parameters.Error != null && float.IsFinite(coast.Sky.Hour));
+        Layout();
+        Click("reset");
+        Check(original.SequenceEqual(scene.Serialize()));
+        Console.WriteLine($"[UI] {seen.Count} switches + debug views · {parameters.Count} parameter controls · {gpu.DeviceName}");
+    }
+
+    public static void Render(string? directory)
+    {
+        using var scene = Headland();
+        using var assets = new AssetManager();
+        using var frame = new SceneFrame(assets);
+        using var gpu = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
+        const int w = 1600, h = 900;
+        using var target = new FloatRenderTarget(gpu, w, h);
+        frame.Build(scene, (float)w / h);
+        var coast = frame.Coast!;
+        using var panel = new RenderPanel(scene, new(scene, coast.World), gpu.IsCanvasPointVisible);
+        void Build()
+        {
+            frame.Build(scene, (float)w / h);
+            panel.AddTo(frame, w, h, gpu.ActiveCoast);
+        }
+        void Save(string name, Vector4[] pixels)
+        {
+            Check(pixels.All(p => float.IsFinite(p.LengthSquared()) && Math.Abs(1 - p.W) < 0.001f));
+            if (directory != null) VisibilityCases.Save(directory, name, pixels, w, h);
+        }
+        var scenePixels = target.DrawScene(frame, 8).ToArray();
+        ulong baseImages = gpu.Statistics.ImageBytes;
+        Build();
+        var pixels = target.DrawScene(frame).ToArray();
+        Save("headland-ui", pixels);
+        int sample = 100 * w + 1275;
+        Check(Vector4.Distance(pixels[sample], scenePixels[sample]) > 0.1f);
+        Check(Vector4.Distance(pixels[100], scenePixels[100]) < 0.1f);
+        long bytes = gpu.CanvasUploadBytes;
+        Check(bytes == frame.Overlays.Single().Bitmap.Pixels.Length);
+        Check(gpu.Statistics.ImageBytes >= baseImages + (ulong)bytes);
+        Build();
+        target.RenderScene(frame);
+        Check(bytes == gpu.CanvasUploadBytes, "Static UI uploaded more than once");
+        var hour = panel.Canvas.BoundsOf("parameter/Hour")!.Value;
+        var midnight = panel.Placement.Project(new Vector2(hour.X + 6, hour.Center.Y));
+        panel.Down(midnight);
+        panel.Up(midnight);
+        Build();
+        Check(coast.Sky.Hour < 0.01f);
+        var night = target.DrawScene(frame, 4).ToArray();
+        Check(CoastFixture.Difference(pixels, night) > 0.12, "Changing time of day changes actual lighting");
+        panel.Parameters.Reset();
+        panel.Pin();
+        Build();
+        var pinned = target.DrawScene(frame, 6).ToArray();
+        Save("headland-world", pinned);
+        Check(CoastFixture.Difference(pixels, pinned) > 0.015);
+        var point = panel.Placement.Project(panel.Canvas.BoundsOf("feature/70")!.Value.Center);
+        panel.Down(point);
+        panel.Up(point);
+        Check(coast.Sky.Weather == Weather.Rain);
+        Build();
+        target.RenderScene(frame);
+        panel.ToggleVisibility();
+        Build();
+        Check(frame.Overlays.Count == 0);
+        target.RenderScene(frame);
+        Check(gpu.Statistics.ImageBytes == baseImages, "Hidden UI released slot image");
+        using var solid = new UiCanvas();
+        var image = solid.Render(new(64, 64), 1, ui => ui.Panel(ui.Bounds, SKColors.Magenta, 0));
+        var pose = Matrix4x4.CreateTranslation(0, 0, -3000) * frame.Camera.World;
+        var far = CanvasPlacement.World(new(w, h), new(64, 64), frame.Camera, pose, 4000);
+        frame.Overlays.Add(far.Layer(image));
+        var withDepth = target.DrawScene(frame).ToArray();
+        Vector2 uv = new(1f / 3, 2f / 3);
+        Check(far.TryLocal(uv * new Vector2(w, h), out _, out float depth));
+        Check(!gpu.IsCanvasPointVisible(uv, depth) && gpu.IsCanvasPointVisible(uv, 0));
+        frame.Overlays[0] = far.Layer(image) with { DepthTest = false };
+        var withoutDepth = target.DrawScene(frame).ToArray();
+        int probe = h * 2 / 3 * w + w / 3;
+        Check(withoutDepth[probe].X > 0.99f && withoutDepth[probe].Z > 0.99f);
+        Check(Vector4.Distance(withDepth[probe], withoutDepth[probe]) > 0.2f, "World UI hidden by scene depth");
+        using var demo = SceneWorld.Demo();
+        frame.Build(demo, (float)w / h);
+        var back = CanvasPlacement.World(new(w, h), new(64, 64), frame.Camera,
+            Matrix4x4.CreateTranslation(0, 0, -15) * frame.Camera.World, 20);
+        var front = CanvasPlacement.Screen(new(w, h), new(64, 64), new(20, 20));
+        frame.Overlays.Add(back.Layer(image));
+        frame.Overlays.Add(front.Layer(image));
+        var forward = target.DrawScene(frame);
+        Check(gpu.ActiveCoast == null && forward[40 * w + 40] == new Vector4(1, 0, 1, 1));
+        var pixel = new Vector2(w * 0.43f, h * 0.52f);
+        Check(back.TryLocal(pixel, out _, out float behindCube));
+        Check(!gpu.IsCanvasPointVisible(pixel / new Vector2(w, h), behindCube));
+        Check(forward[(int)pixel.Y * w + (int)pixel.X].Z < 0.9f);
+        frame.Build(demo, (float)w / h);
+        Check(frame.Overlays.Count == 0);
+        target.RenderScene(frame);
+        Console.WriteLine($"[UI] {gpu.DeviceName} · {w}×{h} · first upload {bytes} bytes · cached upload 0 bytes");
+    }
+}

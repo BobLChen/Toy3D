@@ -87,6 +87,44 @@ internal sealed unsafe class RenderSlot : IDisposable
     public readonly Fence Fence;
     public ulong Submission;
     public ulong ImageBytes { get; private set; }
+
+    // One texture per layer per in-flight submission. Recycle only after this slot's fence.
+    internal sealed class CanvasTexture(ImageTarget target)
+    {
+        public ImageTarget Target { get; } = target;
+        public long Version;
+    }
+
+    private readonly List<CanvasTexture> _canvases = [];
+
+    public int CanvasCount => _canvases.Count;
+
+    public void TrimCanvases(int count)
+    {
+        while (_canvases.Count > count)
+        {
+            var last = _canvases[^1].Target;
+            ImageBytes -= last.Bytes;
+            last.Dispose();
+            _canvases.RemoveAt(_canvases.Count - 1);
+        }
+    }
+
+    public ImageView CanvasView(int index) => _canvases[index].Target.View;
+
+    public CanvasTexture Canvas(int index, Extent2D extent)
+    {
+        if (index < _canvases.Count)
+        {
+            var old = _canvases[index];
+            if (old.Target.Extent.Width == extent.Width && old.Target.Extent.Height == extent.Height) return old;
+            TrimCanvases(index);
+        }
+        var image = new ImageTarget(_context, extent, Format.R8G8B8A8Unorm, 1, false);
+        ImageBytes += image.Bytes;
+        _canvases.Add(new(image));
+        return _canvases[index];
+    }
     public BufferSlice Instances;
 
     public RenderSlot(VulkanContext context, bool window)
@@ -199,7 +237,8 @@ internal sealed unsafe class RenderSlot : IDisposable
             ImageBytes -= target.Bytes;
             target.Dispose();
         }
-        target = new(_context, extent, MeshPipelines.DepthFormat, 1, true);
+        target = new(_context, extent, MeshPipelines.DepthFormat, 1, true,
+            ImageUsageFlags.DepthStencilAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit);
         ImageBytes += target.Bytes;
         _targets.Add(slot, target);
         return target;
@@ -272,7 +311,8 @@ internal sealed unsafe class RenderSlot : IDisposable
         return set;
     }
 
-    public DescriptorSet Descriptor(DescriptorSetLayout layout, ImageView view, Sampler sampler)
+    public DescriptorSet Descriptor(DescriptorSetLayout layout, ImageView view, Sampler sampler,
+        ImageLayout imageLayout = ImageLayout.ShaderReadOnlyOptimal)
     {
         var info = new DescriptorSetAllocateInfo
         {
@@ -280,7 +320,7 @@ internal sealed unsafe class RenderSlot : IDisposable
             DescriptorSetCount = 1, PSetLayouts = &layout,
         };
         Check(_vk.AllocateDescriptorSets(_device, &info, out var set), "vkAllocateDescriptorSets");
-        var image = new DescriptorImageInfo(sampler, view, ImageLayout.ShaderReadOnlyOptimal);
+        var image = new DescriptorImageInfo(sampler, view, imageLayout);
         var write = new WriteDescriptorSet
         {
             SType = StructureType.WriteDescriptorSet, DstSet = set, DescriptorCount = 1,
@@ -318,6 +358,7 @@ internal sealed unsafe class RenderSlot : IDisposable
 
     public void Dispose()
     {
+        TrimCanvases(0);
         foreach (var target in _targets.Values) target.Dispose();
         foreach (var target in _colors.Values) target.Dispose();
         if (_descriptors.Handle != 0) _vk.DestroyDescriptorPool(_device, _descriptors, null);

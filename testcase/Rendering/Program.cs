@@ -10,6 +10,14 @@ using Toy3D.Scenes;
 using VulkanMemory;
 using static Tests;
 
+if (args is ["--ui"] or ["--ui", _])
+{
+    Measure("UI widgets and input", UiCases.Widgets);
+    Measure("Player rendering controls", UiCases.Controls);
+    Measure("Screen and world canvases", () => UiCases.Render(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--imports"] or ["--imports", _])
 {
     Measure("Imported FBX and BC1-BC7 readback", () => Imported(args.Length == 2 ? args[1] : null));
