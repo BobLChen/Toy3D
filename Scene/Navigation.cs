@@ -9,7 +9,7 @@ public enum NavigationMode { Grid, Polygons }
 
 /// <summary>Stacked walkable surfaces over XZ. Samples PhysX colliders and inflates obstacles by agent clearance.</summary>
 [EngineType("NavigationGrid")]
-public sealed class NavigationGrid : ScriptComponent
+public sealed partial class NavigationGrid : ScriptComponent
 {
     [EngineProperty] public NavigationMode Mode { get; set; }
     [EngineProperty(Minimum = 2, Maximum = 256)] public int Columns { get; set; } = 40;
@@ -28,10 +28,8 @@ public sealed class NavigationGrid : ScriptComponent
     public int PolygonCount => _mesh?.Count ?? 0;
     public ReadOnlySpan<NavigationEdge> Edges => _mesh == null ? [] : _mesh.Edges;
     private PolygonNavigation? _mesh;
-    private NavigationMode _bakedMode;
-    private float _bakedSize;
     private Vector3 _first;
-    private int _area, _columns, _levels;
+    private int _area;
     private float[] _heights = [], _cost = [];
     private int[] _parent = [];
     private readonly PriorityQueue<int, float> _open = new();
@@ -45,78 +43,13 @@ public sealed class NavigationGrid : ScriptComponent
         _parent = [];
         _open.Clear();
         Walkable = 0;
-    }
-
-    public override void FixedUpdate(in FrameTime time)
-    {
-        if (RebuildSeconds > 0 && (_elapsed += time.FixedDeltaSeconds) >= RebuildSeconds) Bake();
-    }
-
-    public void Bake()
-    {
-        if (!Enum.IsDefined(Mode) || Levels is < 1 or > 8 || Columns is < 2 or > 256 || Rows is < 2 or > 256 || !(CellSize >= 0.1f && Radius >= 0.05f &&
-            Clearance >= 2 * Radius && MaxStep >= 0 && MaxSlope is >= 0 and <= 85 && RebuildSeconds >= 0 &&
-            float.IsFinite(CellSize + Clearance + MaxStep + RebuildSeconds))) throw new InvalidDataException("Invalid navigation grid.");
-        _area = Rows * Columns;
-        _columns = Columns;
-        _levels = Levels;
-        int length = _area * Levels;
-        _mesh = null;
-        _bakedSize = 0;
-        if (_heights.Length != length) _heights = new float[length];
-        int searchSize = Mode == NavigationMode.Grid ? length : 0;
-        if (_cost.Length != searchSize)
-        {
-            _cost = new float[searchSize];
-            _parent = new int[searchSize];
-            _open.Clear();
-            _open.TrimExcess();
-        }
-        _elapsed = Walkable = 0;
-        _first = Node.World.Translation - new Vector3(Columns - 1, 0, Rows - 1) * (CellSize / 2);
-        var shape = QueryShape.Capsule(Radius, Clearance);
-        // A polygon path can turn right on a voxel corner. Reserve the full footprint around obstacle layers.
-        int paddingLayers = Mode == NavigationMode.Polygons ? ObstacleLayers & ~GroundLayers : 0;
-        var footprint = paddingLayers == 0 ? default : QueryShape.Box(new(Radius * 2 + CellSize, Clearance, Radius * 2 + CellSize));
-        var physics = Node.Scene.Physics;
-        float slope = MathF.Cos(float.DegreesToRadians(MaxSlope));
-        Array.Fill(_heights, float.NaN);
-        for (int i = 0; i < _area; i++)
-        {
-            var point = _first + new Vector3(i % Columns * CellSize, 100, i / Columns * CellSize);
-            // Recast beneath each deck so a single imported collision mesh can carry multiple floors.
-            for (int layer = 0; layer < Levels; layer++)
-            {
-                float distance = point.Y - _first.Y + 100;
-                if (distance <= 0) break;
-                var hits = physics.RaycastAll(point, -Vector3.UnitY, distance, GroundLayers, false);
-                int index = 0;
-                while (index < hits.Length && hits[index].Distance <= 1e-5f) index++;
-                if (index == hits.Length) break;
-                var hit = hits[index];
-                point = hit.Point - Vector3.UnitY * (Clearance - 0.001f);
-                if (hit.Normal.Y < slope) continue;
-                var center = hit.Point + Vector3.UnitY * (Clearance / 2 + 0.01f);
-                int mask = Levels > 1 ? GroundLayers | ObstacleLayers : ObstacleLayers;
-                if (!physics.Overlap(shape, center, mask, false, hit.Collider).IsEmpty) continue;
-                if (paddingLayers != 0 && !physics.Overlap(footprint, center, paddingLayers, false, hit.Collider).IsEmpty) continue;
-                _heights[i + layer * _area] = hit.Point.Y;
-                Walkable++;
-            }
-        }
-        if (Mode == NavigationMode.Polygons && Walkable > 0)
-            _mesh = PolygonNavigation.Bake(this, _first, _heights);
-        _bakedMode = Mode;
-        _bakedSize = CellSize;
-        Revision++;
+        ClearBake();
     }
 
     public bool FindPath(Vector3 start, Vector3 goal, List<Vector3> result)
     {
         result.Clear();
-        if (_heights.Length == 0 || _bakedSize != CellSize || Mode != _bakedMode ||
-            Columns != _columns || Levels != _levels || Columns * (long)Rows != _area ||
-            !float.IsFinite(start.LengthSquared() + goal.LengthSquared())) return false;
+        if (!Current || !float.IsFinite(start.LengthSquared() + goal.LengthSquared())) return false;
         int from = Cell(start), to = Cell(goal);
         if (to < 0) return false;
         if (Mode == NavigationMode.Polygons)
@@ -163,8 +96,7 @@ public sealed class NavigationGrid : ScriptComponent
     internal bool TryFloor(Vector3 position, out Vector3 floor)
     {
         floor = default;
-        if (_heights.Length == 0 || Columns != _columns || Levels != _levels || _bakedSize != CellSize ||
-            Columns * (long)Rows != _area || !float.IsFinite(position.LengthSquared())) return false;
+        if (!Current || !float.IsFinite(position.LengthSquared())) return false;
         int at = Cell(position);
         if (at < 0 || position.Y < _heights[at] - MaxStep || position.Y > _heights[at] + Clearance + MaxStep) return false;
         floor = position with { Y = _heights[at] };
@@ -190,7 +122,7 @@ public sealed class NavigationGrid : ScriptComponent
         for (int i = x + z * Columns; i < _heights.Length; i += _area)
         {
             float gap = position.Y - _heights[i];
-            if (_levels > 1 && (gap < -MaxStep || gap > Clearance + MaxStep)) continue;
+            if (Levels > 1 && (gap < -MaxStep || gap > Clearance + MaxStep)) continue;
             float error = Math.Abs(gap - Clearance / 2);
             if (error < distance) { distance = error; best = i; }
         }

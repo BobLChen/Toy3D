@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Toy3D.Assets;
+using Toy3D.Core.Geometry;
 using static Toy3D.Scenes.PhysX;
 
 namespace Toy3D.Scenes;
@@ -7,7 +8,7 @@ namespace Toy3D.Scenes;
 public sealed partial class PhysicsWorld
 {
     private readonly record struct MeshKey(Guid Asset, string Revision, ColliderShape Shape);
-    private readonly Dictionary<MeshKey, (nint Handle, int References)> _meshes = [];
+    private readonly Dictionary<MeshKey, (nint Handle, int References, Bounds Bounds)> _meshes = [];
     private AssetManager? _assets;
     public int CollisionMeshCount => _meshes.Count;
 
@@ -25,7 +26,8 @@ public sealed partial class PhysicsWorld
     {
         if (_meshes.TryGetValue(key, out var existing))
         {
-            _meshes[key] = (existing.Handle, existing.References + 1);
+            existing.References++;
+            _meshes[key] = existing;
             return existing.Handle;
         }
         using var lease = _assets!.AcquireMesh(key.Asset);
@@ -33,7 +35,10 @@ public sealed partial class PhysicsWorld
         nint handle = pxCook(_native!, key.Shape, mesh.Vertices, mesh.Vertices.Length, Marshal.SizeOf<Vertex>(),
             mesh.Indices, mesh.Indices.Length);
         if (handle == 0) throw new InvalidDataException($"PhysX could not cook {key.Shape} for {key.Asset}.");
-        _meshes.Add(key, (handle, 1));
+        // A convex hull can use unreferenced vertices, so include the entire position stream.
+        var bounds = new Bounds(mesh.Vertices[0].Position, mesh.Vertices[0].Position);
+        foreach (var vertex in mesh.Vertices) bounds = bounds.Include(vertex.Position);
+        _meshes.Add(key, (handle, 1, bounds));
         return handle;
     }
 

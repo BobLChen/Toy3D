@@ -37,6 +37,9 @@ static Collider Floor(SceneWorld world)
 
 if (args is [] or ["--tearing"] or ["--fabric"]) Measure("Cloth topology, strain limits and independent pieces", FabricTearCases.Run);
 if (args is ["--tearing"]) return;
+if (args is [] or ["--bake"] or ["--navigation"])
+    Measure("Incremental navigation geometry, tiles and route invalidation", NavigationBakeCases.Run);
+if (args is ["--bake"]) return;
 if (args is [] or ["--links"] or ["--navigation"])
     Measure("Navigation links, cost, reach and motor traversal", NavigationLinkCases.Run);
 if (args is ["--links"]) return;
@@ -848,6 +851,9 @@ Measure("Triangle and convex mesh cooking, shared revisions and removal", () =>
     b.Get<Collider>()!.Mesh = floor;
     var actor = Shape(world, new(0,2,0), ColliderShape.ConvexHull);
     actor.Get<Collider>()!.Mesh = hull;
+    actor.Get<Collider>()!.Layer = 1;
+    var surface = world.Add<NavigationGrid>(world.Create("Mesh navigation"));
+    surface.Mode = NavigationMode.Polygons;
     using var host = new EngineHost();
     host.Add(new SceneSimulation(world, assets));
     host.Start();
@@ -862,8 +868,15 @@ Measure("Triangle and convex mesh cooking, shared revisions and removal", () =>
     for (int i = 0; i < 240; i++) host.Tick(Step);
     Check(actor.Transform.Position.Y is > 0.1f and < 0.6f);
     Check(world.Physics.Overlap(QueryShape.Sphere(0.5f), actor.World.Translation).ToArray().Any(h => h.Collider.Node == actor));
+    surface.BakeChanges();
+    Check(surface.LastSampled is > 0 and < 120);
+    int occupied = surface.Walkable;
+    surface.Bake();
+    Check(surface.Walkable == occupied);
     world.Delete(b);
     host.Tick(Step);
+    surface.BakeChanges();
+    Check(surface.Walkable < occupied && surface.LastSampled < 300);
     Check(world.Physics.CollisionMeshCount == 2 && store.Opened == 2);
     world.Delete(actor);
     host.Tick(Step);
@@ -871,6 +884,8 @@ Measure("Triangle and convex mesh cooking, shared revisions and removal", () =>
     world.Delete(a);
     host.Tick(Step);
     Check(world.Physics.CollisionMeshCount == 0 && !world.Physics.Loaded);
+    surface.BakeChanges();
+    Check(surface.Walkable == 0 && surface.PolygonCount == 0);
     using var invalid = new SceneWorld();
     Shape(invalid, default, ColliderShape.TriangleMesh).Get<Collider>()!.Mesh = floor;
     Reject<InvalidDataException>(() => Play(invalid));

@@ -20,13 +20,14 @@ public sealed class NavigationMap
     public int Connections => _edges.Count;
     public int Surfaces => _surfaces.Count;
 
-    internal void Sync(List<ScriptComponent> active)
+    internal void Sync(List<ScriptComponent> active, double fixedDelta = 0)
     {
         int areas = 0, edges = 0;
         bool changed = false;
         foreach (var component in active)
         {
             if (component is not NavigationGrid grid) continue;
+            if (fixedDelta > 0) grid.Refresh(fixedDelta);
             var entry = (grid, grid.Revision);
             if (areas == _surfaces.Count) { _surfaces.Add(entry); changed = true; }
             else if (_surfaces[areas] != entry) { _surfaces[areas] = entry; changed = true; }

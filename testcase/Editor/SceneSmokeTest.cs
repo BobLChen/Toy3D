@@ -385,7 +385,15 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         await Frame(host.Frames);
         Check(surface.Mode == NavigationMode.Polygons && surface.PolygonCount > 0 && surface.Revision > bake &&
             surface.Edges.Length > surface.PolygonCount, "Rebuild and inspect polygon navigation");
-        Console.WriteLine($"[Navigation] {surface.Walkable} cells, {surface.PolygonCount} polygons, {surface.Edges.Length} edges");
+        Check(surface.LastRebuiltTiles == 2 && surface.LastSampled == surface.Columns * surface.Rows, "Full tile rebuild");
+        bake = surface.Revision;
+        var update = inspector.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Update changed areas");
+        update.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Frame(host.Frames);
+        Check(surface.Revision == bake && surface.LastSampled == 0 && surface.LastRebuiltTiles == 0,
+            "Skip unchanged navigation geometry");
+        Console.WriteLine($"[Navigation] {surface.Walkable} cells, {surface.PolygonCount} polygons, {surface.Edges.Length} edges, " +
+            $"{surface.LastRebuiltTiles}/{surface.TileCount} tiles rebuilt when unchanged");
         host.TogglePreview();
         studio.Undo();
         Check(original.SequenceEqual(studio.World.Serialize()), "Undo navigation mode");

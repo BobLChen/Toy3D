@@ -33,7 +33,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
             world.Input.Finish();
             return;
         }
-        Synchronize();
+        Synchronize(time.FixedDeltaSeconds);
         // Expire squad information before any observer can publish a new fact this step.
         foreach (var script in _active)
             if (script is Blackboard board && Enabled(board)) board.BeginStep(time.FixedDeltaSeconds);
@@ -80,7 +80,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
         (network is not { Server: false } || script is PresentationScript or AudioSource or AudioListener or AnimationPlayer or TwoBoneIK or Spin or ParticleEmitter) &&
         script.IsAlive && script.Enabled && script.Node.ActiveInHierarchy;
 
-    private void Synchronize()
+    private void Synchronize(double fixedDelta = 0)
     {
         bool restored = false;
         for (int i = _active.Count - 1; i >= 0; i--)
@@ -111,7 +111,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
             _active.Add(script);
             script.Start();
         }
-        world.Navigation.Sync(_active);
+        world.Navigation.Sync(_active, fixedDelta);
         foreach (var script in _pending)
             if (script is Timeline director && _started.Contains(script) && Enabled(script)) director.SourcesReady();
     }
