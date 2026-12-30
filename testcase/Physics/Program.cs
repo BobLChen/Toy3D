@@ -397,6 +397,93 @@ Measure("Constraints, drives, breakage, reattachment and release", () =>
     Check(!joint.Broken && scene.Physics.JointCount == 1);
 });
 
+Measure("Action transitions and capsule movement", () =>
+{
+    using var world = new SceneWorld();
+    Floor(world);
+    var wall = Shape(world, new(2, 2, 0), movable: false);
+    wall.Get<Collider>()!.Size = new(0.1f, 4, 20);
+    var player = world.Create("Player");
+    player.Transform.Position = new(0, 0.9f, 0);
+    var motor = world.Add<CharacterMotor>(player);
+    using var host = Play(world);
+    var input = world.Input;
+    input.Set("Pad.LeftX", 0.1f);
+    Check(input.Movement == default);
+    input.Set("Key.D", 1);
+    input.Set("Key.W", 1);
+    Check(Math.Abs(input.Movement.Length() - 1) < 0.001);
+    for (int i = 0; i < 60; i++) host.Tick(Step);
+    Check(motor.Grounded && player.Transform.Position.X is > 1.55f and < 1.63f && player.Transform.Position.Z < -2.6f);
+    input.Reset();
+    input.Set("Key.Space", 1);
+    input.Set("Key.Space", 0);
+    Check(input.Pressed("Jump") && input.Released("Jump") && !input.Held("Jump"));
+    host.Tick(Step / 4);
+    host.Tick(Step);
+    Check(!motor.Grounded && player.Transform.Position.Y > 0.95f);
+    for (int i = 0; i < 100; i++) host.Tick(Step);
+    Check(motor.Grounded && Math.Abs(player.Transform.Position.Y - 0.9) < 0.02);
+    input.Rebind(0, new("Dash", "Key.Q"));
+    input.Set("Key.Q", 1);
+    Check(input.Pressed("Dash"));
+    input.Delta("Mouse.X", 10);
+    Check(Math.Abs(input.Axis("LookX") - 0.5f) < 0.001);
+    host.Tick(Step);
+    Check(input.Axis("LookX") == 0 && input.Held("Dash") && !input.Pressed("Dash"));
+    Reject<InvalidDataException>(() => input.Configure([new("Test", "Key.W", float.NaN)]));
+    using var folder = new TestDirectory();
+    var project = Toy3D.Assets.ProjectPaths.Create(folder.Root, "Controls");
+    input.Save(project);
+    var restored = new InputActions();
+    restored.Load(project);
+    Check(input.Bindings.SequenceEqual(restored.Bindings));
+});
+
+Measure("Navigation, occlusion, pursuit and obstacle changes", () =>
+{
+    using var scene = new SceneWorld();
+    Floor(scene);
+    var wall = Shape(scene, new(0, 1, 0), movable: false);
+    var obstacle = wall.Get<Collider>()!;
+    obstacle.Layer = 1;
+    obstacle.Size = new(1, 2, 4);
+    var grid = scene.Add<NavigationGrid>(scene.Create("Navigation"));
+    grid.Columns = grid.Rows = 25;
+    var agent = scene.Create("Scout");
+    agent.Transform.Position = new(-4, 0.9f, 0);
+    var motor = scene.Add<CharacterMotor>(agent);
+    motor.PlayerInput = false;
+    var nav = scene.Add<NavigationAgent>(agent);
+    var target = scene.Create("Target");
+    target.Transform.Position = nav.Destination = new(4, 0.9f, 0);
+    nav.Target = target;
+    using var host = Play(scene);
+    host.Tick(Step);
+    Check(nav.State == AgentState.Patrol && nav.Path.Count > 0 && nav.Path.Any(p => Math.Abs(p.Z) > 2));
+    Check(grid.Walkable is > 400 and < 625);
+    var path = new List<Vector3>();
+    Check(!grid.FindPath(new(-30, 0, 0), default, path));
+    Check(!grid.FindPath(agent.World.Translation, Vector3.Zero, path));
+    obstacle.Size = new(1, 2, 15);
+    host.Tick(Step);
+    grid.Bake();
+    host.Tick(Step);
+    Check(nav.State == AgentState.Blocked && nav.Path.Count == 0);
+    obstacle.Size = new(1, 2, 4);
+    host.Tick(Step);
+    grid.Bake();
+    bool chase = false;
+    for (int i = 0; i < 360; i++) { host.Tick(Step); chase |= nav.State == AgentState.Chase; }
+    Check(chase && nav.State == AgentState.Arrived, $"State {nav.State} @ {agent.World.Translation}");
+    Check(Vector3.Distance(agent.Transform.Position, target.Transform.Position) <= nav.StopDistance + 0.02f);
+    target.Transform.Position = new(-4, 1, 0);
+    host.Tick(Step);
+    Check(nav.State == AgentState.Arrived);
+    scene.Delete(target);
+    Check(nav.Target == null);
+});
+
 [EngineType("Kick")]
 public sealed class Kick : ScriptComponent
 {

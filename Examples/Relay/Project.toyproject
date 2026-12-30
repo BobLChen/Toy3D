@@ -1,0 +1,6 @@
+{
+  "Name": "Signal Run",
+  "StartupScene": "Relay.toy3d",
+  "Version": 1,
+  "CacheMB": 32
+}

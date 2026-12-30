@@ -1,0 +1,53 @@
+using System.Numerics;
+using Toy3D.Rendering;
+using Toy3D.Scenes;
+using Toy3D.UI;
+
+internal sealed class ObjectiveHud(SceneWorld world, Multiplayer? session) : IDisposable
+{
+    private readonly GameObject[] _goals = world.Nodes.Where(n => n.Get<Collectible>() != null).ToArray();
+    private readonly UiCanvas _canvas = new();
+    private int _remaining = -1, _slot = -1;
+
+    public void AddTo(SceneFrame frame, int width, int height)
+    {
+        int remaining = _goals.Count(n => n.IsAlive && n.ActiveInHierarchy);
+        if (remaining != _remaining || _slot != (session?.LocalSlot ?? 0))
+        {
+            _remaining = remaining;
+            _slot = session?.LocalSlot ?? 0;
+            _canvas.Invalidate();
+        }
+        float scale = Math.Clamp(Math.Min(width / 1100f, height / 620f), 0.3f, 1.5f);
+        var size = new Vector2(width / scale, height / scale);
+        var placement = CanvasPlacement.Screen(new(width, height), size, Vector2.Zero, scale);
+        frame.Overlays.Add(placement.Layer(_canvas.Render(size, scale, Draw)));
+    }
+
+    private void Draw(UiCanvas c)
+    {
+        var t = c.Theme;
+        int count = _goals.Length - _remaining;
+        var x = c.Bounds.Width;
+        var y = c.Bounds.Height;
+        c.Panel(new(24, 22, 244, 72), t.Panel, 12);
+        c.Circle(44, 44, 5, new(255, 195, 62));
+        c.Label(new(59, 31, 142, 26), _remaining == 0 ? "Complete" : world.Settings.Name, 17, t.Text, Face.Strong);
+        c.Label(new(196, 32, 54, 24), $"{count} / {_goals.Length}", 14, t.Accent, Face.Mono, TextAlign.Right);
+        int bars = Math.Min(_goals.Length, 24);
+        for (int i = 0; i < bars; i++)
+            c.Panel(new(40 + 216f * i / bars, 68, 216f / bars - 4, 6),
+                (i + 1) * _goals.Length <= count * bars ? t.Accent : t.Edge, 3);
+        c.Panel(new(x - 177, 22, 153, 38), t.Panel, 10);
+        c.Circle(x - 158, 41, 5, _slot == 0 ? new(255, 175, 44) : new(60, 239, 224));
+        c.Label(new(x - 142, 29, 111, 24), session == null ? "LOCAL" : session.Server ? "HOST" : $"PLAYER {_slot}",
+            13, t.Text, Face.Mono);
+        c.Panel(new(x * 0.5f - 183, y - 62, 366, 38), t.Panel, 10);
+        var map = world.Input;
+        string keys = map.KeyName("Vertical") + map.KeyName("Horizontal", -1) + map.KeyName("Vertical", -1) + map.KeyName("Horizontal");
+        string hint = $"{keys}  Move     {map.KeyName("Sprint")}  Run     {map.KeyName("Jump")}  Jump";
+        c.Label(new(x * 0.5f - 175, y - 56, 350, 26), hint, 13, t.Text, Face.Mono, TextAlign.Center);
+    }
+
+    public void Dispose() => _canvas.Dispose();
+}

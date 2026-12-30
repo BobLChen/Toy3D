@@ -93,6 +93,16 @@ internal sealed partial class StudioSession
         {
             switch (asset.Kind)
             {
+                case AssetKind.Audio:
+                case AssetKind.Animation:
+                    if (!Document.Selected.Any()) throw new InvalidOperationException("Select a target first.");
+                    foreach (var owner in Document.Selected)
+                    {
+                        if (asset.Kind == AssetKind.Audio)
+                            (owner.Get<AudioSource>() ?? world.Add<AudioSource>(owner)).Sound = asset.Id;
+                        else (owner.Get<AnimationPlayer>() ?? world.Add<AnimationPlayer>(owner)).Clip = asset.Id;
+                    }
+                    break;
                 case AssetKind.ModelScene:
                     var root = world.InstantiateModel(Assets, asset.Id);
                     Document.Select([root.Id]);

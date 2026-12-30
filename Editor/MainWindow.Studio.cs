@@ -26,10 +26,29 @@ public sealed partial class MainWindow
             if (e.PropertyName == nameof(Workspace.SceneName))
                 Title = $"{_workspace.SceneName}  —  {_workspace.Studio?.Project?.Settings.Name ?? "Toy3D"}  ·  Editor";
         };
+        static string ControlName(Key key) => key switch
+        {
+            Key.LeftShift => "Key.ShiftLeft", Key.RightShift => "Key.ShiftRight",
+            Key.LeftCtrl => "Key.ControlLeft", Key.RightCtrl => "Key.ControlRight",
+            Key.LeftAlt => "Key.AltLeft", Key.RightAlt => "Key.AltRight",
+            >= Key.D0 and <= Key.D9 => $"Key.Number{key - Key.D0}",
+            _ => $"Key.{key}",
+        };
+        Deactivated += (_, _) => _workspace.Studio?.World.Input.Reset();
+        KeyUp += (_, e) =>
+        {
+            if (_workspace.Studio is { Document.Playing: true } studio) studio.World.Input.Set(ControlName(e.Key), 0);
+        };
         KeyDown += (_, e) =>
         {
             if (_workspace.Studio is not { } studio || e.Handled ||
                 (e.Source as Visual)?.GetSelfAndVisualAncestors().Any(v => v is TextBox or ComboBox) == true) return;
+            if (studio.Game && studio.Document.Playing && !studio.Document.Paused)
+            {
+                studio.World.Input.Set(ControlName(e.Key), 1);
+                e.Handled = true;
+                return;
+            }
             if (e.KeyModifiers == KeyModifiers.Control)
             {
                 switch (e.Key)
@@ -200,7 +219,7 @@ public sealed partial class MainWindow
             Title = "Import into Assets", AllowMultiple = true,
             FileTypeFilter = [new FilePickerFileType("Assets") { Patterns = ["*.fbx", "*.glb", "*.gltf",
                 "*.png", "*.jpg", "*.jpeg", "*.tga", "*.bmp", "*.webp", "*.hdr",
-                "*.shader", "*.glsl", "*.inc", "*.prefab", "*.material"] }],
+                "*.wav", "*.anim", "*.shader", "*.glsl", "*.inc", "*.prefab", "*.material"] }],
         });
         foreach (var file in files)
         {

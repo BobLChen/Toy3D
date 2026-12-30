@@ -23,6 +23,12 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(window.GetVisualDescendants().OfType<StudioProject>().Any(), "Project");
         var inspector = window.GetVisualDescendants().OfType<StudioInspector>().Single();
         Check(inspector.GetVisualDescendants().OfType<TextBox>().Any(), "Inspector");
+        if (studio.World.Settings.Name == "Signal Run")
+        {
+            await Relay(studio, inspector);
+            window.Close();
+            return;
+        }
         if (studio.World.Settings.Name == "PhysX · Impact")
         {
             await PhysicsPreview(studio, inspector);
@@ -179,6 +185,37 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(host.Error == null && host.Messages.All(m => m.Level != LogLevel.Error), "Editor error log");
         host.Log($"3D smoke passed  ·  {host.Frames} frames  ·  {host.Metrics}", LogLevel.Ready);
         window.Close();
+    }
+
+    private async Task Relay(StudioSession studio, StudioInspector inspector)
+    {
+        byte[] original = studio.World.Serialize();
+        studio.Select(null);
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        Check(inspector.GetVisualDescendants().OfType<TextBlock>().Any(b => b.Text == "Dead zone"), "Input action editor");
+        var id = studio.World.Nodes.First(n => n.Get<AnimationPlayer>() != null).Id;
+        studio.Select(id);
+        host.TogglePreview();
+        host.TogglePause();
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        var slider = inspector.GetVisualDescendants().OfType<Slider>().Single(s => s.Tag as string == "Animation time");
+        slider.Value = 0.9;
+        var play = studio.World;
+        Check(Math.Abs(play.Find<GameObject>(id)!.Transform.Position.Y - 0.04) < 0.001, "Scrub clip in preview");
+        var hero = play.Nodes.Single(n => n.Get<CharacterMotor>() is { PlayerInput: true });
+        studio.Select(hero.Id);
+        host.TogglePause();
+        window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.S });
+        for (int i = 0; i < 200 && play.Nodes.Count(n => n.Active && n.Get<Collectible>() != null) == 4; i++) await Task.Delay(16);
+        window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyUpEvent, Key = Key.S });
+        Check(!play.Input.Held("Vertical") && hero.World.Translation.Z > 2.5f, "Game keyboard");
+        Check(play.Nodes.Count(n => n.Active && n.Get<Collectible>() != null) == 3, "Trigger pickup");
+        await Frame(host.Frames);
+        Console.WriteLine($"[Game smoke] Input, animation, PhysX, navigation · audio device {play.Audio.DeviceOpen}");
+        host.TogglePreview();
+        await Frame(host.Frames);
+        Check(!play.Audio.Active && !play.Physics.Loaded && original.SequenceEqual(studio.World.Serialize()), "Isolated preview");
+        Check(host.Error == null && host.Messages.All(m => m.Level != LogLevel.Error), "Game editor log");
     }
 
     private async Task PhysicsPreview(StudioSession studio, StudioInspector inspector)

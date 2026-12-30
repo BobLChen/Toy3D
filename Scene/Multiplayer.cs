@@ -1,0 +1,306 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Numerics;
+using System.Security.Cryptography;
+using Toy3D.Core.Geometry;
+using Toy3D.Core.Reflection;
+
+namespace Toy3D.Scenes;
+
+/// <summary>Replicate the object's local transform. Positive slots grant movement input to one remote player each.</summary>
+[EngineType("NetworkTransform")]
+public sealed class NetworkTransform : Component
+{
+    [EngineProperty(Minimum = 0, Maximum = 32)] public int PlayerSlot { get; set; }
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float SmoothingSeconds { get; set; } = 0.08f;
+    internal Transform3 Target;
+    internal bool TargetActive;
+}
+
+/// <summary>Explicitly started trusted-LAN session. Server simulates, clients submit bounded controls only.</summary>
+public sealed class Multiplayer : IDisposable
+{
+    // Each direction uses fixed length records. Never queue more than one pending write per peer.
+    private sealed class Peer(Socket socket, int input, int output) : IDisposable
+    {
+        private readonly byte[] _receive = new byte[input];
+        private readonly byte[] _send = new byte[output];
+        private int _read, _sent;
+        private long _last = Stopwatch.GetTimestamp();
+        private bool _pending;
+        public int Slot;
+        public Vector2 Movement;
+        public bool Jump, Sprint;
+        public bool Ready;
+        public bool First = true;
+        public bool Dead;
+        public Span<byte> Packet => _send;
+
+        public bool CanWrite
+        {
+            get { Flush(); return !_pending && !Dead; }
+        }
+
+        public void Send()
+        {
+            _sent = 0;
+            _pending = true;
+            Flush();
+        }
+
+        private void Flush()
+        {
+            if (!_pending || Dead) return;
+            try
+            {
+                int n = socket.Send(_send.AsSpan(_sent), SocketFlags.None);
+                if (n == 0) Dead = true;
+                _sent += n;
+                _pending = _sent != _send.Length;
+            }
+            catch (SocketException e) when (e.SocketErrorCode == SocketError.WouldBlock) { }
+            catch (SocketException) { Dead = true; }
+        }
+
+        public void Pump(Action<Peer, ReadOnlySpan<byte>> process)
+        {
+            Flush();
+            if (Stopwatch.GetElapsedTime(_last).TotalSeconds > 10) Dead = true;
+            try
+            {
+                for (int i = 0; !Dead && i < 16 && socket.Poll(0, SelectMode.SelectRead); i++)
+                {
+                    int n = socket.Receive(_receive.AsSpan(_read), SocketFlags.None);
+                    if (n == 0) { Dead = true; break; }
+                    _read += n;
+                    if (_read < _receive.Length) break;
+                    _last = Stopwatch.GetTimestamp();
+                    _read = 0;
+                    process(this, _receive);
+                }
+            }
+            catch (SocketException e) when (e.SocketErrorCode == SocketError.WouldBlock) { }
+            catch (SocketException) { Dead = true; }
+        }
+
+        public void Dispose() => socket.Dispose();
+    }
+
+    private const int Header = 32, CommandSize = Header + 9, Stride = 41;
+    private readonly SceneWorld _world;
+    private readonly NetworkTransform[] _items;
+    private readonly byte[] _schema;
+    private readonly List<Peer> _peers = [];
+    private readonly Dictionary<int, CharacterMotor> _controls = [];
+    private readonly Action<Peer, ReadOnlySpan<byte>> _process;
+    private readonly int _snapshotSize;
+    private readonly Socket? _listener;
+    private double _next;
+    private bool _disposed;
+    public bool Server => _listener != null;
+    public int LocalSlot { get; private set; }
+    public int Connections => _peers.Count(p => p.Ready && !p.Dead);
+    public IPEndPoint Endpoint { get; }
+    public long Snapshots { get; private set; }
+
+    public static Multiplayer Host(SceneWorld world, IPEndPoint endpoint) => new(world, endpoint, true);
+    public static Multiplayer Connect(SceneWorld world, IPEndPoint endpoint) => new(world, endpoint, false);
+
+    private Multiplayer(SceneWorld world, IPEndPoint endpoint, bool host)
+    {
+        _world = world;
+        _items = world.Nodes.Select(n => n.Get<NetworkTransform>()).OfType<NetworkTransform>()
+            .Where(n => n.Enabled).OrderBy(n => n.Id).ToArray();
+        if (_items.Length is 0 or > 1024) throw new InvalidDataException("Expected 1–1024 network transforms.");
+        _snapshotSize = Header + 1 + Stride * _items.Length;
+        using var layout = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        layout.AppendData("Toy3D/1"u8);
+        layout.AppendData(world.Settings.Id.ToByteArray());
+        foreach (var item in _items)
+        {
+            if (item.PlayerSlot is < 0 or > 32 || !(item.SmoothingSeconds is >= 0 and <= 1))
+                throw new InvalidDataException("Invalid network transform.");
+            if (item.PlayerSlot > 0 && (item.Node.Get<CharacterMotor>() is not { } motor || !_controls.TryAdd(item.PlayerSlot, motor)))
+                throw new InvalidDataException("Player slots must have distinct character motors.");
+            layout.AppendData(item.Id.ToByteArray());
+            layout.AppendData([(byte)item.PlayerSlot]);
+        }
+        if (_controls.Count == 0) throw new InvalidDataException("Assign at least one remote player slot.");
+        _schema = layout.GetHashAndReset();
+        _process = host ? ReceiveCommand : ReceiveSnapshot;
+        var socket = new Socket(endpoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            if (host)
+            {
+                socket.Bind(endpoint);
+                socket.Listen(16);
+                socket.Blocking = false;
+                _listener = socket;
+                Endpoint = (IPEndPoint)socket.LocalEndPoint!;
+            }
+            else
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                socket.ConnectAsync(endpoint, timeout.Token).AsTask().GetAwaiter().GetResult();
+                socket.Blocking = false;
+                _peers.Add(new(socket, _snapshotSize, CommandSize));
+                Endpoint = endpoint;
+            }
+        }
+        catch { socket.Dispose(); throw; }
+    }
+
+    internal void BeforeStep()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_listener != null)
+        {
+            for (int i = 0; i < 4 && _listener.Poll(0, SelectMode.SelectRead); i++)
+            {
+                var socket = _listener.Accept();
+                int slot = _controls.Keys.FirstOrDefault(id => !_peers.Exists(p => p.Slot == id));
+                if (slot == 0) { socket.Dispose(); continue; }
+                socket.NoDelay = true;
+                socket.Blocking = false;
+                _peers.Add(new(socket, CommandSize, _snapshotSize) { Slot = slot });
+            }
+            foreach (var motor in _controls.Values) motor.RemoteInput = (default, false, false);
+        }
+        for (int i = _peers.Count - 1; i >= 0; i--)
+        {
+            var peer = _peers[i];
+            peer.Pump(_process);
+            if (peer.Dead)
+            {
+                _peers.RemoveAt(i);
+                peer.Dispose();
+                if (!Server) throw new IOException("Server disconnected, timed out or uses a different scene.");
+                continue;
+            }
+            if (Server)
+            {
+                _controls[peer.Slot].RemoteInput = (peer.Movement, peer.Jump, peer.Sprint);
+                peer.Jump = false;
+            }
+            else
+            {
+                var input = _world.Input;
+                peer.Jump |= input.Pressed("Jump");
+                if (!peer.CanWrite) continue;
+                _schema.CopyTo(peer.Packet);
+                Write(peer.Packet[Header..], input.Movement.X);
+                Write(peer.Packet[(Header + 4)..], input.Movement.Y);
+                peer.Packet[^1] = (byte)((peer.Jump ? 1 : 0) | (input.Held("Sprint") ? 2 : 0));
+                peer.Jump = false;
+                peer.Send();
+            }
+        }
+    }
+
+    private void ReceiveCommand(Peer peer, ReadOnlySpan<byte> packet)
+    {
+        var input = new Vector2(Read(packet[Header..]), Read(packet[(Header + 4)..]));
+        if (!_schema.AsSpan().SequenceEqual(packet[..Header]) || !(input.LengthSquared() <= 1.001f) || packet[^1] > 3)
+        {
+            peer.Dead = true;
+            return;
+        }
+        peer.Ready = true;
+        peer.Movement = input;
+        peer.Jump |= (packet[^1] & 1) != 0;
+        peer.Sprint = (packet[^1] & 2) != 0;
+    }
+
+    internal void Synchronize(double seconds)
+    {
+        if (Server)
+        {
+            if ((_next -= seconds) > 1e-9) return;
+            _next += 1.0 / 20;
+            foreach (var peer in _peers)
+            {
+                if (!peer.Ready || !peer.CanWrite) continue;
+                _schema.CopyTo(peer.Packet);
+                peer.Packet[Header] = (byte)peer.Slot;
+                var data = peer.Packet[(Header + 1)..];
+                foreach (var item in _items)
+                {
+                    if (!item.IsAlive) throw new InvalidOperationException("Network membership changed during play.");
+                    var pose = item.Node.Transform.Local;
+                    Write(data, pose.Position.X); Write(data[4..], pose.Position.Y); Write(data[8..], pose.Position.Z);
+                    Write(data[12..], pose.Rotation.X); Write(data[16..], pose.Rotation.Y);
+                    Write(data[20..], pose.Rotation.Z); Write(data[24..], pose.Rotation.W);
+                    Write(data[28..], pose.Scale.X); Write(data[32..], pose.Scale.Y); Write(data[36..], pose.Scale.Z);
+                    data[40] = item.Node.Active ? (byte)1 : (byte)0;
+                    data = data[Stride..];
+                }
+                peer.Send();
+                Snapshots++;
+            }
+        }
+        else if (Snapshots != 0)
+        {
+            foreach (var item in _items)
+            {
+                float t = item.SmoothingSeconds <= 0 ? 1 : 1 - MathF.Exp(-(float)seconds / item.SmoothingSeconds);
+                var pose = item.Node.Transform.Local;
+                var next = item.Target;
+                item.Node.Transform.Local = new(Vector3.Lerp(pose.Position, next.Position, t),
+                    Quaternion.Slerp(pose.Rotation, next.Rotation, t), next.Scale);
+            }
+        }
+    }
+
+    private void ReceiveSnapshot(Peer peer, ReadOnlySpan<byte> packet)
+    {
+        if (!_schema.AsSpan().SequenceEqual(packet[..Header]) || !_controls.ContainsKey(packet[Header]))
+        {
+            peer.Dead = true;
+            return;
+        }
+        var data = packet[(Header + 1)..];
+        foreach (var item in _items)
+        {
+            var position = new Vector3(Read(data), Read(data[4..]), Read(data[8..]));
+            var rotation = new Quaternion(Read(data[12..]), Read(data[16..]), Read(data[20..]), Read(data[24..]));
+            var scale = new Vector3(Read(data[28..]), Read(data[32..]), Read(data[36..]));
+            if (data[40] > 1 || !(position.LengthSquared() <= 1e14f && rotation.LengthSquared() is > 0.9f and < 1.1f &&
+                scale.LengthSquared() <= 1e12f && Math.Abs(scale.X * scale.Y * scale.Z) >= 1e-12f))
+            {
+                peer.Dead = true;
+                return;
+            }
+            item.TargetActive = data[40] != 0;
+            item.Target = new(position, Quaternion.Normalize(rotation), scale);
+            data = data[Stride..];
+        }
+        foreach (var item in _items)
+        {
+            if (peer.First) item.Node.Transform.Local = item.Target;
+            if (!peer.First && item.Node.Active && !item.TargetActive && item.Node.Get<Collectible>() != null &&
+                _world.Audio.OutputEnabled && _controls[packet[Header]].Node.Get<AudioSource>() is { Enabled: true } source &&
+                source.Sound != Guid.Empty) source.Play();
+            item.Node.Active = item.TargetActive;
+        }
+        LocalSlot = packet[Header];
+        peer.First = false;
+        peer.Ready = true;
+        Snapshots++;
+    }
+
+    private static void Write(Span<byte> bytes, float value) => BinaryPrimitives.WriteSingleLittleEndian(bytes, value);
+    private static float Read(ReadOnlySpan<byte> bytes) => BinaryPrimitives.ReadSingleLittleEndian(bytes);
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        foreach (var motor in _controls.Values) motor.RemoteInput = null;
+        foreach (var peer in _peers) peer.Dispose();
+        _peers.Clear();
+        _listener?.Dispose();
+    }
+}

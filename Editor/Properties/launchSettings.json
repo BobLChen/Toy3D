@@ -9,6 +9,11 @@
       "commandLineArgs": "--demo",
       "hotReloadEnabled": true
     },
+    "Toy3D.Editor (Signal Run)": {
+      "commandName": "Project",
+      "commandLineArgs": "--project ../Examples/Relay",
+      "hotReloadEnabled": true
+    },
     "Toy3D.Editor (PhysX)": {
       "commandName": "Project",
       "commandLineArgs": "--project ../Examples/Physics",

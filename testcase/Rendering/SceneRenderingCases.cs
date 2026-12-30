@@ -10,6 +10,55 @@ using F = Toy3D.Scenes.RenderFeature;
 
 internal static class SceneRenderingCases
 {
+    public static void Relay(string? directory)
+    {
+        const int w = 1280, h = 720;
+        using var temp = new TestDirectory();
+        string game = Path.Combine(temp.Root, "Game");
+        var source = new ProjectPaths("Examples/Relay");
+        new Toy3D.Assets.Build.ProjectBuilder(source).Cook(game);
+        var project = new ProjectPaths(game);
+        using var assets = new AssetManager(project);
+        using var world = SceneLoading.Startup(project, assets);
+        using var frame = new SceneFrame(assets);
+        using var gpu = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
+        using var target = new FloatRenderTarget(gpu, w, h);
+        using var hud = new ObjectiveHud(world, null);
+        using var engine = new Toy3D.Core.EngineHost();
+        engine.Add(new SceneSimulation(world, assets));
+        engine.Start();
+        var player = world.Nodes.Single(n => n.Get<CharacterMotor>() is { PlayerInput: true });
+        var patrol = world.Nodes.Single(n => n.Get<NavigationAgent>() != null);
+        var start = patrol.World.Translation;
+        var pulse = world.Nodes.First(n => n.Get<AnimationPlayer>() != null);
+        var offset = pulse.Transform.Position;
+        Check(assets.Catalog.Entries.Count() == 3 && !Directory.Exists(project.Sources));
+        Check(world.Nodes.Count(n => n.Get<Collectible>() != null) == 4);
+        void Draw(string name)
+        {
+            frame.Build(world, (float)w / h);
+            hud.AddTo(frame, w, h);
+            var pixels = target.DrawScene(frame, 4).ToArray();
+            Check(pixels.All(p => float.IsFinite(p.LengthSquared()) && p.W == 1));
+            if (directory != null) VisibilityCases.Save(directory, name, pixels, w, h);
+        }
+        Draw("start");
+        world.Input.Set("Key.S", 1);
+        for (int i = 0; i < 56; i++) engine.Tick(1.0 / 60);
+        world.Input.Reset();
+        Check(player.World.Translation.Z > 3.5f);
+        Check(world.Nodes.Count(n => n.Get<Collectible>() != null && n.Active) == 3);
+        Check(Vector3.Distance(start, patrol.World.Translation) > 0.8f);
+        Check(pulse.Transform.Position != offset);
+        var sound = player.Get<AudioSource>()!;
+        sound.Play();
+        float[] samples = new float[48000];
+        world.Audio.Mix(samples);
+        Check(samples.Any(x => Math.Abs(x) > 0.05) && !sound.Playing);
+        Draw("pickup");
+        Console.WriteLine($"[Relay] {gpu.DeviceName} · {world.Physics.Steps} steps · {world.Physics.ActorCount} actors");
+    }
+
     public static void Physics(string? directory)
     {
         const int w = 1280, h = 720;

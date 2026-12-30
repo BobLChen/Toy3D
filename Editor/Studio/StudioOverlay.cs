@@ -21,6 +21,7 @@ internal sealed class StudioOverlay(Workspace host, StudioSession studio, bool g
     private static readonly Vector3[] Directions = [Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ];
     private static readonly Pen Minor = new(Brush.Parse("#302F394E"), 1);
     private static readonly Pen Major = new(Brush.Parse("#66556078"), 1);
+    private static readonly Pen Route = new(Brush.Parse("#55EFBB"), 2);
     private static readonly Pen Outline = new(Brush.Parse("#BECCBCFF"), 1.2);
     private readonly List<Handle> _handles = [];
     private Handle? _axis;
@@ -50,7 +51,12 @@ internal sealed class StudioOverlay(Workspace host, StudioSession studio, bool g
     public override void Render(DrawingContext drawing)
     {
         _handles.Clear();
-        if (studio.Game || Bounds.Width < 1 || Bounds.Height < 1) return;
+        if (studio.Game)
+        {
+            if (!grid) drawing.DrawRectangle(Brushes.Transparent, null, new Rect(Bounds.Size));
+            return;
+        }
+        if (Bounds.Width < 1 || Bounds.Height < 1) return;
         var camera = studio.View(Aspect);
         if (grid)
         {
@@ -69,6 +75,15 @@ internal sealed class StudioOverlay(Workspace host, StudioSession studio, bool g
         }
 
         drawing.DrawRectangle(Brushes.Transparent, null, new Rect(Bounds.Size));
+        if (studio.Document.Playing)
+        {
+            foreach (var actor in studio.World.Nodes)
+            {
+                if (actor.Get<NavigationAgent>() is not { Enabled: true } agent) continue;
+                for (int i = 1; i < agent.Path.Count; i++)
+                    Line(agent.Path[i - 1] + Vector3.UnitY * 0.06f, agent.Path[i] + Vector3.UnitY * 0.06f, Route);
+            }
+        }
         foreach (var node in studio.Document.Selected)
         {
             if (node.Get<MeshFilter>() is not { } filter || !node.ActiveInHierarchy) continue;
@@ -143,14 +158,37 @@ internal sealed class StudioOverlay(Workspace host, StudioSession studio, bool g
         }
     }
 
+    private Point? _lastPoint;
+    private bool GameInput(PointerEventArgs e)
+    {
+        if (!studio.Game || !studio.Document.Playing || studio.Document.Paused) return false;
+        var map = studio.World.Input;
+        var point = e.GetPosition(this);
+        if (_lastPoint is { } previous)
+        {
+            map.Delta("Mouse.X", (float)(point.X - previous.X));
+            map.Delta("Mouse.Y", (float)(point.Y - previous.Y));
+        }
+        map.Pointer = new((float)point.X, (float)point.Y);
+        _lastPoint = point;
+        var buttons = e.GetCurrentPoint(this).Properties;
+        map.Set("Mouse.Left", buttons.IsLeftButtonPressed ? 1 : 0);
+        map.Set("Mouse.Middle", buttons.IsMiddleButtonPressed ? 1 : 0);
+        map.Set("Mouse.Right", buttons.IsRightButtonPressed ? 1 : 0);
+        e.Handled = true;
+        return true;
+    }
+
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
-        if (!studio.Game) studio.Zoom(e.Delta.Y);
+        if (GameInput(e)) studio.World.Input.Delta("Mouse.Wheel", (float)e.Delta.Y);
+        else if (!studio.Game) studio.Zoom(e.Delta.Y);
         e.Handled = true;
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
+        if (GameInput(e)) { Focusable = true; Focus(); e.Pointer.Capture(this); return; }
         if (studio.Game) return;
         var buttons = e.GetCurrentPoint(this).Properties;
         _start = e.GetPosition(this);
@@ -184,6 +222,7 @@ internal sealed class StudioOverlay(Workspace host, StudioSession studio, bool g
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
+        if (GameInput(e)) return;
         Point point = e.GetPosition(this);
         var delta = (Vector)(point - _start);
         if (_pan || _orbit)
@@ -231,6 +270,7 @@ internal sealed class StudioOverlay(Workspace host, StudioSession studio, bool g
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
+        if (GameInput(e)) { e.Pointer.Capture(null); return; }
         if (_axis != null && studio.Document.Editing)
             studio.Guard(() => { studio.Document.EndEdit(); studio.Refresh(true); });
         e.Pointer.Capture(null);

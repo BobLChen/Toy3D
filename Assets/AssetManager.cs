@@ -11,7 +11,7 @@ public enum AssetKind : ushort
     Binary = 0, Shader = 1, Texture = 2, Model = 3, Material = 4, Scene = 5, Prefab = 6, Include = 7,
     ModelScene = 8, Animation = 9, ModelMaterial = 10, Skeleton = 11, Skin = 12, Morph = 13,
     Camera = 14, Light = 15, Pose = 16, Constraint = 17, Geometry = 18, Metadata = 19, Media = 20,
-    ImportIndex = 21,
+    ImportIndex = 21, Audio = 22,
 }
 
 public enum AssetStorage { Legacy, Library, Imported }

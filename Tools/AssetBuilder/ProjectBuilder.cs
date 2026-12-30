@@ -33,6 +33,8 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
 
     public static AssetKind KindOf(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
+        ".wav" => AssetKind.Audio,
+        ".anim" => AssetKind.Animation,
         ".shader" => AssetKind.Shader,
         ".glsl" or ".inc" => AssetKind.Include,
         ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp" or ".webp" or ".hdr" => AssetKind.Texture,
@@ -166,6 +168,8 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
                 {
                     byte[] bytes = importer?.Import(source.File, source.Settings, file => Lookup(file).Settings.Id)
                         ?? ProjectPaths.ReadBytes(source.File);
+                    if (source.Kind == AssetKind.Audio) AudioClip.Decode(bytes);
+                    if (source.Kind == AssetKind.Animation) ModelAnimation.Parse(bytes);
                     if (bytes.Length > ProjectPaths.MaxFile) throw new InvalidDataException("Compiled asset too large.");
                     length = bytes.Length;
                     blob = Digest(bytes);
@@ -198,6 +202,14 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
             var data = item.GetProperty("data");
             switch (item.GetProperty("type").GetString())
             {
+                case "AudioSource":
+                    if (Read("Sound", out var sound)) yield return (sound, AssetKind.Audio);
+                    break;
+                case "AnimationPlayer":
+                    if (Read("Model", out var model)) yield return (model, AssetKind.ModelScene);
+                    if (Read("Clip", out var clip)) yield return (clip, AssetKind.Animation);
+                    if (Read("MovingClip", out var moving)) yield return (moving, AssetKind.Animation);
+                    break;
                 case "Material":
                     if (Read("Texture", out var texture)) yield return (texture, AssetKind.Texture);
                     if (Read("NormalMap", out var normal)) yield return (normal, AssetKind.Texture);

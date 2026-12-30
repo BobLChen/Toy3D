@@ -6,7 +6,7 @@ namespace Toy3D.Assets;
 public enum TrackType : byte { Position, Rotation, Scale, Property }
 public readonly record struct ModelKey(double Time, Vector4 Value, byte Flags);
 public sealed record ModelTrack(int Element, TrackType Type, string Property, ModelKey[] Keys);
-public sealed record ModelAnimation(double Start, double End, ModelTrack[] Tracks)
+public sealed partial record ModelAnimation(double Start, double End, ModelTrack[] Tracks)
 {
     public static ModelAnimation Load(AssetReader file)
     {

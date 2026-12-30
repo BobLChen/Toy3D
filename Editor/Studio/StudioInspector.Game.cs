@@ -1,0 +1,125 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Threading;
+using Toy3D.Assets;
+using Toy3D.Scenes;
+using static Toy3D.Editor.Studio.StudioUI;
+
+namespace Toy3D.Editor.Studio;
+
+internal sealed partial class StudioInspector
+{
+    private int _bindingIndex;
+
+    private void Bindings(StackPanel body, ProjectPaths project)
+    {
+        var input = new InputActions();
+        input.Load(project);
+        var all = input.Bindings;
+        var rows = Group(body, "Input actions", "Bolt");
+        _bindingIndex = Math.Clamp(_bindingIndex, 0, all.Length - 1);
+        var current = all[_bindingIndex];
+        var action = Input(current.Action, _ => { });
+        var control = Input(current.Control, _ => { });
+        var scale = Input(current.Scale.ToString("G", CultureInfo.InvariantCulture), _ => { });
+        var dead = Input(current.DeadZone.ToString("G", CultureInfo.InvariantCulture), _ => { });
+        rows.Children.Add(Field("Binding", Choice(all.Select(b => $"{b.Action}  ·  {b.Control}").ToArray(), _bindingIndex,
+            i => { _bindingIndex = i; Studio.Refresh(); })));
+        rows.Children.Add(Field("Action", action));
+        rows.Children.Add(Field("Control", control));
+        rows.Children.Add(Field("Scale", scale));
+        rows.Children.Add(Field("Dead zone", dead));
+        rows.Children.Add(Note("Control names include Key.W, Mouse.Left and Pad.A. Changes apply on the next Play."));
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        buttons.Children.Add(ActionButton("Apply", () => Save(0), primary: true));
+        buttons.Children.Add(ActionButton("Add", () => Save(1)));
+        buttons.Children.Add(ActionButton("Remove", () => Save(-1)));
+        rows.Children.Add(buttons);
+
+        void Save(int mode) => Studio.Guard(() =>
+        {
+            var items = all.ToList();
+            if (mode == -1)
+            {
+                items.RemoveAt(_bindingIndex);
+                input.Configure(items.ToArray());
+            }
+            else
+            {
+                var value = new InputBinding(action.Text!.Trim(), control.Text!.Trim(),
+                    float.Parse(scale.Text!, CultureInfo.InvariantCulture), float.Parse(dead.Text!, CultureInfo.InvariantCulture));
+                if (mode == 0) items[_bindingIndex] = value;
+                else items.Add(value);
+                input.Configure(items.ToArray());
+                _bindingIndex = Array.IndexOf(input.Bindings, value);
+            }
+            input.Save(project);
+            Studio.Refresh();
+        });
+    }
+
+    private StackPanel Preview()
+    {
+        var session = Studio;
+        var scene = session.World;
+        var node = session.Document.Selected.FirstOrDefault();
+        var body = new StackPanel();
+        var rows = Group(body, "Live simulation", "Bolt");
+        var info = Note("");
+        rows.Children.Add(info);
+        Slider? seek = null;
+        bool updating = false;
+        var animator = node?.Get<AnimationPlayer>();
+        if (animator != null && animator.Duration > 0)
+        {
+            var timeline = Group(body, "Animation preview", "Scene");
+            seek = new Slider { Tag = "Animation time", Minimum = 0, Maximum = animator.Duration, Value = animator.Time };
+            seek.ValueChanged += (_, _) =>
+            {
+                if (updating || !animator.IsAlive) return;
+                animator.Pause(true);
+                animator.Seek(seek.Value);
+                session.Redraw();
+            };
+            timeline.Children.Add(seek);
+            timeline.Children.Add(ActionButton("Play / pause clip", () =>
+            {
+                if (animator.Time == animator.Duration) animator.Seek(0);
+                animator.Pause(animator.Playing);
+            }));
+        }
+        if (node?.Get<AudioSource>() is { } source && source.Sound != Guid.Empty)
+        {
+            var audio = Group(body, "Audio preview", "Bolt");
+            audio.Children.Add(ActionButton("Play / stop sound", () => session.Guard(() =>
+            {
+                if (source.Playing) source.Stop();
+                else source.Play();
+            })));
+        }
+        if (node?.Get<NavigationGrid>() is { } grid)
+            rows.Children.Add(ActionButton("Rebuild navigation", () => session.Guard(grid.Bake)));
+        var volume = new Slider { Minimum = 0, Maximum = 1, Value = scene.Audio.Master };
+        volume.ValueChanged += (_, _) => scene.Audio.Master = (float)volume.Value;
+        rows.Children.Add(Field("Master", volume));
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(125) };
+        void Refresh()
+        {
+            if (session.World != scene) return;
+            info.Text = $"Step {scene.Physics.Steps:N0}    ·    {scene.Physics.ActorCount} bodies    ·    {scene.Physics.JointCount} joints\n" +
+                $"{scene.Audio.Voices} voices    ·    {session.Assets.ResidentBytes / 1048576.0:F2} MB assets";
+            if (node?.Get<NavigationAgent>() is { } agent) info.Text += $"\n{agent.State}    ·    {agent.Path.Count} path points";
+            if (node?.Get<NavigationGrid>() is { } nav) info.Text += $"\n{nav.Walkable} walkable cells";
+            if (seek == null || animator == null || seek.IsPointerOver) return;
+            updating = true;
+            seek.Value = animator.Time;
+            updating = false;
+        }
+        timer.Tick += (_, _) => Refresh();
+        body.AttachedToVisualTree += (_, _) => { Refresh(); timer.Start(); };
+        body.DetachedFromVisualTree += (_, _) => timer.Stop();
+        return body;
+    }
+}

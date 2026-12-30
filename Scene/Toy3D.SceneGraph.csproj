@@ -7,6 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../Assets/Toy3D.Assets.csproj" />
     <ProjectReference Include="../Core/Toy3D.Core.csproj" />
   </ItemGroup>
 

@@ -125,7 +125,7 @@ internal sealed class StudioProject : StudioPanel
             {
                 if (asset.Kind == AssetKind.Scene) Window(this).OpenStudioScene(Studio.Source(asset.Path));
                 else if (asset.Kind is AssetKind.Model or AssetKind.ModelScene or AssetKind.ModelMaterial or
-                    AssetKind.Material or AssetKind.Prefab or AssetKind.Shader or AssetKind.Texture) Studio.Use(asset);
+                    AssetKind.Material or AssetKind.Prefab or AssetKind.Shader or AssetKind.Texture or AssetKind.Audio or AssetKind.Animation) Studio.Use(asset);
                 else Studio.Inspect(asset);
                 return;
             }

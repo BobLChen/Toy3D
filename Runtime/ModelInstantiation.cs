@@ -16,6 +16,7 @@ public static class ModelInstantiation
             string name = i == 0 ? Path.GetFileNameWithoutExtension(assets.Catalog[id].Path) : scene.Elements[source.Element].Name;
             var node = nodes[i] = world.Create(string.IsNullOrWhiteSpace(name) ? $"Node {i}" : name,
                 i == 0 ? parent : nodes[source.Parent]);
+            node.Transform.ModelElement = source.Element;
             node.Transform.Local = new(source.Position, source.Rotation, source.Scale);
             node.Active = source.Visible;
             if (source.Camera != Guid.Empty)
@@ -55,6 +56,13 @@ public static class ModelInstantiation
                 filter.Submesh = j;
                 world.Add<MeshRenderer>(target).Material = material;
             }
+        }
+        var clip = scene.Elements.FirstOrDefault(e => e.Type == ModelElementType.AnimationStack);
+        if (clip.Asset != Guid.Empty || scene.Elements.Any(e => e.Type == ModelElementType.SkinCluster))
+        {
+            var player = world.Add<AnimationPlayer>(nodes[0]);
+            player.Model = id;
+            player.Clip = clip.Asset;
         }
         return nodes[0];
     }

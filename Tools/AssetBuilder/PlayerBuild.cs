@@ -90,6 +90,12 @@ public sealed partial class ProjectBuilder
         ProjectPaths.WriteAtomic(ProjectPaths.Resolve(destination, ProjectPaths.SettingsFile),
             JsonSerializer.SerializeToUtf8Bytes(paths.Settings, ProjectPaths.Json));
         var game = new ProjectPaths(destination);
+        if (File.Exists(ProjectPaths.Resolve(paths.Root, InputActions.FileName)))
+        {
+            var actions = new InputActions();
+            actions.Load(paths);
+            actions.Save(game);
+        }
         var manifest = new AssetManifest(1, shipped.Values.OrderBy(a => a.Path, StringComparer.Ordinal).ToArray());
         ProjectPaths.WriteAtomic(game.Manifest, JsonSerializer.SerializeToUtf8Bytes(manifest, ProjectPaths.Json));
         using var assets = new AssetManager(game, 0);

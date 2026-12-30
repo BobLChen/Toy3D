@@ -50,6 +50,20 @@ try
         threeD = true;
         args = args[1..];
     }
+    string? mode = null;
+    System.Net.IPEndPoint? endpoint = null;
+    if (args is ["--host" or "--join" or "--server", var address, ..])
+    {
+        if (!threeD || !System.Net.IPEndPoint.TryParse(address, out endpoint) || endpoint.Port == 0)
+            throw new ArgumentException("Choose a 3D project and IP:port.");
+        mode = args[0];
+        args = args[2..];
+        if (mode == "--server")
+        {
+            if (project == null || documentPath != null) throw new ArgumentException("Dedicated server requires a startup project.");
+            return DedicatedServer.Run(project, endpoint, args);
+        }
+    }
     bool hideUI = args is ["--no-ui", ..];
     if (hideUI) args = args[1..];
     var strategy = BufferAlgorithms.Tlsf;
@@ -74,7 +88,7 @@ try
     var capture = CaptureRun.Parse(args);
     using var session = new ProfileSession();
     Run(capture, new FrameProfiler(session.Profiler), strategy, keywords, documentPath, threeD, project,
-        !hideUI && (capture == null || showcase || physics), physics);
+        !hideUI && (capture == null || showcase || physics), physics, mode, endpoint);
     return 0;
 }
 catch (Exception exception)
@@ -84,7 +98,8 @@ catch (Exception exception)
 }
 
 static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy strategy,
-    IReadOnlyCollection<string> keywords, string? documentPath, bool threeD, ProjectPaths? project, bool showUI, bool physics)
+    IReadOnlyCollection<string> keywords, string? documentPath, bool threeD, ProjectPaths? project, bool showUI, bool physics,
+    string? mode, System.Net.IPEndPoint? endpoint)
 {
     using var document = threeD ? null : new TriangleDocument();
     using var assets = threeD ? new AssetManager(project) : null;
@@ -98,11 +113,20 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         if (world != null) foreach (var mat in world.Materials) mat.Keywords = [.. keywords];
     }
     if (project != null) Console.WriteLine($"[Game] {project.Settings.Name} · {world!.Settings.Name}");
-    var coast = CoastControls.Create(world);
+    using var network = mode switch
+    {
+        "--host" => Multiplayer.Host(world!, endpoint!),
+        "--join" => Multiplayer.Connect(world!, endpoint!),
+        _ => null,
+    };
+    if (network != null) Console.WriteLine($"[Network] {mode} {network.Endpoint}");
+    bool controlled = world?.Nodes.Any(n => n.Get<CharacterMotor>() != null) == true;
+    var coast = controlled ? null : CoastControls.Create(world);
+    using var objectives = world?.Nodes.Any(n => n.Get<Collectible>() != null) == true ? new ObjectiveHud(world, network) : null;
     var options = WindowOptions.DefaultVulkan;
     var title = threeD ? $"Toy3D  ·  {project?.Settings.Name ?? world?.Settings.Name ?? "3D Scene"}" : "Toy3D Vulkan Triangle";
     options.Title = title;
-    options.Size = coast == null ? new Vector2D<int>(960, 540) : new Vector2D<int>(1600, 900);
+    options.Size = coast == null && !controlled ? new Vector2D<int>(960, 540) : new Vector2D<int>(1600, 900);
     if (world?.Settings is { PathTracing: true, MainCamera.AspectRatio: > 0 } settings)
     {
         float aspect = settings.MainCamera.AspectRatio;
@@ -148,7 +172,13 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
             };
         };
     }
-    if (world != null) engine.Add(new SceneSimulation(world));
+    if (world != null)
+    {
+        if (project != null) world.Input.Load(project);
+        GameInput.Connect(world.Input, input, window);
+        world.Audio.OutputEnabled = true;
+        engine.Add(new SceneSimulation(world, assets, network));
+    }
     else engine.Add(new PlayerScene(document!, renderer!));
     engine.Start();
     if (demo != null) Console.WriteLine("[Physics] R replay · Space pause/resume · Period step");
@@ -186,8 +216,13 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
                 panel.AddTo(frame, size.X, size.Y, scene.ActiveCoast, (float)size.X / Math.Max(1, window.Size.X));
             }
             if (showUI) demo?.AddTo(frame, size.X, size.Y);
+            if (showUI) objectives?.AddTo(frame, size.X, size.Y);
             scene.Render(frame, size.X, size.Y);
         }
+    };
+    window.Closing += () =>
+    {
+        if (network != null) Console.WriteLine($"[Network] Slot {network.LocalSlot} · snapshots {network.Snapshots}");
     };
     window.FramebufferResize += _ =>
     {

@@ -65,6 +65,7 @@ public sealed class Transform : Component
     [EngineProperty(Order = 0)] public Vector3 Position { get; set; }
     [EngineProperty(Order = 1)] public Quaternion Rotation { get; set; } = Quaternion.Identity;
     [EngineProperty(Order = 2)] public Vector3 Scale { get; set; } = Vector3.One;
+    [EngineProperty(Hidden = true)] public int ModelElement { get; set; } = -1;
     public Transform3 Local
     {
         get => new(Position, Rotation, Scale);
@@ -85,6 +86,7 @@ public sealed class MeshFilter : Component
 {
     [EngineProperty] public Primitive Shape { get; set; }
     [EngineProperty] public Guid Mesh { get; set; }
+    public Toy3D.Assets.MeshData? Deformed { get; internal set; }
     [EngineProperty(Minimum = -1)] public int Submesh { get; set; } = -1;
 }
 

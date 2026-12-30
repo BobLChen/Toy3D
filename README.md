@@ -17,6 +17,10 @@ Player 和 Editor 的场景模块会构建 [NVIDIA PhysX 5.9.1](Examples/Physics
 
 Runtime 类库不依赖窗口框架。Player 可以独立构建和运行，无需安装或启动 Editor。两条路径都需要支持 `dynamicRendering`、`synchronization2`、`maintenance5`、`maintenance6` 和 `shaderDemoteToHelperInvocation`。Player 还需要 `VK_KHR_swapchain`。
 
+### PC 游戏开发
+
+查看 [PC 功能对照、使用方式和验证入口](PC.md)。[Signal Run](Examples/Relay/README.md) 用同一工程展示动作输入、角色物理、导航、动画、音频、多人联机与 Windows 发布。直接运行 `dotnet run --project Editor -c Release -- --project Examples/Relay` 打开并按 Play。
+
 ### PhysX 刚体碰撞
 
 在 Visual Studio 选择 **Toy3D (PhysX)** 或 **Toy3D.Editor (PhysX)**。运行 `dotnet run -c Release -- --physics` 可观察球撞击 25 个方块。**R** 重播，**空格** 暂停或继续，**.** 单步。Editor 中使用 **Add component → Rigid Body** 给选中的物体添加刚体和碰撞体。详见[场景示例、脚本接口与实机图](Examples/Physics/README.md)。

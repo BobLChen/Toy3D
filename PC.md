@@ -6,13 +6,13 @@
 | --- | --- | --- |
 | 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | 跨场景状态、存档迁移、分区协作和大规模实体调度仍需验证 |
 | 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 需区分特定场景效果和通用创作工具。材质图、通用粒子编辑和渲染调试器仍有差距 |
-| [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠和五种关节见下文。[UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)中的布料、破碎、车辆等仍需实现 |
-| 动画 | FBX 曲线、蒙皮、变形资产读取 | 需要播放、混合、蒙皮、事件与编辑器预览 |
-| [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | 需要播放、混音、空间化、总线与设备管理 |
-| [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 需要引擎动作、重映射、手柄、游戏视图输入 |
-| [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | 需要导航、感知、决策和调试 |
-| [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | 需要主机、客户端、复制、插值、权限、断线与重连 |
-| 编辑器 | 场景层级、Inspector、撤销、预制体、运行快照、热重载 | 新组件沿用 C# Inspector，仍需专用资产编辑器和性能视图 |
+| [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色和五种关节见下文。[UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)中的布料、破碎、车辆等仍需实现 |
+| 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、CPU 蒙皮、Editor 拖动。还缺混合树编辑、IK、重定向、形态动画和 GPU 蒙皮 |
+| [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | WAV、48 kHz 立体声、四总线、声像、衰减、变调、Windows 输出。缺长音频流、混响、遮挡和设备切换 |
+| [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 动作映射、手柄轴与按键、重绑定、Game 视图键鼠。缺多本地玩家和手柄实机回归 |
+| [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 采样、单层网格 A*、视线、巡逻、追踪和路径调试。缺多层导航网格、群体避让和行为树编辑器 |
+| [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | 可信局域网 TCP 主机、专服、客户端、受限输入、变换和激活同步、平滑、重连。缺公网安全、匹配、预测回滚与动态对象复制 |
+| 编辑器 | 场景层级、Inspector、撤销、预制体、运行快照、热重载 | C# Inspector 配置组件、动作映射、动画预览和音频试听、模拟统计、路径显示、发布。缺通用时间轴与性能分析工作区 |
 | [构建发布](https://dev.epicgames.com/documentation/en-us/unreal-engine/packaging-your-project) | 需用户单独指定工程 | Windows 自包含发布、依赖裁剪和自动启动。暂无安装程序、签名和差分补丁 |
 
 ## 导出 Windows 游戏
@@ -31,3 +31,28 @@ dotnet run --project Tools/AssetBuilder -c Release -- --publish Examples/Physics
 在脚本通过 `Node.Scene.Physics` 使用 [RaycastAll、Overlap、Sweep](Scene/Physics/Queries.cs)。射线指定方向和距离，扫掠传位移向量。可排除自身、触发器或指定层。多命中结果按距离排序，借用缓冲区在该场景下次多命中查询前有效。重叠只返回碰撞体。盒子传完整尺寸，胶囊沿 Y 轴，高度含两端球冠。
 
 在动态刚体节点加 [Joint](Scene/Physics/Joints.cs)，可连接另一碰撞体或固定到世界。锚点在对应刚体的局部坐标系内，以米为单位。Hinge 绕约束坐标系 X 轴转动，限制用度，马达速度用度每秒。Slider 沿 X 轴移动。Distance 使用最小与最大距离，刚度大于零时启用弹簧。Ball 保留旋转自由度，Fixed 锁定相对姿态。断裂阈值为零时无限制。删除连接对象会禁用关节。参考 [PhysX 场景查询](https://nvidia-omniverse.github.io/PhysX/physx/5.8.0/docs/SceneQueries.html) 和 [关节](https://nvidia-omniverse.github.io/PhysX/physx/5.8.0/docs/Joints.html)，桥接编译使用工程锁定的 SDK。运行 `dotnet run --project testcase/Physics -c Release`。
+
+## 运行与编辑
+
+[Signal Run](Examples/Relay/README.md) 把独立运行、预览、物理、音频、输入、导航和多人模式连在一起。示例使用真实的运行时 UI 和引擎资产，不改动单文件三角形。Editor 使用 Avalonia，Play 通过 SceneDocument 运行编辑世界的副本。
+
+- [输入](Scene/InputActions.cs) 在项目根目录保存可选的 `Input.json`。Project settings → Input actions 可改绑定和标量。脚本在 Update 和 FixedUpdate 内分别读取 Axis、Held、Pressed、Released。丢失焦点时清空状态，手柄死区按轴配置。
+- [角色](Scene/Physics/CharacterMotor.cs) 的原点是竖直胶囊中心，米制，Y 向上。移动时排除自身和触发器。需要触发或刚体交互时另加同尺寸 Capsule Collider 和运动学 RigidBody。AI 角色关闭 Player Input，通过 Intent 移动。
+- [导航](Scene/Navigation.cs) 以网格节点为中心，向下射线确定地面，用胶囊重叠排除障碍。默认地面第 0 层、障碍第 1 层、角色另用其他层。每格仅保留一个高度。更改环境后调用 Bake 或设置 Rebuild Seconds。Play 后切到 Scene 可看路径，选中网格可重建，选中代理可看状态。
+- [动画](Scene/AnimationPlayer.cs) 实例化含动画的 FBX 时自动绑定文档内的元素编号。动画资源在开始播放或切换时持有租约，停止后归还。Play 支持指定过渡秒数，Moving Clip 可按移动状态切换。自定义 [动画文件](Examples/Relay/Assets/Hover.anim) 使用以秒为单位的变换轨道和可选 Events，独立组件的根元素编号为 0。播放中选中节点可拖动时间。蒙皮按控制点拆分权重，矩阵在网格局部空间计算，暂未覆盖所有 FBX 变形器和属性轨道。
+- [音频](Scene/Audio.cs) 支持单声道和双声道 PCM 8/16/24/32 位、32 位浮点 WAV。AudioListener 默认回退到主摄像机，AudioSource 支持指定总线、音量、循环、衰减距离和变调。按需解码整段声音，最多 128 个声源。Windows 默认设备不可用时继续无声模拟。
+- [联网](Scene/Multiplayer.cs) 对场景中固定的 NetworkTransform 集合按 ID 配对。服务器执行游戏逻辑，客户端只发布移动、跳跃和冲刺输入。非零 Player Slot 要求唯一的角色控制器。场景标识和对象布局需要一致。每个方向各保留一个固定长度读写缓冲区。仅在可信网络显式启用，没有账户验证、传输加密或权威回滚。不要将服务端口暴露给公网。
+
+## 检查入口
+
+```powershell
+dotnet build Toy3D.slnx -c Release
+dotnet run --project testcase/Assets -c Release
+dotnet run --project testcase/Scene -c Release
+dotnet run --project testcase/Physics -c Release
+dotnet run --project testcase/Rendering -c Debug -- --imports
+dotnet run --project testcase/Rendering -c Debug -- --relay
+dotnet run --project Editor -c Release -- --project Examples/Relay --smoke-test
+```
+
+资源测试涵盖格式校验、混音、动画过渡、控制点权重和租约归还。场景测试使用真实回环 TCP，检查两个客户端和断线重连。渲染测试从裁剪后的内容启动，逐帧验证角色、AI、拾取、动画和声音。Editor 测试走窗口键盘事件、Inspector 时间滑块和运行副本恢复。

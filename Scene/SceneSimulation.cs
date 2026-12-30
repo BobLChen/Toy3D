@@ -3,7 +3,8 @@ using Toy3D.Core;
 namespace Toy3D.Scenes;
 
 /// <summary>Changes made by scripts are picked up at the next update boundary.</summary>
-public sealed class SceneSimulation(SceneWorld world) : IEngineModule
+public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager? assets = null,
+    Multiplayer? network = null) : IEngineModule
 {
     private readonly List<ScriptComponent> _active = [];
     private readonly List<ScriptComponent> _pending = [];
@@ -15,15 +16,29 @@ public sealed class SceneSimulation(SceneWorld world) : IEngineModule
     {
         world.Physics.Start(engine, world.Settings.Gravity);
         _startedPhysics = true;
+        world.Assets = assets;
+        world.Audio.Start(world, engine);
         Synchronize();
     }
 
     public void FixedUpdate(in FrameTime time)
     {
+        world.Input.BeginFixed();
+        network?.BeforeStep();
+        if (network is { Server: false })
+        {
+            network.Synchronize(time.FixedDeltaSeconds);
+            world.Input.Finish();
+            return;
+        }
         Synchronize();
         foreach (var script in _active)
             if (Enabled(script)) script.FixedUpdate(time);
+        foreach (var script in _active)
+            if (script is CharacterMotor motor && Enabled(motor)) motor.Move((float)time.FixedDeltaSeconds);
         world.Physics.Step(time.FixedDeltaSeconds, world.Settings.Gravity);
+        network?.Synchronize(time.FixedDeltaSeconds);
+        world.Input.Finish();
     }
 
     public void Update(in FrameTime time)
@@ -31,9 +46,14 @@ public sealed class SceneSimulation(SceneWorld world) : IEngineModule
         Synchronize();
         foreach (var script in _active)
             if (Enabled(script)) script.Update(time);
+        foreach (var script in _active)
+            if (script is AnimationPlayer player && Enabled(player)) player.ApplySkin();
+        world.Audio.Pump(time.DeltaSeconds);
+        world.Input.Finish();
     }
 
-    private static bool Enabled(ScriptComponent script) =>
+    private bool Enabled(ScriptComponent script) =>
+        (network is not { Server: false } || script is AudioSource or AudioListener or AnimationPlayer or Spin) &&
         script.IsAlive && script.Enabled && script.Node.ActiveInHierarchy;
 
     private void Synchronize()
@@ -71,7 +91,13 @@ public sealed class SceneSimulation(SceneWorld world) : IEngineModule
         _active.Clear();
         _started.Clear();
         _pending.Clear();
-        if (_startedPhysics) world.Physics.Stop();
+        if (_startedPhysics)
+        {
+            world.Audio.Stop();
+            world.Input.Reset();
+            world.Assets = null;
+            world.Physics.Stop();
+        }
         _startedPhysics = false;
         if (failures != null) throw new AggregateException(failures);
     }

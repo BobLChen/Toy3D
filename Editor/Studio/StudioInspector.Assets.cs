@@ -51,6 +51,7 @@ internal sealed partial class StudioInspector
         group.Children.Add(Field("Cache MB", Input(options.CacheMB.ToString(), value =>
             Studio.Guard(() => Save(options.Name, options.StartupScene, int.Parse(value))))));
         group.Children.Add(Note(project.Root));
+        Bindings(body, project);
 
         void Save(string name, string? path, int size) => Studio.Guard(() => Studio.Configure(name, path, size));
     }
@@ -84,7 +85,7 @@ internal sealed partial class StudioInspector
             }), "Ready"));
         }
         if (asset.Kind is AssetKind.Texture or AssetKind.Shader or AssetKind.Material or AssetKind.Prefab or
-            AssetKind.Model or AssetKind.ModelScene or AssetKind.ModelMaterial)
+            AssetKind.Model or AssetKind.ModelScene or AssetKind.ModelMaterial or AssetKind.Animation or AssetKind.Audio)
         {
             var use = ActionButton(asset.Kind is AssetKind.Model or AssetKind.ModelScene or AssetKind.Prefab ? "Add to scene" : "Apply to selection",
                 () => Studio.Use(asset), "Plus", true);
@@ -92,6 +93,16 @@ internal sealed partial class StudioInspector
             group.Children.Add(use);
         }
 
+        if (asset.Kind == AssetKind.Audio)
+        {
+            using var sound = Studio.Assets.AcquireAudio(asset.Id);
+            group.Children.Add(Note($"{sound.Value.Duration:F2} s  ·  {sound.Value.Channels} ch  ·  {sound.Value.SampleRate} Hz"));
+        }
+        if (asset.Kind == AssetKind.Animation)
+        {
+            using var clip = Studio.Assets.AcquireAnimation(asset.Id);
+            group.Children.Add(Note($"{clip.Value.Duration:F2} s  ·  {clip.Value.Tracks.Length} tracks  ·  {clip.Value.Events.Length} events"));
+        }
         if (asset.Kind is AssetKind.Texture or AssetKind.Model)
         {
             bool linked = !child && File.Exists(Studio.Source(asset.Path)) && File.Exists(Studio.Source(asset.Path + ".meta"));

@@ -158,6 +158,66 @@ Measure("Script lifecycle, activation and fixed steps", () =>
     Check(added.Stops == 1);
 });
 
+Measure("Authoritative loopback multiplayer, slots and reconnect", () =>
+{
+    using var server = new SceneWorld();
+    server.Settings.Gravity = default;
+    var objects = new List<Guid>();
+    for (int i = 1; i <= 2; i++)
+    {
+        var player = server.Create($"Player {i}");
+        server.Add<CharacterMotor>(player);
+        server.Add<NetworkTransform>(player).PlayerSlot = i;
+        objects.Add(player.Id);
+    }
+    var scene = server.Serialize();
+    using var listener = Multiplayer.Host(server, new(System.Net.IPAddress.Loopback, 0));
+    using var host = new EngineHost();
+    host.Add(new SceneSimulation(server, network: listener));
+    host.Start();
+    using var first = SceneWorld.Deserialize(scene);
+    using var second = SceneWorld.Deserialize(scene);
+    using var a = Multiplayer.Connect(first, listener.Endpoint);
+    using var b = Multiplayer.Connect(second, listener.Endpoint);
+    using var client1 = new EngineHost();
+    using var client2 = new EngineHost();
+    client1.Add(new SceneSimulation(first, network: a));
+    client2.Add(new SceneSimulation(second, network: b));
+    client1.Start();
+    client2.Start();
+    first.Input.Set("Key.W", 1);
+    second.Input.Set("Key.D", 1);
+    const double dt = 1.0 / 60;
+    for (int i = 0; i < 120; i++)
+    {
+        client1.Tick(dt);
+        client2.Tick(dt);
+        host.Tick(dt);
+        if (i % 4 == 0) Thread.Sleep(1);
+    }
+    Check(listener.Connections == 2 && a.LocalSlot == 1 && b.LocalSlot == 2);
+    Check(a.Snapshots > 10 && b.Snapshots > 10 && !first.Physics.Loaded);
+    var one = server.Find<GameObject>(objects[0])!;
+    var two = server.Find<GameObject>(objects[1])!;
+    Check(one.Transform.Position.Z < -7 && two.Transform.Position.X > 7);
+    Check(one.Transform.Position.X == 0 && two.Transform.Position.Z == 0);
+    Check(Vector3.Distance(first.Find<GameObject>(two.Id)!.Transform.Position, two.Transform.Position) < 1.1f);
+    client1.Dispose();
+    a.Dispose();
+    for (int i = 0; i < 50 && listener.Connections == 2; i++) { Thread.Sleep(1); host.Tick(dt); }
+    Check(listener.Connections == 1);
+    var before = one.Transform.Position;
+    for (int i = 0; i < 3; i++) host.Tick(dt);
+    Check(one.Transform.Position == before);
+    using var replacement = SceneWorld.Deserialize(scene);
+    using var connection = Multiplayer.Connect(replacement, listener.Endpoint);
+    using var rejoin = new EngineHost();
+    rejoin.Add(new SceneSimulation(replacement, network: connection));
+    rejoin.Start();
+    for (int i = 0; i < 60 && connection.LocalSlot == 0; i++) { rejoin.Tick(dt); host.Tick(dt); Thread.Sleep(1); }
+    Check(connection.LocalSlot == 1 && listener.Connections == 2);
+});
+
 [EngineType("Counter")]
 public sealed class Counter : ScriptComponent
 {

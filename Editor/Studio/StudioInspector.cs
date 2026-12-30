@@ -35,7 +35,8 @@ internal sealed partial class StudioInspector : StudioPanel
         }
         catch (Exception e) { body.Children.Add(Note(e.GetBaseException().Message)); }
         body.IsEnabled = !Studio.Document.Playing;
-        var scroll = new ScrollViewer { Content = body };
+        Control content = Studio.Document.Playing ? new StackPanel { Children = { Preview(), body } } : body;
+        var scroll = new ScrollViewer { Content = content };
         scroll.ScrollChanged += (_, _) => _offset = scroll.Offset;
         scroll.Loaded += (_, _) => scroll.Offset = _offset;
         return scroll;
@@ -111,6 +112,14 @@ internal sealed partial class StudioInspector : StudioPanel
         Offer<Collider>();
         Offer<RigidBody>();
         Offer<Joint>();
+        Offer<CharacterMotor>();
+        Offer<NavigationGrid>();
+        Offer<NavigationAgent>();
+        Offer<AnimationPlayer>();
+        Offer<AudioSource>();
+        Offer<AudioListener>();
+        Offer<NetworkTransform>();
+        Offer<Collectible>();
         if (nodes.Length == 1)
         {
             Offer<Coast>();
@@ -164,6 +173,8 @@ internal sealed partial class StudioInspector : StudioPanel
                             collider.Center = new(0, -0.05f, 0);
                         }
                     }
+                    if (typeof(T) == typeof(Collectible))
+                        (node.Get<Collider>() ?? world.Add<Collider>(node)).IsTrigger = true;
                     if (typeof(T) != typeof(Collider)) world.Add<T>(node);
                 }
             })));
@@ -253,7 +264,12 @@ internal sealed partial class StudioInspector : StudioPanel
         }
         if (type == typeof(Guid))
         {
-            var kind = field.Name switch { "Shader" => AssetKind.Shader, "Mesh" => AssetKind.Model, _ => AssetKind.Texture };
+            var kind = field.Name switch
+            {
+                "Sound" => AssetKind.Audio,
+                "Shader" => AssetKind.Shader, "Mesh" => AssetKind.Model, "Clip" or "MovingClip" => AssetKind.Animation,
+                _ => AssetKind.Texture,
+            };
             var assets = Studio.Assets.Catalog.Entries.Where(a => a.Kind == kind).ToArray();
             var ids = new List<Guid?>();
             var titles = new List<string>();

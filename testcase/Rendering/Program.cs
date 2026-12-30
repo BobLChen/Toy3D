@@ -10,6 +10,12 @@ using Toy3D.Scenes;
 using VulkanMemory;
 using static Tests;
 
+if (args is ["--relay"] or ["--relay", _])
+{
+    Measure("PC project from cooked assets", () => SceneRenderingCases.Relay(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--physics"] or ["--physics", _])
 {
     Measure("PhysX impact and Vulkan transform sync", () => SceneRenderingCases.Physics(args.Length == 2 ? args[1] : null));
@@ -436,6 +442,25 @@ static void Imported(string? output)
     int blue = image.Count(v => v.Z > 0.98f && v.Y < 0.02f && v.X < 0.02f);
     Console.WriteLine($"[Import] {red} red pixels · {blue} blue pixels");
     Check(red > 19000 && blue > 19000);
+    using (var engine = new Toy3D.Core.EngineHost())
+    {
+        var animator = scene.Nodes.Select(n => n.Get<AnimationPlayer>()).OfType<AnimationPlayer>().Single();
+        engine.Add(new SceneSimulation(scene, assets));
+        engine.Start();
+        var doc = assets.ReadFields(root.Id, AssetKind.ModelScene, f => ModelSceneData.Load(f));
+        var animated = scene.Nodes.Single(n => n.Transform.ModelElement == doc.Nodes[2].Element);
+        Check(Math.Abs(animated.Transform.Position.X - 3) < 1e-4);
+        engine.Tick(0.25);
+        animator.Seek(0.5);
+        Check(Math.Abs(animated.Transform.Position.X - 4) < 0.001);
+        animator.Pause(true);
+        engine.Tick(0.1);
+        Check(animator.Time == 0.5);
+        animator.Seek(1);
+        Check(Math.Abs(animated.Transform.Position.X - 5) < 0.001);
+        frame.Build(scene, 1);
+        target.DrawScene(frame);
+    }
     int sample = Array.FindIndex(image, v => v.X > 0.98f && v.Y < 0.02f);
     var paint = scene.Nodes.Select(n => n.Get<MeshRenderer>()?.Material).First(m => m != null && m.Texture != Guid.Empty)!;
     Check(assets.DescribeTexture(paint.NormalMap).Format == TextureFormat.BC5);

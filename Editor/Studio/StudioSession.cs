@@ -60,7 +60,7 @@ internal sealed partial class StudioSession : IAsyncDisposable
         try
         {
             var scene = file != null ? SceneWorld.Load(file) : SceneWorld.Demo();
-            Document = new(scene);
+            Document = new(scene, Assets, project);
             if (empty)
             {
                 foreach (var node in scene.Nodes.Where(n => n.Get<MeshFilter>() != null).ToArray()) scene.Delete(node);
@@ -201,6 +201,7 @@ internal sealed partial class StudioSession : IAsyncDisposable
 
     public void SetGame(bool value)
     {
+        if (!value) World.Input.Reset();
         _game = value;
         Refresh();
     }
@@ -225,6 +226,7 @@ internal sealed partial class StudioSession : IAsyncDisposable
 
     public void Pause(bool value)
     {
+        if (value) World.Input.Reset();
         Document.Paused = value;
         _clock.Restart();
         Redraw();

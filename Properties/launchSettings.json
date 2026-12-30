@@ -14,6 +14,11 @@
       "commandLineArgs": "--demo",
       "hotReloadEnabled": true
     },
+    "Toy3D (Signal Run)": {
+      "commandName": "Project",
+      "commandLineArgs": "--project Examples/Relay",
+      "hotReloadEnabled": true
+    },
     "Toy3D (PhysX)": {
       "commandName": "Project",
       "commandLineArgs": "--physics",

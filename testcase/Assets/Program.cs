@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using Toy3D.Assets;
@@ -21,6 +22,8 @@ Measure("PNG, JPEG and mipmaps", GraphicsCases.Texture);
 Measure("glTF and GLB", GraphicsCases.Models);
 Measure("Starter project", Starter);
 Measure("Cooked game content", Cook);
+Measure("Spatial audio, resampling, buses and release", Sound);
+Measure("Clip events, blending, leases and skinning", Animation);
 Measure("shader imports", Shader);
 Measure("live reload", () => Watch().GetAwaiter().GetResult());
 
@@ -105,6 +108,116 @@ static void Project()
     File.WriteAllText(source + ".meta", JsonSerializer.Serialize(new ImportSettings(first.Catalog["b.bin"].Id)));
     Reject<InvalidDataException>(() => builder.Build());
     Check(AssetCatalog.Open(project)[id].Path == "sub/new.bin");
+}
+
+static void Sound()
+{
+    using var temp = new TestDirectory();
+    var project = ProjectPaths.Create(temp.Root, "Audio");
+    var file = Path.Combine(project.Sources, "ping.wav");
+    using (var w = new BinaryWriter(File.Create(file)))
+    {
+        w.Write("RIFF"u8); w.Write(36 + 480); w.Write("WAVEfmt "u8); w.Write(16);
+        w.Write((short)1); w.Write((short)1); w.Write(24000); w.Write(48000); w.Write((short)2); w.Write((short)16);
+        w.Write("data"u8); w.Write(480);
+        for (int i = 0; i < 240; i++) w.Write((short)16384);
+    }
+    var bytes = File.ReadAllBytes(file);
+    Check(AudioClip.Decode(bytes).Duration == 0.01);
+    Reject<InvalidDataException>(() => AudioClip.Decode(bytes[..^1]));
+    bytes[20] = 10;
+    Reject<InvalidDataException>(() => AudioClip.Decode(bytes));
+    var builder = new ProjectBuilder(project);
+    var sound = builder.Build().Catalog["ping.wav"];
+    using var world = new SceneWorld();
+    world.Add<AudioListener>(world.Create("Listener"));
+    var emitter = world.Add<AudioSource>(world.Create("Bell"));
+    emitter.Sound = sound.Id;
+    emitter.Node.Transform.Position = Vector3.UnitX;
+    emitter.Loop = true;
+    world.Save(Path.Combine(project.Sources, "Game.toy3d"));
+    project.Configure(project.Settings with { StartupScene = "Game.toy3d" });
+    var output = Path.Combine(temp.Root, "Cooked");
+    builder.Cook(output);
+    using var assets = new AssetManager(new ProjectPaths(output), 0);
+    using var engine = new Toy3D.Core.EngineHost();
+    engine.Add(new SceneSimulation(world, assets));
+    engine.Start();
+    Check(world.Audio.Voices == 1 && !world.Audio.DeviceOpen && assets.ResidentCount == 1);
+    float[] samples = new float[960 * 2];
+    world.Audio.Mix(samples);
+    Check(samples[0] == 0 && samples[1] == 0.5f && samples[^1] == 0.5f);
+    emitter.Node.Transform.Position *= -1;
+    world.Audio.SetVolume(AudioBus.Effects, 0.5f);
+    world.Audio.Mix(samples);
+    Check(samples[0] == 0.25f && samples[1] == 0);
+    emitter.Paused = true;
+    world.Audio.Mix(samples);
+    Check(samples.All(v => v == 0));
+    emitter.Paused = false;
+    emitter.Node.Transform.Position *= 100;
+    world.Audio.Mix(samples);
+    Check(samples.All(v => v == 0));
+    emitter.Spatial = false;
+    emitter.Loop = false;
+    emitter.Pitch = 2;
+    world.Audio.Mix(samples);
+    Check(samples[479] == 0.25f && samples[480] == 0);
+    Check(!emitter.Playing && world.Audio.Voices == 0 && assets.ResidentCount == 0);
+    emitter.Play();
+    world.Delete(emitter.Node);
+    engine.Tick(0.01);
+    Check(assets.ResidentCount == 0);
+}
+
+static void Animation()
+{
+    using var temp = new TestDirectory();
+    var project = ProjectPaths.Create(temp.Root, "Animation");
+    var builder = new ProjectBuilder(project);
+    var json = new JsonSerializerOptions(ProjectPaths.Json) { IncludeFields = true };
+    ModelAnimation Clip(float x) => new(0, 1, [
+        new(0, TrackType.Position, "", [new(0, default, 0), new(1, new(x, 0, 0, 0), 0)]),
+        new(0, TrackType.Rotation, "", [new(0, Vector4.UnitW, 0), new(1, Vector4.UnitY, 0)])])
+        { Events = [new(0.5, "hit")] };
+    File.WriteAllBytes(Path.Combine(project.Sources, "A.anim"), JsonSerializer.SerializeToUtf8Bytes(Clip(4), json));
+    File.WriteAllBytes(Path.Combine(project.Sources, "B.anim"), JsonSerializer.SerializeToUtf8Bytes(Clip(-4), json));
+    var records = builder.Build().Catalog;
+    using var assets = new AssetManager(project, 0);
+    using var world = new SceneWorld();
+    var item = world.Create("Animated");
+    var animator = world.Add<AnimationPlayer>(item);
+    animator.Clip = records["A.anim"].Id;
+    animator.Loop = false;
+    int events = 0, ended = 0;
+    animator.Cue += name => { Check(name == "hit"); events++; };
+    animator.Finished += () => ended++;
+    using (var engine = new Toy3D.Core.EngineHost())
+    {
+        engine.Add(new SceneSimulation(world, assets));
+        engine.Start();
+        Check(assets.ResidentCount == 1);
+        for (int i = 0; i < 2; i++) engine.Tick(0.25);
+        Check(events == 1 && ended == 0 && Math.Abs(item.Transform.Position.X - 2) < 0.001);
+        Check(Math.Abs(Math.Abs(item.Transform.Rotation.Y) - 0.7071) < 0.001);
+        animator.Play(records["B.anim"].Id, 0.5f);
+        Check(assets.ResidentCount == 1);
+        engine.Tick(0.25);
+        Check(Math.Abs(item.Transform.Position.X - 0.5f) < 0.001);
+        for (int i = 0; i < 4; i++) engine.Tick(0.25);
+        Check(events == 2 && ended == 1 && !animator.Playing);
+        Check(item.Transform.Position.X == -4);
+    }
+    Check(assets.ResidentCount == 0);
+    SkinCluster Bone(int id, float weight) => new(id, Matrix4x4.Identity, Matrix4x4.Identity, [1], [weight]);
+    var skin = new SkinDeformer([1, 1, 2], [Bone(1, 3), Bone(2, 1)]);
+    Vertex[] input = [new(default, Vector3.UnitX, default), new(default, Vector3.UnitZ, Vector2.One),
+        new(Vector3.UnitY, Vector3.UnitY, default)];
+    var output = new Vertex[3];
+    skin.Apply(input, [Matrix4x4.CreateTranslation(4, 0, 0), Matrix4x4.Identity], output);
+    Check(output[0].Position.X == 3 && output[1].Position.X == 3 && output[1].UV == Vector2.One);
+    Check(output[2] == input[2] && output[0].Normal == Vector3.UnitX);
+    Reject<ArgumentException>(() => skin.Apply(input, [], output));
 }
 
 static void Cook()

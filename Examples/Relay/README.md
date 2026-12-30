@@ -1,0 +1,27 @@
+# Signal Run
+
+控制黄色机器人，收集角落的四枚悬浮信号。WASD 移动，Shift 加速，空格跳跃。红色机器人巡逻，视线内发现玩家后会跟随。联网时，第二名玩家控制青色机器人。玩家的目标进度共享。
+
+![Signal Run 在 RTX 4080 上的游戏画面](SignalRun.png)
+
+## 启动
+
+在仓库根目录首次运行以下两条命令。也可先用 Editor 打开工程完成资源导入，然后选择 Visual Studio 的 Signal Run 启动配置。
+
+```powershell
+dotnet run --project Tools/AssetBuilder -c Release -- Examples/Relay
+dotnet run -c Release -- --project Examples/Relay
+```
+
+编辑时运行 `dotnet run --project Editor -c Release -- --project Examples/Relay`，按 Play 后在 Game 视图操作。选中 Pulse 可预览关键帧，选中 Scout 可试听拾取音效，选中 Patrol 可查看导航状态。Project settings 里可重绑定按键。Player 的目标进度由 Toy3D.UI 绘制。
+
+## 导出与联机
+
+```powershell
+dotnet run --project Tools/AssetBuilder -c Release -- --publish Examples/Relay .\bin\SignalRun
+.\bin\SignalRun\Toy3D.exe --host 127.0.0.1:5060
+```
+
+在另一个终端运行 `.\bin\SignalRun\Toy3D.exe --join 127.0.0.1:5060`。也可用 `--server 127.0.0.1:5060` 启动无窗口的专用服务器，Ctrl+C 结束。服务器可加 `--ticks 600` 限定步数。可信局域网可指定主机实际内网地址。当前会话没有加密或账号认证，只适用于本机和可信内网。
+
+场景、材质、动画和合成提示音均随本例提供。参见[组件说明、测试与边界](../../PC.md)。

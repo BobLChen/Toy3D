@@ -3,7 +3,7 @@ using Toy3D.Core;
 namespace Toy3D.Scenes;
 
 /// <summary>Owns the editable graph. Play runs on a separate graph with matching IDs.</summary>
-public sealed class SceneDocument(SceneWorld scene) : IDisposable
+public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? assets = null, Toy3D.Assets.ProjectPaths? project = null) : IDisposable
 {
     private sealed record Snapshot(byte[] Content, Guid[] Selection);
     private readonly List<Snapshot> _undo = [], _redo = [];
@@ -24,7 +24,11 @@ public sealed class SceneDocument(SceneWorld scene) : IDisposable
     public bool Paused
     {
         get => _engine?.Paused == true;
-        set => (_engine ?? throw new InvalidOperationException("Not playing.")).Paused = value;
+        set
+        {
+            (_engine ?? throw new InvalidOperationException("Not playing.")).Paused = value;
+            World.Audio.SetPaused(value);
+        }
     }
 
     public void Select(IEnumerable<Guid> ids) =>
@@ -102,8 +106,13 @@ public sealed class SceneDocument(SceneWorld scene) : IDisposable
         _editSelection = _selection;
         _play = SceneWorld.Deserialize(EditWorld.Serialize(), EditWorld.Schema);
         _engine = new();
-        _engine.Add(new SceneSimulation(_play));
-        try { _engine.Start(); }
+        _engine.Add(new SceneSimulation(_play, assets));
+        try
+        {
+            if (project != null) _play.Input.Load(project);
+            _play.Audio.OutputEnabled = true;
+            _engine.Start();
+        }
         catch { Stop(); throw; }
     }
 
