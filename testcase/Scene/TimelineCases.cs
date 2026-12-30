@@ -1,4 +1,6 @@
 using System.Numerics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Toy3D.Core;
 using Toy3D.Scenes;
 using static Tests;
@@ -76,6 +78,122 @@ internal static class TimelineCases
         Check(copy.Transform.Position.Z == 1);
         track.SetEasing(0, null);
         Check(track.Progress(0, 0.8) == 0);
+    }
+
+    public static void Channels()
+    {
+        using var scene = new SceneWorld();
+        var sequence = scene.Add<Timeline>(scene.Create("Director"));
+        sequence.Duration = 40;
+        var node = scene.Create("Crane");
+        var lens = scene.Add<Camera>(node);
+        var lamp = scene.Add<LocalLight>(node);
+        var track = scene.Add<TimelineTrack>(node);
+        track.Director = sequence.Node;
+        track.Curve = TimelineCurve.Hold;
+        for (int frame = 0; frame <= 32; ++frame)
+        {
+            node.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, frame * 0.09f);
+            track.Capture(frame);
+        }
+        var random = new Random(325);
+        var channels = Enum.GetValues<TimelineChannel>()[1..];
+        for (int frame = 32; frame >= 0; --frame)
+        {
+            foreach (var c in channels.Reverse())
+            {
+                if (c != TimelineChannel.Rotation) track.SetValue(frame, c, 1 + random.NextSingle() * 16);
+                if (frame != 32 && (frame + (int)c) % 3 != 0)
+                    track.SetEasing(frame, c, new(random.NextSingle(), random.NextSingle(), random.NextSingle(), random.NextSingle()));
+            }
+            if (frame % 2 != 0) track.SetEasing(frame, new(0, 1, 0.5f, 1));
+        }
+        Check(track.OverrideCount == 256 && lamp.Intensity == 12 && lens.FieldOfViewDegrees == 55);
+        using var restored = SceneWorld.Deserialize(scene.Serialize());
+        var director = restored.Find<Timeline>(sequence.Id)!;
+        var replay = restored.Find<TimelineTrack>(track.Id)!;
+        var copy = replay.Node;
+        var camera = copy.Get<Camera>()!;
+        var light = copy.Get<LocalLight>()!;
+        director.Rebind();
+        for (int i = 0; i < 32; ++i)
+        {
+            foreach (var c in channels) Check(track.EasingAt(i, c) == replay.EasingAt(i, c));
+            for (int sample = 0; sample <= 40; ++sample)
+            {
+                double u = sample / 40.0;
+                director.Seek(i + u);
+                foreach (var c in channels)
+                {
+                    float t = track.Progress(i, u, c);
+                    if (c == TimelineChannel.Rotation)
+                    {
+                        var expected = Quaternion.CreateFromAxisAngle(Vector3.UnitY, (i + t) * 0.09f);
+                        Check(Math.Abs(Quaternion.Dot(expected, copy.Transform.Rotation)) > 0.999999f);
+                        continue;
+                    }
+                    float actual = c switch
+                    {
+                        <= TimelineChannel.PositionZ => copy.Transform.Position[c - TimelineChannel.PositionX],
+                        <= TimelineChannel.ScaleZ => copy.Transform.Scale[c - TimelineChannel.ScaleX],
+                        TimelineChannel.FieldOfView => camera.FieldOfViewDegrees,
+                        TimelineChannel.Intensity => light.Intensity,
+                        _ => light.Color[c - TimelineChannel.Red],
+                    };
+                    Check(Math.Abs(actual - float.Lerp(track.ValueAt(i, c), track.ValueAt(i + 1, c), t)) < 0.00001f);
+                }
+            }
+        }
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 4096; ++i) director.Seek(i / 128.0);
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Channels] {channels.Length} channels, {track.OverrideCount} overrides, {bytes} B over 4096 samples");
+        Check(bytes == 0);
+        var key = track.EasingAt(2, TimelineChannel.ScaleX);
+        Check(key != null);
+        track.Move(2, 37);
+        track.Capture(38);
+        Check(track.EasingAt(32, TimelineChannel.ScaleX) == key);
+        track.Capture(37);
+        Check(track.EasingAt(32, TimelineChannel.ScaleX) == key);
+        track.Move(32, 2);
+        Check(track.EasingAt(2, TimelineChannel.ScaleX) == key);
+        track.SetEasing(2, TimelineChannel.ScaleX, null);
+        Check(track.OverrideCount == 255 && track.Progress(2, 0.5, TimelineChannel.ScaleX) == 0);
+        track.SetEasing(2, TimelineChannel.All, Vector4.One);
+        Check(track.Progress(2, 0.5, TimelineChannel.ScaleX) == 0.5f);
+        track.RemoveAt(2);
+        Check(track.OverrideCount == 248 && track.EasingAt(2, TimelineChannel.Red) == replay.EasingAt(3, TimelineChannel.Red));
+        var previous = scene.Serialize();
+        Reject<ArgumentOutOfRangeException>(() => track.SetEasing(0, (TimelineChannel)15, Vector4.Zero));
+        Reject<ArgumentOutOfRangeException>(() => track.SetEasing(-1, TimelineChannel.Rotation, null));
+        Reject<ArgumentOutOfRangeException>(() => track.SetEasing(0, TimelineChannel.Blue, new(1, 1, 1, float.NaN)));
+        Reject<ArgumentOutOfRangeException>(() => track.SetValue(0, TimelineChannel.Rotation, 1));
+        Reject<ArgumentOutOfRangeException>(() => track.SetValue(0, TimelineChannel.PositionY, float.PositiveInfinity));
+        Reject<InvalidDataException>(() => track.SetValue(0, TimelineChannel.ScaleX, -1));
+        Reject<InvalidDataException>(() => track.SetValue(0, TimelineChannel.FieldOfView, 0));
+        Reject<InvalidDataException>(() => track.SetValue(0, TimelineChannel.Blue, -1));
+        Check(previous.SequenceEqual(scene.Serialize()));
+
+        var document = JsonNode.Parse(previous)!;
+        var data = document["objects"]!.AsArray().Single(n => n!["id"]!.GetValue<Guid>() == track.Id)!["data"]!.AsObject();
+        var codes = data["ChannelKeys"]!.AsArray();
+        var curves = data["ChannelCurves"]!.AsArray();
+        int first = codes[0]!.GetValue<int>();
+        foreach (int bad in new[] { -1, 0, codes[1]!.GetValue<int>(), int.MaxValue })
+        {
+            codes[0] = bad;
+            Reject<InvalidDataException>(() => SceneWorld.Deserialize(JsonSerializer.SerializeToUtf8Bytes(document)));
+        }
+        codes[0] = first;
+        curves[0]![1] = 2;
+        Reject<InvalidDataException>(() => SceneWorld.Deserialize(JsonSerializer.SerializeToUtf8Bytes(document)));
+        curves.RemoveAt(0);
+        Reject<InvalidDataException>(() => SceneWorld.Deserialize(JsonSerializer.SerializeToUtf8Bytes(document)));
+        data.Remove("ChannelKeys");
+        data.Remove("ChannelCurves");
+        using var legacy = SceneWorld.Deserialize(JsonSerializer.SerializeToUtf8Bytes(document));
+        Check(legacy.Find<TimelineTrack>(track.Id)!.OverrideCount == 0);
     }
 
     public static void Cuts()

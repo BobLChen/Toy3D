@@ -678,6 +678,31 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         field.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
         await Refresh();
         Check(curveTrack.EasingAt(1)?.Z == 0.73f && curveTrack.Progress(1, 0.5) > 0.7f, "Numeric easing field");
+        async Task Choose(string tag, int index)
+        {
+            ControlByTag<ComboBox>(tag).SelectedIndex = index;
+            await Refresh();
+        }
+        async Task Value(string tag, string value)
+        {
+            var box = ControlByTag<TextBox>(tag);
+            box.Text = value;
+            box.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+            await Refresh();
+        }
+        await Choose("Easing channel", 8);
+        await Value("Channel From", "38");
+        await Value("Channel To", "70");
+        await Choose("Easing preset", 3);
+        await Choose("Easing channel", 1);
+        await Choose("Easing preset", 2);
+        var channelPlot = ControlByTag<Control>("Channel curve");
+        var middle = new Point(channelPlot.Bounds.Width / 2, channelPlot.Bounds.Height / 2);
+        Drag(channelPlot, middle, new(middle.X, middle.Y - (channelPlot.Bounds.Height - 24) / 8));
+        await Refresh();
+        Check(Math.Abs(curveTrack.ValueAt(2, TimelineChannel.PositionX) - originalPosition.X - 5) < 1e-5, "Move channel key");
+        Check(curveTrack.OverrideCount == 2 && curveTrack.Progress(1, 0.5, TimelineChannel.PositionX) < 0.4f &&
+            curveTrack.Progress(1, 0.5, TimelineChannel.FieldOfView) > 0.6f, "Independent lens and motion easing");
         if (Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } screenshots)
         {
             var editor = ControlByTag<StackPanel>("Easing editor");
@@ -686,7 +711,8 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
             using var file = new FileStream(Path.Combine(screenshots, "Easing.png"), FileMode.CreateNew, FileAccess.Write);
             bitmap.Save(file, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
         }
-        var expected = 2 + 2 * curveTrack.Progress(1, 0.5);
+        var expected = 2 + 3 * curveTrack.Progress(1, 0.5, TimelineChannel.PositionX);
+        var expectedLens = 38 + 32 * curveTrack.Progress(1, 0.5, TimelineChannel.FieldOfView);
         Seek("1.5");
         Click("Preview timeline");
         await Refresh();
@@ -694,13 +720,16 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         await Frame(host.Frames);
         Check(Math.Abs(studio.World.Find<GameObject>(cameraId)!.Transform.Position.X - originalPosition.X - expected) < 1e-5,
             "Scrub the curved segment in a running scene");
+        Check(Math.Abs(studio.World.Find<GameObject>(cameraId)!.Get<Camera>()!.FieldOfViewDegrees - expectedLens) < 1e-5,
+            "Scrub lens independently");
         Click("Stop timeline");
         await Refresh();
-        studio.Undo();
-        studio.Undo();
+        for (int i = 0; i < 7; i++) studio.Undo();
         await Refresh();
-        Check(studio.World.Find<GameObject>(cameraId)!.Get<TimelineTrack>()!.EasingAt(1) == null, "Undo curve edits");
-        Console.WriteLine("[Easing] Drag, numerical controls, isolated preview and undo");
+        var originalTrack = studio.World.Find<GameObject>(cameraId)!.Get<TimelineTrack>()!;
+        Check(originalTrack.EasingAt(1) == null && originalTrack.OverrideCount == 0 &&
+            originalTrack.ValueAt(2, TimelineChannel.PositionX) == originalPosition.X + 4, "Undo curve edits");
+        Console.WriteLine("[Easing] Key and tangent drag, independent camera and lens curves, preview and undo");
         var actor = studio.World.Nodes.First(n => n.Get<AnimationPlayer>() != null);
         Guid actorId = actor.Id;
         studio.Select(actorId);

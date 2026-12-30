@@ -114,6 +114,22 @@ internal static class SceneRenderingCases
         Check(change > 0.025 && restored < 0.01);
         var single = Draw(2, close, "scrub");
         Check(CoastFixture.Difference(detail, single) < 0.01);
+
+        var motion = world.Add<TimelineTrack>(close.Node);
+        motion.Director = director.Node;
+        motion.Capture(1);
+        motion.Capture(2.5);
+        motion.SetValue(1, TimelineChannel.PositionX, eye.X + 1.6f);
+        motion.SetValue(1, TimelineChannel.FieldOfView, 65);
+        motion.SetEasing(0, TimelineChannel.PositionX, new(1f / 3, 0, 2f / 3, 0));
+        motion.SetEasing(0, TimelineChannel.FieldOfView, new(1f / 3, 1, 2f / 3, 1));
+        director.Rebind();
+        var zoom = Draw(1.75, close, "channels");
+        Check(Math.Abs(frame.Camera.World.Translation.X - eye.X - 0.2f) < 1e-5f);
+        Check(Math.Abs(close.FieldOfViewDegrees - 62) < 1e-5f);
+        double reframed = CoastFixture.Difference(detail, zoom);
+        Console.WriteLine($"[Channels] 0.20 m pan, 62 degree lens, delta {reframed:F5}");
+        Check(reframed > 0.02);
     }
 
     public static void Relay(string? directory)

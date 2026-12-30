@@ -132,9 +132,9 @@ public sealed partial class TimelineTrack : Component
     [EngineProperty(Hidden = true)] private Vector3[] Colors { get; set; } = [];
     [EngineProperty(Hidden = true)] private Vector2[] LensAndPower { get; set; } = [];
 
-    private readonly record struct Key(double Time, Transform3 Pose, Vector3 Color, Vector2 LensAndPower, Vector4 Handles);
+    private readonly record struct Key(int Source, double Time, Transform3 Pose, Vector3 Color, Vector2 LensAndPower, Vector4 Handles);
 
-    private Key Read(int i) => new(Times[i], new(Positions[i], Rotations[i], Scales[i]), Colors[i], LensAndPower[i], Handles(i));
+    private Key Read(int i) => new(i, Times[i], new(Positions[i], Rotations[i], Scales[i]), Colors[i], LensAndPower[i], Handles(i));
 
     public void Capture(double time)
     {
@@ -142,7 +142,7 @@ public sealed partial class TimelineTrack : Component
         var sun = Node.Get<DirectionalLight>();
         var camera = Node.Get<Camera>();
         int index = Array.IndexOf(Times, time);
-        var key = new Key(time, Node.Transform.Local, lamp?.Color ?? sun?.Color ?? Vector3.One,
+        var key = new Key(index, time, Node.Transform.Local, lamp?.Color ?? sun?.Color ?? Vector3.One,
             new(camera?.FieldOfViewDegrees ?? 55, lamp?.Intensity ?? sun?.Intensity ?? 1), Handles(index));
         Replace(index, key);
     }
@@ -168,6 +168,7 @@ public sealed partial class TimelineTrack : Component
         if (replacement is { } key) keys.Add(key);
         keys.Sort(static (a, b) => a.Time.CompareTo(b.Time));
         ValidateKeys(keys.Count, i => keys[i]);
+        ReorderChannels(keys);
         Times = keys.Select(k => k.Time).ToArray();
         Positions = keys.Select(k => k.Pose.Position).ToArray();
         Rotations = keys.Select(k => Quaternion.Normalize(k.Pose.Rotation)).ToArray();
@@ -184,6 +185,7 @@ public sealed partial class TimelineTrack : Component
         if (n != Positions.Length || n != Rotations.Length || n != Scales.Length || n != Colors.Length || n != LensAndPower.Length)
             throw new InvalidDataException("Mismatched timeline key channels.");
         ValidateKeys(n, Read);
+        ValidateChannels();
         ValidateMedia();
     }
 
@@ -220,17 +222,20 @@ public sealed partial class TimelineTrack : Component
         int i = Array.BinarySearch(Times, time);
         if (i < 0) i = Math.Max(0, ~i - 1);
         int j = Math.Min(i + 1, Times.Length - 1);
-        float t = i == j ? 0 : Progress(i, (time - Times[i]) / (Times[j] - Times[i]));
+        Span<float> weights = stackalloc float[Stride];
+        SampleChannels(i, j, time, weights);
         if (AnimatePose)
         {
-            Node.Transform.Local = new(Vector3.Lerp(Positions[i], Positions[j], t),
-                Quaternion.Slerp(Quaternion.Normalize(Rotations[i]), Quaternion.Normalize(Rotations[j]), t),
-                Vector3.Lerp(Scales[i], Scales[j], t));
+            var position = new Vector3(weights[(int)TimelineChannel.PositionX..]);
+            var scale = new Vector3(weights[(int)TimelineChannel.ScaleX..]);
+            Node.Transform.Local = new(Vector3.Lerp(Positions[i], Positions[j], position),
+                Quaternion.Slerp(Quaternion.Normalize(Rotations[i]), Quaternion.Normalize(Rotations[j]), weights[(int)TimelineChannel.Rotation]),
+                Vector3.Lerp(Scales[i], Scales[j], scale));
         }
-        var values = Vector2.Lerp(LensAndPower[i], LensAndPower[j], t);
+        var values = Vector2.Lerp(LensAndPower[i], LensAndPower[j], new Vector2(weights[(int)TimelineChannel.FieldOfView..]));
         if (AnimateLens && Node.Get<Camera>() is { } camera) camera.FieldOfViewDegrees = Math.Clamp(values.X, 1, 175);
         if (!AnimateLight) return;
-        var color = Vector3.Lerp(Colors[i], Colors[j], t);
+        var color = Vector3.Lerp(Colors[i], Colors[j], new Vector3(weights[(int)TimelineChannel.Red..]));
         if (Node.Get<LocalLight>() is { } lamp)
         {
             lamp.Color = color;

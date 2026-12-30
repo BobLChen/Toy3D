@@ -12,7 +12,7 @@
 | [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 四套本地动作映射、独立手柄轴与按键、重绑定、Game 视图键鼠、[本地分屏](#本地分屏)。手柄仍需实机回归 |
 | [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、[Recast 多边形导航](#多边形导航)、局部避让、视野、听觉、巡逻、追踪、C# 行为树、可视化编排、逐节点执行状态、[共享黑板](Scene/Blackboard.cs)、路径调试、[跨区寻路和跳跃连接](#跨区寻路和跳跃连接)。还缺自动寻找跳点和动态局部重烘焙 |
 | [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | TCP 主机、专服、客户端、[TLS 邀请](Scene/Multiplayer.Security.cs)、受限输入、变换和激活同步、平滑、重连、动态预制体、角色输入预测和校正。缺个人账户、匹配、中继和完整世界回滚 |
-| 编辑器 | 场景层级、Inspector、撤销、预制体、运行快照、热重载 | C# Inspector 配置组件、动作映射、动画预览和音频试听、模拟统计、路径显示、发布、[多轨时间轴](Editor/Studio/README.md#多轨时间轴)、[音频与动作片段](Scene/TimelineTrack.Clips.cs)、[镜头切换](Scene/Timeline.Cameras.cs)、[分段贝塞尔曲线](Scene/TimelineTrack.Easing.cs)、[Profiler](Editor/Studio/README.md#性能分析)。缺逐通道曲线编辑和调用栈火焰图 |
+| 编辑器 | 场景层级、Inspector、撤销、预制体、运行快照、热重载 | C# Inspector 配置组件、动作映射、动画预览和音频试听、模拟统计、路径显示、发布、[多轨时间轴](Editor/Studio/README.md#多轨时间轴)、[音频与动作片段](Scene/TimelineTrack.Clips.cs)、[镜头切换](Scene/Timeline.Cameras.cs)、[分段贝塞尔曲线](Scene/TimelineTrack.Easing.cs)、[逐通道曲线编辑](Editor/Studio/README.md#逐通道曲线)、[Profiler](Editor/Studio/README.md#性能分析)。时间轴各通道共享关键帧时间点，尚缺调用栈火焰图 |
 | [构建发布](https://dev.epicgames.com/documentation/en-us/unreal-engine/packaging-your-project) | 需用户单独指定工程 | Windows 自包含发布、依赖裁剪、自动启动、校验清单、ZIP、文件级差分更新、MSIX、可选证书签名与签名校验。未实测受信任签名安装与商店分发 |
 
 ## 导出 Windows 游戏
@@ -214,6 +214,9 @@ dotnet run --project testcase/Assets -c Release -- --blend
 dotnet run --project testcase/Assets -c Release -- --retarget
 dotnet run --project testcase/Assets -c Release -- --timeline
 dotnet run --project testcase/Scene -c Release
+dotnet run --project testcase/Scene -c Release -- --body
+dotnet run --project testcase/Scene -c Release -- --curves
+dotnet run --project testcase/Rendering -c Debug -- --skin
 dotnet run --project testcase/Physics -c Release
 dotnet run --project testcase/Physics -c Release -- --navigation
 dotnet run --project testcase/Physics -c Release -- --links

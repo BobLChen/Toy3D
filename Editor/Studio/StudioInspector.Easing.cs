@@ -28,18 +28,22 @@ internal sealed partial class StudioInspector
         rows.Tag = "Easing editor";
         var segments = Enumerable.Range(0, times.Length - 1)
             .Select(i => $"{times[i]:0.###}   →   {times[i + 1]:0.###} s").ToArray();
-        var range = Choice(segments, index, i =>
+        void Select(int i)
         {
             Studio.TimelineCursor = times[i];
             Studio.Refresh();
-        });
+        }
+        var range = Choice(segments, index, Select);
         range.Tag = "Easing segment";
         rows.Children.Add(Field("Segment", range, 68));
-        var custom = track.EasingAt(index);
-        var controls = custom ?? (track.Curve == TimelineCurve.Linear ? Presets[0] : new Vector4(1f / 3, 0, 2f / 3, 1));
-        bool hold = !custom.HasValue && track.Curve == TimelineCurve.Hold;
+        var channel = ChannelPicker(rows, track, index, Select);
+        var custom = track.EasingAt(index, channel);
+        var effective = custom ?? track.EasingAt(index);
+        var controls = effective ?? DefaultHandles(track.Curve);
+        bool hold = !effective.HasValue && track.Curve == TimelineCurve.Hold;
         int preset = custom.HasValue ? Array.IndexOf(Presets, controls) + 1 : 0;
-        string[] options = [$"Track · {track.Curve}", "Linear", "Ease in", "Ease out", "Ease in out", "Quick start"];
+        string inherit = channel == TimelineChannel.All ? $"Track · {track.Curve}" : "Use segment";
+        string[] options = [inherit, "Linear", "Ease in", "Ease out", "Ease in out", "Quick start"];
         if (custom.HasValue && preset == 0) { preset = options.Length; options = [.. options, "Custom"]; }
         var shape = Choice(options, preset, i =>
         {
@@ -54,7 +58,7 @@ internal sealed partial class StudioInspector
         rows.Children.Add(Pair("Start", 0, Green));
         rows.Children.Add(Pair("End", 2, Amber));
 
-        void Set(Vector4? next) => Studio.Edit(_ => track.SetEasing(index, next));
+        void Set(Vector4? next) => Studio.Edit(_ => track.SetEasing(index, channel, next));
 
         Grid Pair(string title, int first, IBrush tint)
         {
@@ -82,6 +86,9 @@ internal sealed partial class StudioInspector
             return row;
         }
     }
+
+    private static Vector4 DefaultHandles(TimelineCurve curve) =>
+        curve == TimelineCurve.Linear ? Presets[0] : new Vector4(1f / 3, 0, 2f / 3, 1);
 
     private sealed class EasingPlot(Vector4 saved, bool hold, Action<Vector4> commit) : Control
     {

@@ -38,7 +38,11 @@ public sealed partial class TimelineTrack
     public float Progress(int segment, double fraction)
     {
         if (!double.IsFinite(fraction)) throw new ArgumentOutOfRangeException(nameof(fraction));
-        var controls = EasingAt(segment);
+        return Interpolate(fraction, EasingAt(segment));
+    }
+
+    private float Interpolate(double fraction, Vector4? controls)
+    {
         if (fraction <= 0) return 0;
         if (fraction >= 1) return 1;
         if (controls is not { } p) return Curve switch
