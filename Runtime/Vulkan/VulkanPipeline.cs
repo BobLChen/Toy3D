@@ -5,6 +5,8 @@ using static Toy3D.Vulkan.VulkanApi;
 
 namespace Toy3D.Vulkan;
 
+internal enum MeshBlend { Opaque, Premultiplied, Weighted }
+
 internal static unsafe class VulkanPipeline
 {
     public static Pipeline Create(VulkanContext context, ShaderVariant variant, Format format, PipelineLayout layout,
@@ -26,7 +28,7 @@ internal static unsafe class VulkanPipeline
 
     public static Pipeline CreateGenerated(VulkanContext context, ShaderVariant variant, ReadOnlySpan<Format> colors,
         PipelineLayout layout, Format depth, bool coarse = false, ReadOnlySpan<byte> mesh = default,
-        bool sceneMesh = false)
+        bool sceneMesh = false, MeshBlend mode = MeshBlend.Opaque)
     {
         var vertex = new uint[variant.VertexBytes / sizeof(uint)];
         var fragment = new uint[variant.FragmentBytes / sizeof(uint)];
@@ -36,7 +38,7 @@ internal static unsafe class VulkanPipeline
         fixed (byte* m = mesh)
             return Create(context, colors, layout, sceneMesh ? MeshPipelines.Inputs(variant.Interface) : [],
                 sceneMesh ? MeshPipelines.Bindings : [], depth, default, mesh.IsEmpty ? v : (uint*)m,
-                mesh.IsEmpty ? variant.VertexBytes : mesh.Length, f, variant.FragmentBytes, !mesh.IsEmpty, coarse);
+                mesh.IsEmpty ? variant.VertexBytes : mesh.Length, f, variant.FragmentBytes, !mesh.IsEmpty, coarse, mode);
     }
 
     public static Pipeline Compute(VulkanContext context, PipelineLayout layout, ReadOnlySpan<byte> code)
@@ -66,7 +68,7 @@ internal static unsafe class VulkanPipeline
     private static Pipeline Create(VulkanContext context, ReadOnlySpan<Format> colors, PipelineLayout layout,
         ReadOnlySpan<VertexInputAttributeDescription> inputs, ReadOnlySpan<VertexInputBindingDescription> streams,
         Format depth, PipelineCache cache, uint* vertexCode, int vertexBytes, uint* fragmentCode, int fragmentBytes,
-        bool mesh, bool coarse)
+        bool mesh, bool coarse, MeshBlend mode = MeshBlend.Opaque)
     {
         fixed (Format* formats = colors)
         fixed (VertexInputAttributeDescription* attributes = inputs)
@@ -131,6 +133,13 @@ internal static unsafe class VulkanPipeline
                 ColorWriteMask = ColorComponentFlags.RBit | ColorComponentFlags.GBit |
                                  ColorComponentFlags.BBit | ColorComponentFlags.ABit,
             };
+            if (mode != MeshBlend.Opaque)
+            {
+                color.BlendEnable = true;
+                color.SrcColorBlendFactor = color.SrcAlphaBlendFactor = BlendFactor.One;
+                color.DstColorBlendFactor = color.DstAlphaBlendFactor = mode == MeshBlend.Weighted
+                    ? BlendFactor.One : BlendFactor.OneMinusSrcAlpha;
+            }
             var attachments = stackalloc PipelineColorBlendAttachmentState[colors.Length];
             for (int i = 0; i < colors.Length; i++) attachments[i] = color;
             var blend = new PipelineColorBlendStateCreateInfo

@@ -16,6 +16,13 @@ if (args is ["--gallery", var directory])
     return;
 }
 
+if (args is ["--particles"] or ["--particles", _])
+{
+    Measure("Particle and trail sampling", ParticleCases.Cpu);
+    Measure("Particles, fluid and transparency", () => ParticleCases.Gpu(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--ocean"] or ["--ocean", _])
 {
     Measure("Ocean simulation readback", () => OceanCases.Run(args.Length == 2 ? args[1] : null));

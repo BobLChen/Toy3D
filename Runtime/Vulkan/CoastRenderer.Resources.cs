@@ -23,6 +23,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
     private readonly Format _output;
     private readonly Extent2D _display, _size;
     private readonly DepthLevel[] _pyramid;
+    internal BufferSlice ParticleBuffer => _buffers[7];
     internal BufferSlice WaveBuffer => _buffers[6];
     internal int FoamIndex => WaveSide * WaveSide * (1 + (int)((_frame - 1) & 1));
     internal BufferSlice DepthChain => _buffers[5];
@@ -137,7 +138,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         Buffer(1, (ulong)(CoastTerrain.MaxObjects * sizeof(CoastTerrain.Item)));
         Buffer(2, (CoastTerrain.DirtyOffset + CoastTerrain.Capacity) * 16);
         Buffer(3, ParticleBinsStart + Math.Max(4UL * CoastTerrain.MaxObjects,
-            97UL * 4 * ((_size.Width + 15) / 16) * ((_size.Height + 15) / 16)));
+            CoastParticles.TileWords * 4UL * ((_size.Width + 15) / 16) * ((_size.Height + 15) / 16)));
         Buffer(4, (ulong)(_beacon.Length * sizeof(BeaconMesh.Point)));
         Buffer(5, _pyramid[^1].End * 4UL);
         Buffer(6, 3 * WaveSide * WaveSide * 16);
@@ -151,14 +152,14 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         Image(12, _size, Depth, depth | TransferSrcBit);
         Image(13, _size, Format.R16G16Sfloat, color);
         Image(14, new(ShadowSide * AtlasCount, ShadowSide), Depth, depth);
-        Image(15, _size, Hdr, StorageUsage);
+        Image(15, _size, Hdr, StorageUsage | ColorAttachmentBit);
         Image(16, _size, Hdr, StorageUsage);
         Image(17, _display, Hdr, StorageUsage);
         Image(18, _display, Hdr, StorageUsage);
         Image(19, MomentSize(_graph), Format.R32G32Sfloat, StorageUsage);
         Image(20, new(256, 320), Hdr, StorageUsage);
         if (_graph.ReuseLighting) _targets[21] = _targets[15];
-        else Image(21, _size, Hdr, StorageUsage);
+        else Image(21, _size, Hdr, StorageUsage | ColorAttachmentBit);
         Image(22, _size, Hdr, StorageUsage);
 
         void Buffer(int binding, ulong bytes)
@@ -186,7 +187,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
             // The descriptor set is shared. No readers may remain when an image or binding changes.
             waitForSlots();
             if (moments) Replace(19, new(_context, MomentSize(graph), Format.R32G32Sfloat, 1, false, StorageUsage));
-            if (water) Replace(21, graph.ReuseLighting ? _targets[15] : new(_context, _size, Hdr, 1, false, StorageUsage));
+            if (water) Replace(21, graph.ReuseLighting ? _targets[15] : new(_context, _size, Hdr, 1, false, StorageUsage | ColorAttachmentBit));
             Barrier();
         }
         _graph = graph;
@@ -314,6 +315,9 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         {
             "Geometry" or "Coarse" or "Meadow" => VulkanPipeline.CreateGenerated(_context, ShaderVariant.Load(stem, forward ? ["FORWARD"] : []),
                 gbuffer, _layout, Depth, name == "Coarse", name == "Meadow" ? Kernel("meadow.mesh") : default),
+            "Weighted" or "Alpha" => VulkanPipeline.CreateGenerated(_context,
+                ShaderVariant.Load(stem + "Object", ["TRANSPARENT"]), [Hdr, Hdr], _layout, Format.Undefined,
+                sceneMesh: true, mode: name == "Weighted" ? MeshBlend.Weighted : MeshBlend.Premultiplied),
             "SceneObject" or "ObjectShadow" => VulkanPipeline.CreateGenerated(_context,
                 ShaderVariant.Load(stem + "Object", name == "ObjectShadow" ? ["SHADOW"] : forward ? ["FORWARD"] : []),
                 name == "ObjectShadow" ? [] : gbuffer, _layout, Depth, sceneMesh: true),

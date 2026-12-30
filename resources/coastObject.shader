@@ -2,7 +2,7 @@ Shader "Toy3D/CoastObject"
 {
     Pass "Deferred"
     {
-        #pragma multi_compile _ SHADOW FORWARD
+        #pragma multi_compile _ SHADOW FORWARD TRANSPARENT
 
         Vertex
         {
@@ -54,7 +54,7 @@ Shader "Toy3D/CoastObject"
         Fragment
         {
             #include "coast/common.glsl"
-        #ifdef FORWARD
+        #if defined(FORWARD) || defined(TRANSPARENT)
             #include "coast/material.glsl"
         #endif
             layout(location = 0) in vec3 point;
@@ -68,11 +68,30 @@ Shader "Toy3D/CoastObject"
             layout(location = 5) flat in vec3 radiance;
             layout(location = 0) out vec4 base;
             layout(location = 1) out vec4 orientation;
+        #ifndef TRANSPARENT
             layout(location = 2) out vec2 motion;
+        #endif
         #endif
             void main()
             {
                 vec4 sampleColor = color * texture(albedo,texcoord);
+            #ifdef TRANSPARENT
+                float alpha=saturate(sampleColor.a);
+                ivec2 pixel=ivec2(gl_FragCoord.xy);
+                float distance=length(point-scene.eyeTime.xyz);
+                if (alpha<=0.0 || distance>=imageLoad(fogColor,pixel).a ||
+                    gl_FragCoord.z>=texelFetch(depthMap,pixel,0).r) discard;
+                vec3 ray=normalize(point-scene.eyeTime.xyz);
+                vec3 normal=normalize(direction)*(gl_FrontFacing ? 1.0 : -1.0);
+                vec3 light=scene.sun.y<0.0 ? -scene.sun.xyz : scene.sun.xyz;
+                float shadow=sampleShadow(point,normal,light,cascade(point),vec2(pixel));
+                vec3 tint=clamp(sampleColor.rgb,0.0,1.0);
+                vec3 shaded=shade(point,vec4(tint,saturate(surface.x)),vec4(normal,surface.y),light,ray,shadow);
+                shaded+=radiance*tint;
+                float weight=enabled(F_OIT) ? clamp(450.0/(1.0+distance*distance),0.05,10.0) : 1.0;
+                base=vec4(clamp(shaded,0.0,1000.0),1)*alpha*weight;
+                orientation=vec4(-log(max(0.00001,1.0-alpha)),0,0,alpha);
+            #else
                 if (sampleColor.a < 0.5) discard;
             #ifndef SHADOW
                 base = vec4(clamp(sampleColor.rgb,0.0,1.0),saturate(surface.x));
@@ -86,6 +105,7 @@ Shader "Toy3D/CoastObject"
                 base.rgb = forwardLight(point,base,orientation);
             #endif
                 motion = velocity(scene.jitter.w>0.0 ? point : oldPoint,gl_FragCoord.xy/scene.size.xy);
+            #endif
             #endif
             }
         }

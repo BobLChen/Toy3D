@@ -151,6 +151,13 @@ public sealed class CoastFilm : Component
 public sealed class CoastEffects : Component
 {
     [EngineProperty] public bool Spray { get; set; } = true;
+    [EngineProperty(Minimum = 0, Maximum = 1024)] public int SprayCount { get; set; } = 1024;
+    [EngineProperty] public Vector3 Emitter { get; set; } = new(-15.55f, 9.72f, -17.3f);
+    [EngineProperty(Minimum = 0, Maximum = 128)] public int EmberCount { get; set; } = 24;
+    [EngineProperty(Minimum = 0.003, Maximum = 0.2, Step = 0.001)] public float RibbonWidth { get; set; } = 0.036f;
+    [EngineProperty(Minimum = 0.04, Maximum = 1.5, Step = 0.01)] public float TrailLifetime { get; set; } = 0.36f;
+    [EngineProperty(Minimum = 0.01, Maximum = 2, Step = 0.01)] public float SoftDistance { get; set; } = 0.34f;
+    [EngineProperty(Minimum = 0, Maximum = 4, Step = 0.01)] public float FieldStrength { get; set; } = 1;
     [EngineProperty] public bool Embers { get; set; } = true;
     [EngineProperty] public bool Smoke { get; set; } = true;
     [EngineProperty] public bool Trails { get; set; } = true;

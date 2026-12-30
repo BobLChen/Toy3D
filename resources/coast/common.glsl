@@ -27,6 +27,9 @@ layout(std430, binding = 0) readonly buffer Parameters
     vec4 precipitation;
     vec4 absorption;
     vec4 waveParameters;
+    vec4 emitter;
+    vec4 particles;
+    vec4 simulation;
     uvec4 passes[32];
 } scene;
 
@@ -90,6 +93,7 @@ float hash(vec2 p)
 
 float noise2(vec2 p)
 {
+    if (!enabled(F_Noise)) return 0.5;
     vec2 i = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash(i), hash(i + vec2(1,0)), f.x),

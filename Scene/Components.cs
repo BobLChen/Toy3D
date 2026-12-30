@@ -99,6 +99,7 @@ public sealed class Material : EngineObject
     [EngineProperty] public Vector2 Tiling { get; set; } = Vector2.One;
     [EngineProperty] public string[] Keywords { get; set; } = [];
     [EngineProperty] public SurfaceModel Surface { get; set; }
+    [EngineProperty] public bool Transparent { get; set; }
     [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float Roughness { get; set; } = 0.3f;
     [EngineProperty(Minimum = 1, Maximum = 4, Step = 0.01)] public float Ior { get; set; } = 1.5f;
     [EngineProperty] public Vector3 Emission { get; set; }

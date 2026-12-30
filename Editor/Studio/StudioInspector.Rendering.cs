@@ -21,6 +21,8 @@ internal sealed partial class StudioInspector
         ("Atmosphere & weather", [AtmosphericScattering, Rayleigh, Mie, VolumetricCloud, VolumetricFog,
             HeightFog, RayMarching, DayNight, RenderFeature.Weather]),
         ("Ocean", [FFTOcean, GerstnerWave, Foam, Underwater]),
+        ("Particles & trails", [CPUParticle, GPUParticle, ComputeParticles, Ribbon, Trail, SoftParticle, Flipbook, OIT]),
+        ("Effects & fields", [Distortion, Dissolve, FlowMap, Noise, FluidSimulation, VectorField]),
     ];
 
     private void Rendering(StackPanel body, Coast world)
@@ -44,6 +46,8 @@ internal sealed partial class StudioInspector
         var light = lighting ?? new CoastLighting();
         var ocean = Studio.World.Nodes.Where(n => n.ActiveInHierarchy).Select(n => n.Get<Ocean>())
             .FirstOrDefault(o => o is { Enabled: true });
+        var effects = Studio.World.Nodes.Where(n => n.ActiveInHierarchy).Select(n => n.Get<CoastEffects>())
+            .FirstOrDefault(e => e is { Enabled: true });
         foreach (var feature in FeatureGroups[_renderGroup].Features)
         {
             bool enabled = world.IsEnabled(feature) && (feature switch
@@ -54,6 +58,9 @@ internal sealed partial class StudioInspector
                 OcclusionCulling => world.OcclusionCulling,
                 Foliage => world.Foliage,
                 Grass => world.Grass,
+                CPUParticle => effects?.Embers == true,
+                Trail => effects?.Trails == true,
+                FluidSimulation => effects?.Smoke == true,
                 FFTOcean => ocean?.FourierWaves == true,
                 GerstnerWave => ocean?.GerstnerWaves == true,
                 Foam or Underwater => ocean != null,
@@ -74,6 +81,14 @@ internal sealed partial class StudioInspector
             var toggle = Flag(Title(feature), enabled, on => Studio.Edit(scene =>
             {
                 world.SetFeature(feature, on);
+                if (feature is CPUParticle or Trail or FluidSimulation)
+                {
+                    effects ??= world.Node.Get<CoastEffects>() ?? scene.Add<CoastEffects>(world.Node);
+                    effects.Enabled = true;
+                    if (feature == CPUParticle) effects.Embers = on;
+                    if (feature == Trail) effects.Trails = on;
+                    if (feature == FluidSimulation) effects.Smoke = on;
+                }
                 if (feature is >= FFTOcean and <= Underwater)
                 {
                     ocean ??= world.Node.Get<Ocean>() ?? scene.Add<Ocean>(world.Node);
@@ -133,6 +148,8 @@ internal sealed partial class StudioInspector
             group.Children.Add(Note("Clouds and volumetric fog require ray marching. Sky and height fog use analytic integration."));
         if (_renderGroup == 6 && !world.IsEnabled(AtmosphericScattering))
             group.Children.Add(Note("Enable atmospheric scattering to show the Rayleigh and Mie contributions."));
+        if (_renderGroup == 8 && !world.IsEnabled(GPUParticle))
+            group.Children.Add(Note("Enable GPU particles to see simulation and spray. CPU trails remain independent."));
         if (!world.IsEnabled(GPUDriven))
             group.Children.Add(Note("CPU draws active. Occlusion culling requires GPU driven draws."));
 
@@ -146,6 +163,7 @@ internal sealed partial class StudioInspector
     private static string Title(RenderFeature f) => f switch
     {
         GPUDriven => "GPU driven", HiZ => "Hi-Z", Deferred => "Deferred lighting",
+        CPUParticle => "CPU particles", GPUParticle => "GPU particles", ComputeParticles => "Compute simulation",
         _ => Words(f.ToString()),
     };
 
@@ -195,6 +213,20 @@ internal sealed partial class StudioInspector
         FFTOcean or GerstnerWave => "48 m field. Red height, green X slope, blue Z slope. Subtract 0.5 to read each value.",
         Foam => "Red breaking waves, green accumulated foam, blue shore contact.",
         Underwater => "At the interface, red reflection, green transmission through water, blue refraction weight.",
+        CPUParticle => "CPU emitters, isolated from weather, spray and smoke.",
+        GPUParticle => "Simulated spray and precipitation. Adjust the weather or spray count to populate the view.",
+        ComputeParticles => "Red and green show GPU velocity. Blue shows age. Disable for analytic playback.",
+        Ribbon => "Red spans ribbon width. Green runs along the strip from head to tail.",
+        Trail => "Red marks older samples. Green marks the head. Move an emitter to inspect continuity.",
+        SoftParticle => "Red near geometry, green clear of intersections, blue coverage.",
+        Flipbook => "The 16 animation frames in playback order.",
+        Distortion => "Red and green show absolute displacement. Blue shows total warp.",
+        Dissolve => "Green surviving noise, red near the threshold. Set Dissolve on Coast Effects.",
+        FlowMap => "Red and green encode flow. Blue shows two-phase advection.",
+        Noise => "Fractal noise field with the scene seed.",
+        FluidSimulation => "Red and green show projected velocity. Blue is smoke density.",
+        VectorField => "A moving slice of the 3D velocity field. RGB encode the three components.",
+        OIT => "Red accumulated opacity, green weighted coverage, blue tile occupancy relative to 96 sprites.",
         _ => "Green marks the selected geometry.",
     };
 }

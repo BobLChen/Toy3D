@@ -51,7 +51,8 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
     internal CoastFrame? Coast { get; private set; }
     private readonly List<Key> _keys = [];
     private readonly List<Item> _visible = [];
-    private readonly List<Item> _casters = [];
+    private readonly List<Item> _casters = [], _transparent = [];
+    private readonly List<DrawBatch> _transparentBatches = [], _uploads = [];
     private readonly List<DrawBatch> _shadowBatches = [];
     private Dictionary<Guid, Matrix4x4> _lastTransforms = [], _transforms = [];
     private Vector3 _eye;
@@ -74,6 +75,8 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
     public IReadOnlyList<DrawBatch> Batches => _batches;
     public ReadOnlySpan<InstanceData> Instances => UploadInstances[.._visible.Count];
     internal ReadOnlySpan<InstanceData> UploadInstances => CollectionsMarshal.AsSpan(_instances);
+    internal IReadOnlyList<DrawBatch> TransparentBatches => _transparentBatches;
+    internal IReadOnlyList<DrawBatch> UploadBatches => _transparent.Count == 0 ? ShadowBatches : _uploads;
     internal IReadOnlyList<DrawBatch> ShadowBatches => _casters.Count == 0 ? _batches : _shadowBatches;
     public int Culled { get; private set; }
     public int Triangles { get; private set; }
@@ -99,6 +102,9 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
         _generation++;
         _visible.Clear();
         _casters.Clear();
+        _transparent.Clear();
+        _transparentBatches.Clear();
+        _uploads.Clear();
         _shadowBatches.Clear();
         (_lastTransforms, _transforms) = (_transforms, _lastTransforms);
         _transforms.Clear();
@@ -153,6 +159,12 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
             _shadowBatches.AddRange(_batches);
             Append(_casters, _shadowBatches);
         }
+        if (_transparent.Count != 0)
+        {
+            Append(_transparent, _transparentBatches);
+            _uploads.AddRange(ShadowBatches);
+            _uploads.AddRange(_transparentBatches);
+        }
         _models.Trim(_generation);
         _textures.Trim(_generation);
         _shaders.Trim(_generation);
@@ -193,6 +205,8 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
         if (!visible && !caster && Trace == null && Coast?.Rays != true) return;
         var part = mesh.Parts[index];
         var material = renderer.Material;
+        bool transparent = Coast != null && material?.Transparent == true;
+        if (transparent && !visible) return;
         var keywords = material?.Keywords ?? [];
         string names = keywords.Length == 0 ? "" : string.Join(' ', keywords.Order(StringComparer.Ordinal));
         var shader = _shaders.Get((material?.Shader ?? default, names), _generation, assets, static (a, key) =>
@@ -218,7 +232,7 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
                 material?.Surface is SurfaceModel.Metal or SurfaceModel.Mirror ? 1 : 0),
             Emission = material?.Emission ?? default,
         };
-        if (Trace != null || Coast?.Rays == true)
+        if (!transparent && (Trace != null || Coast?.Rays == true))
         {
             // Mirrors, secondary rays and shadows all need geometry outside the primary frustum.
             TraceObjects.Add(new(mesh, index, data, material?.Surface ?? SurfaceModel.Diffuse,
@@ -234,7 +248,7 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
             _programs.TryAdd(shader, _programs.Count);
             _images.TryAdd(texture, _images.Count);
         }
-        (visible ? _visible : _casters).Add(new(group, node, data, bounds));
+        (transparent ? _transparent : visible ? _visible : _casters).Add(new(group, node, data, bounds));
         if (visible) Triangles += part.IndexCount / 3;
     }
 
@@ -249,22 +263,28 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
         var ray = Camera.Ray(screen);
         Guid? hit = null;
         float closest = float.PositiveInfinity;
-        foreach (var item in _visible)
-        {
-            if (!ray.Intersect(item.Bounds, out float entry) || entry > closest) continue;
-            var key = _keys[item.Group];
-            var mesh = key.Mesh;
-            var part = mesh.Parts[key.Part];
-            for (int i = part.FirstIndex; i < part.FirstIndex + part.IndexCount; i += 3)
-            {
-                if (!ray.Intersect(Position(i), Position(i + 1), Position(i + 2), out var distance) || distance >= closest)
-                    continue;
-                closest = distance;
-                hit = item.Node;
-            }
-            Vector3 Position(int i) => Vector3.Transform(mesh.Vertices[mesh.Indices[i]].Position, item.Data.Model);
-        }
+        Hit(_visible);
+        Hit(_transparent);
         return hit;
+
+        void Hit(List<Item> items)
+        {
+            foreach (var item in items)
+            {
+                if (!ray.Intersect(item.Bounds, out float entry) || entry > closest) continue;
+                var key = _keys[item.Group];
+                var mesh = key.Mesh;
+                var part = mesh.Parts[key.Part];
+                for (int i = part.FirstIndex; i < part.FirstIndex + part.IndexCount; i += 3)
+                {
+                    if (!ray.Intersect(Position(i), Position(i + 1), Position(i + 2), out var distance) || distance >= closest)
+                        continue;
+                    closest = distance;
+                    hit = item.Node;
+                }
+                Vector3 Position(int i) => Vector3.Transform(mesh.Vertices[mesh.Indices[i]].Position, item.Data.Model);
+            }
+        }
     }
 
     private void Release()
@@ -272,6 +292,9 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
         _transforms.Clear();
         _lastTransforms.Clear();
         _casters.Clear();
+        _transparent.Clear();
+        _transparentBatches.Clear();
+        _uploads.Clear();
         _shadowBatches.Clear();
         _models.Trim(-1);
         _textures.Trim(-1);

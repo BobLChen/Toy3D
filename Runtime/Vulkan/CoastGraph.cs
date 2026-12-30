@@ -51,7 +51,7 @@ internal sealed class CoastGraph
             if (f.Rays) names.Add("RayQueries");
             names.AddRange(["Lighting", "ScreenSpace"]);
             if (f.Spectrum) names.Add("Spectrum");
-            names.AddRange(["Ocean", "Atmosphere"]);
+            names.AddRange(["Ocean", "Atmosphere", "Transparency"]);
             if (f.Smoke) names.Add("Fluid");
             names.AddRange(["Emit", "Particles", "Exposure", "Temporal"]);
             if (f.Bloom) names.Add("Bloom");
@@ -64,7 +64,7 @@ internal sealed class CoastGraph
         var g = new RenderGraph();
         g.Import("old color", State.StorageRead);
         foreach (string output in new[] { "scene", "visibility", "occluders", "early depth", "detail", "shadows", "moments", "gbuffer", "pyramid", "sky", "geometry AS",
-                     "material pages", "spectrum", "field", "particles", "exposure", "resolved", "glow", "display" }) g.Import(output);
+                     "material pages", "transparent", "spectrum", "field", "particles", "exposure", "resolved", "glow", "display" }) g.Import(output);
         foreach (string version in new[] { "ray GI", "ray visibility", "lit", "waves", "atmosphere" }) g.Temporary(version, "HDR");
         // Both versions use binding 16, also the input to NGX.
         g.Temporary("indirect", "resolve input");
@@ -100,9 +100,11 @@ internal sealed class CoastGraph
         g.Add("Ocean", [Read("scene"), Read("indirect"), Read("sky"), ..Optional(f.HiZ, "pyramid"), new("gbuffer", State.Sampled),
             ..Optional(f.Spectrum, "spectrum"), Write("waves")]);
         g.Add("Atmosphere", Read("scene"), Read("waves"), Read("sky"), new("shadows", State.Sampled), Write("atmosphere"));
+        g.Add("Transparency", [Read("scene"), Read("atmosphere"), Read("sky"), new("shadows", State.Sampled),
+            ..Optional(f.Variance, "moments"), new("transparent", State.Color)]);
         g.Add("Fluid", Read("scene"), Write("field"));
         g.Add("Emit", [Read("scene"), ..Optional(f.Smoke, "field"), Write("particles")]);
-        g.Add("Particles", Read("scene"), Read("atmosphere"), Read("particles"), Write("effects"));
+        g.Add("Particles", Read("scene"), Read("atmosphere"), Read("particles"), Read("transparent"), Write("effects"));
         g.Add("Exposure", Read("scene"), Read("effects"), Write("exposure"));
         g.Add("Temporal", Read("scene"), Read("effects"), new("gbuffer", State.Sampled), Read("old color"), Write("resolved"));
         g.Add("Bloom", Read("scene"), Read("resolved"), Write("glow"));
@@ -127,7 +129,7 @@ internal sealed class CoastGraph
                 "Stream" => Stage.AllTransferBit,
                 "Cull" when !f.GpuDriven => Stage.AllTransferBit,
                 "Acceleration" => f.Rays ? Stage.AllTransferBit | Stage.ComputeShaderBit | Stage.AccelerationStructureBuildBitKhr : 0,
-                "CSM" or "Occluders" or "GBuffer" or "Composite" => Stage.AllGraphicsBit | Stage.DrawIndirectBit,
+                "CSM" or "Occluders" or "GBuffer" or "Transparency" or "Composite" => Stage.AllGraphicsBit | Stage.DrawIndirectBit,
                 "Emit" => Stage.AllTransferBit | Stage.ComputeShaderBit,
                 _ => Stage.ComputeShaderBit,
             };

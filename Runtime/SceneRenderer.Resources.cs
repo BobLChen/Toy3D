@@ -110,7 +110,7 @@ public sealed unsafe partial class SceneRenderer
             }
             _uploads.Write(slot.Instances, bytes);
         }
-        foreach (var batch in frame.ShadowBatches)
+        foreach (var batch in frame.UploadBatches)
         {
             if (!_meshes.TryGetValue(batch.Mesh, out var mesh))
             {

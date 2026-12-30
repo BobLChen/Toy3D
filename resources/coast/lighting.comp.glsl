@@ -40,7 +40,7 @@ void main()
         float shadow = trace==1.0 ? 0.0 : sampleShadow(x,normal,light,layer,vec2(p));
         if (trace>0.0) shadow = mix(shadow,imageLoad(fogColor,p).r,trace);
         result = enabled(F_Deferred) ? shade(x,a,n,light,ray,shadow) : a.rgb;
-        if (view==1 || view==11) result = a.rgb;
+        if (view==1 || view==11 || inspecting(F_Dissolve)) result = a.rgb;
         if (view==2) result = normal*0.5+0.5;
         if (view==3) result = vec3(a.a);
         if (view==4) result = vec3(1.0-exp(-dist/65.0));

@@ -12,7 +12,7 @@ namespace Toy3D.Vulkan;
 
 internal sealed unsafe partial class CoastRenderer
 {
-    internal delegate void DrawObjects(RenderSlot slot, SceneFrame frame, PipelineLayout layout, DescriptorSetLayout material, bool shadow);
+    internal delegate void DrawObjects(RenderSlot slot, IReadOnlyList<DrawBatch> batches, PipelineLayout layout, DescriptorSetLayout material);
     internal delegate BufferSlice StageData(ReadOnlySpan<byte> bytes);
     private CoastGraph _graph;
     private CommandBuffer _cmd;
@@ -20,6 +20,11 @@ internal sealed unsafe partial class CoastRenderer
     private const ulong ParticleBinsStart = DebugMapStart + 4 * 65536;
     private readonly CoastParticles _sparks = new();
     private int? _atlasSeed;
+    private bool _fieldReady, _simulateSmoke, _smokeReady;
+    private (bool GPU, bool Compute, bool Spray, int Count, bool Flow, bool Field, float Strength, Vector2 Wind) _effectKey;
+    private uint _cpuSegments;
+    internal uint ActiveSprites { get; private set; }
+    internal uint BusiestTile { get; private set; }
     private uint _frame;
     private float _lastTime;
     private Matrix4x4 _previous;
@@ -54,6 +59,7 @@ internal sealed unsafe partial class CoastRenderer
         public uint Low, Mid, High, Reserved;
         public uint Debug, Mip, Paths, Passes;
         public Vector4 Streaming, LightParameters, Atmosphere, Precipitation, Absorption, WaveParameters;
+        public Vector4 Emitter, Particles, Simulation;
     }
 
     public static Extent2D InternalSize(CoastFrame frame, Extent2D display)
@@ -154,12 +160,17 @@ internal sealed unsafe partial class CoastRenderer
                     Screen("ocean", _size);
                     break;
                 case "Atmosphere": Screen("atmosphere", _size); break;
-                case "Fluid": Fluid(); break;
+                case "Transparency":
+                    if (frame.TransparentBatches.Count != 0) Transparency(slot, frame, drawObjects);
+                    break;
+                case "Fluid":
+                    if (_simulateSmoke) Fluid();
+                    break;
                 case "Emit":
                     var bins = _buffers[3];
                     _vk.CmdFillBuffer(command, bins.Buffer, bins.Offset + ParticleBinsStart, bins.Size - ParticleBinsStart, 0);
                     Barrier();
-                    Dispatch("emit", 128 + 3, 1);
+                    Dispatch("emit", 128 + (_cpuSegments + 63) / 64, 1);
                     break;
                 case "Particles": Screen("particles", _size); break;
                 case "Exposure": Dispatch("exposure", 1, 1); break;
@@ -220,6 +231,8 @@ internal sealed unsafe partial class CoastRenderer
             visible += count;
             triangles += count * (int)entries[i * 8] / 3;
         }
+        ActiveSprites = entries[110];
+        BusiestTile = entries[111];
         VisiblePages = 0;
         foreach (var mask in entries[FeedbackStart..]) VisiblePages += BitOperations.PopCount(mask);
         visible -= (int)entries[109];
@@ -330,7 +343,11 @@ internal sealed unsafe partial class CoastRenderer
         var shadows = coast.SelectShadow(hardware);
         var ocean = coast.Ocean;
         var fx = coast.Effects;
-        if (fx != null || weather != Weather.Clear)
+        bool cpu = fx?.Embers == true && coast.On(RenderFeature.CPUParticle);
+        bool gpu = coast.On(RenderFeature.GPUParticle);
+        int sparks = cpu ? Math.Clamp(fx!.EmberCount, 0, CoastParticles.MaxSparks) : 0;
+        _cpuSegments = (uint)(sparks * CoastParticles.Segments);
+        if (fx != null || weather != Weather.Clear || world.DebugFeature is >= RenderFeature.Flipbook and <= RenderFeature.VectorField)
         {
             if (_atlasSeed != world.Seed)
             {
@@ -338,8 +355,17 @@ internal sealed unsafe partial class CoastRenderer
                 Upload(8, MemoryMarshal.AsBytes(atlas.AsSpan()), stage, CoastParticles.FlipbookBase * 16);
                 _atlasSeed = world.Seed;
             }
-            if (fx?.Embers == true)
-                Upload(8, MemoryMarshal.AsBytes(_sparks.Animate(time, fx.Wind, origin)), stage, CoastParticles.VertexBase * 16);
+            if (!_fieldReady && coast.On(RenderFeature.VectorField))
+            {
+                var field = CoastParticles.BakeField();
+                Upload(8, MemoryMarshal.AsBytes(field.AsSpan()), stage, CoastParticles.FieldBase * 16);
+                _fieldReady = true;
+            }
+            if (sparks != 0)
+            {
+                var points = _sparks.Animate(time, fx!.Wind, origin, fx.Emitter, sparks, fx.TrailLifetime);
+                Upload(8, MemoryMarshal.AsBytes(points), stage, CoastParticles.VertexBase * 16);
+            }
         }
         Vector2 jitter = coast.Reconstruction == Reconstruction.Native ? default :
             new Vector2(Halton(_frame % 16 + 1, 2), Halton(_frame % 16 + 1, 3)) - new Vector2(0.5f);
@@ -351,6 +377,14 @@ internal sealed unsafe partial class CoastRenderer
             lighting.OcclusionRadius, lighting.SunRadius, lighting.FilterRadius, lighting.DiffuseBounces);
         _reset = lightKey != _lastLight || !_initialized || _worldChanged || time < _lastTime || coast.Reconstruction != _lastMode ||
             world.View != _lastView || weather != _weather || world.DebugFeature != _debug || world.DisabledMask != _disabled;
+        var effectKey = (gpu, coast.On(RenderFeature.ComputeParticles), fx?.Spray == true, fx?.SprayCount ?? 0,
+            coast.On(RenderFeature.FlowMap), coast.On(RenderFeature.VectorField), fx?.FieldStrength ?? 0, fx?.Wind ?? default);
+        bool seek = !_initialized || time < _lastTime || time - _lastTime > 0.5f;
+        bool resetParticles = seek || effectKey != _effectKey || origin != _previousOrigin || weather != _weather;
+        bool resetSmoke = seek || !_smokeReady || effectKey != _effectKey;
+        _smokeReady = _graph.Features.Smoke;
+        _simulateSmoke = resetSmoke || dt > 0;
+        _effectKey = effectKey;
         _lastLight = lightKey;
         _debug = world.DebugFeature;
         _disabled = world.DisabledMask;
@@ -387,8 +421,15 @@ internal sealed unsafe partial class CoastRenderer
             Post = new(film.ExposureEV, _graph.Features.Bloom ? film.Bloom : 0, film.ChromaticAberration, film.Vignette),
             Style = new(film.FilmGrain, film.Sharpen, film.Outline, film.Saturation),
             Options = new((int)coast.Reconstruction, film.AutoExposure ? 1 : 0, film.Dither ? 1 : 0, film.Grade ? 1 : 0),
-            Wind = new(fx?.Wind ?? default, fx?.Distortion ?? 0, fx?.Dissolve ?? 0),
-            Fx = new(fx?.Spray == true ? 1 : 0, fx?.Embers == true ? 1 : 0, _graph.Features.Smoke ? 1 : 0, fx?.Trails == true ? 1 : 0),
+            Wind = new(fx?.Wind ?? default, coast.On(RenderFeature.Distortion) ? fx?.Distortion ?? 0 : 0,
+                coast.On(RenderFeature.Dissolve) ? fx?.Dissolve ?? 0 : 0),
+            Fx = new(gpu && fx?.Spray == true ? 1 : 0, cpu ? 1 : 0, _graph.Features.Smoke ? 1 : 0,
+                fx?.Trails == true && coast.On(RenderFeature.Trail) ? 1 : 0),
+            Emitter = new(fx?.Emitter ?? default, Math.Clamp(fx?.RibbonWidth ?? 0.036f, 0.003f, 0.2f)),
+            Particles = new(_cpuSegments, Math.Clamp(fx?.SprayCount ?? 0, 0, 1024),
+                Math.Clamp(fx?.SoftDistance ?? 0.34f, 0.01f, 2), Math.Clamp(fx?.FieldStrength ?? 0, 0, 4)),
+            Simulation = new(world.Seed & 65535, dt, frame.TransparentBatches.Count,
+                (resetParticles ? 1 : 0) + (resetSmoke ? 2 : 0)),
             Counts = new(_world.Items.Count, DiagnosticView(world), coast.Cull ? 1 : 0, (int)weather),
             Low = (uint)_disabled, Mid = (uint)(_disabled >> 32), High = (uint)(_disabled >> 64),
             Debug = (uint)_debug, Mip = (uint)Math.Clamp(world.DepthMip, 0, _pyramid.Length - 1),
@@ -434,6 +475,7 @@ internal sealed unsafe partial class CoastRenderer
         >= RenderFeature.AtmosphericScattering and <= RenderFeature.RayMarching or RenderFeature.DayNight or
             RenderFeature.Weather => 14,
         >= RenderFeature.FFTOcean and <= RenderFeature.Underwater => 15,
+        >= RenderFeature.CPUParticle and <= RenderFeature.OIT => 16,
         RenderFeature.HiZ => (int)CoastView.HiZ,
         RenderFeature.WorldPartition or RenderFeature.WorldStreaming or RenderFeature.FloatingOrigin or RenderFeature.PVS or
             RenderFeature.Heightmap or RenderFeature.TerrainLOD or RenderFeature.GeometryClipmap or RenderFeature.VirtualTexture or
@@ -489,11 +531,11 @@ internal sealed unsafe partial class CoastRenderer
     private void Fluid()
     {
         // Advect, compute divergence, solve pressure with Jacobi iterations, then project.
-        for (uint pass = 0; pass <= 14; pass++)
+        for (uint pass = 0; pass <= 34; pass++)
         {
             Push(pass);
             Dispatch("fluid", 16, 16);
-            if (pass != 14) ComputeBarrier();
+            if (pass != 34) ComputeBarrier();
         }
     }
 

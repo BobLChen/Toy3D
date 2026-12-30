@@ -28,6 +28,7 @@ internal sealed unsafe partial class CoastRenderer
         entries.Clear();
         entries[104] = (uint)_world.Items.Count;
         entries[106] = (uint)frame.Instances.Length;
+        foreach (var batch in frame.TransparentBatches) entries[106] += (uint)batch.Count;
         entries[107] = (uint)frame.Culled;
         entries[108] = (uint)frame.Triangles;
         for (int i = 0; i < 13; i++)
@@ -125,10 +126,34 @@ internal sealed unsafe partial class CoastRenderer
             {
                 _vk.CmdBindPipeline(_cmd, PipelineBindPoint.Graphics, Program(shadow ? "ObjectShadow" : "SceneObject"));
                 Push(0, layer);
-                drawObjects(slot, frame, _layout, _materialLayout, shadow);
+                drawObjects(slot, shadow ? frame.ShadowBatches : frame.Batches, _layout, _materialLayout);
                 Draws += batches;
             }
         }
+        _vk.CmdEndRendering(_cmd);
+    }
+
+    private void Transparency(RenderSlot slot, SceneFrame frame, DrawObjects drawObjects)
+    {
+        // Albedo and water have had their last reads. Reuse both attachments, leaving the opaque depth intact.
+        Barrier();
+        var colors = stackalloc RenderingAttachmentInfo[2];
+        for (int i = 0; i < 2; i++)
+            colors[i] = new()
+            {
+                SType = StructureType.RenderingAttachmentInfo, ImageView = _targets[i == 0 ? 21 : 10].View,
+                ImageLayout = ImageLayout.General, LoadOp = AttachmentLoadOp.Clear, StoreOp = AttachmentStoreOp.Store,
+            };
+        var info = new RenderingInfo
+        {
+            SType = StructureType.RenderingInfo, RenderArea = new(default, _size), LayerCount = 1,
+            ColorAttachmentCount = 2, PColorAttachments = colors,
+        };
+        _vk.CmdBeginRendering(_cmd, &info);
+        Viewport(_size, 0);
+        _vk.CmdBindPipeline(_cmd, PipelineBindPoint.Graphics, Program(frame.Coast!.On(RenderFeature.OIT) ? "Weighted" : "Alpha"));
+        drawObjects(slot, frame.TransparentBatches, _layout, _materialLayout);
+        Draws += frame.TransparentBatches.Count;
         _vk.CmdEndRendering(_cmd);
     }
 

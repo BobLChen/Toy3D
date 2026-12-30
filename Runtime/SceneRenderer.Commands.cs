@@ -117,9 +117,9 @@ public sealed unsafe partial class SceneRenderer
         _vk.CmdEndRendering(command);
     }
 
-    private void DrawCoastObjects(RenderSlot slot, SceneFrame frame, PipelineLayout layout, DescriptorSetLayout material, bool shadow)
+    private void DrawCoastObjects(RenderSlot slot, IReadOnlyList<DrawBatch> batches, PipelineLayout layout, DescriptorSetLayout material)
     {
-        foreach (var batch in shadow ? frame.ShadowBatches : frame.Batches) DrawMesh(slot, batch, layout, material, 1);
+        foreach (var batch in batches) DrawMesh(slot, batch, layout, material, 1);
     }
 
     private void DrawMesh(RenderSlot slot, DrawBatch batch, PipelineLayout layout, DescriptorSetLayout material, uint setIndex)
