@@ -47,6 +47,40 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
             var node = studio.Document.Selected.Single();
             Check(node.Get<Coast>() is { Terrain: false, Beacon: false }, "Plain project added sample geometry");
             await Frame(host.Frames + 1);
+            if (!studio.World.Nodes.Any(n => n.Get<CoastEffects>() != null || n.Get<Ocean>() != null))
+            {
+                async Task Toggle(int group, RenderFeature feature)
+                {
+                    studio.Select(node.Id);
+                    await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+                    var controls = inspector.GetVisualDescendants();
+                    controls.OfType<ComboBox>().Single(b => b.Tag as string == "Rendering groups").SelectedIndex = group;
+                    await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+                    var box = inspector.GetVisualDescendants().OfType<CheckBox>().Single(b => feature.Equals(b.Tag));
+                    box.IsChecked = !box.IsChecked;
+                    await Frame(host.Frames);
+                }
+                await Toggle(9, RenderFeature.Dissolve);
+                Check(!studio.World.Nodes.Any(n => n.Get<CoastEffects>() != null), "Dissolve created emitters");
+                studio.Undo();
+                await Toggle(9, RenderFeature.Distortion);
+                Check(studio.Document.Selected.Single().Get<CoastEffects>() is
+                    { Distortion: > 0, Embers: false, Smoke: false, Spray: false, Trails: false }, "Distortion enabled unrelated effects");
+                studio.Undo();
+                await Toggle(7, RenderFeature.FFTOcean);
+                Check(studio.Document.Selected.Single().Get<Ocean>() is
+                    { FourierWaves: true, GerstnerWaves: false, Foam: 0 }, "FFT enabled unrelated effects");
+                studio.Undo();
+                await Toggle(4, RenderFeature.RayTracedShadow);
+                var configured = studio.World.Serialize();
+                host.TogglePreview();
+                await Frame(host.Frames + 12);
+                host.TogglePreview();
+                await Frame(host.Frames);
+                Check(configured.SequenceEqual(studio.World.Serialize()) && !studio.Document.Playing, "Dynamic mesh preview restore");
+                studio.Undo();
+                Console.WriteLine("[Scene controls] Independent material, ocean, distortion and moving shadow checks passed");
+            }
             studio.Undo();
             await Frame(host.Frames);
             Check(before.SequenceEqual(studio.World.Serialize()), "Undo real-time renderer");

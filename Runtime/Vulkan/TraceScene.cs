@@ -12,7 +12,7 @@ using Stage = Silk.NET.Vulkan.PipelineStageFlags2;
 
 namespace Toy3D.Vulkan;
 
-/// <summary>Static scene acceleration structures. The instance transform is identity since vertices are world-space.</summary>
+/// <summary>World-space geometry with an identity TLAS instance. Dynamic mesh ranges support in-place updates.</summary>
 internal sealed unsafe class TraceScene : IDisposable
 {
     internal delegate void Upload(BufferSlice target, ReadOnlySpan<byte> data);
@@ -28,6 +28,8 @@ internal sealed unsafe class TraceScene : IDisposable
     private readonly BufferSlice _instance;
     private AccelerationStructureKHR _blas, _tlas;
     private bool _built;
+    private int _updates;
+    private bool CanUpdate => _geometry.Length != 0;
 
     public BufferSlice Vertices { get; }
     public BufferSlice Indices { get; }
@@ -106,15 +108,26 @@ internal sealed unsafe class TraceScene : IDisposable
 
     public bool Matches(List<TraceObject> objects) => CollectionsMarshal.AsSpan(objects).SequenceEqual(_objects);
 
-    public bool MatchesCoastGeometry(List<TraceObject> objects)
+    public bool MatchesCoastTopology(List<TraceObject> objects, out bool moved)
     {
+        moved = false;
         if (!Generated || objects.Count != _geometry.Length) return false;
+        var input = CollectionsMarshal.AsSpan(objects);
         for (int i = 0; i < objects.Count; i++)
         {
-            var a = objects[i];
+            ref readonly var a = ref input[i];
             ref readonly var b = ref _geometry[i];
-            if (a.Mesh != b.Mesh || a.Part != b.Part || a.Instance.Model != b.Model) return false;
+            if (a.Mesh != b.Mesh || a.Part != b.Part) return false;
+            moved |= a.Instance.Model != b.Model;
         }
+        return true;
+    }
+
+    public bool ChangeTransform(int index, Matrix4x4 transform)
+    {
+        ref var item = ref _geometry[index];
+        if (item.Model == transform) return false;
+        item.Model = transform;
         return true;
     }
 
@@ -167,7 +180,8 @@ internal sealed unsafe class TraceScene : IDisposable
         var build = new AccelerationStructureBuildGeometryInfoKHR
         {
             SType = StructureType.AccelerationStructureBuildGeometryInfoKhr,
-            Type = type, Flags = BuildAccelerationStructureFlagsKHR.PreferFastTraceBitKhr,
+            Type = type, Flags = BuildAccelerationStructureFlagsKHR.PreferFastTraceBitKhr |
+                (CanUpdate ? BuildAccelerationStructureFlagsKHR.AllowUpdateBitKhr : 0),
             Mode = BuildAccelerationStructureModeKHR.BuildKhr, GeometryCount = 1, PGeometries = &geometry,
         };
         var sizes = new AccelerationStructureBuildSizesInfoKHR
@@ -176,7 +190,8 @@ internal sealed unsafe class TraceScene : IDisposable
         };
         _api.GetAccelerationStructureBuildSizes(_device, AccelerationStructureBuildTypeKHR.DeviceKhr, &build, &count, &sizes);
         var storage = Allocate(sizes.AccelerationStructureSize);
-        var scratch = Allocate(sizes.BuildScratchSize + _scratchAlignment - 1);
+        ulong scratchBytes = CanUpdate ? Math.Max(sizes.UpdateScratchSize, sizes.BuildScratchSize) : sizes.BuildScratchSize;
+        var scratch = Allocate(checked(scratchBytes + _scratchAlignment - 1));
         _temporary.Add(scratch);
         ulong mask = _scratchAlignment - 1;
         build.ScratchData.DeviceAddress = (Address(scratch) + mask) & ~mask;
@@ -198,23 +213,9 @@ internal sealed unsafe class TraceScene : IDisposable
     public void Build(CommandBuffer command, ulong submission)
     {
         if (_built) return;
-        const Stage buildStage = Stage.AccelerationStructureBuildBitKhr;
-        var reader = Generated ? Stage.ComputeShaderBit : Stage.FragmentShaderBit;
-        Barrier(_vk, command, Stage.CopyBit | (Generated ? Stage.ComputeShaderBit : 0),
-            Access.TransferWriteBit | (Generated ? Access.ShaderStorageWriteBit : 0), buildStage | reader,
-            Access.ShaderReadBit | Access.AccelerationStructureReadBitKhr);
-        foreach (var (entry, count) in _builds)
-        {
-            var geometry = entry.Type == AccelerationStructureTypeKHR.BottomLevelKhr ? TrianglesGeometry() : InstancesGeometry();
-            var info = entry;
-            info.PGeometries = &geometry;
-            var range = new AccelerationStructureBuildRangeInfoKHR { PrimitiveCount = count };
-            var ranges = &range;
-            _api.CmdBuildAccelerationStructures(command, 1, &info, &ranges);
-            Barrier(_vk, command, buildStage, Access.AccelerationStructureWriteBitKhr,
-                buildStage | reader, Access.AccelerationStructureReadBitKhr);
-        }
+        Record(command, false);
         _built = true;
+        if (CanUpdate) return;
         foreach (var slice in _temporary)
         {
             _slices.Remove(slice);
@@ -224,6 +225,40 @@ internal sealed unsafe class TraceScene : IDisposable
         _builds.Clear();
         if (!Generated)
             Console.WriteLine($"[Path tracing] VK_KHR_ray_query · BLAS + TLAS · {Triangles:N0} triangles · {Maps.Count} maps");
+    }
+
+    public bool Update(CommandBuffer command)
+    {
+        if (!_built || !CanUpdate) throw new InvalidOperationException("No updateable acceleration structure.");
+        // Rebuild into the same storage periodically to limit quality loss from repeated refits.
+        bool refit = (++_updates & 63) != 0;
+        Record(command, refit);
+        return refit;
+    }
+
+    private void Record(CommandBuffer command, bool refit)
+    {
+        const Stage buildStage = Stage.AccelerationStructureBuildBitKhr;
+        var reader = Generated ? Stage.ComputeShaderBit : Stage.FragmentShaderBit;
+        Barrier(_vk, command, Stage.CopyBit | (Generated ? Stage.ComputeShaderBit : 0),
+            Access.TransferWriteBit | (Generated ? Access.ShaderStorageWriteBit : 0), buildStage | reader,
+            Access.ShaderReadBit | Access.AccelerationStructureReadBitKhr);
+        foreach (var (entry, count) in _builds)
+        {
+            var geometry = entry.Type == AccelerationStructureTypeKHR.BottomLevelKhr ? TrianglesGeometry() : InstancesGeometry();
+            var info = entry;
+            if (refit)
+            {
+                info.Mode = BuildAccelerationStructureModeKHR.UpdateKhr;
+                info.SrcAccelerationStructure = info.DstAccelerationStructure;
+            }
+            info.PGeometries = &geometry;
+            var range = new AccelerationStructureBuildRangeInfoKHR { PrimitiveCount = count };
+            var ranges = &range;
+            _api.CmdBuildAccelerationStructures(command, 1, &info, &ranges);
+            Barrier(_vk, command, buildStage, Access.AccelerationStructureWriteBitKhr,
+                buildStage | reader, Access.AccelerationStructureReadBitKhr);
+        }
     }
 
     internal static void Barrier(Vk vk, CommandBuffer command, Stage before, Access source, Stage after, Access target)

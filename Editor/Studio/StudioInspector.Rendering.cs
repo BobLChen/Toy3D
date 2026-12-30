@@ -88,13 +88,14 @@ internal sealed partial class StudioInspector
                 Sharpen => film.Sharpen > 0,
                 Outline => film.Outline > 0,
                 Distortion => effects?.Distortion > 0,
-                Dissolve => effects?.Dissolve > 0,
+                Dissolve => !world.Beacon || effects?.Dissolve > 0 || Studio.World.Materials.Any(m => m.Dissolve > 0),
                 CPUParticle => effects?.Embers == true,
                 Trail => effects?.Trails == true,
                 FluidSimulation => effects?.Smoke == true,
                 FFTOcean => ocean?.FourierWaves == true,
                 GerstnerWave => ocean?.GerstnerWaves == true,
-                Foam or Underwater => ocean != null,
+                Foam => ocean?.Foam > 0,
+                Underwater => ocean != null,
                 GI => light.RayGI,
                 IBL => light.EnvironmentLight,
                 SSGI => light.ScreenGI,
@@ -165,9 +166,17 @@ internal sealed partial class StudioInspector
                         if (sky.Intensity <= 0) sky.Intensity = 0.8f;
                     }
                 }
-                if (feature is CPUParticle or Trail or FluidSimulation or Distortion or Dissolve)
+                if (feature is CPUParticle or Trail or FluidSimulation or Distortion ||
+                    feature == Dissolve && world.Beacon && !scene.Materials.Any(m => m.Dissolve > 0))
                 {
-                    effects ??= world.Node.Get<CoastEffects>() ?? scene.Add<CoastEffects>(world.Node);
+                    effects ??= world.Node.Get<CoastEffects>();
+                    if (effects == null)
+                    {
+                        // A single switch must not implicitly turn on the other emitters.
+                        effects = scene.Add<CoastEffects>(world.Node);
+                        effects.Spray = effects.Embers = effects.Trails = effects.Smoke = false;
+                        effects.Distortion = 0;
+                    }
                     effects.Enabled = true;
                     if (on && feature == Distortion && effects.Distortion == 0) effects.Distortion = 0.25f;
                     if (on && feature == Dissolve && effects.Dissolve == 0) effects.Dissolve = 0.4f;
@@ -177,8 +186,15 @@ internal sealed partial class StudioInspector
                 }
                 if (feature is >= FFTOcean and <= Underwater)
                 {
-                    ocean ??= world.Node.Get<Ocean>() ?? scene.Add<Ocean>(world.Node);
+                    ocean ??= world.Node.Get<Ocean>();
+                    if (ocean == null)
+                    {
+                        ocean = scene.Add<Ocean>(world.Node);
+                        ocean.FourierWaves = ocean.GerstnerWaves = false;
+                        ocean.Foam = 0;
+                    }
                     ocean.Enabled = true;
+                    if (on && feature == Foam && ocean.Foam <= 0) ocean.Foam = 1;
                     if (feature == FFTOcean) ocean.FourierWaves = on;
                     if (feature == GerstnerWave) ocean.GerstnerWaves = on;
                 }
@@ -230,6 +246,8 @@ internal sealed partial class StudioInspector
         }
         if (_renderGroup is 0 or 1 or 2 && !world.Terrain)
             group.Children.Add(Note("Terrain is off. Enable Terrain on Coast for streaming, vegetation, mesh shading and terrain culling."));
+        if (_renderGroup == 8 && effects?.Embers != true)
+            group.Children.Add(Note("Enable CPU particles to emit the sparks used by Trail and Ribbon."));
         if (_renderGroup == 6 && !Studio.Document.Playing)
             group.Children.Add(Note("Use Play to advance the day and weather clock."));
         if (_renderGroup == 10)
@@ -317,7 +335,7 @@ internal sealed partial class StudioInspector
         SoftParticle => "Red near geometry, green clear of intersections, blue coverage.",
         Flipbook => "The 16 animation frames in playback order.",
         Distortion => "Red and green show absolute displacement. Blue shows total warp.",
-        Dissolve => "Green surviving noise, red near the threshold. Set Dissolve on Coast Effects.",
+        Dissolve => "Green surviving noise, red near the threshold. Set Dissolve on a material or on Coast Effects for the beacon.",
         FlowMap => "Red and green encode flow. Blue shows two-phase advection.",
         Noise => "Fractal noise field with the scene seed.",
         FluidSimulation => "Red and green show projected velocity. Blue is smoke density.",

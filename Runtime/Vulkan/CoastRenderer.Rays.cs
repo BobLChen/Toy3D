@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Silk.NET.Vulkan;
@@ -11,7 +12,11 @@ internal sealed unsafe partial class CoastRenderer
     private TraceScene? _rays;
     private bool _worldChanged, _rayWarning, _materialsChanged;
     private Vector4[] _rayMaterials = [];
+    private uint _landscapeVertices;
     internal int AccelerationBuilds { get; private set; }
+    internal int AccelerationRefits { get; private set; }
+    internal ulong RayVertexUploadBytes { get; private set; }
+    internal ulong RayStructure => _rays?.TopLevel.Handle ?? 0;
 
     private void PrepareRayMaterials(SceneFrame frame, bool enabled)
     {
@@ -40,7 +45,9 @@ internal sealed unsafe partial class CoastRenderer
             _rayWarning = true;
             Console.WriteLine("[Coast] No ray query support. Using PCSS/GTAO for requested ray effects.");
         }
-        bool replace = _rays != null && (!enabled || _worldChanged || !_rays.MatchesCoastGeometry(frame.TraceObjects));
+        RayVertexUploadBytes = 0;
+        bool moved = false;
+        bool replace = _rays != null && (!enabled || _worldChanged || !_rays.MatchesCoastTopology(frame.TraceObjects, out moved));
         if (replace || (_initialized && enabled && _rays == null))
         {
             // Finish readers before replacing the scene's descriptor set and acceleration structures.
@@ -52,6 +59,12 @@ internal sealed unsafe partial class CoastRenderer
         {
             if (_rays != null && _materialsChanged && _rayMaterials.Length != 0)
                 Write(_rays.Vertices, MemoryMarshal.AsBytes(_rayMaterials.AsSpan()), (ulong)_rays.Triangles * 48);
+            if (_rays != null && moved)
+            {
+                UploadObjects(_rays, true);
+                if (_rays.Update(_cmd)) AccelerationRefits++;
+                else AccelerationBuilds++;
+            }
             Bind();
             return;
         }
@@ -80,22 +93,8 @@ internal sealed unsafe partial class CoastRenderer
         _rays = new TraceScene(_context, frame.TraceObjects, _pool.Strategy, Copy, triangles);
         if (sceneVertices > 0)
         {
-            var vertices = new Vector4[sceneVertices];
-            int cursor = 0, instance = 0;
-            foreach (var obj in frame.TraceObjects)
-            {
-                var part = obj.Mesh.Parts[obj.Part];
-                instance++;
-                var transform = obj.Instance.Model;
-                transform.Translation -= _world.Origin;
-                foreach (var index in obj.Mesh.Indices.AsSpan(part.FirstIndex, part.IndexCount))
-                {
-                    var v = Vector3.Transform(obj.Mesh.Vertices[index].Position, transform);
-                    vertices[cursor] = new(v, cursor % 3 == 1 ? instance : 0);
-                    cursor++;
-                }
-            }
-            Write(_rays.Vertices, MemoryMarshal.AsBytes(vertices.AsSpan()), (ulong)vertexCount * 16);
+            _landscapeVertices = vertexCount;
+            UploadObjects(_rays, false);
             Write(_rays.Vertices, MemoryMarshal.AsBytes(_rayMaterials.AsSpan()), (ulong)triangles * 48);
         }
         var acceleration = _rays.TopLevel;
@@ -126,6 +125,50 @@ internal sealed unsafe partial class CoastRenderer
         }
         _rays.Build(_cmd, serial);
         AccelerationBuilds++;
+
+        // Upload only changed contiguous vertex ranges. Bound CPU scratch even for large imported meshes.
+        void UploadObjects(TraceScene rays, bool changedOnly)
+        {
+            const int chunk = 12288;
+            var vertices = ArrayPool<Vector4>.Shared.Rent(chunk);
+            uint first = _landscapeVertices;
+            int used = 0;
+            try
+            {
+                var objects = CollectionsMarshal.AsSpan(frame.TraceObjects);
+                for (int i = 0; i < objects.Length; i++)
+                {
+                    ref readonly var obj = ref objects[i];
+                    var part = obj.Mesh.Parts[obj.Part];
+                    var transform = obj.Instance.Model;
+                    if (changedOnly && !rays.ChangeTransform(i, transform))
+                    {
+                        Flush();
+                        first += (uint)part.IndexCount;
+                        continue;
+                    }
+                    transform.Translation -= _world.Origin;
+                    int corner = 0;
+                    foreach (var index in obj.Mesh.Indices.AsSpan(part.FirstIndex, part.IndexCount))
+                    {
+                        var v = Vector3.Transform(obj.Mesh.Vertices[index].Position, transform);
+                        vertices[used++] = new(v, corner++ % 3 == 1 ? i + 1 : 0);
+                        if (used == chunk) Flush();
+                    }
+                }
+                Flush();
+            }
+            finally { ArrayPool<Vector4>.Shared.Return(vertices); }
+
+            void Flush()
+            {
+                if (used == 0) return;
+                Write(rays.Vertices, MemoryMarshal.AsBytes(vertices.AsSpan(0, used)), (ulong)first * 16);
+                RayVertexUploadBytes += (ulong)used * 16;
+                first += (uint)used;
+                used = 0;
+            }
+        }
 
         void Copy(BufferSlice target, ReadOnlySpan<byte> data) => Write(target, data, 0);
         void Write(BufferSlice target, ReadOnlySpan<byte> data, ulong offset)

@@ -77,6 +77,8 @@ internal static class IndirectCases
             f.Save("RayBounce", red);
             var renderer = f.Device.Landscape!;
             int count = renderer.AccelerationBuilds;
+            int refits = renderer.AccelerationRefits;
+            ulong handle = renderer.RayStructure;
             Check(Red(red) > 0.2);
             Check(Difference(red, f.Draw(F.GI)) < 0.0001 && !renderer.HistoryReset);
             double Deviation(Vector4[] image)
@@ -95,13 +97,24 @@ internal static class IndirectCases
             Check(renderer.HistoryReset && Red(blue) < 0.0001 && blue[f.Center].Z > 0.05);
             material.Dissolve = 1;
             Check(f.Draw(F.GI)[f.Center].Z < 0.001);
-            Check(renderer.AccelerationBuilds == count, "Material edits rebuilt geometry");
+            Check(renderer.AccelerationBuilds == count && renderer.AccelerationRefits == refits &&
+                renderer.RayVertexUploadBytes == 0, "Material edits rebuilt geometry");
             material.Dissolve = 0;
-            wall.Transform.Position += Vector3.UnitX * 50;
-            Check(f.Draw(F.GI)[f.Center].Z < 0.001 && renderer.AccelerationBuilds == count+1);
-            wall.Transform.Position -= Vector3.UnitX * 50;
-            f.Draw(F.GI);
-            Check(renderer.AccelerationBuilds == count+2);
+            var start = wall.Transform.Position;
+            ulong bytes = renderer.BufferBytes;
+            for (int i = 0; i < 66; i++)
+            {
+                bool away = i % 2 == 0;
+                wall.Transform.Position = away ? start + Vector3.UnitX * 50 : start;
+                float intensity = f.Draw(F.GI)[f.Center].Z;
+                Check(away ? intensity < 0.001 : intensity > 0.05);
+                Check(renderer.RayStructure == handle && renderer.BufferBytes == bytes);
+                Check(renderer.RayVertexUploadBytes == 36 * 16, "Unchanged vertex data uploaded");
+            }
+            Check(renderer.AccelerationBuilds == count+1 && renderer.AccelerationRefits == refits+65);
+            Console.WriteLine($"[Check] 66 moves, {renderer.AccelerationRefits-refits} refits, one in-place rebuild, {renderer.RayVertexUploadBytes} bytes/move");
+            var stable = f.Draw(F.GI);
+            Check(renderer.RayVertexUploadBytes == 0 && Difference(blue,stable) < 0.0001);
             for (int i = 0; i < 4; i++)
             {
                 f.World.SetFeature(F.RayTracing, false);
@@ -109,7 +122,7 @@ internal static class IndirectCases
                 f.World.SetFeature(F.RayTracing, true);
                 Check(f.Draw(F.GI)[f.Center].Z > 0.05 && f.Device.RayTriangles > 0);
             }
-            Check(renderer.AccelerationBuilds == count+6);
+            Check(renderer.AccelerationBuilds == count+5);
         }
         f.Scene.Delete(wall);
         f.Scene.Delete(ground);
