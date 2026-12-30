@@ -22,6 +22,7 @@ Measure("PNG, JPEG and mipmaps", GraphicsCases.Texture);
 Measure("glTF and GLB", GraphicsCases.Models);
 Measure("Starter project", Starter);
 Measure("Cooked game content", Cook);
+Measure("Scene switching, scoped saves and rollback", Saves);
 Measure("Spatial audio, resampling, buses and release", Sound);
 Measure("Clip events, blending, leases and skinning", Animation);
 Measure("shader imports", Shader);
@@ -218,6 +219,64 @@ static void Animation()
     Check(output[0].Position.X == 3 && output[1].Position.X == 3 && output[1].UV == Vector2.One);
     Check(output[2] == input[2] && output[0].Normal == Vector3.UnitX);
     Reject<ArgumentException>(() => skin.Apply(input, [], output));
+}
+
+static void Saves()
+{
+    using var temp = new TestDirectory();
+    var project = StarterProject.Create(Path.Combine(temp.Root, "Game"));
+    using (var world = new SceneWorld())
+    {
+        world.Settings.Name = "Second";
+        world.Create("Treasure");
+        world.Save(Path.Combine(project.Sources, "Second.toy3d"));
+        var nav = world.Add<NavigationGrid>(world.Create("Invalid navigation grid"));
+        nav.Radius = 1;
+        nav.Clearance = 1;
+        world.Save(Path.Combine(project.Sources, "Invalid.toy3d"));
+    }
+    var builder = new ProjectBuilder(project);
+    builder.Build();
+    using var assets = new AssetManager(project, 0);
+    using var initial = SceneWorld.Load(ProjectPaths.Resolve(project.Sources, project.Settings.StartupScene!));
+    var game = new GameSession(initial, assets, project, temp.Root);
+    using var engine = new Toy3D.Core.EngineHost();
+    engine.Add(game);
+    engine.Start();
+    game.Configure(new(1920, 1080, 144, false, 0.4f, "zh"));
+    Reject<InvalidDataException>(() => game.Configure(new(1)));
+    Reject<ArgumentOutOfRangeException>(() => game.Save(-1));
+    Check(!game.HasSave(1) && game.World.Audio.Master == 0.4f);
+    Reject<InvalidDataException>(() => game.OpenScene("Cube.prefab"));
+    Reject<InvalidDataException>(() => game.OpenScene("../Second.toy3d"));
+    game.OpenScene("Second.toy3d");
+    Check(game.Switching && game.World == initial);
+    Reject<InvalidOperationException>(() => game.Restart());
+    engine.Tick(0);
+    Check(game.World.Settings.Name == "Second" && game.World.Session == game && game.World.Input == initial.Input);
+    game.World.Nodes[0].Active = false;
+    game.Save(1);
+    game.Restart();
+    engine.Tick(0);
+    Check(game.ScenePath == project.Settings.StartupScene);
+    game.Load(1);
+    engine.Tick(0);
+    Check(game.ScenePath == "Second.toy3d" && !game.World.Nodes[0].Active);
+    var saved = Directory.EnumerateFiles(temp.Root, "Slot-1.save", SearchOption.AllDirectories).Single();
+    var raw = File.ReadAllBytes(saved);
+    raw[28] ^= 1;
+    File.WriteAllBytes(saved, raw);
+    Reject<InvalidDataException>(() => game.Load(1));
+    File.WriteAllBytes(saved, raw[..7]);
+    Reject<InvalidDataException>(() => game.Load(1));
+    Check(!game.Switching && game.ScenePath == "Second.toy3d");
+    Exception? loadError = null;
+    game.LoadFailed += error => loadError = error;
+    game.OpenScene("Invalid.toy3d");
+    engine.Tick(0);
+    Check(!game.Switching && loadError is InvalidDataException && game.ScenePath == "Second.toy3d");
+    var reopened = new GameSession(initial, assets, project, temp.Root);
+    Check(reopened.Settings.Language == "zh" && reopened.Settings.Volume == 0.4f);
 }
 
 static void Cook()

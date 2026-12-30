@@ -5,6 +5,27 @@ using Toy3D.Scenes;
 
 internal static class GameInput
 {
+    public static void Menu(GameMenu menu, IInputContext context, IWindow window)
+    {
+        Vector2 Local(Vector2 p) => menu.Local(p * new Vector2(
+            (float)window.FramebufferSize.X / Math.Max(1, window.Size.X),
+            (float)window.FramebufferSize.Y / Math.Max(1, window.Size.Y)));
+        foreach (var mouse in context.Mice)
+        {
+            mouse.MouseMove += (_, point) => { if (menu.Visible) menu.Canvas.Move(Local(point)); };
+            mouse.MouseDown += (m, button) => { if (menu.Visible && button == MouseButton.Left) menu.Canvas.Down(Local(m.Position)); };
+            mouse.MouseUp += (m, button) => { if (menu.Visible && button == MouseButton.Left) menu.Canvas.Up(Local(m.Position)); };
+        }
+        foreach (var keyboard in context.Keyboards)
+            keyboard.KeyDown += (device, key, _) =>
+            {
+                if (key == Key.Escape) menu.Toggle();
+                else if (menu.Visible && Enum.TryParse<Toy3D.UI.UiKey>(key.ToString(), out var command))
+                    menu.Canvas.Key(command, device.IsKeyPressed(Key.ShiftLeft) || device.IsKeyPressed(Key.ShiftRight));
+            };
+        window.FocusChanged += focused => { if (!focused) menu.Canvas.Blur(false); };
+    }
+
     public static void Connect(InputActions map, IInputContext context, IWindow window)
     {
         bool active = true;

@@ -64,6 +64,7 @@ public sealed class SceneSettings : EngineObject
     [EngineProperty] public Vector4 Background { get; set; } = new(0.035f, 0.047f, 0.07f, 1);
     [EngineProperty] public Camera? MainCamera { get; set; }
     [EngineProperty] public Vector3 Gravity { get; set; } = new(0, -9.81f, 0);
+    [EngineProperty] public bool GameMenu { get; set; }
     [EngineProperty] public bool PathTracing { get; set; }
     [EngineProperty(Minimum = 1, Maximum = 24)] public int MaxBounces { get; set; } = 8;
     [EngineProperty] public TraceView TraceView { get; set; }
@@ -81,7 +82,8 @@ public sealed class SceneWorld : IDisposable
     public SceneSchema Schema { get; }
     public SceneSettings Settings { get; }
     public AudioMixer Audio { get; } = new();
-    public InputActions Input { get; } = new();
+    public GameSession? Session { get; internal set; }
+    public InputActions Input { get; internal set; } = new();
     public Toy3D.Assets.AssetManager? Assets { get; internal set; }
     public PhysicsWorld Physics { get; } = new();
     public IReadOnlyList<GameObject> Nodes => _nodes;

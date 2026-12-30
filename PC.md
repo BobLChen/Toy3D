@@ -4,7 +4,7 @@
 
 | 模块与参照 | 起点 | 已补能力与边界 |
 | --- | --- | --- |
-| 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | 跨场景状态、存档迁移、分区协作和大规模实体调度仍需验证 |
+| 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | 场景切换、初始化失败回退、存档槽与 PC 偏好设置。还缺跨版本存档迁移、分区协作和大规模实体调度 |
 | 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 需区分特定场景效果和通用创作工具。材质图、通用粒子编辑和渲染调试器仍有差距 |
 | [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色和五种关节见下文。[UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)中的布料、破碎、车辆等仍需实现 |
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、CPU 蒙皮、Editor 拖动。还缺混合树编辑、IK、重定向、形态动画和 GPU 蒙皮 |
@@ -42,6 +42,12 @@ dotnet run --project Tools/AssetBuilder -c Release -- --publish Examples/Physics
 - [动画](Scene/AnimationPlayer.cs) 实例化含动画的 FBX 时自动绑定文档内的元素编号。动画资源在开始播放或切换时持有租约，停止后归还。Play 支持指定过渡秒数，Moving Clip 可按移动状态切换。自定义 [动画文件](Examples/Relay/Assets/Hover.anim) 使用以秒为单位的变换轨道和可选 Events，独立组件的根元素编号为 0。播放中选中节点可拖动时间。蒙皮按控制点拆分权重，矩阵在网格局部空间计算，暂未覆盖所有 FBX 变形器和属性轨道。
 - [音频](Scene/Audio.cs) 支持单声道和双声道 PCM 8/16/24/32 位、32 位浮点 WAV。AudioListener 默认回退到主摄像机，AudioSource 支持指定总线、音量、循环、衰减距离和变调。按需解码整段声音，最多 128 个声源。Windows 默认设备不可用时继续无声模拟。
 - [联网](Scene/Multiplayer.cs) 对场景中固定的 NetworkTransform 集合按 ID 配对。服务器执行游戏逻辑，客户端只发布移动、跳跃和冲刺输入。非零 Player Slot 要求唯一的角色控制器。场景标识和对象布局需要一致。每个方向各保留一个固定长度读写缓冲区。仅在可信网络显式启用，没有账户验证、传输加密或权威回滚。不要将服务端口暴露给公网。
+
+## 单机场景与存档
+
+启用场景设置 Game Menu，从项目入口启动单机 Player 后按 Esc，运行时用自研 UI 绘制中英文菜单。窗口尺寸、全屏、帧率上限、主音量和语言在应用后保存。联机与 Editor 不会弹出单机菜单。存储位置是 `%LOCALAPPDATA%\Toy3D\<启动场景资产 GUID>`，分别保存 Desktop.json 和独立的 Slot-N.save 文件。
+
+[GameSession](Scene/GameSession.cs) 从 `Node.Scene.Session` 访问。OpenScene 接受目录中的相对场景路径，先解析，进入下个引擎更新时启动新场景，成功后释放旧模拟。启动失败保留原场景，触发 LoadFailed。脚本可调用 Save、Load、Restart。菜单提供三个槽，接口支持 1 至 9。存档保存带序列化标记的场景字段和当前资源修订，采用原子写入。角色位置、拾取物激活状态等可以恢复。原生求解器缓存、音频播放光标和未序列化脚本变量在恢复时重新初始化。资源版本变动后拒绝混用。
 
 ## 检查入口
 

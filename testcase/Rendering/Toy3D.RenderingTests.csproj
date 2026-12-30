@@ -9,7 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="../../Player/RenderPanel.cs;../../Player/RenderingParameters.cs;../../Player/ImpactDemo.cs;../../Player/ObjectiveHud.cs" Link="Player/%(Filename)%(Extension)" />
+    <Compile Include="../../Player/RenderPanel.cs;../../Player/RenderingParameters.cs;../../Player/ImpactDemo.cs;../../Player/ObjectiveHud.cs;../../Player/GameMenu.cs" Link="Player/%(Filename)%(Extension)" />
     <ProjectReference Include="../../UI/Toy3D.UI.csproj" />
     <Compile Include="../Assets/ModelFixture.cs" Link="ModelFixture.cs" />
     <Compile Include="../TestSupport.cs" Link="TestSupport.cs" />

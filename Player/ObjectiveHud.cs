@@ -3,14 +3,24 @@ using Toy3D.Rendering;
 using Toy3D.Scenes;
 using Toy3D.UI;
 
-internal sealed class ObjectiveHud(SceneWorld world, Multiplayer? session) : IDisposable
+internal sealed class ObjectiveHud(SceneWorld world, Multiplayer? session, GameSession? game = null) : IDisposable
 {
-    private readonly GameObject[] _goals = world.Nodes.Where(n => n.Get<Collectible>() != null).ToArray();
+    private SceneWorld? _scene;
+    private GameObject[] _goals = world.Nodes.Where(n => n.Get<Collectible>() != null).ToArray();
+    private bool _chinese;
     private readonly UiCanvas _canvas = new();
     private int _remaining = -1, _slot = -1;
 
     public void AddTo(SceneFrame frame, int width, int height)
     {
+        if (game != null && (game.World != _scene || _chinese != (game.Settings.Language == "zh")))
+        {
+            _scene = game.World;
+            _chinese = game.Settings.Language == "zh";
+            _goals = _scene.Nodes.Where(n => n.Get<Collectible>() != null).ToArray();
+            _canvas.Invalidate();
+        }
+        if (_goals.Length == 0) return;
         int remaining = _goals.Count(n => n.IsAlive && n.ActiveInHierarchy);
         if (remaining != _remaining || _slot != (session?.LocalSlot ?? 0))
         {
@@ -32,7 +42,7 @@ internal sealed class ObjectiveHud(SceneWorld world, Multiplayer? session) : IDi
         var y = c.Bounds.Height;
         c.Panel(new(24, 22, 244, 72), t.Panel, 12);
         c.Circle(44, 44, 5, new(255, 195, 62));
-        c.Label(new(59, 31, 142, 26), _remaining == 0 ? "Complete" : world.Settings.Name, 17, t.Text, Face.Strong);
+        c.Label(new(59, 31, 142, 26), _remaining == 0 ? (_chinese ? "已完成" : "Complete") : (_scene ?? world).Settings.Name, 17, t.Text, Face.Strong);
         c.Label(new(196, 32, 54, 24), $"{count} / {_goals.Length}", 14, t.Accent, Face.Mono, TextAlign.Right);
         int bars = Math.Min(_goals.Length, 24);
         for (int i = 0; i < bars; i++)
@@ -40,12 +50,13 @@ internal sealed class ObjectiveHud(SceneWorld world, Multiplayer? session) : IDi
                 (i + 1) * _goals.Length <= count * bars ? t.Accent : t.Edge, 3);
         c.Panel(new(x - 177, 22, 153, 38), t.Panel, 10);
         c.Circle(x - 158, 41, 5, _slot == 0 ? new(255, 175, 44) : new(60, 239, 224));
-        c.Label(new(x - 142, 29, 111, 24), session == null ? "LOCAL" : session.Server ? "HOST" : $"PLAYER {_slot}",
+        c.Label(new(x - 142, 29, 111, 24), session == null ? (_chinese ? "本地" : "LOCAL") : session.Server ? "HOST" : $"PLAYER {_slot}",
             13, t.Text, Face.Mono);
         c.Panel(new(x * 0.5f - 183, y - 62, 366, 38), t.Panel, 10);
         var map = world.Input;
         string keys = map.KeyName("Vertical") + map.KeyName("Horizontal", -1) + map.KeyName("Vertical", -1) + map.KeyName("Horizontal");
         string hint = $"{keys}  Move     {map.KeyName("Sprint")}  Run     {map.KeyName("Jump")}  Jump";
+        if (_chinese) hint = $"{keys}  移动     {map.KeyName("Sprint")}  加速     {map.KeyName("Jump")}  跳跃";
         c.Label(new(x * 0.5f - 175, y - 56, 350, 26), hint, 13, t.Text, Face.Mono, TextAlign.Center);
     }
 

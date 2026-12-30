@@ -121,8 +121,10 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     };
     if (network != null) Console.WriteLine($"[Network] {mode} {network.Endpoint}");
     bool controlled = world?.Nodes.Any(n => n.Get<CharacterMotor>() != null) == true;
-    var coast = controlled ? null : CoastControls.Create(world);
-    using var objectives = world?.Nodes.Any(n => n.Get<Collectible>() != null) == true ? new ObjectiveHud(world, network) : null;
+    var game = network == null && project != null && documentPath == null && world!.Settings.GameMenu
+        ? new GameSession(world, assets!, project) : null;
+    var coast = controlled || game != null ? null : CoastControls.Create(world);
+    using var objectives = world?.Nodes.Any(n => n.Get<Collectible>() != null) == true ? new ObjectiveHud(world, network, game) : null;
     var options = WindowOptions.DefaultVulkan;
     var title = threeD ? $"Toy3D  ·  {project?.Settings.Name ?? world?.Settings.Name ?? "3D Scene"}" : "Toy3D Vulkan Triangle";
     options.Title = title;
@@ -135,6 +137,12 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     }
     options.FramesPerSecond = 60;
     options.UpdatesPerSecond = 60;
+    if (game != null)
+    {
+        options.Size = new(game.Settings.Width, game.Settings.Height);
+        options.FramesPerSecond = game.Settings.FrameLimit;
+        options.WindowState = game.Settings.Fullscreen ? WindowState.Fullscreen : WindowState.Normal;
+    }
 
     using var window = Window.Create(options);
     window.Initialize();
@@ -149,10 +157,18 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     bool nextVariant = false;
     using var input = window.CreateInput();
     if (panel != null) PanelInput.Connect(panel, input, window);
+    using var menu = game == null || !showUI ? null : new GameMenu(game, engine, settings =>
+    {
+        window.WindowState = settings.Fullscreen ? WindowState.Fullscreen : WindowState.Normal;
+        if (!settings.Fullscreen) window.Size = new(settings.Width, settings.Height);
+        window.FramesPerSecond = settings.FrameLimit;
+    }, window.Close);
+    if (menu != null) GameInput.Menu(menu, input, window);
     foreach (var keyboard in input.Keyboards)
     {
         keyboard.KeyDown += (device, key, _) =>
         {
+            if (menu != null && (key == Key.Escape || menu.Visible)) return;
             if (demo != null && capture == null)
             {
                 if (key == Key.R) demo.Replay();
@@ -177,7 +193,8 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         if (project != null) world.Input.Load(project);
         GameInput.Connect(world.Input, input, window);
         world.Audio.OutputEnabled = true;
-        engine.Add(new SceneSimulation(world, assets, network));
+        if (game != null) engine.Add(game);
+        else engine.Add(new SceneSimulation(world, assets, network));
     }
     else engine.Add(new PlayerScene(document!, renderer!));
     engine.Start();
@@ -209,14 +226,15 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         if (scene == null) renderer!.RenderWindow(size);
         else
         {
-            using (frames.Profiler.Begin("BuildScene")) frame!.Build(world!, (float)size.X / size.Y);
+            using (frames.Profiler.Begin("BuildScene")) frame!.Build(game?.World ?? world!, (float)size.X / size.Y);
             if (panel != null)
             {
                 using var scope = frames.Profiler.Begin("BuildUI");
                 panel.AddTo(frame, size.X, size.Y, scene.ActiveCoast, (float)size.X / Math.Max(1, window.Size.X));
             }
             if (showUI) demo?.AddTo(frame, size.X, size.Y);
-            if (showUI) objectives?.AddTo(frame, size.X, size.Y);
+            if (showUI && menu?.Visible != true) objectives?.AddTo(frame, size.X, size.Y);
+            menu?.AddTo(frame, size.X, size.Y);
             scene.Render(frame, size.X, size.Y);
         }
     };

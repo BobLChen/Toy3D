@@ -23,9 +23,12 @@ internal static class SceneRenderingCases
         using var frame = new SceneFrame(assets);
         using var gpu = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
         using var target = new FloatRenderTarget(gpu, w, h);
-        using var hud = new ObjectiveHud(world, null);
+        var gameSession = new GameSession(world, assets, project, temp.Root);
+        using var hud = new ObjectiveHud(world, null, gameSession);
         using var engine = new Toy3D.Core.EngineHost();
-        engine.Add(new SceneSimulation(world, assets));
+        engine.Add(gameSession);
+        DesktopSettings? applied = null;
+        using var menu = new GameMenu(gameSession, engine, v => applied = v, () => { });
         engine.Start();
         var player = world.Nodes.Single(n => n.Get<CharacterMotor>() is { PlayerInput: true });
         var patrol = world.Nodes.Single(n => n.Get<NavigationAgent>() != null);
@@ -36,8 +39,9 @@ internal static class SceneRenderingCases
         Check(world.Nodes.Count(n => n.Get<Collectible>() != null) == 4);
         void Draw(string name)
         {
-            frame.Build(world, (float)w / h);
-            hud.AddTo(frame, w, h);
+            frame.Build(gameSession.World, (float)w / h);
+            if (menu.Visible) menu.AddTo(frame, w, h);
+            else hud.AddTo(frame, w, h);
             var pixels = target.DrawScene(frame, 4).ToArray();
             Check(pixels.All(p => float.IsFinite(p.LengthSquared()) && p.W == 1));
             if (directory != null) VisibilityCases.Save(directory, name, pixels, w, h);
@@ -56,6 +60,37 @@ internal static class SceneRenderingCases
         world.Audio.Mix(samples);
         Check(samples.Any(x => Math.Abs(x) > 0.05) && !sound.Playing);
         Draw("pickup");
+        menu.Toggle();
+        Check(menu.Visible && engine.Paused);
+        Draw("pause");
+        void Click(string id)
+        {
+            Vector2 point = menu.Canvas.BoundsOf(id)!.Value.Center;
+            menu.Canvas.Move(point);
+            Check(menu.Canvas.Down(point));
+            menu.Canvas.Up(point);
+            frame.Build(gameSession.World, (float)w / h);
+            menu.AddTo(frame, w, h);
+        }
+        Click("save");
+        Check(gameSession.HasSave(1));
+        Click("language/1");
+        Click("fps");
+        menu.Canvas.Key(Toy3D.UI.UiKey.Down);
+        menu.Canvas.Key(Toy3D.UI.UiKey.Enter);
+        Click("apply");
+        Check(applied is { Language: "zh", FrameLimit: 90 });
+        Draw("preferences");
+        player.Transform.Position = Vector3.One;
+        Click("load");
+        engine.Tick(0);
+        Check(!menu.Visible && !engine.Paused && gameSession.World != world);
+        Check(gameSession.World.Find<GameObject>(player.Id)!.World.Translation.Z > 3.5f);
+        Check(gameSession.World.Nodes.Count(n => n.Get<Collectible>() != null && n.Active) == 3);
+        Draw("restored");
+        gameSession.Restart();
+        engine.Tick(0);
+        Check(gameSession.World.Nodes.Count(n => n.Get<Collectible>() != null && n.Active) == 4);
         Console.WriteLine($"[Relay] {gpu.DeviceName} · {world.Physics.Steps} steps · {world.Physics.ActorCount} actors");
     }
 

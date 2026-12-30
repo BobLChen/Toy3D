@@ -35,7 +35,7 @@ public sealed partial class UiCanvas
         for (int i = _hits.Count - 1; i >= 0; i--)
         {
             var hit = _hits[i];
-            if ((_menu == null || hit.Popup) && hit.Clip.Contains(point) && hit.Bounds.Contains(point) &&
+            if ((_menu != null) == hit.Popup && hit.Clip.Contains(point) && hit.Bounds.Contains(point) &&
                 (hit.Mask == null || hit.Mask.Contains(point))) return hit;
         }
         return null;

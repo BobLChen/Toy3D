@@ -185,7 +185,7 @@ public sealed class AudioMixer
         for (int i = 0; i < stereo.Length; i++) stereo[i] = Math.Clamp(stereo[i], -1, 1);
     }
 
-    internal void SetPaused(bool paused) => _device?.Pause(paused);
+    public void SetPaused(bool paused) => _device?.Pause(paused);
 
     internal void Stop()
     {
