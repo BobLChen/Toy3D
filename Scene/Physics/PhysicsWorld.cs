@@ -6,7 +6,7 @@ using static Toy3D.Scenes.PhysX;
 namespace Toy3D.Scenes;
 
 /// <summary>One fixed-step simulation per playing scene. Queries see the last completed step.</summary>
-public sealed class PhysicsWorld
+public sealed partial class PhysicsWorld
 {
     private sealed class Actor(uint id, nint handle, Collider collider, RigidBody? body, Definition definition, State state)
     {
@@ -56,6 +56,13 @@ public sealed class PhysicsWorld
         if (_engine == null) return;
         CheckThread();
         foreach (var actor in _actors.Values) actor.Body?.ResetSimulation();
+        foreach (var collider in _sources)
+            if (collider.Node.Get<Joint>() is { } joint) joint.Broken = false;
+        _links.Clear();
+        _broken.Clear();
+        _scratch = [];
+        _hits = [];
+        _hitCount = 0;
         _actors.Clear();
         _byId.Clear();
         _dynamic.Clear();
@@ -124,6 +131,7 @@ public sealed class PhysicsWorld
                 Collect(contact);
             }
         }
+        ReadJoints();
         // User code may delete nodes or change components. No native enumeration is live at this point.
         foreach (var e in _notices)
         {
@@ -154,6 +162,8 @@ public sealed class PhysicsWorld
             _notices.Add(new(_byId[pair.A].Collider, _byId[pair.B].Collider, false, trigger, default, default));
             _touching.Remove(pair);
         }
+        foreach (var (joint, link) in _links)
+            if (link.First == actor || link.Second == actor) Detach(joint);
         pxRemove(actor.Handle);
         _actors.Remove(actor.Collider);
         _byId.Remove(actor.Id);
@@ -216,6 +226,7 @@ public sealed class PhysicsWorld
                 body.Pending = default;
             }
         }
+        SyncJoints();
         if (_actors.Count == 0 && _native != null)
         {
             _native.Dispose();

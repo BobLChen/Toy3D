@@ -109,6 +109,7 @@ public sealed partial class MainWindow
                         Item("Save selection as prefab…", () => RunStudio(() => Preset(true))),
                         Item("Save material as…", () => RunStudio(() => Preset(false))), new Separator(),
                         Item("Import assets…", ImportAssets), Item("Project settings", () => studio.Select(null)),
+                        Item("Build Windows player…", () => RunStudio(BuildWindows)),
                         Item("Triangle sample", () => RunStudio(() => ChangeScene(null, null, triangle: true))),
                         new Separator(), Item("Exit", Close),
                     },
@@ -207,6 +208,29 @@ public sealed partial class MainWindow
                 if (file.TryGetLocalPath() is { } path && !_shuttingDown) studio.Guard(() => studio.Import(path));
         }
     });
+
+    private bool _publishing;
+
+    private async Task BuildWindows()
+    {
+        if (_publishing) throw new InvalidOperationException("A build is already in progress.");
+        if (_workspace.Studio is not { Project: not null } studio) throw new InvalidOperationException("Open a project first.");
+        if (studio.Document.Playing || studio.Document.Editing || studio.Dirty)
+            throw new InvalidOperationException("Stop playback and save changes before building.");
+        using var folder = (await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "Choose a parent folder for a new Windows build", AllowMultiple = false,
+        })).FirstOrDefault();
+        if (folder?.TryGetLocalPath() is not { } path || _shuttingDown) return;
+        _publishing = true;
+        try
+        {
+            _workspace.Log("Building Windows x64 player…");
+            var game = await studio.BuildWindowsAsync(Path.Combine(path, $"Windows-{DateTime.Now:yyyyMMdd-HHmmss}"));
+            if (!_shuttingDown) _workspace.Log($"Built {game}", LogLevel.Ready);
+        }
+        finally { _publishing = false; }
+    }
 
     private void SaveStudio(bool saveAs) => RunStudio(async () => { await SaveAsync(saveAs); });
 

@@ -18,6 +18,9 @@ try
 #if DEBUG
     if (Toy3D.HotReload.DevelopmentSession.Run(args) is int exitCode) return exitCode;
 #endif
+    string content = Path.Combine(AppContext.BaseDirectory, "Content");
+    if (File.Exists(Path.Combine(content, ProjectPaths.SettingsFile)))
+        args = ["--project", content, .. args];
     string? documentPath = null;
     ProjectPaths? project = null;
     bool threeD = false;
@@ -94,6 +97,7 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         document?.SelectKeywords(keywords);
         if (world != null) foreach (var mat in world.Materials) mat.Keywords = [.. keywords];
     }
+    if (project != null) Console.WriteLine($"[Game] {project.Settings.Name} · {world!.Settings.Name}");
     var coast = CoastControls.Create(world);
     var options = WindowOptions.DefaultVulkan;
     var title = threeD ? $"Toy3D  ·  {project?.Settings.Name ?? world?.Settings.Name ?? "3D Scene"}" : "Toy3D Vulkan Triangle";

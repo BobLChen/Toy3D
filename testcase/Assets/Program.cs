@@ -20,6 +20,7 @@ Measure("project", Project);
 Measure("PNG, JPEG and mipmaps", GraphicsCases.Texture);
 Measure("glTF and GLB", GraphicsCases.Models);
 Measure("Starter project", Starter);
+Measure("Cooked game content", Cook);
 Measure("shader imports", Shader);
 Measure("live reload", () => Watch().GetAwaiter().GetResult());
 
@@ -104,6 +105,29 @@ static void Project()
     File.WriteAllText(source + ".meta", JsonSerializer.Serialize(new ImportSettings(first.Catalog["b.bin"].Id)));
     Reject<InvalidDataException>(() => builder.Build());
     Check(AssetCatalog.Open(project)[id].Path == "sub/new.bin");
+}
+
+static void Cook()
+{
+    using var temp = new TestDirectory();
+    var project = StarterProject.Create(temp.Root);
+    var builder = new ProjectBuilder(project);
+    File.WriteAllText(Path.Combine(project.Sources, "private.txt"), "unused");
+    string game = Path.Combine(temp.Root, "Game");
+    builder.Cook(game);
+    Reject<IOException>(() => builder.Cook(game));
+    var paths = new ProjectPaths(game);
+    Check(!Directory.Exists(paths.Sources) && !Directory.EnumerateFiles(game, "*.meta", SearchOption.AllDirectories).Any());
+    using var assets = new AssetManager(paths);
+    Check(assets.Catalog.Entries.Count() == 5 && !assets.Catalog.TryGet("private.txt", out _));
+    using var start = assets.Acquire(assets.Catalog[paths.Settings.StartupScene!].Id);
+    using var scene = SceneWorld.Deserialize(start.Value);
+    var material = scene.Materials.First(m => m.Texture != Guid.Empty);
+    using var map = assets.AcquireTexture(material.Texture);
+    Check(map.Value != null && scene.Settings.MainCamera != null);
+    project.Configure(project.Settings with { StartupScene = null });
+    Reject<InvalidDataException>(() => builder.Cook(Path.Combine(temp.Root, "NoScene")));
+    if (OperatingSystem.IsWindows()) Reject<IOException>(() => builder.PublishWindowsAsync(Path.Combine(project.Sources, "Game")).GetAwaiter().GetResult());
 }
 
 static void Starter()

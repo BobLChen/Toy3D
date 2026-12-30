@@ -24,6 +24,7 @@ public sealed class SceneSchema
         Types.Register<Spin>();
         Types.Register<Collider>();
         Types.Register<RigidBody>();
+        Types.Register<Joint>();
         Types.Register<Coast>();
         Types.Register<SunAndSky>();
         Types.Register<CoastLighting>();
@@ -156,6 +157,12 @@ public sealed class SceneWorld : IDisposable
     {
         Require(root);
         var removed = Subtree(root);
+        foreach (var owner in _nodes)
+            if (owner.Get<Joint>() is { Connected: { } target } joint && IsDescendant(target, root))
+            {
+                joint.Connected = null;
+                joint.Enabled = false;
+            }
         foreach (var node in removed.AsEnumerable().Reverse())
         {
             foreach (var component in node.Components) Destroy(component);
@@ -314,6 +321,7 @@ public sealed class SceneWorld : IDisposable
             _ = node.Transform.Local.Matrix;
             node.Get<Collider>()?.Validate();
             node.Get<RigidBody>()?.Validate();
+            node.Get<Joint>()?.Describe();
             if (node.Get<Camera>() is { } camera && camera.Near >= camera.Far)
                 throw new InvalidDataException("Expected camera near < far.");
             if (node.Get<MeshRenderer>()?.Material is { } material) Require(material);

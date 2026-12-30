@@ -1,4 +1,6 @@
 #include <PxPhysicsAPI.h>
+#include <algorithm>
+#include <type_traits>
 #include <cstdint>
 #include <mutex>
 #include <new>
@@ -71,12 +73,14 @@ namespace
         PxDefaultCpuDispatcher* dispatcher = nullptr;
         PxScene* scene = nullptr;
         std::vector<Contact> events;
+        std::vector<PxJoint*> joints;
         bool failed = false;
 
         ~World() override
         {
             if (scene)
             {
+                for (auto* joint : joints) joint->release();
                 PxActor* actor;
                 while (scene->getActors(PxActorTypeFlag::eRIGID_STATIC | PxActorTypeFlag::eRIGID_DYNAMIC, &actor, 1))
                     actor->release();
@@ -278,4 +282,143 @@ API int pxRaycast(World* world, const PxVec3& origin, const PxVec3& direction, f
     const auto& block = result.block;
     hit = {id(block.actor), block.distance, block.position, block.normal};
     return 1;
+}
+
+namespace
+{
+    template<typename T>
+    struct Hits final : PxHitCallback<T>
+    {
+        T batch[32];
+        Hit* output;
+        uint32_t used = 0, capacity;
+        Hits(Hit* buffer, uint32_t size) : PxHitCallback<T>(batch, 32), output(buffer), capacity(size) {}
+        PxAgain processTouches(const T* hits, PxU32 count) override
+        {
+            for (PxU32 i = 0; i < count && used < capacity; i++)
+            {
+                const T& h = hits[i];
+                if constexpr (std::is_same_v<T, PxOverlapHit>)
+                    output[used++] = {id(h.actor), 0, PxVec3(0), PxVec3(0)};
+                else
+                    output[used++] = {id(h.actor), h.distance, h.position, h.normal};
+            }
+            return used < capacity;
+        }
+    };
+}
+
+// One shape per actor. The caller supplies storage for all active actors, then filters and sorts.
+API int pxQuery(World* world, const Pose& pose, uint32_t shape, const PxVec3& dimensions, const PxVec3& direction,
+                float distance, uint32_t mask, Hit* hits, uint32_t capacity) noexcept
+{
+    const PxQueryFilterData data(PxFilterData(mask, 0, 0, 0),
+        PxQueryFlag::eSTATIC | PxQueryFlag::eDYNAMIC | PxQueryFlag::eNO_BLOCK);
+    if (shape == 3)
+    {
+        Hits<PxRaycastHit> result(hits, capacity);
+        world->scene->raycast(pose.position, direction, distance, result, PxHitFlag::eDEFAULT, data);
+        return result.used;
+    }
+    PxTransform transform(pose.position, pose.rotation);
+    PxGeometryHolder geometry;
+    switch (shape)
+    {
+        case 0: geometry.storeAny(PxBoxGeometry(dimensions)); break;
+        case 1: geometry.storeAny(PxSphereGeometry(dimensions.x)); break;
+        case 2:
+            geometry.storeAny(PxCapsuleGeometry(dimensions.x, dimensions.y));
+            transform.q = transform.q * PxQuat(PxHalfPi, PxVec3(0, 0, 1));
+            break;
+        default: return -1;
+    }
+    if (distance > 0)
+    {
+        Hits<PxSweepHit> result(hits, capacity);
+        world->scene->sweep(geometry.any(), transform, direction, distance, result, PxHitFlag::eDEFAULT, data);
+        return result.used;
+    }
+    Hits<PxOverlapHit> result(hits, capacity);
+    world->scene->overlap(geometry.any(), transform, result, data);
+    return result.used;
+}
+
+namespace
+{
+    struct JointData
+    {
+        Pose first, second;
+        uint32_t kind, flags;
+        float minimum, maximum, stiffness, damping, speed, torque, breakForce, breakTorque;
+    };
+    static_assert(sizeof(JointData) == 96);
+}
+
+API PxJoint* pxConnect(World* world, PxRigidActor* first, PxRigidActor* second, const JointData& d) noexcept
+{
+    const PxTransform a(d.first.position, d.first.rotation), b(d.second.position, d.second.rotation);
+    PxJoint* joint = nullptr;
+    switch (d.kind)
+    {
+        case 0: joint = PxFixedJointCreate(*physics, first, a, second, b); break;
+        case 1: joint = PxSphericalJointCreate(*physics, first, a, second, b); break;
+        case 2:
+            if (auto* hinge = PxRevoluteJointCreate(*physics, first, a, second, b))
+            {
+                if (d.flags & 1)
+                {
+                    hinge->setLimit(PxJointAngularLimitPair(d.minimum, d.maximum));
+                    hinge->setRevoluteJointFlag(PxRevoluteJointFlag::eLIMIT_ENABLED, true);
+                }
+                if (d.torque > 0)
+                {
+                    hinge->setDriveForceLimit(d.torque);
+                    hinge->setDriveVelocity(d.speed);
+                    hinge->setRevoluteJointFlag(PxRevoluteJointFlag::eDRIVE_ENABLED, true);
+                }
+                joint = hinge;
+            }
+            break;
+        case 3:
+            if (auto* slider = PxPrismaticJointCreate(*physics, first, a, second, b))
+            {
+                if (d.flags & 1)
+                {
+                    slider->setLimit(PxJointLinearLimitPair(physics->getTolerancesScale(), d.minimum, d.maximum));
+                    slider->setPrismaticJointFlag(PxPrismaticJointFlag::eLIMIT_ENABLED, true);
+                }
+                joint = slider;
+            }
+            break;
+        case 4:
+            if (auto* spring = PxDistanceJointCreate(*physics, first, a, second, b))
+            {
+                spring->setMinDistance(d.minimum);
+                spring->setMaxDistance(d.maximum);
+                spring->setStiffness(d.stiffness);
+                spring->setDamping(d.damping);
+                spring->setDistanceJointFlag(PxDistanceJointFlag::eMIN_DISTANCE_ENABLED, true);
+                spring->setDistanceJointFlag(PxDistanceJointFlag::eMAX_DISTANCE_ENABLED, true);
+                spring->setDistanceJointFlag(PxDistanceJointFlag::eSPRING_ENABLED, d.stiffness > 0);
+                joint = spring;
+            }
+            break;
+    }
+    if (!joint) return nullptr;
+    joint->setConstraintFlag(PxConstraintFlag::eCOLLISION_ENABLED, (d.flags & 2) != 0);
+    joint->setBreakForce(d.breakForce > 0 ? d.breakForce : PX_MAX_F32, d.breakTorque > 0 ? d.breakTorque : PX_MAX_F32);
+    try { world->joints.push_back(joint); }
+    catch (...) { joint->release(); return nullptr; }
+    return joint;
+}
+
+API int pxBroken(PxJoint* joint) noexcept { return joint->getConstraintFlags().isSet(PxConstraintFlag::eBROKEN); }
+
+API void pxDisconnect(World* world, PxJoint* joint) noexcept
+{
+    auto it = std::find(world->joints.begin(), world->joints.end(), joint);
+    if (it == world->joints.end()) return;
+    joint->release();
+    *it = world->joints.back();
+    world->joints.pop_back();
 }

@@ -318,6 +318,85 @@ Measure("128 falling bodies over 600 steps", () =>
     }
 });
 
+Measure("All-hit ray, sweeps, overlaps and filters", () =>
+{
+    using var world = new SceneWorld();
+    var colliders = Enumerable.Range(0, 100).Select(i =>
+    {
+        var item = Shape(world, new(0, 0, -i * 3), movable: false).Get<Collider>()!;
+        item.Layer = i % 2;
+        item.IsTrigger = i % 4 == 0;
+        return item;
+    }).ToArray();
+    using var engine = Play(world);
+    var physics = world.Physics;
+    Vector3 origin = new(0, 0, 5);
+    foreach (var shape in new[] { QueryShape.Sphere(0.4f), QueryShape.Capsule(0.4f, 2), QueryShape.Box(new(0.8f)) })
+    {
+        var sweep = physics.Sweep(shape, origin, -Vector3.UnitZ * 310);
+        Check(sweep.Length == 100 && Math.Abs(sweep[0].Distance - 4.1) < 0.01);
+        for (int i = 0; i < 100; i++) Check(sweep[i].Collider == colliders[i]);
+        Check(physics.Overlap(shape, default).Length == 1);
+        Check(physics.Overlap(shape, default, triggers: false).Length == 0);
+        Check(physics.Sweep(shape, origin, -Vector3.UnitZ * 310, 1, false, colliders[2]).Length == 24);
+    }
+    Check(physics.Overlap(QueryShape.Box(new(1, 1, 600)), default).Length == 100);
+    Check(physics.RaycastAll(origin, -Vector3.UnitZ, 310, 2).Length == 50);
+    Check(physics.RaycastAll(origin, -Vector3.UnitZ, 310, triggers: false)[0].Collider == colliders[1]);
+    Reject<ArgumentException>(() => physics.Overlap(default, default));
+    Reject<ArgumentOutOfRangeException>(() => QueryShape.Capsule(1, 1));
+    Reject<ArgumentOutOfRangeException>(() => physics.Sweep(QueryShape.Sphere(1), origin, default));
+    Reject<ArgumentOutOfRangeException>(() => physics.RaycastAll(origin, -Vector3.UnitZ, 0));
+});
+
+Measure("Constraints, drives, breakage, reattachment and release", () =>
+{
+    foreach (var kind in Enum.GetValues<JointKind>())
+    {
+        using var world = new SceneWorld();
+        var ball = Shape(world, default);
+        var link = world.Add<Joint>(ball);
+        link.Kind = kind;
+        link.Limits = true;
+        link.MotorDegreesPerSecond = 60;
+        link.MotorTorque = 100;
+        link.Stiffness = 500;
+        link.Damping = 50;
+        using var engine = Play(world);
+        for (int i = 0; i < 180; i++) engine.Tick(Step);
+        Check(world.Physics.JointCount == 1);
+        Check(Math.Abs(ball.Transform.Position.Y) < (kind == JointKind.Distance ? 1.1 : 0.01));
+        if (kind == JointKind.Hinge) Check(Math.Abs(ball.Transform.Rotation.X) > 0.001f);
+        link.Enabled = false;
+        engine.Tick(Step);
+        Check(world.Physics.JointCount == 0 && ball.Transform.Position.Y < 0);
+        var anchor = Shape(world, new(0, 3, 0), movable: false);
+        link.Enabled = true;
+        link.Connected = anchor;
+        link.ConnectedAnchor = new(0, -3, 0);
+        engine.Tick(Step);
+        Check(world.Physics.JointCount == 1);
+        anchor.Get<Collider>()!.Size *= 2;
+        engine.Tick(Step);
+        Check(world.Physics.JointCount == 1);
+        world.Delete(anchor);
+        engine.Tick(Step);
+        Check(world.Physics.JointCount == 0 && !link.Enabled && link.Connected == null);
+    }
+    using var scene = new SceneWorld();
+    var joint = scene.Add<Joint>(Shape(scene, default));
+    joint.BreakForce = 0.1f;
+    int broke = 0;
+    joint.Broke += () => broke++;
+    using var host = Play(scene);
+    for (int i = 0; i < 10; i++) host.Tick(Step);
+    Check(joint.Broken && broke == 1 && scene.Physics.JointCount == 0);
+    joint.BreakForce = 0;
+    joint.Repair();
+    host.Tick(Step);
+    Check(!joint.Broken && scene.Physics.JointCount == 1);
+});
+
 [EngineType("Kick")]
 public sealed class Kick : ScriptComponent
 {

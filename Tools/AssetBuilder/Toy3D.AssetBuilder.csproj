@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <AssemblyMetadata Include="PlayerProject" Value="$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../../Toy3D.csproj'))" />
     <ProjectReference Include="../../Assets/Toy3D.Assets.csproj" />
     <ProjectReference Include="../../Scene/Toy3D.SceneGraph.csproj" />
     <ProjectReference Include="../ShaderCompiler/Toy3D.ShaderCompiler.csproj" />

@@ -110,6 +110,7 @@ internal sealed partial class StudioInspector : StudioPanel
         Offer<Spin>();
         Offer<Collider>();
         Offer<RigidBody>();
+        Offer<Joint>();
         if (nodes.Length == 1)
         {
             Offer<Coast>();
@@ -242,9 +243,10 @@ internal sealed partial class StudioInspector : StudioPanel
                 }
             }));
         }
-        if (type == typeof(Material) || type == typeof(Camera))
+        if (type == typeof(Material) || type == typeof(Camera) || type == typeof(GameObject))
         {
             EngineObject[] options = type == typeof(Material) ? Studio.World.Materials.ToArray() :
+                type == typeof(GameObject) ? Studio.World.Nodes.ToArray() :
                 Studio.World.Nodes.Select(n => n.Get<Camera>()).OfType<Camera>().ToArray();
             return Choice(["None", .. options.Select(o => o is Camera c ? c.Node.Name : o.Name)],
                 Array.IndexOf(options, value) + 1, i => Set(i == 0 ? null : options[i - 1]));

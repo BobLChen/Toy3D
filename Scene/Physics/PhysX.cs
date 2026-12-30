@@ -39,6 +39,10 @@ internal static class PhysX
     [StructLayout(LayoutKind.Sequential)]
     internal readonly record struct Hit(uint Id, float Distance, Vector3 Point, Vector3 Normal);
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal readonly record struct JointData(Pose First, Pose Second, JointKind Kind, uint Flags, float Minimum,
+        float Maximum, float Stiffness, float Damping, float Speed, float Torque, float BreakForce, float BreakTorque);
+
     internal sealed class World : SafeHandleZeroOrMinusOneIsInvalid
     {
         public World() : base(true) { }
@@ -62,6 +66,11 @@ internal static class PhysX
     [DllImport(Library)] internal static extern int pxStep(World world, float seconds);
     [DllImport(Library)] internal static extern int pxRead(nint actor, out State state);
     [DllImport(Library)] internal static extern void pxEvent(World world, int index, out Contact contact);
+    [DllImport(Library)] internal static extern nint pxConnect(World world, nint a, nint b, in JointData data);
+    [DllImport(Library)] internal static extern int pxBroken(nint joint);
+    [DllImport(Library)] internal static extern void pxDisconnect(World world, nint joint);
+    [DllImport(Library)] internal static extern int pxQuery(World world, in Pose pose, int shape, in Vector3 dimensions,
+        in Vector3 direction, float distance, int mask, [Out] Hit[] hits, int capacity);
     [DllImport(Library)] internal static extern int pxRaycast(World world, in Vector3 origin, in Vector3 direction,
         float distance, int mask, out Hit hit);
 }

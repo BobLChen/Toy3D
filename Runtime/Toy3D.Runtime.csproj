@@ -33,9 +33,11 @@
     <VulkanShader Include="../resources/*.shader" />
     <ShaderLibrarySource Include="../Shaders/*.cs" />
     <VulkanSource Include="../resources/**/*.glsl;../resources/**/*.inc" />
-    <None Include="@(VulkanSource)" Link="resources/%(RecursiveDir)%(Filename)%(Extension)"
+    <None Condition="'$(Toy3DShipping)' != 'true'" Include="@(VulkanSource)" Link="resources/%(RecursiveDir)%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="@(VulkanShader);../resources/vulkan-profiles.json" Link="resources/%(Filename)%(Extension)"
+    <None Condition="'$(Toy3DShipping)' != 'true'" Include="@(VulkanShader)" Link="resources/%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../resources/vulkan-profiles.json" Link="resources/%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" />
     <UpToDateCheckInput Include="@(VulkanShader);@(VulkanSource)" />
