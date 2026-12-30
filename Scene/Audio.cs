@@ -28,6 +28,7 @@ public sealed class AudioSource : ScriptComponent
     [EngineProperty(Minimum = 0)] public float NoiseRadius { get; set; }
     [EngineProperty] public int OcclusionLayers { get; set; }
     [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float ReverbSend { get; set; }
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float LowFrequencySend { get; set; }
     [EngineProperty] public bool Spatial { get; set; } = true;
     [EngineProperty(Minimum = 0, Maximum = 2, Step = 0.01)] public float Volume { get; set; } = 1;
     [EngineProperty(Minimum = 0.1, Maximum = 4, Step = 0.05)] public float Pitch { get; set; } = 1;
@@ -44,7 +45,7 @@ public sealed class AudioSource : ScriptComponent
     public int BufferedBytes => Stream?.BufferedBytes ?? Lease?.Value.Samples.Length * sizeof(float) ?? 0;
     public double Duration => Lease?.Value.Duration ?? (Stream != null ? (double)Stream.Frames / Stream.SampleRate : 0);
     public double Time => Playing ? Volatile.Read(ref Cursor) / (Stream?.SampleRate ?? Lease!.Value.SampleRate) : 0;
-    internal float LowPass;
+    internal float LowPass, BassA, BassB;
     internal AudioStream? Stream;
     internal AssetLease<AudioClip>? Lease;
     internal double Cursor;
@@ -107,14 +108,15 @@ public sealed class AudioSource : ScriptComponent
             if (mixer.OutputEnabled) Stream?.PrepareWindow((int)Cursor, Loop);
             Completed = false;
             PlaybackError = null;
-            LowPass = 0;
+            LowPass = BassA = BassB = 0;
         }
     }
 
     internal void Validate()
     {
         if (!Enum.IsDefined(Bus) || !(MinDistance > 0 && MaxDistance > MinDistance && float.IsFinite(MaxDistance) &&
-            NoiseRadius >= 0 && float.IsFinite(NoiseRadius) && ReverbSend is >= 0 and <= 1 && Volume is >= 0 and <= 2 && Pitch is >= 0.1f and <= 4))
+            NoiseRadius >= 0 && float.IsFinite(NoiseRadius) && ReverbSend is >= 0 and <= 1 &&
+            LowFrequencySend is >= 0 and <= 1 && Volume is >= 0 and <= 2 && Pitch is >= 0.1f and <= 4))
             throw new InvalidDataException("Invalid audio source.");
     }
 
@@ -125,7 +127,7 @@ public sealed class AudioSource : ScriptComponent
         Stream?.Dispose();
         Stream = null;
         TimelineOwner = null;
-        LowPass = 0;
+        LowPass = BassA = BassB = 0;
         Occluded = false;
         Lease?.Dispose();
         Lease = null;
@@ -135,7 +137,7 @@ public sealed class AudioSource : ScriptComponent
 }
 
 internal readonly record struct MixParameters(bool Active, bool Loop, bool Spatial, bool Occluded,
-    float Left, float Right, float ReverbSend, double Step);
+    float Left, float Right, float ReverbSend, float LowFrequencySend, float Azimuth, double Step);
 
 public sealed class AudioMixer
 {
@@ -172,14 +174,20 @@ public sealed class AudioMixer
     }
     public string PreferredOutput { get; private set; } = "";
     public string? ActiveOutput => _device?.Output;
+    public SpeakerLayout PreferredLayout { get; private set; } = SpeakerLayout.Stereo;
+    public SpeakerLayout? ActiveLayout => _device?.Layout;
     public static string[] Outputs() => WaveDevice.Outputs().Keys.ToArray();
 
     /// <summary>An empty name selects the system default. Missing outputs fall back to that default.</summary>
-    public void SelectOutput(string name)
+    public void SelectOutput(string name) => SelectOutput(name, PreferredLayout);
+
+    public void SelectOutput(string name, SpeakerLayout layout)
     {
+        if (!Enum.IsDefined(layout)) throw new ArgumentOutOfRangeException(nameof(layout));
         if (name == null || name.Length > 96 || name.Any(char.IsControl)) throw new ArgumentException("Invalid output name.");
-        if (name == PreferredOutput) return;
+        if (name == PreferredOutput && layout == PreferredLayout) return;
         PreferredOutput = name;
+        PreferredLayout = layout;
         ResetOutput();
     }
 
@@ -237,6 +245,9 @@ public sealed class AudioMixer
         var ear = Listener?.Node ?? _world?.ActiveCamera?.Node;
         var listener = ear?.World ?? Matrix4x4.Identity;
         var right = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitX, listener));
+        var forward = Vector3.Normalize(Vector3.TransformNormal(-Vector3.UnitZ, listener));
+        if (!float.IsFinite(right.LengthSquared() + forward.LengthSquared()))
+            throw new InvalidDataException("Invalid listener orientation.");
         for (int v = _voices.Count - 1; v >= 0; v--)
         {
             var voice = _voices[v];
@@ -246,12 +257,15 @@ public sealed class AudioMixer
             var stream = voice.Stream;
             int rate = stream?.SampleRate ?? clip!.SampleRate;
             float leftGain = voice.Volume * _gain[(int)voice.Bus], rightGain = leftGain;
+            float azimuth = 0;
             voice.Occluded = false;
             if (voice.Spatial)
             {
                 var delta = voice.Node.World.Translation - listener.Translation;
                 float distance = delta.Length();
                 float pan = distance < 1e-6f ? 0 : Math.Clamp(Vector3.Dot(delta / distance, right), -1, 1);
+                if (distance > 1e-6f)
+                    azimuth = float.RadiansToDegrees(MathF.Atan2(Vector3.Dot(delta, right), Vector3.Dot(delta, forward)));
                 float gain = 1 - Math.Clamp((distance - voice.MinDistance) / (voice.MaxDistance - voice.MinDistance), 0, 1);
                 if (voice.OcclusionLayers != 0 && distance > 1e-4f && gain > 0)
                 {
@@ -270,7 +284,8 @@ public sealed class AudioMixer
             }
             bool timed = voice.TimelineOwner != null;
             double step = (double)rate * (timed ? voice.TimelineRate : voice.Pitch) / SampleRate;
-            states[v] = new(true, !timed && voice.Loop, voice.Spatial, voice.Occluded, leftGain, rightGain, voice.ReverbSend, step);
+            states[v] = new(true, !timed && voice.Loop, voice.Spatial, voice.Occluded, leftGain, rightGain,
+                voice.ReverbSend, voice.LowFrequencySend, azimuth, step);
         }
         lock (Gate)
         {
@@ -291,8 +306,8 @@ public sealed class AudioMixer
             {
                 if (_device == null)
                 {
-                    _device = new WaveDevice(PreferredOutput, this, _paused);
-                    _engine!.Log(LogSeverity.Info, "Audio", "Windows PCM · 48 kHz stereo");
+                    _device = new WaveDevice(PreferredOutput, PreferredLayout, this, _paused);
+                    _engine!.Log(LogSeverity.Info, "Audio", $"Windows PCM · 48 kHz · {(int)_device.Layout} channels (requested {(int)PreferredLayout})");
                 }
                 if (_device.Failure is { } failure)
                     throw new IOException("Audio worker stopped: " + failure.Message, failure);
@@ -314,49 +329,53 @@ public sealed class AudioMixer
         while (frames > 0 && (Voices > 0 || ReverbActive))
         {
             int count = Math.Min(frames, silent.Length / 2);
-            if (!MixOutput(silent[..(count * 2)])) break;
+            if (!MixOutput(silent[..(count * 2)], SpeakerLayout.Stereo)) break;
             frames -= count;
         }
         Retire();
     }
 
     /// <summary>Deterministic offline mix. May wait for a requested stream page.</summary>
-    public void Mix(Span<float> stereo) => Mix(stereo, realtime: false);
+    public void Mix(Span<float> stereo) => Mix(stereo, SpeakerLayout.Stereo, realtime: false);
+    public void Mix(Span<float> samples, SpeakerLayout layout) => Mix(samples, layout, realtime: false);
 
     /// <summary>Keep other voices running if a page is late. Resume the delayed voice from the missing frame.</summary>
-    public void MixRealtime(Span<float> stereo) => Mix(stereo, realtime: true);
+    public void MixRealtime(Span<float> stereo) => Mix(stereo, SpeakerLayout.Stereo, realtime: true);
+    public void MixRealtime(Span<float> samples, SpeakerLayout layout) => Mix(samples, layout, realtime: true);
 
-    private void Mix(Span<float> stereo, bool realtime)
+    private void Mix(Span<float> samples, SpeakerLayout layout, bool realtime)
     {
-        if (stereo.Length % 2 != 0) throw new ArgumentException("Invalid stereo buffer.");
+        if (!Enum.IsDefined(layout)) throw new ArgumentOutOfRangeException(nameof(layout));
+        if (samples.Length % (int)layout != 0) throw new ArgumentException("Invalid interleaved audio buffer.");
         Retire();
         Publish();
         lock (Gate)
         {
-            while (stereo.Length > 0)
+            while (samples.Length > 0)
             {
-                int length = Math.Min(stereo.Length, 2048);
-                MixBlock(stereo[..length], realtime);
-                stereo = stereo[length..];
+                int length = Math.Min(samples.Length, 1024 * (int)layout);
+                MixBlock(samples[..length], layout, realtime);
+                samples = samples[length..];
             }
         }
         Retire();
     }
 
-    internal bool MixOutput(Span<float> stereo)
+    internal bool MixOutput(Span<float> samples, SpeakerLayout layout)
     {
         lock (Gate)
         {
-            if (!MixBlock(stereo, true)) return false;
-            Interlocked.Add(ref _mixedFrames, stereo.Length / 2);
+            if (!MixBlock(samples, layout, true)) return false;
+            Interlocked.Add(ref _mixedFrames, samples.Length / (int)layout);
             return true;
         }
     }
 
-    private bool MixBlock(Span<float> stereo, bool realtime)
+    private bool MixBlock(Span<float> samples, SpeakerLayout layout, bool realtime)
     {
-        stereo.Clear();
-        Span<float> send = stackalloc float[stereo.Length / 2];
+        samples.Clear();
+        int stride = (int)layout;
+        Span<float> send = stackalloc float[samples.Length / stride];
         send.Clear();
         bool active = _room?.Active == true;
         for (int v = _voices.Count - 1; v >= 0; v--)
@@ -370,11 +389,16 @@ public sealed class AudioMixer
             int channels = stream?.Channels ?? clip!.Channels;
             int frames = voice.SectionEnd;
             float leftGain = parameters.Left, rightGain = parameters.Right;
+            float gain = parameters.Spatial ? MathF.Sqrt(leftGain * leftGain + rightGain * rightGain) : leftGain;
+            var pair = parameters.Spatial && stride > 2 ? SpeakerPair.Surround(layout, parameters.Azimuth, gain) :
+                new SpeakerPair(0, 1, leftGain, rightGain);
+            float bass = stride > 2 ? parameters.LowFrequencySend * gain : 0;
+            if (bass == 0) voice.BassA = voice.BassB = 0;
             double step = parameters.Step;
             if (parameters.ReverbSend > 0) _room ??= new();
             double cursor = voice.Cursor;
             int ready = realtime && stream != null ? 0 : frames;
-            for (int i = 0; i < stereo.Length; i += 2)
+            for (int i = 0, frame = 0; i < samples.Length; i += stride, ++frame)
             {
                 int a = (int)cursor;
                 if (a >= ready)
@@ -388,7 +412,7 @@ public sealed class AudioMixer
                     }
                     if (a >= ready)
                     {
-                        Interlocked.Add(ref voice.Starved, (stereo.Length - i) / 2);
+                        Interlocked.Add(ref voice.Starved, send.Length - frame);
                         break;
                     }
                 }
@@ -402,9 +426,17 @@ public sealed class AudioMixer
                     voice.LowPass += (mono - voice.LowPass) * (parameters.Occluded ? 0.12f : 1);
                     left = rightSample = voice.LowPass;
                 }
-                send[i / 2] += (left * leftGain + rightSample * rightGain) * 0.5f * parameters.ReverbSend;
-                stereo[i] += left * leftGain;
-                stereo[i + 1] += rightSample * rightGain;
+                send[frame] += (left * leftGain + rightSample * rightGain) * 0.5f * parameters.ReverbSend;
+                samples[i + pair.A] += left * pair.GainA;
+                samples[i + pair.B] += rightSample * pair.GainB;
+                if (bass > 0)
+                {
+                    // Two cascaded 120 Hz one-pole filters, 1 - exp(-2*pi*120/48000).
+                    const float cutoff = 0.01558524f;
+                    voice.BassA += ((left + rightSample) * 0.5f - voice.BassA) * cutoff;
+                    voice.BassB += (voice.BassA - voice.BassB) * cutoff;
+                    samples[i + 3] += bass * voice.BassB;
+                }
                 cursor += step;
                 if (cursor < frames) continue;
                 if (!parameters.Loop) { cursor = frames; voice.Completed = true; break; }
@@ -416,8 +448,8 @@ public sealed class AudioMixer
             }
             Volatile.Write(ref voice.Cursor, cursor);
         }
-        _room?.Mix(send, stereo);
-        for (int i = 0; i < stereo.Length; i++) stereo[i] = Math.Clamp(stereo[i] * _outputGain, -1, 1);
+        _room?.Mix(send, samples, stride);
+        for (int i = 0; i < samples.Length; i++) samples[i] = Math.Clamp(samples[i] * _outputGain, -1, 1);
         return active;
     }
 

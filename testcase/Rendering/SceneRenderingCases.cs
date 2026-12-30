@@ -208,6 +208,7 @@ internal static class SceneRenderingCases
         Click("save");
         Check(gameSession.HasSave(1));
         Click("language/1");
+        Click("layout/2");
         Click("output");
         Check(menu.Canvas.MenuOpen);
         menu.Canvas.Key(Toy3D.UI.UiKey.Enter);
@@ -215,12 +216,13 @@ internal static class SceneRenderingCases
         menu.Canvas.Key(Toy3D.UI.UiKey.Down);
         menu.Canvas.Key(Toy3D.UI.UiKey.Enter);
         Click("apply");
-        Check(applied is { Language: "zh", FrameLimit: 90 });
+        Check(applied is { Language: "zh", FrameLimit: 90, Speakers: SpeakerLayout.Surround71 });
         Draw("preferences");
         player.Transform.Position = Vector3.One;
         Click("load");
         engine.Tick(0);
         Check(!menu.Visible && !engine.Paused && gameSession.World != world);
+        Check(gameSession.World.Audio.PreferredLayout == SpeakerLayout.Surround71);
         Check(gameSession.World.Find<GameObject>(player.Id)!.World.Translation.Z > 3.5f);
         Check(gameSession.World.Nodes.Count(n => n.Get<Collectible>() != null && n.Active) == 3);
         Draw("restored");

@@ -42,6 +42,11 @@ if (args is ["--streaming"])
     Measure("Streaming cells", StreamingCases.Run);
     return;
 }
+if (args is ["--surround"])
+{
+    Measure("Surround panning, bass sends and format changes", SurroundCases.Run);
+    return;
+}
 if (args is ["--audio-output"])
 {
     Measure("Windows 48 kHz output, selection and fallback", OpusCases.Output);
@@ -83,6 +88,7 @@ Measure("Windows release verification, ZIP and content patch", ReleaseCases.Run)
 Measure("Scene switching, scoped saves and rollback", Saves);
 Measure("Versioned saves, checksums, opt-in transfer and incompatible parents", SaveCases.Upgrade);
 Measure("Spatial audio, resampling, buses and release", Sound);
+Measure("Surround panning, bass sends and format changes", SurroundCases.Run);
 Measure("Streamed PCM, page boundaries, occlusion and reverb", StreamedSound);
 Measure("Non-blocking PCM and Opus paging, pitch, loops, starvation and stop", RealtimeAudioCases.Run);
 Measure("Paged Opus, rate conversion, seeking, quality and malformed packets", OpusCases.Run);
@@ -419,8 +425,10 @@ static void Saves()
     using var engine = new Toy3D.Core.EngineHost();
     engine.Add(game);
     engine.Start();
-    game.Configure(new(1920, 1080, 144, false, 0.4f, "zh", "Preferred endpoint"));
-    Check(game.World.Audio.PreferredOutput == "Preferred endpoint");
+    Check(game.Settings.Speakers == SpeakerLayout.Stereo);
+    game.Configure(new(1920, 1080, 144, false, 0.4f, "zh", "Preferred endpoint", SpeakerLayout.Surround71));
+    Reject<InvalidDataException>(() => game.Configure(new(Speakers: (SpeakerLayout)7)));
+    Check(game.World.Audio.PreferredOutput == "Preferred endpoint" && game.World.Audio.PreferredLayout == SpeakerLayout.Surround71);
     Reject<InvalidDataException>(() => game.Configure(new(AudioOutput: "\t")));
     Reject<InvalidDataException>(() => game.Configure(new(1)));
     Reject<ArgumentOutOfRangeException>(() => game.Save(-1));
@@ -432,7 +440,7 @@ static void Saves()
     Reject<InvalidOperationException>(() => game.Restart());
     engine.Tick(0);
     Check(game.World.Settings.Name == "Second" && game.World.Session == game && game.World.Input == initial.Input);
-    Check(game.World.Audio.PreferredOutput == "Preferred endpoint");
+    Check(game.World.Audio.PreferredOutput == "Preferred endpoint" && game.World.Audio.PreferredLayout == SpeakerLayout.Surround71);
     game.World.Nodes[0].Active = false;
     game.Save(1);
     game.Restart();
@@ -456,7 +464,7 @@ static void Saves()
     Check(!game.Switching && loadError is InvalidDataException && game.ScenePath == "Second.toy3d");
     var reopened = new GameSession(initial, assets, project, temp.Root);
     Check(reopened.Settings.Language == "zh" && reopened.Settings.Volume == 0.4f &&
-        reopened.Settings.AudioOutput == "Preferred endpoint");
+        reopened.Settings.AudioOutput == "Preferred endpoint" && reopened.Settings.Speakers == SpeakerLayout.Surround71);
 }
 
 static void Cook()

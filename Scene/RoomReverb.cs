@@ -22,7 +22,7 @@ internal sealed class RoomReverb
     private int _tail;
     public bool Active => _tail > 0;
 
-    public void Mix(ReadOnlySpan<float> send, Span<float> stereo)
+    public void Mix(ReadOnlySpan<float> send, Span<float> samples, int stride)
     {
         for (int i = 0; i < send.Length; i++)
         {
@@ -34,8 +34,19 @@ internal sealed class RoomReverb
             _b.Write(x, a - b + c - d);
             _c.Write(x, a + b - c - d);
             _d.Write(-x, a - b - c + d);
-            stereo[2 * i] += (a + c) * 0.22f;
-            stereo[2 * i + 1] += (b - d) * 0.22f;
+            int offset = stride * i;
+            samples[offset] += (a + c) * 0.22f;
+            samples[offset + 1] += (b - d) * 0.22f;
+            if (stride > 2)
+            {
+                samples[offset + 4] += (b + d) * 0.15f;
+                samples[offset + 5] += (a - c) * 0.15f;
+            }
+            if (stride == 8)
+            {
+                samples[offset + 6] += (a - b) * 0.12f;
+                samples[offset + 7] += (c + d) * 0.12f;
+            }
             _tail--;
         }
     }

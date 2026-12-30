@@ -12,7 +12,7 @@ internal static class OpusCases
         public Stream OpenRead(AssetRecord record) => new MemoryStream(bytes, false);
     }
 
-    private static AssetManager Memory(Guid id, byte[] bytes)
+    internal static AssetManager Memory(Guid id, byte[] bytes)
     {
         var record = new AssetRecord(id, "Clip.wav", AssetKind.Audio, new string('A', 64), new string('B', 64),
             bytes.Length, [], AssetStorage.Library);
@@ -88,6 +88,16 @@ internal static class OpusCases
         }
         Console.WriteLine($"[Audio] {names.Length} outputs · {supported} accepted 48 kHz stereo");
         Check(supported > 0);
+        foreach (var layout in new[] { SpeakerLayout.Surround51, SpeakerLayout.Surround71, SpeakerLayout.Stereo })
+        {
+            mixer.SelectOutput("", layout);
+            Check(!mixer.DeviceOpen && mixer.ActiveLayout == null);
+            long before = mixer.MixedFrames;
+            engine.Tick(0.02);
+            Check(mixer.DeviceOpen && mixer.ActiveLayout is { } actual && Enum.IsDefined(actual) && (int)actual <= (int)layout);
+            Check(SpinWait.SpinUntil(() => mixer.MixedFrames >= before + 4096, 3000));
+            Console.WriteLine($"[Audio] Requested {(int)layout} channels, opened {(int)mixer.ActiveLayout!.Value}");
+        }
         mixer.SelectOutput("Unavailable test endpoint");
         engine.Tick(0.02);
         Check(mixer.DeviceOpen && mixer.ActiveOutput == "" && voice.Playing);

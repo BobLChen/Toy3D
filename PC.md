@@ -8,7 +8,7 @@
 | 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 点光、聚光、[局部光阴影](#局部光与特效)和网格粒子，Inspector 可配置和试发射。尚缺材质图、粒子节点图和渲染调试器 |
 | [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色、五种关节、网格碰撞、四轮车、[布料自碰撞](Scene/Physics/Cloth.SelfCollision.cs)、[风吹布料与分级破碎](Examples/Physics/README.md#布料和破碎)。对照 [UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)，尚缺布料撕裂和任意网格切割 |
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、[GPU 和 CPU 蒙皮](Runtime/SceneRenderer.Skinning.cs)、渐进形态动画、双骨骼 IK、Editor 拖动、[一维混合树](Scene/AnimationPlayer.Blend.cs)、[二维混合空间](Scene/BlendSpace2D.cs)、[骨骼动画重定向](Tools/AssetBuilder/AnimationRetargeter.cs)。已支持[足底贴地和锁定](Scene/TwoBoneIK.Foot.cs)，还缺全身 IK |
-| [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | WAV、48 kHz 立体声、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、可选 Opus 压缩、异步流式解码、[独立混音线程](Scene/WaveDevice.cs)、设备选择和重连。缺多声道环绕输出 |
+| [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | WAV、48 kHz 立体声和 [5.1 / 7.1 环绕声](#环绕声)、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、可选 Opus 压缩、异步流式解码、[独立混音线程](Scene/WaveDevice.cs)、设备选择和重连。尚缺多声道源文件导入和耳机 HRTF |
 | [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 四套本地动作映射、独立手柄轴与按键、重绑定、Game 视图键鼠、[本地分屏](#本地分屏)。手柄仍需实机回归 |
 | [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、[Recast 多边形导航](#多边形导航)、局部避让、视野、听觉、巡逻、追踪、C# 行为树、可视化编排、逐节点执行状态、[共享黑板](Scene/Blackboard.cs)和路径调试。尚缺跨区导航和跳跃连接 |
 | [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | TCP 主机、专服、客户端、[TLS 邀请](Scene/Multiplayer.Security.cs)、受限输入、变换和激活同步、平滑、重连、动态预制体、角色输入预测和校正。缺个人账户、匹配、中继和完整世界回滚 |
@@ -88,6 +88,14 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 - [角色预测](Scene/Multiplayer.Prediction.cs) 默认用于客户端拥有的角色。客户端用本地胶囊查询立即移动，收到快照后恢复服务器位置和竖直速度，重放未确认的输入，最多保留 120 条。远端角色按 Smoothing Seconds 平滑。可在 Network Transform 中关闭 Predict Movement。预测只覆盖本地移动，不回滚整个 PhysX 世界。
 - [动态预制体](Scene/Multiplayer.Spawning.cs) 由服务器通过 `world.Network.Spawn(prefabId, pose)` 生成，`pose` 使用 `Transform3`。每次会话最多同时存在 128 个动态根对象。它们的 NetworkTransform.SpawnId 可传给 `FindSpawn`。动态对象从打包资源创建，按根节点同步位姿和激活状态，子节点保持预制体内的层级。根对象不分配玩家槽位，保持在场景顶层。服务器调用 `Despawn(root)` 或删除根对象后，下个快照会让所有客户端移除它。晚加入的玩家会收到完整列表。[联网用例](testcase/Assets/NetworkCases.cs) 覆盖批量生成、销毁、晚加入和预制体版本不一致。
 
+### 环绕声
+
+在 Player 按 Esc，选择扬声器布局后应用，也可在 Editor 的 Play 模式下使用 Audio mixer → Speakers 试听。默认立体声。在 [WinMM](Scene/WaveDevice.cs) 下使用 48 kHz、16 位交错 PCM，[WAVEFORMATEXTENSIBLE](https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible) 标记声道顺序。每个设备先尝试所选布局，7.1 打开失败后尝试 5.1，再回落到立体声。指定设备不可用时尝试系统默认输出。驱动接受多声道数据时仍有可能在系统或硬件中下混。
+
+- [空间声源](Scene/SpeakerLayout.cs) 先合成单声道，再按听者朝向和水平方位在相邻扬声器间等功率分配。双声道音乐等非空间声源保留前左和前右。Reverb Send 可送入混响，Low Frequency Send 控制经两级 120 Hz 低通送入 LFE 的比例，默认为 0。
+- `AudioMixer.Mix(samples, SpeakerLayout.Surround51)` 输出前左、前右、中置、LFE、环绕左、环绕右。`Surround71` 输出前左、前右、中置、LFE、后左、后右、侧左、侧右。MixRealtime 使用相同的布局。单参数接口始终返回立体声。活动设备格式看 ActiveLayout，首选格式看 PreferredLayout。
+- [声道用例](testcase/Assets/SurroundCases.cs) 扫描 361 个角度，检查声像、功率、听者旋转、低频发送、混响、静音和稳态托管分配。Windows 静音设备测试另行检查三种格式、暂停、重连、时钟与线程退出。
+
 ### 本地分屏
 
 在主相机添加 [Split Screen](Scene/SplitScreen.cs)。跟随模式按 Input Player 排序，每个编号取第一个启用输入的角色或车辆，沿用当前镜头的朝向、投影和视角，Distance 默认 12 米。关闭 Follow Players 可指定 Camera 2 至 4。禁用、重复和已删除的相机会被跳过。少于两个有效视角或进入联网会话，自动使用单屏。Scene 继续显示编辑相机，Game 和独立 Player 可以分屏。
@@ -163,7 +171,7 @@ Project 中选择 .prefab，点击 Add as streaming cell，或者在物体上添
 
 ## 单机场景与存档
 
-启用场景设置 Game Menu，从项目入口启动单机 Player 后按 Esc，运行时用自研 UI 绘制中英文菜单。窗口尺寸、全屏、帧率上限、主音量、音频输出和语言在应用后保存。联机与 Editor 不会弹出单机菜单。存储位置是 `%LOCALAPPDATA%\Toy3D\<启动场景资产 GUID>`，分别保存 Desktop.json 和独立的 Slot-N.save 文件。
+启用场景设置 Game Menu，从项目入口启动单机 Player 后按 Esc，运行时用自研 UI 绘制中英文菜单。窗口尺寸、全屏、帧率上限、主音量、音频输出、扬声器布局和语言在应用后保存。联机与 Editor 不会弹出单机菜单。存储位置是 `%LOCALAPPDATA%\Toy3D\<启动场景资产 GUID>`，分别保存 Desktop.json 和独立的 Slot-N.save 文件。
 
 [GameSession](Scene/GameSession.cs) 从 `Node.Scene.Session` 访问。OpenScene 接受目录中的相对场景路径，先解析，进入下个引擎更新时启动新场景，成功后释放旧模拟。启动失败保留原场景，触发 LoadFailed。脚本可调用 Save、Load、Restart。菜单提供三个槽，接口支持 1 至 9。存档保存带序列化标记的场景字段和当前资源修订，采用原子写入。角色位置、拾取物激活状态等可以恢复。原生求解器缓存、音频播放光标和未序列化脚本变量在恢复时重新初始化。新存档使用格式 2，末尾保存文件头和场景内容的 SHA-256，用于发现损坏。仍可读格式 1。场景数据上限为 16 MB。
 
@@ -177,6 +185,7 @@ Project 中选择 .prefab，点击 Add as streaming cell，或者在物体上添
 dotnet build Toy3D.slnx -c Release
 dotnet run --project testcase/Assets -c Release
 dotnet run --project testcase/Assets -c Release -- --realtime-audio
+dotnet run --project testcase/Assets -c Release -- --surround
 dotnet run --project testcase/Assets -c Release -- --audio-output
 dotnet run --project testcase/Assets -c Release -- --blend
 dotnet run --project testcase/Assets -c Release -- --retarget

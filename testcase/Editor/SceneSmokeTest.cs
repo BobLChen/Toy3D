@@ -273,6 +273,11 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
         var devices = inspector.GetVisualDescendants().OfType<ComboBox>().Single(b => b.Tag as string == "Audio output");
         Check(devices.Items.Count == AudioMixer.Outputs().Length + 1, "Audio devices");
+        var speakers = inspector.GetVisualDescendants().OfType<ComboBox>().Single(b => b.Tag as string == "Speaker layout");
+        speakers.SelectedIndex = 1;
+        Check(studio.World.Audio.PreferredLayout == SpeakerLayout.Surround51, "Preview surround output");
+        speakers.SelectedIndex = 0;
+        Check(studio.World.Audio.PreferredLayout == SpeakerLayout.Stereo, "Restore stereo");
         var slider = inspector.GetVisualDescendants().OfType<Slider>().Single(s => s.Tag as string == "Animation time");
         slider.Value = 0.9;
         var play = studio.World;

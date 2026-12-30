@@ -21,6 +21,7 @@ internal sealed class GameMenu : IDisposable
     public bool Visible { get; private set; }
     private static readonly (int W, int H)[] Sizes = [(1280, 720), (1600, 900), (1920, 1080), (2560, 1440), (3840, 2160)];
     private static readonly string[] Labels = Sizes.Select(s => $"{s.W} × {s.H}").ToArray();
+    private static readonly SpeakerLayout[] Layouts = Enum.GetValues<SpeakerLayout>();
     private static readonly int[] Caps = [30, 60, 90, 120, 144, 165, 240];
     private static readonly string[] Rates = Caps.Select(i => $"{i} FPS").ToArray();
 
@@ -81,7 +82,7 @@ internal sealed class GameMenu : IDisposable
     public void AddTo(SceneFrame frame, int width, int height)
     {
         if (!Visible) return;
-        _scale = Math.Min(2, Math.Min(width / 620f, height / 600f));
+        _scale = Math.Min(2, Math.Min(width / 620f, height / 640f));
         var size = new Vector2(width / _scale, height / _scale);
         var placement = CanvasPlacement.Screen(new(width, height), size, Vector2.Zero, _scale);
         frame.Overlays.Add(placement.Layer(Canvas.Render(size, _scale, _draw)));
@@ -92,8 +93,8 @@ internal sealed class GameMenu : IDisposable
         var t = c.Theme;
         var bounds = c.Bounds;
         c.Panel(bounds, new(4, 10, 21, 166));
-        float x = MathF.Round(bounds.Center.X - 220), y = MathF.Round(bounds.Center.Y - 281);
-        var panel = new Box(x, y, 440, 562);
+        float x = MathF.Round(bounds.Center.X - 220), y = MathF.Round(bounds.Center.Y - 302);
+        var panel = new Box(x, y, 440, 604);
         c.Shadow(panel, new(0, 0, 0, 110), 17, 23, new(0, 12));
         c.Panel(panel, t.Panel, 17);
         x += 25;
@@ -138,19 +139,22 @@ internal sealed class GameMenu : IDisposable
         int output = _draft.AudioOutput.Length == 0 ? 0 : Math.Max(0, Array.IndexOf(_outputs, _draft.AudioOutput, 1));
         c.DropDown("output", Row(355).End(238), _outputs, output, i =>
             _draft = _draft with { AudioOutput = i == 0 ? "" : _outputs[i] });
-        c.Label(Row(396), Text("Language", "语言"), 13, t.Muted);
-        c.Tabs("language", Row(396).End(238), ["English", "中文"], _draft.Language == "zh" ? 1 : 0,
+        c.Label(Row(396), Text("Speakers", "扬声器"), 13, t.Muted);
+        c.Tabs("layout", Row(396).End(238), [Text("Stereo", "立体声"), "5.1", "7.1"], Array.IndexOf(Layouts, _draft.Speakers),
+            i => _draft = _draft with { Speakers = Layouts[i] });
+        c.Label(Row(437), Text("Language", "语言"), 13, t.Muted);
+        c.Tabs("language", Row(437).End(238), ["English", "中文"], _draft.Language == "zh" ? 1 : 0,
             i => { _draft = _draft with { Language = i == 1 ? "zh" : "en" }; _status = ""; });
-        c.Label(Row(439).Left(250), _status, 12, t.Accent);
-        c.Button("apply", Row(439).End(126), Text("Apply settings", "应用设置"), () => Attempt(() =>
+        c.Label(Row(480).Left(250), _status, 12, t.Accent);
+        c.Button("apply", Row(480).End(126), Text("Apply settings", "应用设置"), () => Attempt(() =>
         {
             _game.Configure(_draft);
             _apply(_draft);
             _status = Text("Settings saved", "设置已保存");
         }));
-        c.Line(x, y + 488, x + 390, y + 488, t.Edge);
-        c.Button("exit", Row(505, 34).Left(120), Text("Exit", "退出"), _exit, flat: true);
-        c.Button("resume", Row(505, 34).End(238), Text("Resume     Esc", "继续游戏     Esc"), Resume, true);
+        c.Line(x, y + 529, x + 390, y + 529, t.Edge);
+        c.Button("exit", Row(546, 34).Left(120), Text("Exit", "退出"), _exit, flat: true);
+        c.Button("resume", Row(546, 34).End(238), Text("Resume     Esc", "继续游戏     Esc"), Resume, true);
     }
 
     public void Dispose()

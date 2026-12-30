@@ -7,13 +7,14 @@ using Toy3D.Core;
 namespace Toy3D.Scenes;
 
 public sealed record DesktopSettings(int Width = 1600, int Height = 900, int FrameLimit = 60,
-    bool Fullscreen = false, float Volume = 1, string Language = "en", string AudioOutput = "")
+    bool Fullscreen = false, float Volume = 1, string Language = "en", string AudioOutput = "",
+    SpeakerLayout Speakers = SpeakerLayout.Stereo)
 {
     internal void Validate()
     {
         if (Width is < 640 or > 8192 || Height is < 360 or > 8192 || FrameLimit is < 24 or > 500 ||
             !(Volume is >= 0 and <= 1) || Language is not ("en" or "zh") ||
-            AudioOutput == null || AudioOutput.Length > 96 || AudioOutput.Any(char.IsControl))
+            !Enum.IsDefined(Speakers) || AudioOutput == null || AudioOutput.Length > 96 || AudioOutput.Any(char.IsControl))
             throw new InvalidDataException("Invalid desktop preferences.");
     }
 }
@@ -70,7 +71,7 @@ public sealed class GameSession : IEngineModule
             JsonSerializer.SerializeToUtf8Bytes(settings, ProjectPaths.Json));
         Settings = settings;
         World.Audio.Master = settings.Volume;
-        World.Audio.SelectOutput(settings.AudioOutput);
+        World.Audio.SelectOutput(settings.AudioOutput, settings.Speakers);
     }
 
     public void Start(EngineHost engine)
@@ -78,7 +79,7 @@ public sealed class GameSession : IEngineModule
         _engine = engine;
         World.Session = this;
         World.Audio.Master = Settings.Volume;
-        World.Audio.SelectOutput(Settings.AudioOutput);
+        World.Audio.SelectOutput(Settings.AudioOutput, Settings.Speakers);
         _simulation.Start(engine);
     }
 
@@ -194,7 +195,7 @@ public sealed class GameSession : IEngineModule
         next.Session = this;
         next.Input = _input;
         next.Audio.Master = Settings.Volume;
-        next.Audio.SelectOutput(Settings.AudioOutput);
+        next.Audio.SelectOutput(Settings.AudioOutput, Settings.Speakers);
         next.Audio.OutputEnabled = World.Audio.OutputEnabled;
         try { simulation.Start(_engine); }
         catch (Exception error)
