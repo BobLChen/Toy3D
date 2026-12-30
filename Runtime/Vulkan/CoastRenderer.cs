@@ -357,7 +357,7 @@ internal sealed unsafe partial class CoastRenderer
         _worldChanged = _world.GeometryChanged;
         if (changed)
         {
-            if (_worldChanged && _world.Items.Count > 0) Upload(1, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_world.Items)), stage);
+            if (_world.InstancesChanged && _world.Items.Count > 0) Upload(1, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_world.Items)), stage);
             if (_world.Changes.Count > 0) Upload(2, MemoryMarshal.AsBytes(_world.Table.AsSpan()), stage, CoastTerrain.TableOffset * 16);
             if (_world.DirtyCount > 0)
                 Upload(2, MemoryMarshal.AsBytes(_world.Dirty.AsSpan(0, _world.DirtyCount)), stage, CoastTerrain.DirtyOffset * 16);

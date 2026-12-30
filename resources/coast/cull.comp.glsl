@@ -107,7 +107,8 @@ void main()
     }
     Item obj = objects.values[id];
     vec3 center = obj.bounds.xyz;
-    float r = obj.bounds.w;
+    // The sign of the radius masks only primary visibility. Hidden props can still cast shadows.
+    float r = abs(obj.bounds.w);
     uint kind = uint(obj.shape.w);
     bool cards = enabled(F_Impostor);
     if (kind == 3u) kind = 2u;
@@ -115,6 +116,7 @@ void main()
     uint phase = cmd.value.x;
     uint caster=kind==2u && cards && dist>=59.0 ? 3u : kind;
     if (phase != 2u && dist < 510.0 + r && (kind != 4u || dist < 22.0)) appendObject(caster + 6u, id);
+    if (obj.bounds.w < 0.0) return;
     bool occluder = kind == 0u || kind == 5u;
     if ((phase == 1u && !occluder) || (phase == 2u && occluder)) return;
     if (kind == 4u && dist > 43.0) return;

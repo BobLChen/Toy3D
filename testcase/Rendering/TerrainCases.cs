@@ -86,6 +86,24 @@ internal static class TerrainCases
             Seams(generated);
             generated.Update(from, world, library, false);
             Check(generated.Items.SequenceEqual(items));
+            // A slow worker crossed one boundary while the camera continued forward. Preserve its
+            // usable result, then replace it with the actual destination. A reversal still cancels.
+            int cancelled = generated.Cancelled, commits = 0;
+            generated.Update(to, world, library);
+            var ahead = to + Vector3.UnitX * 32;
+            start = Stopwatch.GetTimestamp();
+            while (generated.Loading)
+            {
+                generated.Update(ahead, world, library);
+                if (generated.Changes.Count > 0) commits++;
+                if (Stopwatch.GetElapsedTime(start).TotalSeconds > 10) throw new TimeoutException("Missing terrain updates.");
+                Thread.Sleep(1);
+            }
+            Check(commits == 2 && generated.Cancelled == cancelled);
+            Check(generated.Addresses.ToHashSet().SetEquals(TerrainLayout.At(ahead,true,true).Pages()));
+            generated.Update(to, world, library);
+            generated.Update(ahead, world, library, false);
+            Check(!generated.Loading && generated.Cancelled == cancelled+1 && generated.Changes.Count == 0);
             world.SetFeature(F.GeometryClipmap, false);
             generated.Update(from, world, library, false);
             Seams(generated);
@@ -272,6 +290,7 @@ internal static class TerrainCases
         c.SetFeature(F.PVS, false);
         Check(Difference(reference, Draw()) < 0.001);
         c.SetFeature(F.PVS, true);
+        CheckSecondaryVisibility();
         foreach (var f in new[] { F.WorldPartition, F.WorldStreaming, F.FloatingOrigin, F.PVS, F.Heightmap, F.TerrainLOD,
                      F.GeometryClipmap, F.VirtualTexture, F.RuntimeVirtualTexture, F.ProceduralGeneration, F.PCG })
         {
@@ -294,6 +313,44 @@ internal static class TerrainCases
             camera.Position = start + new Vector3(32 * (step + 1), 0, 0);
             Draw();
             Check(device.PageUpdates is > 0 and < CoastTerrain.Capacity && device.Statistics.ImageBytes == bytes);
+        }
+
+        void CheckSecondaryVisibility()
+        {
+            // Isolate PVS from frustum/depth rejection. Hidden objects must still occlude secondary rays.
+            bool gi = coast.Lighting.RayGI;
+            coast.Lighting.RayGI = true;
+            c.SetFeature(F.FrustumCulling, false);
+            c.SetFeature(F.OcclusionCulling, false);
+            using var readback = new RenderReadback(device, 13*32);
+            uint[] Groups(bool gpu, bool pvs)
+            {
+                c.SetFeature(F.GPUDriven, gpu);
+                c.SetFeature(F.PVS, pvs);
+                frame.Build(world, (float)w/h);
+                target.DrawScene(frame, capture: cmd => readback.Copy(cmd, device.Landscape!.DrawCommands));
+                var commands = readback.Read<uint>();
+                return Enumerable.Range(0,13).Select(i => commands[i*8+1]).ToArray();
+            }
+            var all = Groups(true,false);
+            var landscape = device.Landscape!;
+            var handle = landscape.RayStructure;
+            int builds = landscape.AccelerationBuilds, triangles = device.RayTriangles;
+            var reduced = Groups(true,true);
+            Check(device.HiddenCells > 0);
+            Check(reduced[6..12].SequenceEqual(all[6..12]) && all[6..12].Any(x => x > 0));
+            Check(reduced.Take(6).Sum(x => (long)x) < all.Take(6).Sum(x => (long)x));
+            Check(reduced.SequenceEqual(Groups(false,true)));
+            Check(all.SequenceEqual(Groups(false,false)));
+            Check(!device.SupportsPathTracing || handle != 0 && triangles > 0);
+            Check(landscape.RayStructure == handle && landscape.AccelerationBuilds == builds && device.RayTriangles == triangles);
+            Console.WriteLine($"[Check] PVS primary draws {all.Take(6).Sum(x => (long)x)} -> {reduced.Take(6).Sum(x => (long)x)}, " +
+                $"unchanged shadow instances {all[6..12].Sum(x => (long)x)}, ray triangles {triangles}");
+            coast.Lighting.RayGI = gi;
+            c.SetFeature(F.GPUDriven, true);
+            c.SetFeature(F.PVS, true);
+            c.SetFeature(F.FrustumCulling, true);
+            c.SetFeature(F.OcclusionCulling, true);
         }
 
         Vector4[] Draw()

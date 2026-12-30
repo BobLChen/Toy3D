@@ -23,7 +23,13 @@ internal sealed partial class CoastTerrain : IDisposable
     }
 
     public enum Kind { Ground, Boulder, Pine, Impostor, Grass, Building }
-    public readonly record struct Item(Vector4 Bounds, Vector4 Shape, Vector4 Color);
+    // Props have a strictly positive radius. Its sign excludes a prop only from the main camera.
+    // The item and all its vertices remain available to shadow views and secondary rays.
+    public readonly record struct Item(Vector4 Bounds, Vector4 Shape, Vector4 Color)
+    {
+        public float Radius => MathF.Abs(Bounds.W);
+        public bool Hidden => Bounds.W < 0;
+    }
     private sealed class Page(Address key, int slot)
     {
         public readonly Address Key = key;
@@ -77,6 +83,7 @@ internal sealed partial class CoastTerrain : IDisposable
     public IReadOnlyList<(int Slot, Vector4[] Values)> Changes => _changes;
     private List<Item> _spare = [];
     public List<Item> Items { get; private set; } = [];
+    public bool InstancesChanged { get; private set; }
     public bool GeometryChanged { get; private set; }
     public int Resident => _pages.Count;
     public int HiddenCells { get; private set; }
@@ -111,17 +118,35 @@ internal sealed partial class CoastTerrain : IDisposable
         return Update(eye, new(layout, content, On(RenderFeature.WorldPartition)), settings, assets, asynchronous);
     }
 
+    // When travel outpaces decoding, a neighboring region can still improve coverage. Never promote
+    // stale content, a different layout mode, a retreating request, or a region after a teleport.
+    private static bool Advances(Request resident, Request pending, Request target)
+    {
+        var layout = target.Layout;
+        if (!target.Partition || pending.Content != target.Content || resident.Content != target.Content ||
+            !pending.Partition || pending.Layout.Lod != layout.Lod || pending.Layout.Clipmap != layout.Clipmap) return false;
+        long Distance(TerrainLayout from)
+        {
+            long dx = (long)from.X - layout.X, dz = (long)from.Z - layout.Z;
+            return dx*dx + dz*dz;
+        }
+        long next = Distance(pending.Layout);
+        return next <= 2 && next < Distance(resident.Layout);
+    }
+
     private bool Update(Vector3 eye, Request request, Settings settings, AssetManager? assets, bool asynchronous)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        GeometryChanged = false;
+        GeometryChanged = InstancesChanged = false;
         _changes.Clear();
         BakeCount = DirtyCount = 0;
         bool changed = false;
         bool wasLoading = Loading;
         if (_pending is { } pending)
         {
-            if ((!settings.Terrain || pending.Key != request) && !pending.Stop.IsCancellationRequested)
+            bool useful = settings.Terrain && (pending.Key == request ||
+                asynchronous && _resident is { } active && Advances(active, pending.Key, request));
+            if (!useful && !pending.Stop.IsCancellationRequested)
             {
                 pending.Stop.Cancel();
                 Cancelled++;
@@ -132,7 +157,7 @@ internal sealed partial class CoastTerrain : IDisposable
                 try
                 {
                     var completed = pending.Task.GetAwaiter().GetResult();
-                    if (!pending.Stop.IsCancellationRequested && completed.Key == request && request.Content.Catalog == assets?.Catalog)
+                    if (!pending.Stop.IsCancellationRequested && useful && request.Content.Catalog == assets?.Catalog)
                     {
                         Commit(completed);
                         changed = true;
@@ -174,6 +199,7 @@ internal sealed partial class CoastTerrain : IDisposable
         var cell = (cluster.Item1, cluster.Item2, cluster.Item3, settings);
         if (!changed && _cell == cell && wasLoading == Loading) return false;
         bool rebake = settings.RuntimeTexture && _cell?.Features.RuntimeTexture == false;
+        var previousSettings = _cell?.Features;
         _cell = cell;
         var previousOrigin = Origin;
         Origin = settings.Rebase ? new(MathF.Floor(eye.X / 128) * 128, 0, MathF.Floor(eye.Z / 128) * 128) : default;
@@ -185,7 +211,12 @@ internal sealed partial class CoastTerrain : IDisposable
         BakeCount = settings.RuntimeTexture ? DirtyCount : 0;
         (Items, _spare) = (_spare, Items);
         Rebuild(eye, cluster, settings);
-        GeometryChanged = changed || previousOrigin != Origin || !CollectionsMarshal.AsSpan(Items).SequenceEqual(CollectionsMarshal.AsSpan(_spare));
+        InstancesChanged = changed || previousOrigin != Origin ||
+            !CollectionsMarshal.AsSpan(Items).SequenceEqual(CollectionsMarshal.AsSpan(_spare));
+        // A new observer cell can change visibility without moving a single vertex. Only content,
+        // source settings, the local origin or a change in the beacon's residency affect geometry.
+        bool sameSources = previousSettings is { } prior && (prior with { Pvs = settings.Pvs }) == settings;
+        GeometryChanged = InstancesChanged && (changed || previousOrigin != Origin || !sameSources || Items.Count != _spare.Count);
         return true;
     }
 
@@ -284,14 +315,16 @@ internal sealed partial class CoastTerrain : IDisposable
             Items.Add(new(new(center - Origin, radius + size * 0.12f),
                 new(size, key.Level, address, (int)Kind.Ground), new(excluded ? 0 : 1, page.Authored ? 1 : 0, 1, 1)));
             if (page.Props.Count == 0) continue;
-            if (excluded) { HiddenCells++; continue; }
+            if (excluded) HiddenCells++;
             foreach (var prop in page.Props)
             {
                 var type = (Kind)prop.Shape.W;
                 if (type is Kind.Pine or Kind.Impostor && (!settings.Foliage || prop.Color.W >= settings.TreeDensity)) continue;
                 if (type == Kind.Grass && (!settings.Grass || prop.Color.W >= settings.GrassDensity)) continue;
                 if (Items.Count >= MaxObjects - Capacity - 1) break;
-                Items.Add(prop with { Bounds = prop.Bounds - new Vector4(Origin, 0) });
+                var bounds = prop.Bounds - new Vector4(Origin, 0);
+                if (excluded) bounds.W = -bounds.W;
+                Items.Add(prop with { Bounds = bounds });
             }
         }
         if (settings.Beacon && Vector3.Distance(eye, Beacon) < 2000)

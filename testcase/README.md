@@ -24,7 +24,7 @@
 
 [LightingCases](Rendering/LightingCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --lighting` 核对 GPU 材质参数、网格运动、GGX 响应、天空预积分、滤波半径、光追反弹及镜头外遮挡物。可追加空目录导出调试图。没有硬件支持时跳过光追读回。[IndirectCases](Rendering/IndirectCases.cs) 随此命令验证解析墙角、发光面遮挡、去噪、材质更新、连续 66 次光追加速结构更新和释放、级联过渡与反射交点。另在最低 Vulkan 配置的独立逻辑设备上核对实际回退。
 
-[TerrainCases](Rendering/TerrainCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --terrain` 检查分区覆盖、粗细接缝、流送取消、导入高度页与损坏回退、植被密度、PVS 和 GPU 调试视图。还会执行 [VegetationCases](Rendering/VegetationCases.cs)，核对远树图集、风动、两套剔除命令、地形切换和远距离网格精度。可追加空目录导出画面。
+[TerrainCases](Rendering/TerrainCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --terrain` 检查分区覆盖、粗细接缝、流送取消、导入高度页与损坏回退、植被密度、PVS 和 GPU 调试视图。额外核对快速跨区时的中间结果、折返丢弃，以及 PVS 切换前后主视图、阴影和光追的实例计数及加速结构复用。还会执行 [VegetationCases](Rendering/VegetationCases.cs)，核对远树图集、风动、两套剔除命令、地形切换和远距离网格精度。可追加空目录导出画面。
 
 [GraphicsCases](Assets/GraphicsCases.cs) 随 Assets 组运行。覆盖 PNG/JPEG、非二次幂及单像素边长、线性和 sRGB Mip、glTF/GLB、交错数据、三种索引宽度、子网格、贴图、采样器、依赖和损坏文件。
 

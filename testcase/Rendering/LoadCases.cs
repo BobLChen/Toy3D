@@ -106,6 +106,8 @@ internal static class LoadCases
         Console.WriteLine($"[Check] GPU p50 {gpu[1023]:F3}, p95 {gpu[1945]:F3}, p99 {gpu[2027]:F3} ms, " +
             $"serial p50 {wall[1023]:F3}, p95 {wall[1945]:F3}, p99 {wall[2027]:F3}, max {wall[^1]:F3} ms");
         Check(changes >= 32 && pending > 0 && pages > changes);
+        // At most one additional rebuild per 128 m origin shift and up to two batches per return-to-start settlement.
+        Check(renderer.AccelerationBuilds - startBuilds <= changes + frames / 128 + 4);
     }
 
     public static void Sequence(string? directory, int width, int height, Reconstruction mode)

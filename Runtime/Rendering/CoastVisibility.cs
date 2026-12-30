@@ -36,13 +36,13 @@ internal sealed class CoastVisibility
             if (kind == Kind.Impostor) kind = Kind.Pine;
             float distance = Vector3.Distance(eye, center);
             var shadowKind = kind == Kind.Pine && impostors && distance >= 59 ? Kind.Impostor : kind;
-            if (distance < 510 + b.W && (kind != Kind.Grass || distance < 22)) Groups[6 + (int)shadowKind].Add((uint)i);
-            if (kind == Kind.Grass && distance > 43) continue;
+            if (distance < 510 + instance.Radius && (kind != Kind.Grass || distance < 22)) Groups[6 + (int)shadowKind].Add((uint)i);
+            if (instance.Hidden || kind == Kind.Grass && distance > 43) continue;
             float height = MathF.Abs(center.Y - eye.Y);
             bool card = kind == Kind.Pine && impostors && distance > 47 && height < 0.87f * distance;
             bool crossFade = card && (distance < 59 || height > 0.75f * distance);
             if (card && !crossFade) kind = Kind.Impostor;
-            bool visible = !frustum || Intersects(vp, center, b.W);
+            bool visible = !frustum || Intersects(vp, center, instance.Radius);
             int group = kind == Kind.Ground && instance.Shape.Y >= 2 ? 12 : (int)kind;
             if (visible)
             {
