@@ -467,12 +467,19 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(original.SequenceEqual(studio.World.Serialize()), "Undo navigation link");
         Console.WriteLine("[Navigation] Add jump link, create and select landing point, undo both changes");
         studio.Select(region);
-        studio.Edit(world => world.Find<GameObject>(region)!.Get<NavigationGrid>()!.Mode = NavigationMode.Polygons);
+        studio.Edit(world =>
+        {
+            var grid = world.Find<GameObject>(region)!.Get<NavigationGrid>()!;
+            grid.Mode = NavigationMode.Polygons;
+            grid.AutoJumpDistance = 4;
+        });
         host.TogglePreview();
         studio.SetGame(false);
         await Frame(host.Frames, "visible");
         await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
         var surface = studio.World.Find<GameObject>(region)!.Get<NavigationGrid>()!;
+        Check(inspector.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text?.Contains("Jump candidates") == true),
+            "Automatic jump overlay and counters");
         int bake = surface.Revision;
         var rebuild = inspector.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Rebuild navigation");
         rebuild.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -486,7 +493,7 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         await Frame(host.Frames);
         Check(surface.Revision == bake && surface.LastSampled == 0 && surface.LastRebuiltTiles == 0,
             "Skip unchanged navigation geometry");
-        Console.WriteLine($"[Navigation] {surface.Walkable} cells, {surface.PolygonCount} polygons, {surface.Edges.Length} edges, " +
+        Console.WriteLine($"[Navigation] {surface.Walkable} cells, {surface.PolygonCount} polygons, {surface.Edges.Length} edges, {surface.GeneratedJumps.Length} jumps, " +
             $"{surface.LastRebuiltTiles}/{surface.TileCount} tiles rebuilt when unchanged");
         host.TogglePreview();
         studio.Undo();

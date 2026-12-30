@@ -23,7 +23,8 @@ public sealed partial class NavigationAgent
     {
         if (!motor.Grounded) return;
         _flight = _crossings[0];
-        if (!_flight.Link.IsAlive || !_flight.Link.Enabled || !_flight.Link.Node.ActiveInHierarchy ||
+        if ((_flight.Link is { } marker && (!marker.IsAlive || !marker.Enabled || !marker.Node.ActiveInHierarchy)) ||
+            _revision != Node.Scene.Navigation.Revision ||
             !_flight.CanTraverse(motor, dt, out _remaining))
         {
             ResetCrossing();

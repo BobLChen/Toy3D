@@ -264,6 +264,8 @@ internal sealed partial class StudioInspector
                 info.Text += $"\n{nav.Walkable:N0} walkable cells";
                 if (nav.Mode == NavigationMode.Polygons) info.Text += $"    ·    {nav.PolygonCount:N0} polygons";
                 info.Text += $"\nLast bake    ·    {nav.LastSampled:N0} columns    ·    {nav.LastChanged:N0} changes";
+                if (nav.AutoJumpDistance > 0)
+                    info.Text += $"\nJump candidates    {nav.GeneratedJumps.Length}" + (nav.JumpLimitReached ? "    ·    limit reached" : "");
                 if (nav.TileCount > 0) info.Text += $"\nRebuilt tiles    {nav.LastRebuiltTiles} / {nav.TileCount}";
             }
             if (particles != null)

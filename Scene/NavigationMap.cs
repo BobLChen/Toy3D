@@ -5,16 +5,18 @@ namespace Toy3D.Scenes;
 /// <summary>Directed connections between independent grids or disconnected islands. Simulation thread only.</summary>
 public sealed class NavigationMap
 {
-    private readonly record struct Edge(NavigationLink Link, NavigationGrid From, NavigationGrid To,
+    private readonly record struct Edge(NavigationLink? Link, NavigationGrid From, NavigationGrid To,
         Vector3 Start, Vector3 End, LinkMotion Motion, float Price);
     private readonly List<(NavigationGrid Grid, int Revision)> _surfaces = [];
     private readonly List<Edge> _edges = [];
     private readonly List<Vector3> _segment = [];
     private readonly List<int> _chain = [];
-    private readonly PriorityQueue<int, float> _queue = new();
+    private readonly PriorityQueue<(int Index, float Cost), float> _queue = new();
+    private float _minimumPrice;
     private readonly Dictionary<(int, int), float> _lengths = [];
     private int[] _parents = [];
     private float[] _costs = [];
+    private int _manualEdges;
 
     public int Revision { get; private set; }
     public int Connections => _edges.Count;
@@ -49,6 +51,17 @@ public sealed class NavigationMap
             Include(new(link, from, to, a, b, link.Motion, price));
             if (link.Bidirectional) Include(new(link, to, from, b, a, link.Motion, price));
         }
+        if (!changed && edges == _manualEdges) return;
+        _manualEdges = edges;
+        foreach (var (grid, _) in _surfaces)
+        foreach (ref readonly var jump in grid.GeneratedJumps)
+        {
+            // A one-way authored link also suppresses the generated return trip in the same lane.
+            if (Authored(grid, jump)) continue;
+            float price = Vector3.Distance(jump.Start, jump.End) * 1.25f;
+            Include(new(null, grid, grid, jump.Start, jump.End, LinkMotion.Jump, price));
+            if (jump.Bidirectional) Include(new(null, grid, grid, jump.End, jump.Start, LinkMotion.Jump, price));
+        }
         if (edges != _edges.Count)
         {
             _edges.RemoveRange(edges, _edges.Count - edges);
@@ -56,7 +69,21 @@ public sealed class NavigationMap
         }
         if (!changed) return;
         _lengths.Clear();
+        _minimumPrice = 1;
+        foreach (var edge in _edges)
+            if (edge.Link != null) _minimumPrice = Math.Min(_minimumPrice, edge.Link.Cost);
         Revision++;
+
+        bool Authored(NavigationGrid grid, in NavigationJump jump)
+        {
+            for (int i = 0; i < _manualEdges; ++i)
+            {
+                var edge = _edges[i];
+                if (edge.From == grid && edge.To == grid && grid.NearJump(edge.Start, edge.End, jump.Start, jump.End))
+                    return true;
+            }
+            return false;
+        }
 
         void Include(Edge edge)
         {
@@ -86,7 +113,7 @@ public sealed class NavigationMap
     internal NavigationGrid? At(Vector3 point) =>
         _surfaces.Count == 1 ? _surfaces[0].Grid : Surface(point, null, out _);
 
-    /// <summary>Without a motor, return the authored topology. A motor additionally filters each link by physical reach.</summary>
+    /// <summary>Without a motor, return the authored and generated topology. A motor additionally filters each link by physical reach.</summary>
     public bool FindPath(Vector3 start, Vector3 goal, List<Vector3> points, List<NavigationCrossing> crossings,
         CharacterMotor? motor = null, float fixedStep = 1f / 60)
     {
@@ -107,14 +134,17 @@ public sealed class NavigationMap
         }
         Array.Fill(_costs, float.PositiveInfinity, 0, root + 1);
         _queue.Clear();
-        _queue.Enqueue(root, 0);
+        _queue.Enqueue((root, 0), 0);
         _costs[root] = 0;
         float best = float.PositiveInfinity;
         int target = -1;
-        while (_queue.TryDequeue(out int at, out float cost))
+        while (_queue.TryDequeue(out var entry, out float estimate))
         {
-            if (cost >= best) break;
+            if (estimate >= best) break;
+            var (at, cost) = entry;
             if (cost > _costs[at]) continue;
+            // Test an arc only when it could still improve the solution. Its physics is independent of the incoming path.
+            if (at != root && motor != null && !Crossing(_edges[at], 0).CanTraverse(motor, fixedStep, out _)) continue;
             var grid = at == root ? source : _edges[at].To;
             var origin = at == root ? start : _edges[at].End;
             if (grid.TryFloor(goal, out _) && grid.FindPath(origin, goal, _segment))
@@ -125,7 +155,7 @@ public sealed class NavigationMap
             for (int i = 0; i < root; ++i)
             {
                 var edge = _edges[i];
-                if (edge.From != grid || cost + edge.Price >= Math.Min(_costs[i], best)) continue;
+                if (edge.From != grid || cost + edge.Price + Vector3.Distance(origin, edge.Start) >= Math.Min(_costs[i], best)) continue;
                 if (at == root || !_lengths.TryGetValue((at, i), out float distance))
                 {
                     distance = grid.FindPath(origin, edge.Start, _segment) ? Distance(origin, edge.Start) : float.PositiveInfinity;
@@ -133,10 +163,10 @@ public sealed class NavigationMap
                 }
                 float next = cost + distance + edge.Price;
                 if (next >= Math.Min(_costs[i], best)) continue;
-                if (motor != null && !Crossing(edge, 0).CanTraverse(motor, fixedStep, out _)) continue;
                 _parents[i] = at;
                 _costs[i] = next;
-                _queue.Enqueue(i, next);
+                // A cheap authored link can beat ordinary Euclidean distance.
+                _queue.Enqueue((i, next), next + _minimumPrice * Vector3.Distance(edge.End, goal));
             }
         }
         if (target < 0) return false;

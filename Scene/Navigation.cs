@@ -58,7 +58,7 @@ public sealed partial class NavigationGrid : ScriptComponent
             float floor = from < 0 ? start.Y - Clearance * 0.5f : _heights[from];
             return _mesh != null && _mesh.Route(start with { Y = floor }, goal with { Y = _heights[to] }, result);
         }
-        if (from < 0) return false;
+        if (from < 0 || _jumps.Count > 0 && _islands[from] != _islands[to]) return false;
         Array.Fill(_cost, float.PositiveInfinity);
         _open.Clear();
         _open.Enqueue(from, 0);

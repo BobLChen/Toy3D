@@ -91,6 +91,8 @@ internal sealed class StudioOverlay(Workspace host, StudioSession studio, bool g
             foreach (var node in studio.Document.Selected)
             {
                 if (node.Get<NavigationGrid>() is not { Enabled: true } surface || !node.ActiveInHierarchy) continue;
+                foreach (ref readonly var jump in surface.GeneratedJumps)
+                    DrawLink(jump.Start, jump.End, true, jump.Bidirectional, Jump);
                 foreach (ref readonly var edge in surface.Edges)
                     Line(edge.Start + Vector3.UnitY * 0.03f, edge.End + Vector3.UnitY * 0.03f, edge.Boundary ? WalkableEdge : Portal);
             }

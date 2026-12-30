@@ -10,7 +10,7 @@
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、[GPU 和 CPU 蒙皮](Runtime/SceneRenderer.Skinning.cs)、渐进形态动画、双骨骼 IK、Editor 拖动、[一维混合树](Scene/AnimationPlayer.Blend.cs)、[二维混合空间](Scene/BlendSpace2D.cs)、[骨骼动画重定向](Tools/AssetBuilder/AnimationRetargeter.cs)。支持[足底贴地和锁定](Scene/TwoBoneIK.Foot.cs)、[全身 IK](#全身-ik)、[动作匹配和姿态搜索](#动作匹配)。目前每个播放器在首次播放时构建索引 |
 | [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | [多声道 WAV](Assets/AudioClip.cs)、48 kHz 立体声和 [5.1 / 7.1 环绕声](#环绕声)、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、可选 Opus 压缩、异步流式解码、[独立混音线程](Scene/WaveDevice.cs)、设备选择和重连。支持[耳机 HRTF](#耳机空间音频)，尚缺高度扬声器声道 |
 | [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 四套本地动作映射、独立手柄轴与按键、[游戏内改键](#游戏内改键)、Game 视图键鼠、[本地分屏](#本地分屏)。手柄仍需实机回归 |
-| [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、[Recast 多边形导航](#多边形导航)、局部避让、视野、听觉、巡逻、追踪、C# 行为树、可视化编排、逐节点执行状态、[共享黑板](Scene/Blackboard.cs)、路径调试、[跨区寻路和跳跃连接](#跨区寻路和跳跃连接)。支持[动态局部重烘焙](#动态局部重烘焙)，还缺自动寻找跳点 |
+| [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、[Recast 多边形导航](#多边形导航)、局部避让、视野、听觉、巡逻、追踪、C# 行为树、可视化编排、逐节点执行状态、[共享黑板](Scene/Blackboard.cs)、路径调试、[跨区寻路和跳跃连接](#跨区寻路和跳跃连接)。支持[动态局部重烘焙](#动态局部重烘焙)和[自动寻找跳点](#自动寻找跳点) |
 | [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | TCP 主机、专服、客户端、[TLS 邀请](Scene/Multiplayer.Security.cs)、[私有房间配对与中继](Examples/Relay/README.md#私有房间)、受限输入、变换和激活同步、平滑、重连、动态预制体、角色输入预测和校正。缺个人账户、公共排队匹配和完整世界回滚 |
 | 编辑器 | 场景层级、Inspector、撤销、预制体、运行快照、热重载 | C# Inspector 配置组件、动作映射、动画预览和音频试听、模拟统计、路径显示、发布、[多轨时间轴](Editor/Studio/README.md#多轨时间轴)、[音频与动作片段](Scene/TimelineTrack.Clips.cs)、[镜头切换](Scene/Timeline.Cameras.cs)、[分段贝塞尔曲线](Scene/TimelineTrack.Easing.cs)、[逐通道曲线编辑](Editor/Studio/README.md#逐通道曲线)、[Profiler](Editor/Studio/README.md#性能分析)、[托管调用栈火焰图](Editor/Studio/README.md#托管调用栈火焰图)。时间轴各通道共享关键帧时间点，原生栈和逐对象分配仍使用独立工具 |
 | [构建发布](https://dev.epicgames.com/documentation/en-us/unreal-engine/packaging-your-project) | 需用户单独指定工程 | Windows 自包含发布、依赖裁剪、自动启动、[按名称启动包内场景](#选择发布包内的场景)、校验清单、ZIP、文件级差分更新、MSIX、可选证书签名与签名校验。未实测受信任签名安装与商店分发 |
@@ -173,9 +173,17 @@ Play 后切到 Scene 并选中网格，可以查看橙色边界、蓝色多边�
 2. From Surface 和 To Surface 留空时按两端的有效采样高度匹配导航面。区域重叠时可分别指定包含 Navigation Grid 的物体。两端可在同一张地图的孤岛上，也可以分属不同模式的地图。
 3. Motion 选择 **Walk** 或 **Jump**。Walk 需要连续地面，Jump 使用角色的 Jump Height、Speed、碰撞层、重力和固定步长。取消 Bidirectional 后只允许从起点前往 Landing。Cost 是连接长度的倍率。禁用组件、停用终点或移动标记后，导航在模拟同步时更新。
 
-与 [Unity NavMesh Link](https://docs.unity3d.com/Packages/com.unity.ai.navigation@2.0/manual/NavMeshLink.html) 一样，连接由作者指定。区内由 Grid A* 或 Detour 寻路，区间由 [NavigationMap](Scene/NavigationMap.cs) 使用 Dijkstra 搜索。两端间的区内距离按需缓存，重烘焙或连接变化后失效。单区查询仍可用 `grid.FindPath`。跨区用 `world.Navigation.FindPath(start, goal, points, crossings, motor, fixedStep)`。省略 motor 只检查连通性和成本。
+手工连接参考 [Unity NavMesh Link](https://docs.unity3d.com/Packages/com.unity.ai.navigation@2.0/manual/NavMeshLink.html)。区内由 Grid A* 或 Detour 寻路，区间由 [NavigationMap](Scene/NavigationMap.cs) 用 A* 搜索，按所有手工连接中最低的成本倍率下调直线距离估计。两端间的区内距离按需缓存，重烘焙或连接变化后失效。单区查询仍可用 `grid.FindPath`。跨区用 `world.Navigation.FindPath(start, goal, points, crossings, motor, fixedStep)`。省略 motor 只检查连通性和成本。
 
 [导航代理](Scene/NavigationAgent.Links.cs) 在规划和出发时按实际固定步逐步检查胶囊轨迹，单段最多 1,024 步。进入连接后由 Character Motor 逐步移动，着陆后重新寻路。起跳后出现的动态障碍仍可能让动作失败。[测试](testcase/Physics/NavigationLinkCases.cs) 覆盖单向、反向、成本、断路、修改连接、低顶避让、步行，以及 30、60 和 120 Hz 下两次连续跳跃和返回。
+
+### 自动寻找跳点
+
+在 Navigation Grid 将 **Auto Jump Distance** 设为正数，例如 3.5 米。默认 0 关闭。Grid 与 Polygons 均可用。播放时选中该物体，Scene 显示候选弧线，Inspector 显示候选数量。代理在规划时按实际跳高、移动速度、碰撞层和重力检查整段飞行轨迹，起跳前复查。
+
+- [生成器](Scene/NavigationGrid.Jumps.cs) 在一张图内的同一行或列寻找隔着缺口或高度差的两个地面，往回各收至少一个角色半径。距离上限包含两侧回退。Jump Rise 限制向上高差，Jump Drop 限制下落高差。满足单向条件时只生成该方向。
+- Jump Spacing 合并相邻通道，单图最多 64 对候选。手工连接两端都落在候选端点的间距范围内时由手工连接决定方向，即使只允许单向也不会自动补一条反向连接。斜向和跨图跳跃仍用手工标记。
+- 自动连接成本为长度的 1.25 倍。查询结果 `NavigationCrossing.Generated` 为真时，`Link` 为空。自动连接只保存在当前模拟里。重新烘焙或局部采样结果发生改变时重新生成，网格模式还会标记地面连通区域，避免反复搜索断路。可在[物理用例](testcase/Physics/NavigationLinkCases.cs) 检查双层桥、落点移除、单向跳落、低顶和无托管分配的重复查询。
 
 ## AI 行为
 

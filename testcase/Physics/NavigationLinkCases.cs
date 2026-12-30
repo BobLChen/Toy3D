@@ -11,6 +11,8 @@ internal static class NavigationLinkCases
         foreach (var mode in Enum.GetValues<NavigationMode>())
         {
             Islands(mode);
+            Decks(mode);
+            foreach (bool acrossZ in new[] { false, true }) Automatic(mode, acrossZ);
             foreach (int rate in new[] { 30, 60, 120 }) Traverse(mode, rate);
         }
         Walk();
@@ -137,6 +139,147 @@ internal static class NavigationLinkCases
         low.Cost = 1;
         host.Dispose();
         Check(!Route() && map.Connections == 0 && map.Surfaces == 0);
+    }
+
+    private static void Decks(NavigationMode mode)
+    {
+        using var scene = new SceneWorld();
+        Box(scene, new(-3, -0.5f, 0), new(4.5f, 1, 22));
+        Box(scene, new(3, -0.5f, 0), new(4.5f, 1, 22));
+        Box(scene, new(0, 4, 0), new(12, 0.5f, 22));
+        var grid = Surface(scene, 0, mode, 41);
+        grid.Rows = 81;
+        grid.Levels = 2;
+        grid.JumpSpacing = 0.1f;
+        grid.AutoJumpDistance = 4;
+        using var engine = Play(scene, 1.0 / 60);
+        Check(grid.GeneratedJumps.Length == NavigationGrid.MaxGeneratedJumps && grid.JumpLimitReached);
+        Check(scene.Navigation.Connections == 128);
+        foreach (var jump in grid.GeneratedJumps)
+            Check(Math.Abs(jump.Start.Y) < 0.01f && Math.Abs(jump.End.Y) < 0.01f && jump.Bidirectional);
+        grid.JumpSpacing = 4;
+        grid.BakeChanges();
+        engine.Tick(0);
+        var left = new Vector3(-3, 0.9f, 0);
+        var right = new Vector3(3, 0.9f, 0);
+        List<Vector3> route = [];
+        List<NavigationCrossing> links = [];
+        Check(!grid.JumpLimitReached && scene.Navigation.Connections < 15);
+        Check(scene.Navigation.FindPath(left, right, route, links) && links.Single().Generated);
+        Check(scene.Navigation.FindPath(left with { Y = 5 }, right with { Y = 5 }, route, links) && links.Count == 0);
+        Check(!scene.Navigation.FindPath(left, right with { Y = 5 }, route, links), "No jump through the deck");
+        engine.Dispose();
+        Check(grid.GeneratedJumps.IsEmpty && scene.Navigation.Connections == 0);
+    }
+
+    private static void Automatic(NavigationMode mode, bool acrossZ)
+    {
+        using var scene = new SceneWorld();
+        Vector3 P(float x, float y, float z) => acrossZ ? new(z, y, x) : new(x, y, z);
+        Box(scene, P(-3, -0.5f, 0), P(4.5f, 1, 7));
+        var landing = Box(scene, P(3, -0.2f, 0), P(4.5f, 1, 7));
+        var grid = Surface(scene, 0, mode, 41);
+        if (acrossZ) (grid.Columns, grid.Rows) = (grid.Rows, grid.Columns);
+        grid.AutoJumpDistance = 3.5f;
+        grid.JumpSpacing = 1.25f;
+        var a = P(-4, 0.9f, 0);
+        var b = P(4, 1.2f, 0);
+        var motor = Motor(scene, a);
+        var agent = scene.Add<NavigationAgent>(motor.Node);
+        agent.Destination = b;
+        agent.StopDistance = 0.16f;
+        agent.Enabled = false;
+        var roof = Box(scene, P(0, 2.3f, 0), P(1, 0.1f, 8));
+        roof.Layer = 2;
+        roof.Enabled = false;
+        var bridge = Box(scene, P(0, -0.35f, 0), P(1.51f, 1, 7));
+        bridge.Enabled = false;
+        var manual = Link(scene, P(-1.5f, 0, 0), P(1.5f, 0.3f, 0));
+        manual.Bidirectional = false;
+        manual.Enabled = false;
+        using var copy = SceneWorld.Deserialize(scene.Serialize());
+        var restored = copy.Find<GameObject>(grid.Node.Id)!.Get<NavigationGrid>()!;
+        Check(restored.AutoJumpDistance == 3.5f && restored.JumpSpacing == 1.25f);
+
+        const double dt = 1.0 / 60;
+        using var host = Play(scene, dt);
+        var map = scene.Navigation;
+        int count = grid.GeneratedJumps.Length;
+        List<Vector3> path = [];
+        List<NavigationCrossing> jumps = [];
+        bool Route(bool reverse = false) => map.FindPath(reverse ? b : a, reverse ? a : b, path, jumps, motor);
+        void Bake()
+        {
+            grid.BakeChanges();
+            host.Tick(dt);
+        }
+        Check(count >= 3 && count <= 6 && map.Connections == 2 * count && !grid.JumpLimitReached, $"Found {count} jumps");
+        Check(!grid.FindPath(a, b, path) && Route() && jumps.Count == 1 && jumps[0].Generated);
+        Check(jumps[0].StartIndex >= 0 && path[jumps[0].StartIndex + 1] == jumps[0].End);
+        Check(Route(true) && jumps[0].Start.Y > jumps[0].End.Y);
+        int revision = map.Revision;
+        Bake();
+        Check(revision == map.Revision && grid.LastSampled == 0);
+        for (int i = 0; i < 8; i++) Check(Route());
+        long begin = Stopwatch.GetTimestamp(), before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 256; ++i) Check(Route());
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Auto jump] {mode}, {(acrossZ ? "Z" : "X")} · {count} candidates, " +
+            $"{Stopwatch.GetElapsedTime(begin).TotalMicroseconds / 256:F2} us/query, {bytes} B for 256 routes");
+        Check(bytes == 0);
+        motor.JumpHeight = 0.1f;
+        Check(!Route() && map.FindPath(a, b, path, jumps));
+        motor.JumpHeight = 1.2f;
+        roof.Enabled = true;
+        host.Tick(dt);
+        Check(!Route(), "Generated flight must respect a ceiling");
+        roof.Enabled = false;
+        host.Tick(dt);
+        Check(Route());
+        grid.JumpRise = 0.15f;
+        Bake();
+        Check(!Route() && Route(true) && map.Connections == count, "Allow drops only");
+        grid.JumpRise = 1;
+        grid.JumpSpacing = 8;
+        manual.Enabled = true;
+        Bake();
+        Check(map.Connections == 1 && Route() && jumps.Single().Link == manual && !Route(true), "Authored one-way override");
+        manual.Enabled = false;
+        host.Tick(dt);
+        Check(map.Connections == 2 && Route(true) && jumps.Single().Generated);
+        grid.AutoJumpDistance = 1.25f;
+        Bake();
+        Check(map.Connections == 0 && !Route());
+        grid.AutoJumpDistance = 3.5f;
+        grid.JumpSpacing = 1.25f;
+        Bake();
+        landing.Enabled = false;
+        host.Tick(dt);
+        Bake();
+        Check(grid.GeneratedJumps.IsEmpty && map.Connections == 0 && !Route(), "Removed landing");
+        landing.Enabled = bridge.Enabled = true;
+        host.Tick(dt);
+        Bake();
+        Check(grid.GeneratedJumps.IsEmpty && Route() && jumps.Count == 0, $"Walk the new bridge, {grid.GeneratedJumps.Length} jumps");
+        bridge.Enabled = false;
+        host.Tick(dt);
+        Bake();
+        Check(grid.GeneratedJumps.Length == count && Route() && jumps.Single().Generated);
+        agent.Enabled = true;
+        bool airborne = false;
+        for (int i = 0; i < 400; i++)
+        {
+            host.Tick(dt);
+            airborne |= agent.Traversing && !motor.Grounded;
+            if (agent.State == AgentState.Arrived) break;
+        }
+        Check(airborne && agent.State == AgentState.Arrived && agent.CompletedLinks == 1 && motor.Grounded,
+            $"Automatic {mode} {acrossZ} {agent.State} at {motor.Node.World.Translation}");
+        grid.AutoJumpDistance = 0;
+        Bake();
+        Check(grid.GeneratedJumps.IsEmpty && map.Connections == 0);
+        grid.AutoJumpDistance = float.NaN;
+        Reject<InvalidDataException>(grid.Bake);
     }
 
     private static void Traverse(NavigationMode mode, int rate)

@@ -7,9 +7,10 @@ namespace Toy3D.Scenes;
 public sealed partial class NavigationGrid
 {
     private readonly record struct Configuration(Vector3 Position, NavigationMode Mode, int Columns, int Rows,
-        int Levels, float Size, float Radius, float Clearance, float Step, float Slope, int Ground, int Obstacles);
+        int Levels, float Size, float Radius, float Clearance, float Step, float Slope, int Ground, int Obstacles,
+        float Distance, float Rise, float Drop, float Spacing);
     private Configuration Parameters => new(Node.World.Translation, Mode, Columns, Rows, Levels, CellSize, Radius,
-        Clearance, MaxStep, MaxSlope, GroundLayers, ObstacleLayers);
+        Clearance, MaxStep, MaxSlope, GroundLayers, ObstacleLayers, AutoJumpDistance, JumpRise, JumpDrop, JumpSpacing);
     private Configuration? _baked;
     private bool Current => _baked is { } previous && previous == Parameters;
     private GeometrySnapshot _previous = new(), _latest = new();
@@ -24,6 +25,9 @@ public sealed partial class NavigationGrid
     private void ClearBake()
     {
         _baked = null;
+        _jumps.Clear();
+        _islands = [];
+        JumpLimitReached = false;
         _previous.Clear();
         _latest.Clear();
         _changed.Clear();
@@ -57,6 +61,7 @@ public sealed partial class NavigationGrid
                 if (LastChanged != 0)
                 {
                     if (_mesh != null) LastRebuiltTiles = _mesh.Rebuild(this, _heights, tiles);
+                    BuildJumps();
                     Revision++;
                 }
             }
@@ -95,7 +100,8 @@ public sealed partial class NavigationGrid
     {
         if (!Enum.IsDefined(Mode) || Levels is < 1 or > 8 || Columns is < 2 or > 256 || Rows is < 2 or > 256 || !(CellSize >= 0.1f && Radius >= 0.05f &&
             Clearance >= 2 * Radius && MaxStep >= 0 && MaxSlope is >= 0 and <= 85 && RebuildSeconds >= 0 &&
-            float.IsFinite(CellSize + Clearance + MaxStep + RebuildSeconds))) throw new InvalidDataException("Invalid navigation grid.");
+            AutoJumpDistance is >= 0 and <= 12 && JumpRise is >= 0 and <= 10 && JumpDrop is >= 0 and <= 20 &&
+            JumpSpacing is >= 0.1f and <= 32 && float.IsFinite(CellSize + Clearance + MaxStep + RebuildSeconds))) throw new InvalidDataException("Invalid navigation grid.");
         _area = Rows * Columns;
         int length = _area * Levels;
         _mesh = null;
@@ -121,6 +127,7 @@ public sealed partial class NavigationGrid
             LastRebuiltTiles = _mesh.Rebuild(this, _heights, ulong.MaxValue);
         }
         Node.Scene.Physics.CaptureGeometry(GroundLayers | ObstacleLayers, _previous);
+        BuildJumps();
         _baked = Parameters;
         Revision++;
     }

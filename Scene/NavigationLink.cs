@@ -26,9 +26,11 @@ public sealed class NavigationLink : ScriptComponent
     }
 }
 
-public readonly record struct NavigationCrossing(NavigationLink Link, int StartIndex, NavigationGrid Destination,
+public readonly record struct NavigationCrossing(NavigationLink? Link, int StartIndex, NavigationGrid Destination,
     Vector3 Start, Vector3 End, LinkMotion Motion)
 {
+    public bool Generated => Link == null;
+
     // Use the same semi-implicit gravity step as CharacterMotor. Test the route before committing to a jump.
     internal bool CanTraverse(CharacterMotor motor, float dt, out int steps)
     {
