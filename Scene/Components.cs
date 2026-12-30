@@ -117,6 +117,7 @@ public sealed class MeshRenderer : Component
     [EngineProperty] public Vector4? TintOverride { get; set; }
     [EngineProperty] public Guid? TextureOverride { get; set; }
     [EngineProperty] public bool UseModelMaterials { get; set; } = true;
+    [EngineProperty] public bool StreamWithWorld { get; set; }
 }
 
 [EngineType("Camera")]

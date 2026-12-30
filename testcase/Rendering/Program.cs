@@ -296,6 +296,8 @@ static void Gpu()
           "textures":[{"source":0}],"images":[{"uri":"map.png"}]
         }
         """.Replace("PAYLOAD", binary));
+    for (int i = 0; i < 24; i++)
+        File.Copy(path, Path.Combine(project.Sources, $"stream-{i}.png"));
     var model = builder.Build().Catalog["parts.gltf"];
     assets.Reload();
     near.Active = far.Active = false;
@@ -311,6 +313,7 @@ static void Gpu()
     Center();
     Check(device.Statistics is { DrawCalls: 2, Triangles: 2 });
     Check(frame.Pick(new(0.5f)) == imported.Id);
+    MeshStreamingCases.Run(world, imported, frame, assets, device, target);
 
     foreach (var node in world.Nodes) node.Active = false;
     Check(Vector4.Distance(Center(), world.Settings.Background) < 0.001f);

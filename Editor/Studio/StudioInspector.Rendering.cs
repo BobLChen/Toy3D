@@ -245,7 +245,9 @@ internal sealed partial class StudioInspector
             group.Children.Add(new Grid { ColumnDefinitions = new("*,Auto"), Children = { toggle, inspect } });
         }
         if (_renderGroup is 0 or 1 or 2 && !world.Terrain)
-            group.Children.Add(Note("Terrain is off. Enable Terrain on Coast for streaming, vegetation, mesh shading and terrain culling."));
+            group.Children.Add(Note("Terrain is off. Enable Terrain on Coast for height pages, vegetation, mesh shading and terrain culling."));
+        if (_renderGroup == 1)
+            group.Children.Add(Note("Enable Stream With World on Mesh Renderer. Mesh Distance and Mesh Cell Size on Coast also work without terrain."));
         if (_renderGroup == 8 && effects?.Embers != true)
             group.Children.Add(Note("Enable CPU particles to emit the sparks used by Trail and Ribbon."));
         if (_renderGroup == 6 && !Studio.Document.Playing)
@@ -291,8 +293,8 @@ internal sealed partial class StudioInspector
         OcclusionCulling => "Top down. White camera, green visible, orange hidden by current depth.",
         MeshShader => "Green marks grass drawn with mesh shaders. Gray indicates vertex fallback.",
         VRS => "Green marks geometry using the 2×2 shading rate. Gray uses the normal rate.",
-        WorldPartition => "Colors label independent cells. Disabling partitioning replaces the region as one batch.",
-        WorldStreaming => "Green resident, amber pending, gray frozen. Disable to pin the current region.",
+        WorldPartition => "Colors label cells. With partitioning off, meshes use pivot distance and terrain loads as one batch.",
+        WorldStreaming => "Green resident, amber terrain pending, gray frozen, blue always loaded. Disable to pin the current region.",
         FloatingOrigin => "Red and green show local X/Z. Blue identifies the 128 m origin block.",
         PVS => "Red tiles omit hidden props. Green remains potentially visible.",
         Heightmap => "Red and green show height. Blue shows slope.",

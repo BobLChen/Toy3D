@@ -102,6 +102,7 @@ Shader "Toy3D/CoastObject"
                 vec3 tint=clamp(sampleColor.rgb,0.0,1.0);
                 vec3 shaded=shade(point,vec4(tint,saturate(surface.x)),vec4(normal,surface.y),light,ray,shadow);
                 shaded+=radiance*tint;
+                if (inspecting(F_WorldPartition) || inspecting(F_WorldStreaming)) shaded=color.rgb;
                 float weight=enabled(F_OIT) ? clamp(450.0/(1.0+distance*distance),0.05,10.0) : 1.0;
                 base=vec4(clamp(shaded,0.0,1000.0),1)*alpha*weight;
                 orientation=vec4(-log(max(0.00001,1.0-alpha)),0,0,alpha);
@@ -118,6 +119,7 @@ Shader "Toy3D/CoastObject"
             #ifdef FORWARD
                 base.rgb = forwardLight(point,base,orientation);
             #endif
+                if (inspecting(F_WorldPartition) || inspecting(F_WorldStreaming)) base.rgb=color.rgb;
                 if (inspecting(F_Dissolve)) base.rgb=dissolveView(mask,dissolve);
                 motion = velocity(scene.jitter.w>0.0 ? point : oldPoint,gl_FragCoord.xy/scene.size.xy);
             #endif

@@ -6,7 +6,7 @@
 
 [EditorTools](EditorTools/EditorToolSmokeTest.cs) 使用真实的 Editor 窗口和临时脚本目录，检查从菜单新建 C# 工具、更新按钮及回调、修改子目录中的辅助类、错误恢复、保留输入值、浮动、重新停靠和删除。运行 `dotnet run --project Editor -c Debug -- --smoke-test --tools`，需要 Vulkan 1.4 设备。
 
-[Rendering](Rendering/Program.cs) 用 `dotnet run --project testcase/Rendering -c Debug` 检查渲染图、1,001 个对象的剔除和批处理、三角面拾取、Vulkan 浮点目标的像素、深度、纹理热更新、分配算法切换、变体预热与资源回收。加 `-- --cpu` 只执行 CPU 检查。窗口缩放测试使用 `dotnet run -c Debug -- --demo --profile-frames 60 --exercise`。
+[Rendering](Rendering/Program.cs) 用 `dotnet run --project testcase/Rendering -c Debug` 检查渲染图、1,001 个对象的剔除和批处理、三角面拾取、Vulkan 浮点目标的像素、深度、纹理热更新、分配算法切换、变体预热与资源回收。[MeshStreamingCases](Rendering/MeshStreamingCases.cs) 用带外部材质的双子网格 glTF 验证按需预取、冻结、负坐标、快速折返、目录刷新、错误资源隔离和 24 份贴图的并发加载与回收。加 `-- --cpu` 只执行 CPU 检查。窗口缩放测试使用 `dotnet run -c Debug -- --demo --profile-frames 60 --exercise`。
 
 [SceneRenderingCases](Rendering/SceneRenderingCases.cs) 用 `dotnet run --project testcase/Rendering -c Debug -- --scene` 在没有示例资源的空场景中增加、切换和移除渲染内容。核对 84 组保存与重开、旧组件迁移、空加速结构、透明与不透明切换、地形池回收和原渲染器恢复。另以 4,098 个实例对照 CPU 和 GPU 绘制、帧内遮挡、两种相机、缓冲收缩与扩容，并在最低 Vulkan 配置重复。Debug 构建收到校验层报告的规范错误时，用例直接失败。另用 `dotnet run --project Editor -c Release -- --demo --smoke-test` 验证实际设置入口及撤销。
 

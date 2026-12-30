@@ -105,6 +105,11 @@ internal sealed class ScenePresenter : IAsyncDisposable
                         >= RenderFeature.SSAO and <= RenderFeature.RTAO => $"{status.Occlusion} · ",
                         _ => $"{status.Debug} · ",
                     };
+                    if (status.Debug is RenderFeature.WorldPartition or RenderFeature.WorldStreaming)
+                    {
+                        var stream = _studio.Frame.StreamStatus;
+                        debug += $"{stream.Active} meshes · {stream.ResidentAssets} assets · {stream.Pending}{(stream.Queued ? "+" : "")} loading · {stream.Failed} failed · ";
+                    }
                     mode = $"{debug}{path}{resolve}{(status.FrameGeneration ? " + FG" : "")} · {stats.Instances:N0} visible";
                 }
                 _workspace.Metrics = $"{mode}   ·   {stats.Triangles:N0} tris   ·   " +

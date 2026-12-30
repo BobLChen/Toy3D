@@ -64,6 +64,9 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
     private readonly Leases<Guid, TextureData> _textures = new();
     private readonly Leases<(Guid Id, string Names), ShaderVariant> _shaders = new();
     private static readonly TextureData White = new(1, 1, 1, false, [255, 255, 255, 255]);
+    private readonly MeshStreaming _stream = new(assets);
+    public MeshStreamStatus StreamStatus { get; private set; }
+    internal long StreamRevision => _stream.Revision;
     private AssetCatalog? _catalog;
     private long _generation;
     private bool _disposed;
@@ -135,6 +138,7 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
             _eye = Camera.World.Translation;
             _relativeFrustum = new(Camera.ViewRelativeTo(_eye) * Camera.Projection);
         }
+        _stream.Begin(Coast, _eye);
         ClearColor = TransparentBackground ? default : world.Settings.Background;
         Vector3 direction = Vector3.Normalize(new Vector3(1, 2, 1)), radiance = Vector3.One;
         bool hasLight = false;
@@ -150,12 +154,14 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
             }
             if (node.Get<MeshFilter>() is not { Enabled: true } filter ||
                 node.Get<MeshRenderer>() is not { Enabled: true } renderer) continue;
+            var transform = node.World;
+            if (Coast != null && renderer.StreamWithWorld &&
+                !_stream.Include(node.Id, transform.Translation, filter, renderer, Coast.Rays)) continue;
             var mesh = filter.Shape == Primitive.Imported
                 ? _models.Get(filter.Mesh, _generation, assets, static (a, id) => a.Acquire(id, MeshData.Decode))
                 : Primitives.Get(filter.Shape);
             if (filter.Submesh >= mesh.Parts.Length || filter.Submesh < -1)
                 throw new InvalidDataException("Submesh outside model.");
-            var transform = node.World;
             if (Coast != null) _transforms[node.Id] = transform;
             if (filter.Submesh >= 0) Add(node.Id, renderer, transform, mesh, filter.Submesh);
             else for (int part = 0; part < mesh.Parts.Length; part++) Add(node.Id, renderer, transform, mesh, part);
@@ -174,6 +180,7 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
             _uploads.AddRange(ShadowBatches);
             _uploads.AddRange(_transparentBatches);
         }
+        StreamStatus = _stream.End();
         _models.Trim(_generation);
         _textures.Trim(_generation);
         _shaders.Trim(_generation);
@@ -252,6 +259,8 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
             if (!visible && !caster) return;
         }
         if (Coast != null) data = data with { Previous = _lastTransforms.GetValueOrDefault(node, model) };
+        if (Coast?.World.DebugFeature is RenderFeature.WorldStreaming or RenderFeature.WorldPartition)
+            data = data with { Tint = new(_stream.Diagnostic(model.Translation, renderer.StreamWithWorld), data.Tint.W) };
         if (!_groups.TryGetValue(key, out var group))
         {
             _groups.Add(key, group = _keys.Count);
@@ -307,6 +316,8 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
         _transparentBatches.Clear();
         _uploads.Clear();
         _shadowBatches.Clear();
+        _stream.Reset();
+        StreamStatus = default;
         _models.Trim(-1);
         _textures.Trim(-1);
         _shaders.Trim(-1);

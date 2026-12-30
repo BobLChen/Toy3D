@@ -44,6 +44,7 @@ internal sealed unsafe partial class CoastRenderer
     private Weather _weather;
     private RenderFeature _debug;
     private UInt128 _disabled;
+    private long _meshRevision;
     private int _settleFrames;
     private DlssSession? _dlss;
     private Vector2 _jitter;
@@ -58,7 +59,7 @@ internal sealed unsafe partial class CoastRenderer
     public bool DlssActive { get; private set; }
     public bool GeneratedFrame { get; private set; }
     public int GeneratedCount { get; private set; }
-    public bool Accumulating => _world.Loading || _pending || (_settleFrames < 16 && Status.Active is Reconstruction.TAA or Reconstruction.TAAU or Reconstruction.DLSS);
+    public bool Accumulating => Streaming || _pending || (_settleFrames < 16 && Status.Active is Reconstruction.TAA or Reconstruction.TAAU or Reconstruction.DLSS);
 
     private struct Uniforms
     {
@@ -82,6 +83,7 @@ internal sealed unsafe partial class CoastRenderer
         var command = slot.Command;
         _cmd = command;
         Draws = 0;
+        _streamingMeshes = frame.StreamStatus.Loading;
         var coast = frame.Coast!;
         MeshActive = _terrain && _mesh != null && coast.World.MeshShading && coast.On(RenderFeature.MeshShader);
         RateActive = _terrain && _vrs && coast.World.VariableRate && coast.On(RenderFeature.VRS);
@@ -89,7 +91,7 @@ internal sealed unsafe partial class CoastRenderer
         GeneratedFrame = false;
         bool interpolate = coast.Interpolate;
         var pose = frame.Camera.World;
-        _cut = !_initialized || frame.Camera.Projection != _lastProjection ||
+        _cut = !_initialized || frame.StreamRevision != _meshRevision || frame.Camera.Projection != _lastProjection ||
             Vector3.DistanceSquared(pose.Translation, _lastPose.Translation) > 36 ||
             Vector3.Dot(new(pose.M31, pose.M32, pose.M33), new(_lastPose.M31, _lastPose.M32, _lastPose.M33)) < 0.82f ||
             Vector3.Dot(new(pose.M21, pose.M22, pose.M23), new(_lastPose.M21, _lastPose.M22, _lastPose.M23)) < 0.82f;
@@ -102,6 +104,7 @@ internal sealed unsafe partial class CoastRenderer
             return;
         }
         _pending = false;
+        _meshRevision = frame.StreamRevision;
         _lastPose = pose;
         _lastProjection = frame.Camera.Projection;
         var features = CoastFeatures.From(frame, _context.SupportsPathTracing);

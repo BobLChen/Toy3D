@@ -15,6 +15,9 @@ public sealed partial class Coast : ScriptComponent
 {
     [EngineProperty] public bool Terrain { get; set; }
     [EngineProperty] public bool Beacon { get; set; }
+    [EngineProperty(Minimum = 1, Maximum = 1024)] public int MeshCellSize { get; set; } = 32;
+    [EngineProperty(Minimum = 1, Maximum = 32000)] public float MeshDistance { get; set; } = 256;
+    [EngineProperty(Minimum = 0, Maximum = 4096)] public int MeshPrefetchMB { get; set; } = 64;
     [EngineProperty] public int Seed { get; set; } = 87;
     [EngineProperty] public CoastView View { get; set; }
     [EngineProperty(Minimum = 0, Maximum = 16)] public int DepthMip { get; set; } = 4;

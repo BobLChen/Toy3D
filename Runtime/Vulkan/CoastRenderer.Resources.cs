@@ -59,7 +59,8 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
     public int Impostors { get; private set; }
     public int GrassClusters { get; private set; }
     public int VisiblePages { get; private set; }
-    public bool Streaming => _world.Loading;
+    private bool _streamingMeshes;
+    public bool Streaming => _world.Loading || _streamingMeshes;
     public int PageUpdates => _world.Changes.Count;
     public int HiddenCells => _world.HiddenCells;
     public ulong BufferBytes => _pool.CapacityBytes + _readback.CapacityBytes + (_rays?.Bytes ?? 0);
