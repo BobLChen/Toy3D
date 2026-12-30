@@ -207,6 +207,10 @@ internal sealed partial class StudioInspector
             if (scene.Streaming.Count > 0)
                 info.Text += $"\n{scene.Streaming.Loaded} / {scene.Streaming.Count} cells    ·    {scene.Streaming.Pending} pending";
             if (cell != null) info.Text += $"\n{cell.State}    ·    {cell.Error ?? cell.Instance?.Name ?? "Streaming cell"}";
+            if (node?.Get<TwoBoneIK>() is { GroundFoot: true } foot)
+                info.Text += foot.PlantedOn is { IsAlive: true } floor
+                    ? $"\nFoot on {floor.Node.Name}    ·    {foot.ContactPoint.Y:F3} m"
+                    : "\nFoot free";
             if (node?.Get<NavigationAgent>() is { } agent) info.Text += $"\n{agent.State}    ·    {agent.Path.Count} path points";
             if (node?.Get<NavigationGrid>() is { } nav) info.Text += $"\n{nav.Walkable} walkable cells";
             if (particles != null) info.Text += $"\n{particles.Live.Length:N0} / {particles.Capacity:N0} particles";

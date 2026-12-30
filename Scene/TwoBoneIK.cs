@@ -7,7 +7,7 @@ namespace Toy3D.Scenes;
 /// <summary>Attach to the hand or foot. Its parent and grandparent are the two joints.
 /// The target and optional bend hint are in world space. Use rigid, uniformly scaled parents.</summary>
 [EngineType("TwoBoneIK")]
-public sealed class TwoBoneIK : ScriptComponent
+public sealed partial class TwoBoneIK : ScriptComponent
 {
     [EngineProperty] public GameObject? Target { get; set; }
     [EngineProperty] public GameObject? Pole { get; set; }
@@ -37,13 +37,27 @@ public sealed class TwoBoneIK : ScriptComponent
 
     internal void Solve()
     {
-        if (Target is not { IsAlive: true } target || Node.Parent is not { Parent: { } root } middle) return;
+        if (!GroundFoot || Weight == 0) ReleaseFoot();
+        if (Node.Parent is not { Parent: { } root } middle) { ReleaseFoot(); return; }
         if (!(Weight is >= 0 and <= 1 && RotationWeight is >= 0 and <= 1))
             throw new InvalidDataException("Invalid IK weight.");
-        if (target.Scene != Node.Scene || SceneWorld.IsDescendant(target, root) ||
-            Pole != null && (Pole.Scene != Node.Scene || SceneWorld.IsDescendant(Pole, root)))
-            throw new InvalidDataException("IK controls must be outside the driven chain in the same scene.");
-        var goal = target.World;
+        if (Pole != null && (Pole.Scene != Node.Scene || SceneWorld.IsDescendant(Pole, root)))
+            throw new InvalidDataException("IK pole must be outside the driven chain in the same scene.");
+        Vector3 goal;
+        Quaternion orientation;
+        if (GroundFoot)
+        {
+            if (Weight == 0 || !FootTarget(root, middle, out goal, out orientation)) return;
+        }
+        else
+        {
+            if (Target is not { IsAlive: true } target) return;
+            if (target.Scene != Node.Scene || SceneWorld.IsDescendant(target, root))
+                throw new InvalidDataException("IK target must be outside the driven chain in the same scene.");
+            var world = target.World;
+            goal = world.Translation;
+            orientation = RotationWeight > 0 ? Transform3.FromMatrix(world).Rotation : default;
+        }
         if (Weight > 0)
         {
             var origin = root.World.Translation;
@@ -52,7 +66,7 @@ public sealed class TwoBoneIK : ScriptComponent
             float a = Vector3.Distance(origin, elbow);
             float b = Vector3.Distance(elbow, tip);
             if (a <= 1e-6f || b <= 1e-6f) return;
-            var to = goal.Translation - origin;
+            var to = goal - origin;
             float d = to.Length();
             var axis = d > 1e-6f ? to / d : (elbow - origin) / a;
             d = Math.Clamp(d, Math.Max(1e-6f, Math.Abs(a - b)), a + b);
@@ -71,7 +85,7 @@ public sealed class TwoBoneIK : ScriptComponent
                 _lower.Apply(middle, rotation, Weight);
             }
         }
-        if (RotationWeight > 0) _tip.Apply(Node, Transform3.FromMatrix(goal).Rotation, RotationWeight);
+        if (RotationWeight > 0) _tip.Apply(Node, orientation, RotationWeight);
     }
 
     private static Vector3 Perpendicular(Vector3 axis) =>
@@ -93,5 +107,9 @@ public sealed class TwoBoneIK : ScriptComponent
         _upper.Restore();
     }
 
-    public override void Stop() => Restore();
+    public override void Stop()
+    {
+        Restore();
+        ReleaseFoot();
+    }
 }

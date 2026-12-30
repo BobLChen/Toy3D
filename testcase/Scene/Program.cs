@@ -8,6 +8,9 @@ using static Tests;
 
 using var temp = new TestDirectory();
 
+if (args is not ["--secure"])
+    Measure("Foot IK, platform locks, slopes and release", FootCases.Run);
+if (args is ["--foot"]) return;
 Measure("TLS invitations, certificate trust, slot admission and reconnect", SecureSessionCases.Run);
 if (args is ["--secure"]) return;
 

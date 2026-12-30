@@ -239,6 +239,13 @@ internal sealed partial class StudioInspector : StudioPanel
                 "Clip" or "MovingClip" => player.BlendClips.Length != 0,
                 _ => false,
             })) continue;
+            if (instance is TwoBoneIK ik && targets.Length == 1 && (property.Name switch
+            {
+                "Target" => ik.GroundFoot,
+                "GroundLayers" or "SlopeLimit" or "SoleHeight" or "SoleUp" or "StepUp" or "PlantHeight" or
+                    "ReleaseMargin" or "LockRadius" => !ik.GroundFoot,
+                _ => false,
+            })) continue;
             if (instance is Transform && property.Name == "Enabled" || property.Name == "Keywords") continue;
             if (instance is Coast && targets.Length == 1 && property.Name is "MeshShading" or "VariableRate" or "OcclusionCulling" or "Foliage" or "Grass" or "UsePvs") continue;
             if (instance is MeshFilter { Shape: not Primitive.Imported } && property.Name is "Mesh" or "Submesh") continue;
