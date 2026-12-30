@@ -14,6 +14,11 @@
       "commandLineArgs": "--project ../Examples/Relay",
       "hotReloadEnabled": true
     },
+    "Toy3D.Editor (RenderDoc)": {
+      "commandName": "Project",
+      "commandLineArgs": "--project ../Examples/Relay --renderdoc",
+      "hotReloadEnabled": false
+    },
     "Toy3D.Editor (PhysX)": {
       "commandName": "Project",
       "commandLineArgs": "--project ../Examples/Physics",

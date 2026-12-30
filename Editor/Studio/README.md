@@ -133,7 +133,25 @@ alloc 和每个阶段的 KB 统计当前线程的新托管分配。悬停在汇�
 
 选择左侧通道、点击矩阵某列或按左右方向键逐步查看。紫色表示写入，蓝色表示读取或交接，橙色表示加载已有颜色再写回。行内细线连接同一资源的多次使用。不同资源标有相同的 S 编号，表示它们分时复用同一临时槽。点下方 **Depends on** 里的名称可以回到上游通道。Unchanged 表示仍使用原状态，连续采样会保留在表中。
 
-参考 [Unity Render Graph Viewer](https://docs.unity3d.com/6000.0/Documentation/Manual/urp/render-graph-viewer-reference.html) 的通道和资源视图。这里记录编译后的图、队列计时和当前线程分配，不复制图像。单次 Draw 的纹理、管线状态和回放仍需用 RenderDoc 等工具查看。
+参考 [Unity Render Graph Viewer](https://docs.unity3d.com/6000.0/Documentation/Manual/urp/render-graph-viewer-reference.html) 的通道和资源视图。这里记录编译后的图、队列计时和当前线程分配，不复制图像。单次 Draw 的纹理、管线状态和回放可通过下方的 RenderDoc 入口查看。
+
+### RenderDoc 抓帧与回放
+
+安装 Windows x64 [RenderDoc](https://renderdoc.org/) 及其 Vulkan 层。Visual Studio 选择 **Toy3D.Editor (RenderDoc)**，或在仓库根目录运行以下命令。普通启动保持原有渲染路径。
+
+```powershell
+dotnet run --project Editor -c Release -- --project (Resolve-Path Examples/Relay).Path --renderdoc
+```
+
+在 **View → Profiler** 点 **RenderDoc** 并选一个新的 `.rdc` 文件。它捕获下一次实际提交的 Scene 或 Game 视口，包含未保存编辑、暂停姿态和分屏。Freeze 只冻结计时历史，无法恢复过去某一帧的显存。视口通过外部图像交给 Avalonia，抓帧不包含编辑器面板。点 **Replay** 在默认安装位置的 qrenderdoc 中打开上一次捕获。自定义安装位置可以从 RenderDoc 手动打开文件，路径见 Console。
+
+独立 Player 在所有场景参数之后传 `--renderdoc 帧号 新文件.rdc`，帧号从 1 开始，范围 1 到 216000，写完即退出。保留游戏内 UI，传 `--no-ui` 可以关掉。以下命令使用已构建的 Release 程序和已导入的 Signal Run。
+
+```powershell
+.\bin\Release\net11.0\Toy3D.exe --project Examples/Relay --split --renderdoc 12 .\bin\Split.rdc
+```
+
+[抓帧逻辑](../../Runtime/Vulkan/RenderDocCapture.cs) 只通过[应用内 API](https://github.com/baldurk/renderdoc/blob/v1.x/renderdoc/api/app/renderdoc_app.h) 访问 Vulkan 已经加载的层。支持调试标签时，Event Browser 中的渲染通道与 Graph 同名。展开 **View 1** 或 **View 2** 选择绘制，再看 Pipeline State 和 Texture Viewer。抓帧有显存、时间和磁盘开销，可能改变可用的驱动扩展。不要用抓帧模式测基准。文件包含着色器、资源内容和渲染数据，只处理可信来源的捕获。
 
 ## 刚体与碰撞
 

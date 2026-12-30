@@ -6,6 +6,7 @@ resources/*.variants
 *.user
 *.suo
 *.toyinvite
+*.rdc
 /Examples/Bathroom/Library/
 /Examples/Headland/Library/
 /Examples/Physics/Library/

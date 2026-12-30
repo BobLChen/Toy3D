@@ -116,12 +116,13 @@ internal sealed unsafe partial class VulkanContext : IDisposable
 #if DEBUG
         var result = _enableDiagnostics
             ? CreateDebugInstance(in createInfo, out instance)
-            : Api.CreateInstance(in createInfo, null, out instance);
+            : CreateInstance(in createInfo, out instance);
         CheckDebugInitialization(result, $"vkCreateInstance (Vulkan {_profileConfiguration.ApiVersionText})", _instanceDiagnosticsActive);
 #else
-        Check(Api.CreateInstance(in createInfo, null, out instance), $"vkCreateInstance (Vulkan {_profileConfiguration.ApiVersionText})");
+        Check(CreateInstance(in createInfo, out instance), $"vkCreateInstance (Vulkan {_profileConfiguration.ApiVersionText})");
 #endif
         _instance = instance;
+        InitializeLabels();
 #if DEBUG
         if (_enableDiagnostics)
         {

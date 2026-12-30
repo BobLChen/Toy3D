@@ -31,6 +31,9 @@ internal sealed partial class StudioSession : IAsyncDisposable
     public Guid TimelineId { get; set; }
     public double TimelineCursor { get; set; }
     public FrameHistory Profile { get; } = new();
+    public string? PendingCapture { get; private set; }
+    public string? LastCapture { get; private set; }
+
     public string? FileName { get; private set; }
     public bool EditingPrefab => FileName != null && ProjectBuilder.KindOf(FileName) == AssetKind.Prefab;
     public string Name => FileName == null ? "Untitled" : Path.GetFileNameWithoutExtension(FileName);
@@ -124,6 +127,36 @@ internal sealed partial class StudioSession : IAsyncDisposable
         if (changed) Dirty = !_saved.AsSpan().SequenceEqual(Document.EditWorld.Serialize());
         Changed?.Invoke();
         Redraw();
+    }
+
+    public void RequestCapture(string path)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (PendingCapture != null) throw new InvalidOperationException("A viewport capture is pending.");
+        PendingCapture = Toy3D.Vulkan.RenderDocCapture.CheckDestination(path);
+        Redraw();
+    }
+
+    public void Render(SceneRenderer scene, int width, int height)
+    {
+        if (PendingCapture is { } path)
+        {
+            PendingCapture = null;
+            long before = scene.FramesPresented;
+            try
+            {
+                scene.CaptureFrame(Frame, width, height, path);
+                LastCapture = path;
+                _host.Log($"RenderDoc  ·  {scene.FramesPresented}  ·  {path}", LogLevel.Ready);
+            }
+            catch (Exception error) when (error is IOException or NotSupportedException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                Error(error);
+                // Keep presenting after a file or layer error. Never signal the shared semaphore twice.
+                if (scene.FramesPresented == before) scene.Render(Frame, width, height);
+            }
+        }
+        else scene.Render(Frame, width, height);
     }
 
     public void Redraw() => _host.RedrawScene();

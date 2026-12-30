@@ -11,6 +11,7 @@ internal static class Program
 #if DEBUG
         if (HotReload.DevelopmentSession.Run(args) is int exitCode) return exitCode;
 #endif
+        if (args.Contains("--renderdoc")) Toy3D.Vulkan.RenderDocCapture.Enable();
         int result = BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         return Environment.ExitCode == 0 ? result : Environment.ExitCode;
     }

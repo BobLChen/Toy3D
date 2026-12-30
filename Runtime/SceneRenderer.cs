@@ -161,6 +161,20 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         return Task.WhenAll(jobs);
     }
 
+    /// <summary>Render the next submission through an enabled RenderDoc layer, including all child views.</summary>
+    public void CaptureFrame(SceneFrame frame, int width, int height, string file)
+    {
+        CheckReady();
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+        long before = FramesPresented;
+        RenderDocCapture.Record(_context.Instance, file, () =>
+        {
+            Render(frame, width, height);
+            if (FramesPresented == before) throw new IOException("Frame skipped during resize. Retry at a stable size.");
+        });
+    }
+
     public void Render(SceneFrame frame, int width, int height)
     {
         CheckReady();
@@ -275,7 +289,8 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
             frame.Overlays.Count + _viewRenderers.Count, ProfilePasses, canvasDraws, replay || !plan.UsesScene ? 0 : frame.Skins.Count + frame.ParticleBatches.Count);
         if (!replay) Prepare(slot, frame, trace, extent, format, plan.UsesScene);
         slot.ProfileGraph = ProfilePasses ? plan.Info : null;
-        _execution.Run(slot, frame, image, view, extent, readback);
+        using (_viewName == null ? default : _context.Mark(slot.Command, _viewName))
+            _execution.Run(slot, frame, image, view, extent, readback);
         using (_frames.Profiler.Begin("QueueSubmit2")) slot.Submit(wait, signal, _serial);
         _faulted = false;
         ulong images = _imageBytes;

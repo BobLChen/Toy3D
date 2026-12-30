@@ -587,6 +587,22 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         for (int i = 0; i < 120 && (history.Display < 0 || history[history.Display].Graphs.Length != 3); i++)
             await Task.Delay(20);
         Check(history.Display >= 0 && history[history.Display].Graphs.Length == 3, "Two camera graphs plus compositor");
+        if (Environment.GetEnvironmentVariable("TOY3D_TEST_RENDERDOC") is { } captureFile)
+        {
+            var profiler = window.GetVisualDescendants().OfType<StudioProfiler>().Single();
+            Button ButtonNamed(string name) => profiler.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == name);
+            Check(ButtonNamed("RenderDoc").IsVisible && !ButtonNamed("Replay").IsVisible, "Initial capture toolbar");
+            studio.RequestCapture(captureFile);
+            await Frame(host.Frames + 2, "2 views");
+            Check(studio.LastCapture == captureFile && new FileInfo(captureFile).Length > 1024, "Live split screen capture");
+            for (int i = 0; i < 50 && !ButtonNamed("Replay").IsVisible; i++) await Task.Delay(20);
+            Check(ButtonNamed("Replay").IsVisible, "Replay saved frame");
+            long bytes = new FileInfo(captureFile).Length;
+            try { studio.RequestCapture(captureFile); throw new InvalidOperationException("Accepted an existing capture."); }
+            catch (IOException) { }
+            Check(studio.PendingCapture == null && new FileInfo(captureFile).Length == bytes, "Preserve previous capture");
+            Console.WriteLine($"[RenderDoc] Editor split screen · {bytes} bytes");
+        }
         await InspectGraph(studio, false);
         Check(history.Recording, "Resume automatic recording after inspecting frame");
         host.DockFactory.SetActiveDockable(host.DockFactory.Console);

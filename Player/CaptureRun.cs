@@ -2,6 +2,7 @@ using System.Diagnostics;
 using RuntimeProfiling;
 using Silk.NET.Maths;
 using Silk.NET.Windowing;
+using Toy3D.Vulkan;
 
 namespace Toy3D;
 
@@ -10,6 +11,8 @@ internal sealed class CaptureRun(int frameCount, bool exercise)
 {
     private readonly Stopwatch _elapsed = Stopwatch.StartNew();
     private long _previousFrame;
+    public string? RenderDocPath { get; private init; }
+    public bool Due(long presented) => RenderDocPath != null && presented == frameCount - 1;
 
     public static CaptureRun? Parse(string[] args)
     {
@@ -17,10 +20,17 @@ internal sealed class CaptureRun(int frameCount, bool exercise)
         {
             return null;
         }
+        if (args is ["--renderdoc", var number, var file] && int.TryParse(number, out int capture) &&
+            capture is >= 1 and <= 216000)
+        {
+            string path = RenderDocCapture.CheckDestination(file);
+            RenderDocCapture.Enable();
+            return new(capture, false) { RenderDocPath = path };
+        }
         if (args is not (["--profile-frames", _] or ["--profile-frames", _, "--exercise"]) ||
             !int.TryParse(args[1], out var frames) || frames is < 1 or > 216000)
         {
-            throw new ArgumentException("Usage: Toy3D [--showcase | --triangle | --demo | --project folder [--list-scenes | --scene relative] | --scene path] [--split [stacked]] [--no-ui] [--allocator tlsf|first-fit|linear|buddy] [-DKEYWORD ...] [--profile-frames 1..216000 [--exercise]]");
+            throw new ArgumentException("Usage: Toy3D [--showcase | --triangle | --demo | --project folder [--list-scenes | --scene relative] | --scene path] [--split [stacked]] [--no-ui] [--allocator tlsf|first-fit|linear|buddy] [-DKEYWORD ...] [--profile-frames 1..216000 [--exercise] | --renderdoc 1..216000 new.rdc]");
         }
         return new(frames, args.Length == 3);
     }

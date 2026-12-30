@@ -61,6 +61,7 @@ public sealed unsafe partial class SceneRenderer
             slot.ReserveColors(Graph.CameraSlots, extent, Graph.Layout.Format, Graph.UsesScene && Graph.Layout.Path == RenderPath.Forward);
             foreach (var pass in Graph.Steps)
             {
+                using var label = owner._context.Mark(slot.Command, pass.Name);
                 using var stage = owner._frames.Profiler.Begin(pass.Name);
                 using var timing = slot.Measure(pass.Name);
                 if (pass.Before != 0 && pass.After != 0 && Graph.Layout.Path == RenderPath.Realtime)

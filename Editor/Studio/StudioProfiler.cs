@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -8,6 +9,7 @@ using Avalonia.Threading;
 using Toy3D.Assets;
 using Toy3D.Diagnostics;
 using Toy3D.Editor.Views;
+using Toy3D.Vulkan;
 using static Toy3D.Editor.Theme.Palette;
 using static Toy3D.Editor.Views.EditorUI;
 
@@ -34,6 +36,37 @@ internal sealed class StudioProfiler : WorkspaceView
         var export = Command("Export");
         var graph = Command("Graph");
         var stacks = Command("Stacks");
+        var capture = Command("RenderDoc");
+        var replay = Command("Replay");
+        capture.IsVisible = RenderDocCapture.Enabled;
+        ToolTip.SetTip(capture, "Save the next live Scene or Game frame, including unsaved changes. Frozen history is unaffected.");
+        ToolTip.SetTip(replay, "Open this session's last capture in RenderDoc");
+        capture.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(this) is not { } host) return;
+            try
+            {
+                using var file = await host.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+                {
+                    Title = "Save the next viewport frame to a new file", DefaultExtension = "rdc",
+                    SuggestedFileName = $"Toy3D-{DateTime.Now:yyyyMMdd-HHmmss}.rdc",
+                    FileTypeChoices = [new FilePickerFileType("RenderDoc") { Patterns = ["*.rdc"] }],
+                });
+                if (file?.TryGetLocalPath() is { } path) studio.RequestCapture(path);
+            }
+            catch (Exception error) { studio.Error(error); }
+        };
+        replay.Click += (_, _) => studio.Guard(() =>
+        {
+            if (studio.LastCapture is not { } path || !File.Exists(path)) throw new IOException("Capture file unavailable.");
+            string viewer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "RenderDoc", "qrenderdoc.exe");
+            if (!File.Exists(viewer)) throw new FileNotFoundException($"Open in RenderDoc manually · {path}");
+            using var process = Process.Start(new ProcessStartInfo(viewer)
+            {
+                UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(viewer)!,
+                ArgumentList = { path }, Environment = { ["ENABLE_VULKAN_RENDERDOC_CAPTURE"] = null },
+            });
+        });
         ToolTip.SetTip(stacks, "Sample this editor's managed threads and allocations for three seconds. Click again to cancel.");
         CancellationTokenSource? recording = null;
         stacks.Click += async (_, _) =>
@@ -72,7 +105,7 @@ internal sealed class StudioProfiler : WorkspaceView
         var bar = new Grid
         {
             Margin = new(10, 0, 5, 0), ColumnDefinitions = new("*,Auto"),
-            Children = { Row(12, cpu, gpu, cursor), Row(2, pause, previous, next, stacks, graph, clear, export) },
+            Children = { Row(12, cpu, gpu, cursor), Row(2, pause, previous, next, stacks, graph, capture, replay, clear, export) },
         };
         Grid.SetColumn(bar.Children[1], 1);
         var list = new Grid
@@ -122,9 +155,11 @@ internal sealed class StudioProfiler : WorkspaceView
         root.SizeChanged += (_, _) =>
         {
             list.IsVisible = root.Bounds.Width >= 603;
-            cursor.IsVisible = root.Bounds.Width >= 650;
-            gpu.IsVisible = root.Bounds.Width >= 478;
-            previous.IsVisible = next.IsVisible = root.Bounds.Width >= 580;
+            double available = root.Bounds.Width - (capture.IsVisible ? 135 : 0);
+            cpu.IsVisible = available >= 410;
+            cursor.IsVisible = available >= 650;
+            gpu.IsVisible = available >= 478;
+            previous.IsVisible = next.IsVisible = available >= 580;
         };
         chart.PointerPressed += (_, e) =>
         {
@@ -144,6 +179,8 @@ internal sealed class StudioProfiler : WorkspaceView
         void Refresh()
         {
             chart.InvalidateVisual();
+            capture.IsEnabled = studio.PendingCapture == null;
+            replay.IsVisible = capture.IsVisible && studio.LastCapture != null;
             pause.Content = history.Selected < 0 ? "Freeze" : "Resume";
             export.IsEnabled = pause.IsEnabled = history.Count > 0;
             graph.IsEnabled = history.Display >= 0 && history[history.Display].PassCount > 0;

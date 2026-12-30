@@ -157,13 +157,6 @@ internal sealed unsafe partial class VulkanContext
         return false;
     }
 
-    private HashSet<string> GetInstanceExtensions(byte* layerName)
-    {
-        var extensions = Enumerate<ExtensionProperties>("vkEnumerateInstanceExtensionProperties",
-            (count, list) => Api.EnumerateInstanceExtensionProperties(layerName, count, list), optional: true);
-        return ReadExtensionNames(extensions);
-    }
-
     private DebugUtilsMessengerCreateInfoEXT DebugMessengerInfo() => new()
     {
         SType = StructureType.DebugUtilsMessengerCreateInfoExt,

@@ -16,7 +16,7 @@ using VulkanMemory;
 try
 {
 #if DEBUG
-    if (Toy3D.HotReload.DevelopmentSession.Run(args) is int exitCode) return exitCode;
+    if (!args.Contains("--renderdoc") && Toy3D.HotReload.DevelopmentSession.Run(args) is int exitCode) return exitCode;
 #endif
     if (args is ["--relay", ..]) return DedicatedServer.Relay(args);
     string content = Path.Combine(AppContext.BaseDirectory, "Content");
@@ -125,9 +125,10 @@ try
         args = args[1..];
     }
     var capture = CaptureRun.Parse(args);
+    if (!threeD && capture?.RenderDocPath != null) throw new ArgumentException("Choose a 3D scene for --renderdoc.");
     using var session = new ProfileSession();
     Run(capture, new FrameProfiler(session.Profiler), strategy, keywords, documentPath, threeD, project,
-        !hideUI && (capture == null || showcase || physics), physics, mode, endpoint, invite, split);
+        !hideUI && (capture is null or { RenderDocPath: not null } || showcase || physics), physics, mode, endpoint, invite, split);
     return 0;
 }
 catch (Exception exception)
@@ -195,6 +196,7 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     var surface = window.VkSurface ?? throw new InvalidOperationException("The window has no Vulkan surface provider.");
     using var renderer = document == null ? null : TriangleRenderer.CreateForWindow(surface, frames, strategy, document.Variant);
     using var scene = world == null ? null : SceneRenderer.CreateForWindow(surface, frames, strategy);
+    if (capture?.RenderDocPath != null) Toy3D.Vulkan.RenderDocCapture.CheckLayer();
     using var engine = new EngineHost(log: entry =>
         (entry.Severity == LogSeverity.Error ? Console.Error : Console.Out).WriteLine($"[{entry.Category}] {entry.Message}"));
     using var demo = physics ? new ImpactDemo(world!, engine) : null;
@@ -292,7 +294,12 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
             if (showUI) demo?.AddTo(frame, size.X, size.Y);
             if (showUI && menu?.Visible != true) objectives?.AddTo(frame, size.X, size.Y);
             menu?.AddTo(frame, size.X, size.Y);
-            scene.Render(frame, size.X, size.Y);
+            if (capture?.Due(scene.FramesPresented) == true)
+            {
+                scene.CaptureFrame(frame, size.X, size.Y, capture.RenderDocPath!);
+                Console.WriteLine($"[RenderDoc] Frame {scene.FramesPresented} · {capture.RenderDocPath}");
+            }
+            else scene.Render(frame, size.X, size.Y);
         }
     };
     window.Closing += () =>
@@ -341,6 +348,8 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         }
     });
     frameError?.Throw();
+    if (capture?.RenderDocPath is { } path && !File.Exists(path))
+        throw new IOException("Player closed before the requested frame was captured.");
     if (!physics && coast != null && scene != null)
         Console.WriteLine($"[{world!.Settings.Name}] {scene.ResidentPages} pages · {scene.OccludedInstances} occluded · " +
             $"{scene.GrassClusters} grass tufts · {scene.Impostors} impostors · DLSS={scene.DlssActive} · {scene.GeneratedFrames} generated");

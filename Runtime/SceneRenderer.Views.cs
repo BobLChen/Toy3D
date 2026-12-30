@@ -9,6 +9,7 @@ namespace Toy3D;
 public sealed unsafe partial class SceneRenderer
 {
     private readonly bool _ownsContext;
+    private string? _viewName;
     private readonly List<SceneRenderer> _viewRenderers = [];
     private static readonly string[] ViewNames = ["View 1", "View 2", "View 3", "View 4"];
 
@@ -42,6 +43,7 @@ public sealed unsafe partial class SceneRenderer
             long bytes = GC.GetAllocatedBytesForCurrentThread();
             if (i == _viewRenderers.Count) _viewRenderers.Add(new(null, null, _frames, Strategy, parent: this));
             var child = _viewRenderers[i];
+            child._viewName = ViewNames[i];
             child.ProfilePasses = ProfilePasses;
             var size = Tile(frame.Viewport(i), extent).Extent;
             var target = slot.ReserveView(i, new(Math.Max(1, size.Width), Math.Max(1, size.Height)), format);
