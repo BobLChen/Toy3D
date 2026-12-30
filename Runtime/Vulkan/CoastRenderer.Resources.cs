@@ -2,6 +2,7 @@ using BufferRanges;
 using Silk.NET.Vulkan;
 using Silk.NET.Vulkan.Extensions.EXT;
 using Toy3D.Rendering;
+using Toy3D.Scenes;
 using Toy3D.Shaders;
 using VulkanMemory;
 using static Toy3D.Vulkan.VulkanApi;
@@ -41,7 +42,8 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
     private readonly Dictionary<string, Pipeline> _programs = [];
     private readonly ExtMeshShader? _mesh;
     private readonly bool _vrs;
-    private readonly BeaconMesh.Point[] _beacon = BeaconMesh.Generate();
+    private readonly BeaconMesh.Point[] _beacon;
+    private readonly bool _terrain;
     private readonly CoastTerrain _world = new();
     private DescriptorSetLayout _setLayout, _materialLayout;
     private PipelineLayout _layout;
@@ -67,9 +69,11 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
     public bool RateActive { get; private set; }
     public int Pages => _world.Resident;
 
-    public CoastRenderer(VulkanContext context, Format format, Extent2D display, Extent2D size, AllocationStrategy strategy, CoastFrame frame)
+    public CoastRenderer(VulkanContext context, Format format, Extent2D display, Extent2D size, AllocationStrategy strategy, SceneFrame frame)
     {
         _graph = CoastGraph.Get(CoastFeatures.From(frame, context.SupportsPathTracing));
+        _terrain = frame.Coast!.World.Terrain;
+        _beacon = frame.Coast.World.Beacon ? BeaconMesh.Generate() : [];
         _context = context;
         _vk = context.Api;
         _device = context.Device;
@@ -95,7 +99,8 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         catch { Dispose(); throw; }
     }
 
-    public bool Matches(Format format, Extent2D display, Extent2D size, AllocationStrategy strategy) =>
+    public bool Matches(Format format, Extent2D display, Extent2D size, AllocationStrategy strategy, Coast world) =>
+        _terrain == world.Terrain && (_beacon.Length > 0) == world.Beacon &&
         format == _output && _pool.Strategy == strategy && display.Width == _display.Width &&
         display.Height == _display.Height && size.Width == _size.Width && size.Height == _size.Height;
 
@@ -138,11 +143,11 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
             limits.MaxPerStageDescriptorStorageImages < BindingCount - FirstStorage)
             throw new NotSupportedException("Coast exceeds the per-stage storage buffer or image limit.");
         Buffer(0, 2048);
-        Buffer(1, (ulong)(CoastTerrain.MaxObjects * sizeof(CoastTerrain.Item)));
-        Buffer(2, (TreeBase + TreeTexels) * 16);
+        Buffer(1, (ulong)((_terrain ? CoastTerrain.MaxObjects : 1) * sizeof(CoastTerrain.Item)));
+        Buffer(2, _terrain ? (TreeBase + TreeTexels) * 16UL : 16);
         Buffer(3, ParticleBinsStart + Math.Max(4UL * CoastTerrain.MaxObjects,
             CoastParticles.TileWords * 4UL * ((_size.Width + 15) / 16) * ((_size.Height + 15) / 16)));
-        Buffer(4, (ulong)(_beacon.Length * sizeof(BeaconMesh.Point)));
+        Buffer(4, (ulong)(Math.Max(1, _beacon.Length) * sizeof(BeaconMesh.Point)));
         Buffer(5, _pyramid[^1].End * 4UL);
         Buffer(6, 3 * WaveSide * WaveSide * 16);
         Buffer(7, 16 * (131088UL + 2UL * ((_display.Width + 3) / 4) * ((_display.Height + 3) / 4)));
@@ -202,7 +207,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
             if (image != _targets[15])
             {
                 ImageBytes += image.Bytes;
-                InitializeImage(image);
+                if (_initialized) InitializeImage(image);
             }
             var info = new DescriptorImageInfo(default, image.View, ImageLayout.General);
             var write = new WriteDescriptorSet

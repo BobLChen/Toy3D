@@ -21,7 +21,7 @@ internal sealed unsafe partial class CoastRenderer
     private readonly CoastParticles _sparks = new();
     private int? _atlasSeed;
     private bool _fieldReady, _simulateSmoke, _smokeReady;
-    private (bool GPU, bool Compute, bool Spray, int Count, bool Flow, bool Field, float Strength, Vector2 Wind) _effectKey;
+    private (bool GPU, bool Compute, bool Spray, int Count, bool Flow, bool Field, float Strength, Vector2 Wind, Vector2 Center, float Radius) _effectKey;
     private uint _cpuSegments;
     internal uint ActiveSprites { get; private set; }
     internal uint BusiestTile { get; private set; }
@@ -82,10 +82,9 @@ internal sealed unsafe partial class CoastRenderer
         _cmd = command;
         Draws = 0;
         var coast = frame.Coast!;
-        MeshActive = _mesh != null && coast.World.MeshShading && coast.On(RenderFeature.MeshShader);
-        RateActive = _vrs && coast.World.VariableRate && coast.On(RenderFeature.VRS);
+        MeshActive = _terrain && _mesh != null && coast.World.MeshShading && coast.On(RenderFeature.MeshShader);
+        RateActive = _terrain && _vrs && coast.World.VariableRate && coast.On(RenderFeature.VRS);
         Barrier();
-        if (!_initialized) Initialize();
         GeneratedFrame = false;
         bool interpolate = coast.Interpolate;
         var pose = frame.Camera.World;
@@ -104,8 +103,9 @@ internal sealed unsafe partial class CoastRenderer
         _pending = false;
         _lastPose = pose;
         _lastProjection = frame.Camera.Projection;
-        var features = CoastFeatures.From(coast, _context.SupportsPathTracing);
+        var features = CoastFeatures.From(frame, _context.SupportsPathTracing);
         if (_graph.Features != features) Configure(CoastGraph.Get(features), waitForSlots);
+        if (!_initialized) Initialize();
         foreach (var pass in _graph.Steps)
         {
             using var measure = profiler.Profiler.Begin(pass.Name);
@@ -116,7 +116,7 @@ internal sealed unsafe partial class CoastRenderer
                 case "Stream": Stream(frame, coast, stage); break;
                 case "Acceleration": UpdateAcceleration(frame, stage, waitForSlots, serial); break;
                 case "VirtualTexture":
-                    if (_treeNoise != coast.On(RenderFeature.Noise) && coast.World.Foliage && coast.On(RenderFeature.Foliage) && coast.On(RenderFeature.Impostor))
+                    if (_terrain && _treeNoise != coast.On(RenderFeature.Noise) && coast.World.Foliage && coast.On(RenderFeature.Foliage) && coast.On(RenderFeature.Impostor))
                     {
                         Dispatch("impostor", 6, 12 * 8);
                         _treeNoise = coast.On(RenderFeature.Noise);
@@ -128,7 +128,7 @@ internal sealed unsafe partial class CoastRenderer
                 case "Cull":
                 case "CullDetail":
                     Push(pass.Name == "CullDetail" ? 2u : features.Occlusion ? 1u : 0u);
-                    Dispatch("cull", (uint)(_world.Items.Count + 63) / 64, 1);
+                    if (_world.Items.Count > 0) Dispatch("cull", (uint)(_world.Items.Count + 63) / 64, 1);
                     break;
                 case "CSM": Geometry(GeometryPass.Shadows, slot, frame, drawObjects); break;
                 case "Moments": Screen("variance", _targets[14].Extent); break;
@@ -344,14 +344,14 @@ internal sealed unsafe partial class CoastRenderer
         _worldChanged = _world.GeometryChanged;
         if (changed)
         {
-            if (_worldChanged) Upload(1, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_world.Items)), stage);
+            if (_worldChanged && _world.Items.Count > 0) Upload(1, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_world.Items)), stage);
             if (_world.Changes.Count > 0) Upload(2, MemoryMarshal.AsBytes(_world.Table.AsSpan()), stage, CoastTerrain.TableOffset * 16);
             if (_world.DirtyCount > 0)
                 Upload(2, MemoryMarshal.AsBytes(_world.Dirty.AsSpan(0, _world.DirtyCount)), stage, CoastTerrain.DirtyOffset * 16);
             foreach (var (slot, values) in _world.Changes)
                 Upload(2, MemoryMarshal.AsBytes(values.AsSpan()), stage, (ulong)slot * CoastTerrain.PageSize * 16);
         }
-        if (!_initialized) Upload(4, MemoryMarshal.AsBytes(_beacon.AsSpan()), stage);
+        if (!_initialized && _beacon.Length > 0) Upload(4, MemoryMarshal.AsBytes(_beacon.AsSpan()), stage);
         string path = film.LutPath ?? "";
         var grade = (film.Lift, film.Gain, path, path.Length > 0 ? frame.Assets.Catalog : null);
         if (coast.On(RenderFeature.LUT) && film.LutStrength > 0 && _grade != grade)
@@ -385,7 +385,7 @@ internal sealed unsafe partial class CoastRenderer
         var rainSnow = coast.On(RenderFeature.Weather) ? sky.PrecipitationAt(world.Elapsed) : default;
         var weather = rainSnow == default ? Weather.Clear : rainSnow.X >= rainSnow.Y ? Weather.Rain : Weather.Snow;
         var lighting = coast.Lighting;
-        bool hardware = _context.SupportsPathTracing && coast.Rays;
+        bool hardware = _graph.Features.Rays;
         PrepareRayMaterials(frame, hardware);
         var ao = coast.SelectOcclusion(hardware);
         var shadows = coast.SelectShadow(hardware);
@@ -430,7 +430,8 @@ internal sealed unsafe partial class CoastRenderer
         _reset = _materialsChanged || lightKey != _lastLight || _cut || _worldChanged || time < _lastTime || coast.Reconstruction != _lastMode ||
             world.View != _lastView || weather != _weather || world.DebugFeature != _debug || world.DisabledMask != _disabled;
         var effectKey = (gpu, coast.On(RenderFeature.ComputeParticles), fx?.Spray == true, fx?.SprayCount ?? 0,
-            coast.On(RenderFeature.FlowMap), coast.On(RenderFeature.VectorField), fx?.FieldStrength ?? 0, fx?.Wind ?? default);
+            coast.On(RenderFeature.FlowMap), coast.On(RenderFeature.VectorField), fx?.FieldStrength ?? 0, fx?.Wind ?? default,
+            fx?.SprayCenter ?? default, fx?.SprayRadius ?? 0);
         bool seek = !_initialized || time < _lastTime || time - _lastTime > 0.5f;
         bool resetParticles = seek || effectKey != _effectKey || origin != _previousOrigin || weather != _weather;
         bool resetSmoke = seek || !_smokeReady || effectKey != _effectKey;
@@ -462,7 +463,8 @@ internal sealed unsafe partial class CoastRenderer
             Precipitation = new(rainSnow, 0, 0),
             Atmosphere = new(Math.Clamp(sky.VolumeDensity, 0, 5), Math.Clamp(sky.CloudSteps, 4, 96),
                 Math.Clamp(sky.FogSteps, 4, 96), sky.MultipleScattering ? 1 : 0),
-            WaveParameters = new(Math.Clamp(ocean?.WaveSteepness ?? 1, 0, 2), 0, 0, 0),
+            WaveParameters = new(Math.Clamp(ocean?.WaveSteepness ?? 1, 0, 2), fx?.SprayCenter.X ?? 0,
+                fx?.SprayCenter.Y ?? 0, Math.Clamp(fx?.SprayRadius ?? 0, 0, 250)),
             Lighting = new((int)ao, (int)shadows, coast.ScreenGI ? 1 : 0,
                 (coast.Reflections ? 1 : 0) + (coast.Ibl ? 2 : 0) + (hardware && coast.RayGI ? 4 : 0)),
             Sea = new(ocean?.Level ?? -10000, Math.Clamp(ocean?.Swell ?? 0, 0, 3), coast.Foam ? ocean!.Foam : 0,
@@ -500,7 +502,7 @@ internal sealed unsafe partial class CoastRenderer
             Counts = new(_world.Items.Count, DiagnosticView(world), coast.Cull ? 1 : 0, (int)weather),
             Low = (uint)_disabled, Mid = (uint)(_disabled >> 32), High = (uint)(_disabled >> 64),
             Debug = (uint)_debug, Mip = (uint)Math.Clamp(world.DepthMip, 0, _pyramid.Length - 1),
-            Paths = (MeshActive ? 1u : 0u) | (RateActive ? 2u : 0u) | (hardware ? 4u : 0u),
+            Paths = (MeshActive ? 1u : 0u) | (RateActive ? 2u : 0u) | (hardware ? 4u : 0u) | (world.Beacon ? 8u : 0u),
             Passes = (uint)_graph.Steps.Length,
             LightParameters = new(Math.Clamp(lighting.OcclusionRadius, 0.05f, 6), Math.Clamp(lighting.SunRadius, 0.001f, 0.1f),
                 Math.Clamp(lighting.DiffuseBounces, 1, 4), Math.Clamp(lighting.FilterRadius, 0.25f, 9)),

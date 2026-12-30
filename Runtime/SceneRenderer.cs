@@ -224,10 +224,10 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         if (frame.Coast != null)
         {
             var size = CoastRenderer.InternalSize(frame.Coast, extent);
-            if (_coast?.Matches(format, extent, size, Strategy) != true)
+            if (_coast?.Matches(format, extent, size, Strategy, frame.Coast.World) != true)
             {
                 ReleaseCoast();
-                _coast = new(_context, format, extent, size, Strategy, frame.Coast);
+                _coast = new(_context, format, extent, size, Strategy, frame);
             }
         }
         else ReleaseCoast();

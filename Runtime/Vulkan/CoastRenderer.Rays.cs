@@ -34,8 +34,8 @@ internal sealed unsafe partial class CoastRenderer
     private void UpdateAcceleration(SceneFrame frame, StageData stage, Action waitForSlots, ulong serial)
     {
         bool requested = frame.Coast!.Rays;
-        bool enabled = requested && _context.SupportsPathTracing;
-        if (requested && !enabled && !_rayWarning)
+        bool enabled = _graph.Features.Rays;
+        if (requested && !_context.SupportsPathTracing && !_rayWarning)
         {
             _rayWarning = true;
             Console.WriteLine("[Coast] No ray query support. Using PCSS/GTAO for requested ray effects.");
@@ -74,7 +74,7 @@ internal sealed unsafe partial class CoastRenderer
             offsets[i] = count > 0 ? vertexCount : uint.MaxValue;
             vertexCount = checked(vertexCount + count);
         }
-        Upload(3, MemoryMarshal.AsBytes(offsets.AsSpan()), stage, ParticleBinsStart);
+        if (offsets.Length != 0) Upload(3, MemoryMarshal.AsBytes(offsets.AsSpan()), stage, ParticleBinsStart);
         int sceneVertices = frame.TraceObjects.Sum(o => o.Mesh.Parts[o.Part].IndexCount);
         int triangles = checked((int)vertexCount + sceneVertices) / 3;
         _rays = new TraceScene(_context, frame.TraceObjects, _pool.Strategy, Copy, triangles);
@@ -119,8 +119,11 @@ internal sealed unsafe partial class CoastRenderer
         _vk.UpdateDescriptorSets(_device, 2, writes, 0, null);
         Bind();
         Barrier();
-        Push((uint)_beacon.Length);
-        Dispatch("expand", Math.Min(32768, (uint)offsets.Length), 1);
+        if (offsets.Length != 0)
+        {
+            Push((uint)_beacon.Length);
+            Dispatch("expand", Math.Min(32768, (uint)offsets.Length), 1);
+        }
         _rays.Build(_cmd, serial);
         AccelerationBuilds++;
 

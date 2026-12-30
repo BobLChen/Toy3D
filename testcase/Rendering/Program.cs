@@ -16,6 +16,13 @@ if (args is ["--gallery", var directory])
     return;
 }
 
+if (args is ["--scene"] or ["--scene", _])
+{
+    Measure("Scene rendering controls and migrations", SceneRenderingCases.RoundTrip);
+    Measure("Real-time pipeline without sample content", () => SceneRenderingCases.OrdinaryScene(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--film"] or ["--film", _])
 {
     Measure("Color LUT parsing and sampling", FilmCases.Tables);
@@ -89,6 +96,17 @@ if (args is not ["--cpu"])
     Measure("Vulkan 1.4 readback", Gpu);
     Measure("Path tracing", () => PathTracingCases.Run(World()));
 }
+
+#if DEBUG
+// Native diagnostics can report a spec violation even if every pixel matches the reference.
+static void Measure(string name, Action test) => Tests.Measure(name, () =>
+{
+    int previous = Toy3D.Vulkan.VulkanContext.ValidationErrors;
+    test();
+    int errors = Toy3D.Vulkan.VulkanContext.ValidationErrors - previous;
+    if (errors != 0) throw new InvalidOperationException($"{name} raised {errors} Vulkan validation errors.");
+});
+#endif
 
 static void Graph()
 {

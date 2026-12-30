@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Toy3D.Assets;
 using Toy3D.Editor.Studio;
@@ -33,6 +34,25 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
             await TracePreview(studio);
             window.Close();
             return;
+        }
+        if (!studio.World.Nodes.Any(n => n.Get<Coast>() != null))
+        {
+            var before = studio.World.Serialize();
+            var selection = studio.Document.Selection.ToArray();
+            studio.Select(null);
+            Button? Entry() => inspector.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Tag as string == "Scene rendering");
+            for (int i = 0; i < 100 && Entry() == null; i++) await Task.Delay(30);
+            Check(Entry() != null, "Real-time rendering entry");
+            Entry()!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var node = studio.Document.Selected.Single();
+            Check(node.Get<Coast>() is { Terrain: false, Beacon: false }, "Plain project added sample geometry");
+            await Frame(host.Frames + 1);
+            studio.Undo();
+            await Frame(host.Frames);
+            Check(before.SequenceEqual(studio.World.Serialize()), "Undo real-time renderer");
+            studio.Document.Select(selection);
+            studio.Refresh();
+            Console.WriteLine("[Scene controls] Enabled real-time rendering and restored the original scene");
         }
         if (studio.World.Nodes.Any(n => n.Get<MeshFilter>()?.Shape == Primitive.Cube))
             await Controls(studio, inspector);
@@ -243,8 +263,10 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         studio.Undo();
         studio.Undo();
         Check(before.SequenceEqual(studio.World.Serialize()), "Undo editor tool");
-        await Task.Delay(100);
+        // Undo replaces object instances. Drain the posted rebuild before using controls bound to the old scene.
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
         var name = inspector.GetVisualDescendants().OfType<TextBox>().First();
+        Check(name.Text == studio.Document.Selected.Single().Name, "Inspector selection after undo");
         name.Text = "Edited from inspector";
         name.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
         Check(studio.Document.Selected.Single().Name == name.Text, "Name field");
@@ -275,11 +297,21 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         }
         host.Tool = SceneTool.Move;
         studio.Local = false;
-        await Task.Delay(100);
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
         var sphere = studio.World.Nodes.FirstOrDefault(n => n.Get<MeshFilter>()?.Shape == Primitive.Sphere);
         if (sphere != null)
         {
             Border Row(Guid guid) => hierarchy.GetVisualDescendants().OfType<Border>().Single(b => b.Tag is Guid id && id == guid);
+            Row(sphere.Id).BringIntoView();
+            // Await both arrangement and the hit-test tree after undo rebuilds the rows.
+            bool TargetReady()
+            {
+                var row = Row(sphere.Id);
+                if (row.TranslatePoint(new Point(55, 14), hierarchy) is not { } point) return false;
+                return hierarchy.InputHitTest(point) is Visual hit && hit.GetSelfAndVisualAncestors().Contains(row);
+            }
+            for (int i = 0; i < 100 && !TargetReady(); i++) await Task.Delay(30);
+            Check(TargetReady(), $"Hierarchy hit test at {Row(sphere.Id).Bounds} in {hierarchy.Bounds}");
             var source = Row(cubeId);
             var destination = Row(sphere.Id);
             var end = destination.TranslatePoint(new Point(55, 14), source)!.Value;

@@ -29,6 +29,19 @@ public sealed class SceneSchema
         Types.Register<CoastFilm>();
         Types.Register<CoastEffects>();
         Serializer = new(Types);
+        // Existing scenes implicitly included the headland and its emitters. New scenes opt in.
+        Serializer.AddMigration<Coast>(1, fields =>
+        {
+            fields.TryAdd(nameof(Coast.Terrain), true);
+            fields.TryAdd(nameof(Coast.Beacon), true);
+        });
+        Serializer.AddMigration<CoastEffects>(1, fields =>
+        {
+            fields.TryAdd(nameof(CoastEffects.Emitter), new System.Text.Json.Nodes.JsonArray(-15.55f, 9.72f, -17.3f));
+            fields.TryAdd(nameof(CoastEffects.DistortionSource), new System.Text.Json.Nodes.JsonArray(-10, 18.87f, -18));
+            fields.TryAdd(nameof(CoastEffects.SprayCenter), new System.Text.Json.Nodes.JsonArray(-10, -18));
+            fields.TryAdd(nameof(CoastEffects.SprayRadius), 9.1f);
+        });
     }
 }
 

@@ -10,9 +10,11 @@ public enum AmbientOcclusion { Off, SSAO, HBAO, GTAO, RayTraced }
 public enum Weather { Clear, Rain, Snow }
 public enum Reconstruction { Native, TAA, TAAU, DLSS, Spatial }
 
-[EngineType("Coast")]
+[EngineType("Coast", 2)]
 public sealed partial class Coast : ScriptComponent
 {
+    [EngineProperty] public bool Terrain { get; set; }
+    [EngineProperty] public bool Beacon { get; set; }
     [EngineProperty] public int Seed { get; set; } = 87;
     [EngineProperty] public CoastView View { get; set; }
     [EngineProperty(Minimum = 0, Maximum = 16)] public int DepthMip { get; set; } = 4;
@@ -157,12 +159,14 @@ public sealed class CoastFilm : Component
     [EngineProperty(Minimum = 0, Maximum = 2, Step = 0.02)] public float Saturation { get; set; } = 1.1f;
 }
 
-[EngineType("CoastEffects")]
+[EngineType("CoastEffects", 2)]
 public sealed class CoastEffects : Component
 {
     [EngineProperty] public bool Spray { get; set; } = true;
     [EngineProperty(Minimum = 0, Maximum = 1024)] public int SprayCount { get; set; } = 1024;
-    [EngineProperty] public Vector3 Emitter { get; set; } = new(-15.55f, 9.72f, -17.3f);
+    [EngineProperty] public Vector2 SprayCenter { get; set; }
+    [EngineProperty(Minimum = 0, Maximum = 250, Step = 0.1)] public float SprayRadius { get; set; } = 1;
+    [EngineProperty] public Vector3 Emitter { get; set; }
     [EngineProperty(Minimum = 0, Maximum = 128)] public int EmberCount { get; set; } = 24;
     [EngineProperty(Minimum = 0.003, Maximum = 0.2, Step = 0.001)] public float RibbonWidth { get; set; } = 0.036f;
     [EngineProperty(Minimum = 0.04, Maximum = 1.5, Step = 0.01)] public float TrailLifetime { get; set; } = 0.36f;
@@ -173,7 +177,7 @@ public sealed class CoastEffects : Component
     [EngineProperty] public bool Trails { get; set; } = true;
     [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float Dissolve { get; set; }
     [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float Distortion { get; set; } = 0.25f;
-    [EngineProperty] public Vector3 DistortionSource { get; set; } = new(-10, 18.87f, -18);
+    [EngineProperty] public Vector3 DistortionSource { get; set; }
     [EngineProperty(Minimum = 0.01, Maximum = 50, Step = 0.05)] public float DistortionRadius { get; set; } = 2;
     [EngineProperty(Minimum = -5, Maximum = 5, Step = 0.01)] public float FlowSpeed { get; set; } = 0.34f;
     [EngineProperty(Minimum = 0.05, Maximum = 16, Step = 0.05)] public float NoiseFrequency { get; set; } = 1;

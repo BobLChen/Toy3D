@@ -52,7 +52,7 @@ internal sealed partial class CoastTerrain : IDisposable
 
     private readonly record struct Request(TerrainLayout Layout, Content Content, bool Partition);
     private readonly record struct Settings(bool Foliage, bool Grass, bool Pvs, bool Rebase, bool VirtualTexture,
-        bool RuntimeTexture, float TreeDensity, float GrassDensity);
+        bool RuntimeTexture, float TreeDensity, float GrassDensity, bool Terrain = true, bool Beacon = true);
     private sealed record Batch(Request Key, Sampler Sampler, Dictionary<Address, Page> Pages, int NewCount, Page[] DirtyPages);
     private sealed record Pending(Request Key, CancellationTokenSource Stop, Task<Batch> Task);
 
@@ -104,10 +104,10 @@ internal sealed partial class CoastTerrain : IDisposable
         if (!On(RenderFeature.WorldStreaming) && _resident is { } last)
             layout = layout with { X = last.Layout.X, Z = last.Layout.Z };
         var content = new Content(world.Seed, On(RenderFeature.Heightmap), On(RenderFeature.ProceduralGeneration),
-            On(RenderFeature.PCG), assets.Catalog);
+            On(RenderFeature.PCG), assets.Catalog, world.Beacon);
         var settings = new Settings(world.Foliage && On(RenderFeature.Foliage), world.Grass && On(RenderFeature.Grass),
             world.UsePvs && On(RenderFeature.PVS), On(RenderFeature.FloatingOrigin), On(RenderFeature.VirtualTexture),
-            On(RenderFeature.RuntimeVirtualTexture), world.TreeDensity, world.GrassDensity);
+            On(RenderFeature.RuntimeVirtualTexture), world.TreeDensity, world.GrassDensity, world.Terrain, world.Beacon);
         return Update(eye, new(layout, content, On(RenderFeature.WorldPartition)), settings, assets, asynchronous);
     }
 
@@ -121,7 +121,7 @@ internal sealed partial class CoastTerrain : IDisposable
         bool wasLoading = Loading;
         if (_pending is { } pending)
         {
-            if (pending.Key != request && !pending.Stop.IsCancellationRequested)
+            if ((!settings.Terrain || pending.Key != request) && !pending.Stop.IsCancellationRequested)
             {
                 pending.Stop.Cancel();
                 Cancelled++;
@@ -143,7 +143,18 @@ internal sealed partial class CoastTerrain : IDisposable
                 finally { pending.Stop.Dispose(); }
             }
         }
-        if (_resident != request && _pending == null)
+        if (!settings.Terrain && _resident != null)
+        {
+            Evicted += _pages.Count;
+            _pages = [];
+            _visibility.Clear();
+            _resident = null;
+            _sampler = new(new(0, false, false, false, null), null);
+            LoadedTiles = InvalidTiles = 0;
+            Array.Fill(Table, new Vector4(-1));
+            changed = true;
+        }
+        if (settings.Terrain && _resident != request && _pending == null)
         {
             var sampler = request.Content == _sampler.Source ? _sampler : new Sampler(request.Content, assets);
             var reusable = _resident?.Content == request.Content && request.Partition ? _pages : null;
@@ -159,11 +170,12 @@ internal sealed partial class CoastTerrain : IDisposable
             }
         }
         var cluster = ((int)MathF.Floor(eye.X / 8), (int)MathF.Floor(eye.Y / 8), (int)MathF.Floor(eye.Z / 8));
-        settings = settings with { Pvs = settings.Pvs && AboveTerrain(eye) };
+        settings = settings with { Pvs = settings.Terrain && settings.Pvs && AboveTerrain(eye) };
         var cell = (cluster.Item1, cluster.Item2, cluster.Item3, settings);
         if (!changed && _cell == cell && wasLoading == Loading) return false;
         bool rebake = settings.RuntimeTexture && _cell?.Features.RuntimeTexture == false;
         _cell = cell;
+        var previousOrigin = Origin;
         Origin = settings.Rebase ? new(MathF.Floor(eye.X / 128) * 128, 0, MathF.Floor(eye.Z / 128) * 128) : default;
         if (rebake)
         {
@@ -173,7 +185,7 @@ internal sealed partial class CoastTerrain : IDisposable
         BakeCount = settings.RuntimeTexture ? DirtyCount : 0;
         (Items, _spare) = (_spare, Items);
         Rebuild(eye, cluster, settings);
-        GeometryChanged = changed || !CollectionsMarshal.AsSpan(Items).SequenceEqual(CollectionsMarshal.AsSpan(_spare));
+        GeometryChanged = changed || previousOrigin != Origin || !CollectionsMarshal.AsSpan(Items).SequenceEqual(CollectionsMarshal.AsSpan(_spare));
         return true;
     }
 
@@ -251,7 +263,7 @@ internal sealed partial class CoastTerrain : IDisposable
         Items.Clear();
         HiddenCells = 0;
         HashSet<Address>? hidden = null;
-        var view = (cluster, _resident!.Value.Layout);
+        var view = (cluster, _resident.GetValueOrDefault().Layout);
         if (settings.Pvs && _pending == null && !_visibility.TryGetValue(view, out hidden))
         {
             var observer = new Vector3(cluster.X * 8 + 4, cluster.Y * 8 + 8, cluster.Z * 8 + 4);
@@ -282,7 +294,7 @@ internal sealed partial class CoastTerrain : IDisposable
                 Items.Add(prop with { Bounds = prop.Bounds - new Vector4(Origin, 0) });
             }
         }
-        if (Vector3.Distance(eye, Beacon) < 2000)
+        if (settings.Beacon && Vector3.Distance(eye, Beacon) < 2000)
             Items.Add(new(new(Beacon + Vector3.UnitY * 6 - Origin, 18), new(1, 0, 0, (int)Kind.Building), Vector4.One));
     }
 

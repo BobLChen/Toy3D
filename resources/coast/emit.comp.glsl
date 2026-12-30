@@ -81,7 +81,7 @@ void main()
         if (spray)
         {
             float angle=hash(seed)*PI*2.0;
-            vec2 position=vec2(-10,-18)+vec2(cos(angle),sin(angle))*9.1;
+            vec2 position=scene.waveParameters.yz+vec2(cos(angle),sin(angle))*scene.waveParameters.w;
             vec2 flow=flowMap(position*0.053+scene.eyeTime.w*0.04);
             vec2 horizontal=flow*2.4+scene.wind.xy*0.62;
             particle.xyz=vec3(position.x,scene.sea.x+0.045,position.y)-scene.origin.xyz;

@@ -90,4 +90,5 @@ bool enabled(uint feature)
     return (scene.disabled[bit >> 5u] & (1u << (bit & 31u))) == 0u;
 }
 
+bool beaconEnabled() { return (scene.diagnostic.z & 8u) != 0u; }
 bool inspecting(uint feature) { return scene.diagnostic.x == feature; }

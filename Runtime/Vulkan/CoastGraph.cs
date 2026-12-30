@@ -9,12 +9,19 @@ namespace Toy3D.Vulkan;
 internal readonly record struct CoastFeatures(bool Rays, bool Variance, bool Spectrum, bool Smoke, bool Bloom,
     bool Occlusion, bool HiZ, bool Scheduled, bool GpuDriven, bool Deferred)
 {
-    public static CoastFeatures From(CoastFrame coast, bool hardware) => new(
-        hardware && coast.Rays, coast.Shadows == ShadowFilter.Variance,
-        coast.Ocean?.FourierWaves == true && coast.On(RenderFeature.FFTOcean),
-        coast.Effects?.Smoke == true && coast.On(RenderFeature.FluidSimulation),
-        coast.Film.Bloom > 0 && coast.World.View == CoastView.Beauty && coast.On(RenderFeature.Bloom), coast.Cull,
-        coast.HiZ, coast.On(RenderFeature.RenderGraph), coast.GpuDriven, coast.On(RenderFeature.Deferred));
+    // The first allocation and every subsequent frame must agree on which images can alias.
+    public static CoastFeatures From(SceneFrame frame, bool hardware)
+    {
+        var coast = frame.Coast!;
+        bool geometry = coast.World.Terrain || frame.TraceObjects.Count > 0 ||
+            (coast.World.Beacon && System.Numerics.Vector3.Distance(frame.Camera.World.Translation, CoastTerrain.Beacon) < 2000);
+        return new(
+            hardware && geometry && coast.Rays, coast.Shadows == ShadowFilter.Variance,
+            coast.Ocean?.FourierWaves == true && coast.On(RenderFeature.FFTOcean),
+            coast.Effects?.Smoke == true && coast.On(RenderFeature.FluidSimulation),
+            coast.Film.Bloom > 0 && coast.World.View == CoastView.Beauty && coast.On(RenderFeature.Bloom), coast.Cull,
+            coast.HiZ, coast.On(RenderFeature.RenderGraph), coast.GpuDriven, coast.On(RenderFeature.Deferred));
+    }
 }
 
 /// <summary>Immutable schedule for one set of enabled passes. Shader bindings pin some versions to the same image.</summary>

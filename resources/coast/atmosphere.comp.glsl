@@ -174,7 +174,7 @@ void main()
         float totalT=heightT*transmittance;
         s.rgb=s.rgb*totalT+haze*(1.0-totalT)+keyLight()*(0.022+0.06*phase)*
             (sunlight*heightT+0.55*(1.0-heightT));
-        if (densityScale>0.0) s.rgb+=beaconLight(eye,dir,s.a);
+        if (beaconEnabled() && densityScale>0.0) s.rgb+=beaconLight(eye,dir,s.a);
         if (inspecting(F_VolumetricCloud)) s.rgb=vec3(cloudOpacity,cloudSun,max(0.0,cloudOpacity-cloudSun));
         if (inspecting(F_HeightFog)) s.rgb=vec3(1.0-heightT);
         if (inspecting(F_VolumetricFog)) s.rgb=vec3(1.0-transmittance,sunlight,1.0-transmittance-sunlight);

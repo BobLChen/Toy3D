@@ -326,11 +326,17 @@ internal sealed unsafe partial class VulkanContext
     }
 
 #if DEBUG
+    private static int _validationErrors;
+    internal static int ValidationErrors => Volatile.Read(ref _validationErrors);
+
     private static uint WriteDebugMessage(DebugUtilsMessageSeverityFlagsEXT severity,
         DebugUtilsMessageTypeFlagsEXT type, DebugUtilsMessengerCallbackDataEXT* data, void* _)
     {
         try
         {
+            if ((type & DebugUtilsMessageTypeFlagsEXT.ValidationBitExt) != 0 &&
+                (severity & DebugUtilsMessageSeverityFlagsEXT.ErrorBitExt) != 0)
+                Interlocked.Increment(ref _validationErrors);
             if ((type & DebugUtilsMessageTypeFlagsEXT.DeviceAddressBindingBitExt) != 0)
             {
                 for (var entry = (BaseInStructure*)data->PNext; entry != null; entry = entry->PNext)

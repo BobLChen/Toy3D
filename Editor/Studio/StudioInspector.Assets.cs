@@ -17,6 +17,28 @@ internal sealed partial class StudioInspector
         var scene = Group(body, "Scene settings", "Scene");
         Describe(scene, [Studio.World.Settings]);
         var device = Group(body, "Rendering", "Gpu");
+        var existing = Studio.World.Nodes.FirstOrDefault(n => n.ActiveInHierarchy && n.Get<Coast>() is { Enabled: true })
+            ?? Studio.World.Nodes.FirstOrDefault(n => n.Get<Coast>() != null);
+        var render = ActionButton(existing == null ? "Add real-time rendering" : "Open rendering controls", () =>
+        {
+            if (existing != null) { Studio.Select(existing.Id); return; }
+            Guid? id = null;
+            Studio.Edit(world =>
+            {
+                var node = world.Create("Rendering");
+                world.Add<Coast>(node);
+                if (!world.Nodes.Any(n => n.Get<CoastLighting>() != null)) world.Add<CoastLighting>(node);
+                if (!world.Nodes.Any(n => n.Get<CoastFilm>() != null)) world.Add<CoastFilm>(node);
+                if (!world.Nodes.Any(n => n.Get<SunAndSky>() != null)) world.Add<SunAndSky>(node);
+                id = node.Id;
+            });
+            if (id != null) Studio.Select(id);
+        }, "Renderer");
+        render.Tag = "Scene rendering";
+        render.HorizontalAlignment = HorizontalAlignment.Stretch;
+        device.Children.Add(render);
+        if (Studio.World.Settings.PathTracing)
+            device.Children.Add(Note("Real-time rendering takes priority. Disable Coast to return to path tracing."));
         device.Children.Add(Field("Allocator", Choice(Scene.AllocatorNames, Scene.AllocatorIndex, i => Scene.AllocatorIndex = i)));
         device.Children.Add(Note("GPU memory includes the geometry, upload and instance pools, textures and depth targets."));
         if (Studio.Project is not { } project) return;

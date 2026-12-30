@@ -68,8 +68,12 @@ vec3 shade(vec3 x, vec4 a, vec4 n, vec3 light, vec3 ray, float shadow)
         result = a.rgb*attenuation*(vec3(0.08,0.16,0.18)+keyLight()*max(0.0,dot(normal,light))*shadow*focus/PI);
     }
     if (a.r>1.2) result = a.rgb * 3.0;
-    vec3 toLamp = vec3(-10,18.87,-18)-scene.origin.xyz-x;
-    result += vec3(13,6,2)*a.rgb*max(0.0,dot(normal,normalize(toLamp)))/(1.0+dot(toLamp,toLamp));
+    if (beaconEnabled())
+    {
+        vec3 toLamp = vec3(-10,18.87,-18)-scene.origin.xyz-x;
+        float length2=max(dot(toLamp,toLamp),1e-8);
+        result += vec3(13,6,2)*a.rgb*max(0.0,dot(normal,toLamp)*inversesqrt(length2))/(1.0+length2);
+    }
     return clamp(result,0.0,60000.0);
 }
 

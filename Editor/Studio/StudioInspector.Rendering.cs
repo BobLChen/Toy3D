@@ -51,6 +51,8 @@ internal sealed partial class StudioInspector
         var light = lighting ?? new CoastLighting();
         var ocean = Studio.World.Nodes.Where(n => n.ActiveInHierarchy).Select(n => n.Get<Ocean>())
             .FirstOrDefault(o => o is { Enabled: true });
+        var sky = Studio.World.Nodes.Where(n => n.ActiveInHierarchy).Select(n => n.Get<SunAndSky>())
+            .FirstOrDefault(o => o is { Enabled: true });
         var effects = Studio.World.Nodes.Where(n => n.ActiveInHierarchy).Select(n => n.Get<CoastEffects>())
             .FirstOrDefault(e => e is { Enabled: true });
         var settings = Studio.World.Nodes.Where(n => n.ActiveInHierarchy).Select(n => n.Get<CoastFilm>())
@@ -60,6 +62,8 @@ internal sealed partial class StudioInspector
         {
             bool enabled = world.IsEnabled(feature) && (feature switch
             {
+                DayNight => sky?.DayLengthSeconds > 0 && world.Animate,
+                RenderFeature.Weather => sky is { Weather: not Scenes.Weather.Clear, Intensity: > 0 },
                 PVS => world.UsePvs,
                 MeshShader => world.MeshShading,
                 VRS => world.VariableRate,
@@ -146,6 +150,21 @@ internal sealed partial class StudioInspector
                 }
                 if (on && feature == DepthOfField && scene.Settings.MainCamera is { ApertureRadius: 0 } camera)
                     camera.ApertureRadius = 0.01f;
+                if (on && feature is DayNight or RenderFeature.Weather)
+                {
+                    sky ??= world.Node.Get<SunAndSky>() ?? scene.Add<SunAndSky>(world.Node);
+                    sky.Enabled = true;
+                    if (feature == DayNight)
+                    {
+                        world.Animate = true;
+                        if (sky.DayLengthSeconds <= 0) sky.DayLengthSeconds = 240;
+                    }
+                    else
+                    {
+                        if (sky.Weather == Scenes.Weather.Clear) sky.Weather = Scenes.Weather.Rain;
+                        if (sky.Intensity <= 0) sky.Intensity = 0.8f;
+                    }
+                }
                 if (feature is CPUParticle or Trail or FluidSimulation or Distortion or Dissolve)
                 {
                     effects ??= world.Node.Get<CoastEffects>() ?? scene.Add<CoastEffects>(world.Node);
@@ -209,6 +228,10 @@ internal sealed partial class StudioInspector
             Grid.SetColumn(inspect, 1);
             group.Children.Add(new Grid { ColumnDefinitions = new("*,Auto"), Children = { toggle, inspect } });
         }
+        if (_renderGroup is 0 or 1 or 2 && !world.Terrain)
+            group.Children.Add(Note("Terrain is off. Enable Terrain on Coast for streaming, vegetation, mesh shading and terrain culling."));
+        if (_renderGroup == 6 && !Studio.Document.Playing)
+            group.Children.Add(Note("Use Play to advance the day and weather clock."));
         if (_renderGroup == 10)
             group.Children.Add(Note("Choose TAA, TAAU or DLSS. Clear the selection for native resolution. Frame generation adds one presentation of latency."));
         if (_renderGroup == 12)

@@ -97,7 +97,7 @@ internal sealed unsafe partial class CoastRenderer
         for (uint layer = startLayer; layer < (shadow ? AtlasCount : 1); layer++)
         {
             Viewport(shadow ? new(ShadowSide, ShadowSide) : _size, (int)layer * ShadowSide);
-            for (uint batch = 0; batch < (shadow ? 6 : 7); batch++)
+            for (uint batch = 0; _world.Items.Count != 0 && batch < (shadow ? 6 : 7); batch++)
             {
                 uint kind = batch % 6;
                 bool occluder = kind is (uint)CoastTerrain.Kind.Ground or (uint)CoastTerrain.Kind.Building;

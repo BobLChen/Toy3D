@@ -8,6 +8,8 @@
 
 [Rendering](Rendering/Program.cs) 用 `dotnet run --project testcase/Rendering -c Debug` 检查渲染图、1,001 个对象的剔除和批处理、三角面拾取、Vulkan 浮点目标的像素、深度、纹理热更新、分配算法切换、变体预热与资源回收。加 `-- --cpu` 只执行 CPU 检查。窗口缩放测试使用 `dotnet run -c Debug -- --demo --profile-frames 60 --exercise`。
 
+[SceneRenderingCases](Rendering/SceneRenderingCases.cs) 用 `dotnet run --project testcase/Rendering -c Debug -- --scene` 在没有示例资源的空场景中增加、切换和移除渲染内容。核对 84 组保存与重开、旧组件迁移、空加速结构、透明与不透明切换、地形池回收和原渲染器恢复。Debug 构建收到校验层报告的规范错误时，用例直接失败。另用 `dotnet run --project Editor -c Release -- --demo --smoke-test` 验证实际设置入口及撤销。
+
 [VisibilityCases](Rendering/VisibilityCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --visibility` 检查图调度、开关序列化、实际深度和间接命令。可在参数末尾附加一个新的空目录，导出诊断图。用 `dotnet run --project Editor -c Release -- --project (Resolve-Path Examples/Headland).Path --smoke-test` 验证 Inspector、撤销、缩放与播放。
 
 [FilmCases](Rendering/FilmCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --film` 验证 LUT 导入、曝光直方图、焦平面、成像通道、时域历史和插帧帧序。追加空目录可导出画面。另用 `--dlss` 强制检查本机 NGX 实际评估。

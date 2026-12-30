@@ -24,6 +24,12 @@
 
 [Windward Headland](../../Examples/Headland/README.md) 在场景中启用 [Coast 组件](../../Scene/Coast.cs)。[CoastRenderer](../Vulkan/CoastRenderer.cs) 编译 Render Graph，按依赖调度场景上传、几何展开、材质页烘焙、剔除、级联阴影、G-buffer、Hi-Z、天空、光线查询、延迟光照、屏幕空间效果、海面、大气、粒子、曝光、重建、泛光和合成。各通道由同一图形与计算队列执行，跨通道用同步屏障保护。阴影与天空使用独立分辨率。分辨率、输出格式或分配策略变更会重建视图资源。
 
+### 在普通场景中启用
+
+在 Hierarchy 里点场景名取消选择，在 Inspector 的 Rendering 下点击 **Add real-time rendering**。已有组件时用 **Open rendering controls** 定位。也可以在一个节点上手动添加 Coast。入口会复用现有的 Coast Lighting、Coast Film 和 Sun And Sky，缺少时补上。这个操作可以撤销。启用的 Coast 优先于 Scene settings 中的 Path Tracing。禁用该组件可回到原渲染器。
+
+新建组件默认关闭 Terrain 和 Beacon。普通网格、光照和后处理无需海岛资源即可使用。开启 Terrain 可以生成连续山地，或读取下文的高度页。Beacon 会添加灯塔及灯光，和 Terrain 同时使用会恢复海岬地形。水面、烟雾和火星分别由 Ocean 和 Coast Effects 组件控制。Spray Center 是 XZ 平面上的喷溅中心，Spray Radius 以米为单位。旧版场景在读取时迁移到组件版本 2，保留原有内容和自定义参数。
+
 ### 渲染功能检查
 
 [实施与验收](PLAN.md) 按技术记录证据。选择带 Coast 的节点，在 Inspector 的 Rendering 中用左侧开关控制功能。每行的 Debug 切换对应视图，Exit debug 返回主画面。可以通过 `Coast.SetFeature(RenderFeature.HiZ, false)` 单独关闭功能，`Coast.DebugFeature` 选择诊断项目。禁用列表和调试视图随场景保存。旧场景的空列表保留原始配置。

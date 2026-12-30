@@ -57,7 +57,7 @@ internal static class TerrainCases
         using (var generated = new CoastTerrain())
         using (var library = new AssetManager())
         {
-            var world = new Coast();
+            var world = new Coast { Terrain = true, Beacon = true };
             var from = new Vector3(4, 8.55f, 20);
             var start = Stopwatch.GetTimestamp();
             generated.Update(from, world, library);
@@ -125,7 +125,7 @@ internal static class TerrainCases
         builder.Build();
         using var assets = new AssetManager(project, 0);
         using var terrain = new CoastTerrain();
-        var c = new Coast();
+        var c = new Coast { Terrain = true, Beacon = true };
         c.SetFeature(F.ProceduralGeneration, false);
         c.SetFeature(F.PCG, false);
         var origin = new Vector3(-8, 32, 4);

@@ -34,7 +34,7 @@ internal static class VegetationCases
         }
         using var terrain = new CoastTerrain();
         using var assets = new AssetManager();
-        var world = new Coast { UsePvs = false };
+        var world = new Coast { Terrain = true, Beacon = true, UsePvs = false };
         world.SetFeature(F.PCG, false);
         var before = new Dictionary<Vector2, float>();
         foreach (bool clipmap in new[] { true, false })

@@ -6,7 +6,7 @@ namespace Toy3D.Rendering;
 
 internal sealed partial class CoastTerrain
 {
-    internal readonly record struct Content(int Seed, bool Heightmap, bool Procedural, bool Pcg, AssetCatalog? Catalog);
+    internal readonly record struct Content(int Seed, bool Heightmap, bool Procedural, bool Pcg, AssetCatalog? Catalog, bool BeaconEnabled = true);
 
     public float Height(float x, float z) => _sampler.Height(x, z);
 
@@ -93,7 +93,7 @@ internal sealed partial class CoastTerrain
             peaks *= float.Lerp(0.72f, 1.55f, Fade(170, 690, distance));
             // A hard Z half-space here caused a cliff of up to 99 m that changed shape across LODs.
             if (x > 0 && z < 0) peaks -= 99 * Fade(0.08f, 0.38f, x / distance) * Fade(0, 0.25f, -z / distance);
-            return float.Lerp(land, peaks, Fade(52, 150, distance));
+            return _source.BeaconEnabled ? float.Lerp(land, peaks, Fade(52, 150, distance)) : (ridge - 1.19f) * 22 + detail;
         }
 
         public void Fill(Page page, CancellationToken token)
@@ -146,7 +146,7 @@ internal sealed partial class CoastTerrain
                 var v = page.Texels[z * Side + x];
                 float wx = start.X + (x + Next()) * step, wz = start.Y + (z + Next()) * step;
                 float h = Sample(page.Texels, Math.Clamp((wx - start.X) / step, 0, Cells), Math.Clamp((wz - start.Y) / step, 0, Cells));
-                if (Vector2.Distance(new(wx, wz), new(Beacon.X, Beacon.Z)) < 6) continue;
+                if (_source.BeaconEnabled && Vector2.Distance(new(wx, wz), new(Beacon.X, Beacon.Z)) < 6) continue;
                 float scale = Next(), yaw = Next() * 6.2831853f;
                 if (i < 14 && h > -1.2f && (v.W < 0.5f || Next() < 0.2f))
                 {
