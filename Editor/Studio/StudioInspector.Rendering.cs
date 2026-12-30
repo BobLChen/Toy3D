@@ -15,6 +15,9 @@ internal sealed partial class StudioInspector
         ("World & terrain", [WorldPartition, WorldStreaming, FloatingOrigin, PVS, Heightmap, TerrainLOD, GeometryClipmap,
             VirtualTexture, RuntimeVirtualTexture, ProceduralGeneration, PCG]),
         ("Vegetation", [Grass, Foliage, Impostor, Billboard]),
+        ("Materials & light", [PBR, IBL, RayTracing, GI, SSGI, SSR]),
+        ("Shadows", [CSM, PCF, PCSS, VSM, RayTracedShadow]),
+        ("Ambient occlusion", [SSAO, HBAO, GTAO, RTAO]),
     ];
 
     private void Rendering(StackPanel body, Coast world)
@@ -33,6 +36,9 @@ internal sealed partial class StudioInspector
             group.Children.Add(back);
             group.Children.Add(Note(Legend(active)));
         }
+        var lighting = Studio.World.Nodes.Where(n => n.ActiveInHierarchy).Select(n => n.Get<CoastLighting>())
+            .FirstOrDefault(l => l is { Enabled: true });
+        var light = lighting ?? new CoastLighting();
         foreach (var feature in FeatureGroups[_renderGroup].Features)
         {
             bool enabled = world.IsEnabled(feature) && (feature switch
@@ -43,11 +49,49 @@ internal sealed partial class StudioInspector
                 OcclusionCulling => world.OcclusionCulling,
                 Foliage => world.Foliage,
                 Grass => world.Grass,
+                GI => light.RayGI,
+                IBL => light.EnvironmentLight,
+                SSGI => light.ScreenGI,
+                SSR => light.Reflections,
+                PCF => light.Shadows == ShadowFilter.PCF,
+                PCSS => light.Shadows == ShadowFilter.PCSS,
+                VSM => light.Shadows == ShadowFilter.Variance,
+                RayTracedShadow => light.Shadows == ShadowFilter.RayTraced,
+                SSAO => light.Occlusion == AmbientOcclusion.SSAO,
+                HBAO => light.Occlusion == AmbientOcclusion.HBAO,
+                GTAO => light.Occlusion == AmbientOcclusion.GTAO,
+                RTAO => light.Occlusion == AmbientOcclusion.RayTraced,
                 _ => true,
             });
-            var toggle = Flag(Title(feature), enabled, on => Studio.Edit(_ =>
+            var toggle = Flag(Title(feature), enabled, on => Studio.Edit(scene =>
             {
                 world.SetFeature(feature, on);
+                if (feature is GI or IBL or SSGI or SSR or >= PCF and <= RTAO)
+                {
+                    lighting ??= world.Node.Get<CoastLighting>() ?? scene.Add<CoastLighting>(world.Node);
+                    lighting.Enabled = true;
+                    switch (feature)
+                    {
+                        case GI: lighting.RayGI = on; break;
+                        case IBL: lighting.EnvironmentLight = on; break;
+                        case SSGI: lighting.ScreenGI = on; break;
+                        case SSR: lighting.Reflections = on; break;
+                        case >= PCF and <= RayTracedShadow:
+                            lighting.Shadows = on ? feature switch
+                            {
+                                PCSS => ShadowFilter.PCSS, VSM => ShadowFilter.Variance,
+                                RayTracedShadow => ShadowFilter.RayTraced, _ => ShadowFilter.PCF,
+                            } : ShadowFilter.Hard;
+                            break;
+                        case >= SSAO and <= RTAO:
+                            lighting.Occlusion = on ? feature switch
+                            {
+                                HBAO => AmbientOcclusion.HBAO, GTAO => AmbientOcclusion.GTAO,
+                                RTAO => AmbientOcclusion.RayTraced, _ => AmbientOcclusion.SSAO,
+                            } : AmbientOcclusion.Off;
+                            break;
+                    }
+                }
                 switch (feature)
                 {
                     case PVS: world.UsePvs = on; break;
@@ -66,6 +110,10 @@ internal sealed partial class StudioInspector
             Grid.SetColumn(inspect, 1);
             group.Children.Add(new Grid { ColumnDefinitions = new("*,Auto"), Children = { toggle, inspect } });
         }
+        if (_renderGroup is 4 or 5)
+            group.Children.Add(Note("Select one method. Debug previews a method without changing the selection."));
+        if (_renderGroup is 3 or 4 or 5 && !world.IsEnabled(RayTracing))
+            group.Children.Add(Note("Hardware rays disabled. Ray GI is off. Shadows and AO fall back to raster methods."));
         if (!world.IsEnabled(GPUDriven))
             group.Children.Add(Note("CPU draws active. Occlusion culling requires GPU driven draws."));
 
@@ -104,6 +152,18 @@ internal sealed partial class StudioInspector
         ProceduralGeneration => "Green generated height, blue project tile, gray flat fallback.",
         PCG => "Orange rocks, green trees, yellow-green grass.",
         Billboard => "Red and green show the camera-facing card UVs.",
+        PBR => "Direct response per unit of incoming light. Disable for Lambert diffuse.",
+        IBL => "Diffuse irradiance and prefiltered specular from the environment.",
+        RayTracing => "Red shadow, green ambient occlusion, blue indirect light. Black without ray queries.",
+        GI => "Indirect diffuse radiance from traced bounces. Requires ray queries.",
+        SSGI => "Indirect light from visible surfaces, log₂(1 + 32 × radiance).",
+        CSM => "Red near, green middle, blue far. Mixed colors show cascade blending.",
+        PCF => "White lit, black blocked. Filter Radius in shadow texels controls the edge width.",
+        PCSS => "Contact hardening. Sun Radius controls penumbra growth with blocker distance.",
+        VSM => "Visibility from filtered depth moments. Inspect bright leaks and narrow contacts.",
+        RayTracedShadow => "White lit, black blocked. Blends to shadow maps at 70 to 84 m.",
+        SSAO or HBAO or GTAO or RTAO => "White open, black occluded. Occlusion Radius is in metres.",
+        SSR => "Reflected scene radiance on solids. Cyan indicates ocean hit confidence. Black means no hit.",
         _ => "Green marks the selected geometry.",
     };
 }

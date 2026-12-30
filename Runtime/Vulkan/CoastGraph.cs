@@ -92,7 +92,8 @@ internal sealed class CoastGraph
         g.Add("RayQueries", Read("scene"), Read("geometry AS"), new("gbuffer", State.Sampled), Read("sky"),
             Write("ray GI"), Write("ray visibility"));
         g.Add("Lighting", [Read("scene"), new("shadows", State.Sampled), ..Optional(f.Variance, "moments"),
-            new("gbuffer", State.Sampled), ..Optional(f.HiZ, "pyramid"), Read("sky"), ..Optional(f.Rays, "ray visibility"), Write("lit")]);
+            new("gbuffer", State.Sampled), ..Optional(f.HiZ, "pyramid"), Read("sky"), ..Optional(f.Rays, "ray visibility"),
+            ..Optional(f.Rays, "ray GI"), Write("lit")]);
         g.Add("ScreenSpace", [Read("scene"), Read("lit"), new("gbuffer", State.Sampled), ..Optional(f.HiZ, "pyramid"), Read("sky"),
             ..Optional(f.Rays, "ray visibility"), ..Optional(f.Rays, "ray GI"), Write("indirect")]);
         g.Add("Spectrum", Read("scene"), Write("spectrum"));

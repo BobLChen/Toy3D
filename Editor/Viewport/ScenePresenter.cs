@@ -98,6 +98,11 @@ internal sealed class ScenePresenter : IAsyncDisposable
                         RenderFeature.None => "",
                         RenderFeature.MeshShader when !status.MeshShader => "Vertex fallback · ",
                         RenderFeature.VRS when !status.VariableRate => "1×1 fallback · ",
+                        RenderFeature.RayTracing or RenderFeature.GI when !status.HardwareRays => "RT inactive · ",
+                        RenderFeature.RayTracedShadow when status.Shadows != ShadowFilter.RayTraced => $"{status.Shadows} fallback · ",
+                        RenderFeature.RTAO when status.Occlusion != AmbientOcclusion.RayTraced => $"{status.Occlusion} fallback · ",
+                        >= RenderFeature.PCF and <= RenderFeature.RayTracedShadow => $"{status.Shadows} · ",
+                        >= RenderFeature.SSAO and <= RenderFeature.RTAO => $"{status.Occlusion} · ",
                         _ => $"{status.Debug} · ",
                     };
                     mode = $"{debug}{path}{resolve}{(status.FrameGeneration ? " + FG" : "")} · {stats.Instances:N0} visible";

@@ -18,7 +18,12 @@ public readonly record struct RenderStatistics(int DrawCalls, int Instances, int
     int Pipelines, int Textures, ulong BufferCapacity, ulong ImageBytes, double? GpuMilliseconds, int InFlight);
 
 [StructLayout(LayoutKind.Sequential)]
-public readonly record struct InstanceData(Matrix4x4 Model, Vector4 Tint, Vector2 Tiling);
+public readonly record struct InstanceData(Matrix4x4 Model, Vector4 Tint, Vector2 Tiling)
+{
+    public Vector2 Surface { get; init; }
+    public Vector3 Emission { get; init; }
+    public Matrix4x4 Previous { get; init; }
+}
 
 [StructLayout(LayoutKind.Sequential)]
 public readonly record struct SceneData(Matrix4x4 ViewProjection, Vector4 LightDirection, Vector4 LightColor);
@@ -46,6 +51,10 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
     internal CoastFrame? Coast { get; private set; }
     private readonly List<Key> _keys = [];
     private readonly List<Item> _visible = [];
+    private readonly List<Item> _casters = [];
+    private readonly List<DrawBatch> _shadowBatches = [];
+    private Dictionary<Guid, Matrix4x4> _lastTransforms = [], _transforms = [];
+    private Vector3 _eye;
     private readonly List<InstanceData> _instances = [];
     private readonly List<DrawBatch> _batches = [];
     private readonly Leases<Guid, MeshData> _models = new();
@@ -63,7 +72,9 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
     public Vector4 ClearColor { get; private set; }
     public bool TransparentBackground { get; set; }
     public IReadOnlyList<DrawBatch> Batches => _batches;
-    public ReadOnlySpan<InstanceData> Instances => CollectionsMarshal.AsSpan(_instances);
+    public ReadOnlySpan<InstanceData> Instances => UploadInstances[.._visible.Count];
+    internal ReadOnlySpan<InstanceData> UploadInstances => CollectionsMarshal.AsSpan(_instances);
+    internal IReadOnlyList<DrawBatch> ShadowBatches => _casters.Count == 0 ? _batches : _shadowBatches;
     public int Culled { get; private set; }
     public int Triangles { get; private set; }
 
@@ -87,6 +98,10 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
         }
         _generation++;
         _visible.Clear();
+        _casters.Clear();
+        _shadowBatches.Clear();
+        (_lastTransforms, _transforms) = (_transforms, _lastTransforms);
+        _transforms.Clear();
         _instances.Clear();
         _batches.Clear();
         _groups.Clear();
@@ -104,6 +119,7 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
             MathF.Pow(2, settings.ExposureEV), new(settings.Background.X, settings.Background.Y, settings.Background.Z),
             default, settings.FogDensity, settings.Bloom) : null;
         Camera = camera ?? GameCamera(world, Trace is { Aspect: > 0 } trace ? trace.Aspect : aspect);
+        if (Coast != null && Matrix4x4.Invert(Camera.View, out var pose)) _eye = pose.Translation;
         ClearColor = TransparentBackground ? default : world.Settings.Background;
         Vector3 direction = Vector3.Normalize(new Vector3(1, 2, 1)), radiance = Vector3.One;
         bool hasLight = false;
@@ -125,23 +141,35 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
             if (filter.Submesh >= mesh.Parts.Length || filter.Submesh < -1)
                 throw new InvalidDataException("Submesh outside model.");
             var transform = node.World;
+            if (Coast != null) _transforms[node.Id] = transform;
             if (filter.Submesh >= 0) Add(node.Id, renderer, transform, mesh, filter.Submesh);
             else for (int part = 0; part < mesh.Parts.Length; part++) Add(node.Id, renderer, transform, mesh, part);
         }
         if (Trace is { } config && hasLight) Trace = config with { Sun = radiance };
         Scene = new(Camera.ViewProjection, new(direction, 0), new(radiance, 0));
-        _visible.Sort(_sort ??= Compare);
-        foreach (var item in _visible)
+        Append(_visible, _batches);
+        if (_casters.Count > 0)
         {
-            var key = _keys[item.Group];
-            if (_batches.Count > 0 && _visible[_instances.Count - 1].Group == item.Group)
-                _batches[^1] = _batches[^1] with { Count = _batches[^1].Count + 1 };
-            else _batches.Add(new(key.Shader, key.Texture, key.Sampler, key.Mesh, key.Part, _instances.Count, 1));
-            _instances.Add(item.Data);
+            _shadowBatches.AddRange(_batches);
+            Append(_casters, _shadowBatches);
         }
         _models.Trim(_generation);
         _textures.Trim(_generation);
         _shaders.Trim(_generation);
+    }
+
+    private void Append(List<Item> items, List<DrawBatch> batches)
+    {
+        items.Sort(_sort ??= Compare);
+        int previous = -1;
+        foreach (var item in items)
+        {
+            var key = _keys[item.Group];
+            if (item.Group == previous) batches[^1] = batches[^1] with { Count = batches[^1].Count + 1 };
+            else batches.Add(new(key.Shader, key.Texture, key.Sampler, key.Mesh, key.Part, _instances.Count, 1));
+            previous = item.Group;
+            _instances.Add(item.Data);
+        }
     }
 
     private int Compare(Item a, Item b)
@@ -158,7 +186,11 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
     {
         var bounds = mesh.Bounds[index].Transform(model);
         bool visible = Coast?.On(RenderFeature.FrustumCulling) == false || Camera.Frustum.Intersects(bounds);
-        if (!visible && Trace == null && Coast?.Rays != true) { Culled++; return; }
+        // The far cascade extends 800 m along the light and 380 m on either side, centred up to 236 m ahead.
+        bool caster = !visible && Coast != null &&
+            Vector3.DistanceSquared(_eye, Vector3.Clamp(_eye, bounds.Min, bounds.Max)) <= 1210 * 1210;
+        if (!visible) Culled++;
+        if (!visible && !caster && Trace == null && Coast?.Rays != true) return;
         var part = mesh.Parts[index];
         var material = renderer.Material;
         var keywords = material?.Keywords ?? [];
@@ -180,15 +212,21 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
         if (imported) color *= part.Tint;
         float exposure = material?.Exposure ?? 1;
         color *= new Vector4(exposure, exposure, exposure, 1);
-        var data = new InstanceData(model, color, material?.Tiling ?? Vector2.One);
+        var data = new InstanceData(model, color, material?.Tiling ?? Vector2.One)
+        {
+            Surface = new(material?.Surface == SurfaceModel.Mirror ? 0 : material?.Roughness ?? 0.55f,
+                material?.Surface is SurfaceModel.Metal or SurfaceModel.Mirror ? 1 : 0),
+            Emission = material?.Emission ?? default,
+        };
         if (Trace != null || Coast?.Rays == true)
         {
             // Mirrors, secondary rays and shadows all need geometry outside the primary frustum.
             TraceObjects.Add(new(mesh, index, data, material?.Surface ?? SurfaceModel.Diffuse,
                 material?.Roughness ?? 0, material?.Ior ?? 1.5f, material?.Emission ?? default, texture, key.Sampler,
                 Map(material?.HeightMap), material?.BumpScale ?? 0, Map(material?.OpacityMap), Map(material?.NormalMap)));
-            if (!visible) { Culled++; return; }
+            if (!visible && !caster) return;
         }
+        if (Coast != null) data = data with { Previous = _lastTransforms.GetValueOrDefault(node, model) };
         if (!_groups.TryGetValue(key, out var group))
         {
             _groups.Add(key, group = _keys.Count);
@@ -196,8 +234,8 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
             _programs.TryAdd(shader, _programs.Count);
             _images.TryAdd(texture, _images.Count);
         }
-        _visible.Add(new(group, node, data, bounds));
-        Triangles += part.IndexCount / 3;
+        (visible ? _visible : _casters).Add(new(group, node, data, bounds));
+        if (visible) Triangles += part.IndexCount / 3;
     }
 
     private TextureData? Map(Guid? id) => id is { } key && key != Guid.Empty
@@ -231,6 +269,10 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
 
     private void Release()
     {
+        _transforms.Clear();
+        _lastTransforms.Clear();
+        _casters.Clear();
+        _shadowBatches.Clear();
         _models.Trim(-1);
         _textures.Trim(-1);
         _shaders.Trim(-1);

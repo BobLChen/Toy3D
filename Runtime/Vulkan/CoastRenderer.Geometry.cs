@@ -92,7 +92,8 @@ internal sealed unsafe partial class CoastRenderer
             ColorAttachmentCount = shadow ? 0u : 3u, PColorAttachments = shadow ? null : colors, PDepthAttachment = &depth,
         };
         _vk.CmdBeginRendering(_cmd, &info);
-        for (uint layer = 0; layer < (shadow ? AtlasCount : 1); layer++)
+        uint startLayer = shadow && !frame.Coast!.On(RenderFeature.CSM) ? 2u : 0u;
+        for (uint layer = startLayer; layer < (shadow ? AtlasCount : 1); layer++)
         {
             Viewport(shadow ? new(ShadowSide, ShadowSide) : _size, (int)layer * ShadowSide);
             for (uint batch = 0; batch < (shadow ? 6 : 7); batch++)
@@ -119,12 +120,13 @@ internal sealed unsafe partial class CoastRenderer
                 else _vk.CmdDrawIndirect(_cmd, buffer.Buffer, offset, 1, 16);
                 Draws++;
             }
-            if (pass != GeometryPass.Detail && frame.Batches.Count > 0)
+            int batches = shadow ? frame.ShadowBatches.Count : frame.Batches.Count;
+            if (pass != GeometryPass.Detail && batches > 0)
             {
                 _vk.CmdBindPipeline(_cmd, PipelineBindPoint.Graphics, Program(shadow ? "ObjectShadow" : "SceneObject"));
                 Push(0, layer);
-                drawObjects(slot, frame, _layout, _materialLayout);
-                Draws += frame.Batches.Count;
+                drawObjects(slot, frame, _layout, _materialLayout, shadow);
+                Draws += batches;
             }
         }
         _vk.CmdEndRendering(_cmd);

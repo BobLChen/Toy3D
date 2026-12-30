@@ -234,7 +234,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
             }
             foreach (var batch in frame.Batches) _programs.Add(_pipelines.Request(batch.Shader, format, _serial));
         }
-        slot.Begin(trace ? 0 : frame.Batches.Count);
+        slot.Begin(trace ? 0 : frame.ShadowBatches.Count);
         Prepare(slot, frame, trace, extent, format);
         ImageTarget? depth = null;
         foreach (var pass in _graph)

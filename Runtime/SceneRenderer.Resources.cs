@@ -99,9 +99,9 @@ public sealed unsafe partial class SceneRenderer
 
     private void PrepareMeshes(RenderSlot slot, SceneFrame frame)
     {
-        if (!frame.Instances.IsEmpty)
+        if (!frame.UploadInstances.IsEmpty)
         {
-            var bytes = MemoryMarshal.AsBytes(frame.Instances);
+            var bytes = MemoryMarshal.AsBytes(frame.UploadInstances);
             if (slot.Instances.Size < (ulong)bytes.Length)
             {
                 if (slot.Instances.Size != 0) _uploads.Retire(slot.Instances, slot.Submission);
@@ -110,7 +110,7 @@ public sealed unsafe partial class SceneRenderer
             }
             _uploads.Write(slot.Instances, bytes);
         }
-        foreach (var batch in frame.Batches)
+        foreach (var batch in frame.ShadowBatches)
         {
             if (!_meshes.TryGetValue(batch.Mesh, out var mesh))
             {

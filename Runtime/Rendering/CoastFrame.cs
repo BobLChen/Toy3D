@@ -3,7 +3,8 @@ using Toy3D.Scenes;
 namespace Toy3D.Rendering;
 
 public readonly record struct CoastStatus(Reconstruction Requested, Reconstruction Active, bool FrameGeneration,
-    bool HardwareRays, bool GpuDriven, bool Deferred, bool MeshShader, bool VariableRate, RenderFeature Debug, UInt128 Disabled);
+    bool HardwareRays, bool GpuDriven, bool Deferred, bool MeshShader, bool VariableRate, RenderFeature Debug, UInt128 Disabled,
+    ShadowFilter Shadows, AmbientOcclusion Occlusion);
 
 internal sealed record CoastFrame(Coast World, Camera? Lens, SunAndSky Sky, CoastLighting Lighting,
     Ocean? Ocean, CoastFilm Film, CoastEffects? Effects)
@@ -13,23 +14,54 @@ internal sealed record CoastFrame(Coast World, Camera? Lens, SunAndSky Sky, Coas
     public bool GpuDriven => On(RenderFeature.GPUDriven);
     public bool HiZ => On(RenderFeature.HiZ);
     public bool Cull => World.OcclusionCulling && On(RenderFeature.OcclusionCulling) && GpuDriven;
-    public bool RayGI => Lighting.RayGI && On(RenderFeature.GI);
+    public bool RayGI => (Lighting.RayGI || World.DebugFeature is RenderFeature.GI or RenderFeature.RayTracing) && On(RenderFeature.GI);
+    public bool Ibl => (Lighting.EnvironmentLight || World.DebugFeature == RenderFeature.IBL) && On(RenderFeature.IBL);
+    public bool ScreenGI => (Lighting.ScreenGI || World.DebugFeature == RenderFeature.SSGI) && On(RenderFeature.SSGI);
+    public bool Reflections => (Lighting.Reflections || World.DebugFeature == RenderFeature.SSR) && On(RenderFeature.SSR);
     public bool Rays => On(RenderFeature.RayTracing) && (Shadows == ShadowFilter.RayTraced ||
         Occlusion == AmbientOcclusion.RayTraced || RayGI);
-    public ShadowFilter Shadows => Lighting.Shadows switch
+
+    public ShadowFilter Shadows => SelectShadow(true);
+    public ShadowFilter SelectShadow(bool hardware)
     {
-        ShadowFilter.RayTraced when !On(RenderFeature.Deferred) || !On(RenderFeature.RayTracedShadow) => ShadowFilter.PCSS,
-        ShadowFilter.Variance when !On(RenderFeature.VSM) => ShadowFilter.PCF,
-        _ => Lighting.Shadows,
-    };
-    public AmbientOcclusion Occlusion => Lighting.Occlusion switch
+        var choice = World.DebugFeature switch
+        {
+            RenderFeature.PCF => ShadowFilter.PCF,
+            RenderFeature.PCSS => ShadowFilter.PCSS,
+            RenderFeature.VSM => ShadowFilter.Variance,
+            RenderFeature.RayTracedShadow or RenderFeature.RayTracing => ShadowFilter.RayTraced,
+            _ => Lighting.Shadows,
+        };
+        if (choice == ShadowFilter.RayTraced && (!hardware || !On(RenderFeature.RayTracing) ||
+            !On(RenderFeature.Deferred) || !On(RenderFeature.RayTracedShadow))) choice = ShadowFilter.PCSS;
+        if (choice == ShadowFilter.Variance && !On(RenderFeature.VSM)) choice = ShadowFilter.PCF;
+        if (choice == ShadowFilter.PCSS && !On(RenderFeature.PCSS)) choice = ShadowFilter.PCF;
+        if (choice == ShadowFilter.PCF && !On(RenderFeature.PCF)) choice = ShadowFilter.Hard;
+        return choice;
+    }
+
+    public AmbientOcclusion Occlusion => SelectOcclusion(true);
+    public AmbientOcclusion SelectOcclusion(bool hardware)
     {
-        AmbientOcclusion.SSAO when !On(RenderFeature.SSAO) => AmbientOcclusion.Off,
-        AmbientOcclusion.HBAO when !On(RenderFeature.HBAO) => AmbientOcclusion.Off,
-        AmbientOcclusion.GTAO when !On(RenderFeature.GTAO) => AmbientOcclusion.Off,
-        AmbientOcclusion.RayTraced when !On(RenderFeature.RTAO) => AmbientOcclusion.Off,
-        _ => Lighting.Occlusion,
-    };
+        var choice = World.DebugFeature switch
+        {
+            RenderFeature.SSAO => AmbientOcclusion.SSAO,
+            RenderFeature.HBAO => AmbientOcclusion.HBAO,
+            RenderFeature.GTAO => AmbientOcclusion.GTAO,
+            RenderFeature.RTAO or RenderFeature.RayTracing => AmbientOcclusion.RayTraced,
+            _ => Lighting.Occlusion,
+        };
+        if (choice == AmbientOcclusion.RayTraced && (!hardware || !On(RenderFeature.RayTracing) || !On(RenderFeature.RTAO)))
+            choice = AmbientOcclusion.GTAO;
+        return choice switch
+        {
+            AmbientOcclusion.SSAO when !On(RenderFeature.SSAO) => AmbientOcclusion.Off,
+            AmbientOcclusion.HBAO when !On(RenderFeature.HBAO) => AmbientOcclusion.Off,
+            AmbientOcclusion.GTAO when !On(RenderFeature.GTAO) => AmbientOcclusion.Off,
+            _ => choice,
+        };
+    }
+
     public Reconstruction Reconstruction => Film.Reconstruction switch
     {
         Reconstruction.TAA when !On(RenderFeature.TAA) => Reconstruction.Native,

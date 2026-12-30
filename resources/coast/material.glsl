@@ -1,4 +1,5 @@
 #include "shadow.glsl"
+#include "ggx.glsl"
 
 vec3 fresnel(vec3 f0, float nDotV)
 {
@@ -13,38 +14,49 @@ vec3 brdf(vec3 n, vec3 l, vec3 v, vec3 color, float roughness, float metal)
     float nl = saturate(dot(n,l)), nv = max(0.001,dot(n,v)), nh = saturate(dot(n,h));
     float a = max(0.002,roughness*roughness);
     float a2 = a*a;
-    float d = nh*nh*(a2-1.0)+1.0;
-    float D = a2/max(0.000001,PI*d*d);
-    float V = 0.5/max(0.0001,nl*sqrt(nv*nv*(1.0-a2)+a2)+nv*sqrt(nl*nl*(1.0-a2)+a2));
+    float d = (1.0-nh*nh)+nh*nh*a2;
+    float D = a2/max(1e-12,PI*d*d);
+    float V = smith(nv,nl,a2);
     vec3 F = fresnel(mix(vec3(0.04),color,metal),dot(v,h));
     return ((1.0-F)*(1.0-metal)*color/PI + D*V*F)*nl;
 }
 
-vec3 irradiance(vec3 n)
+vec3 prefiltered(vec3 r, int level)
 {
-    vec3 tangent = normalize(cross(n, abs(n.y)>0.95 ? vec3(1,0,0) : vec3(0,1,0)));
-    vec3 bitangent = cross(n,tangent);
-    vec3 irradiance = vec3(0);
-    for (int i=0;i<12;i++)
-    {
-        vec2 t = diskOffset(i,12,0.0);
-        vec3 l = tangent*t.x+bitangent*t.y+n*sqrt(max(0.0,1.0-dot(t,t)));
-        irradiance += min(vec3(2.4),skyLookup(l));
-    }
-    return irradiance/12.0;
+    return level==0 ? skyLookup(r) : environmentAt(r,128+32*level,ivec2(64,32));
+}
+
+vec2 dfgAt(ivec2 p)
+{
+    return imageLoad(environmentMap,ivec2(64,128)+clamp(p,ivec2(0),ivec2(63))).rg;
+}
+
+vec3 ambient(vec3 n, vec3 v, vec4 a, float metal)
+{
+    if ((int(scene.lighting.w)&2)==0 || metal<0.0) return vec3(0);
+    vec3 diffuse = environmentAt(n,128,ivec2(64,32)) * a.rgb;
+    if (!enabled(F_PBR)) return diffuse;
+    float nv = saturate(dot(n,v));
+    vec3 f0 = mix(vec3(0.04),a.rgb,metal);
+    vec2 uv = vec2(nv,a.a)*64.0-0.5;
+    ivec2 p = ivec2(floor(uv));
+    vec2 f = fract(uv);
+    vec2 dfg = mix(mix(dfgAt(p),dfgAt(p+ivec2(1,0)),f.x),
+                    mix(dfgAt(p+ivec2(0,1)),dfgAt(p+1),f.x),f.y);
+    vec3 r = reflect(-v,n);
+    float level = a.a*5.0;
+    int l = int(floor(level));
+    vec3 specular = mix(prefiltered(r,l),prefiltered(r,min(5,l+1)),fract(level));
+    vec3 specWeight = clamp(f0*dfg.x+dfg.y,0.0,1.0);
+    return diffuse*(1.0-metal)*(1.0-specWeight) + specular*specWeight;
 }
 
 vec3 shade(vec3 x, vec4 a, vec4 n, vec3 light, vec3 ray, float shadow)
 {
     vec3 normal = normalize(n.xyz);
+    if (n.w<0.0) return a.rgb;
     vec3 result = brdf(normal,light,-ray,a.rgb,a.a,n.w)*keyLight()*shadow;
-    if ((int(scene.lighting.w)&2)!=0)
-    {
-        vec3 incoming = irradiance(normal);
-        vec3 specular = mix(skyLookup(reflect(ray,normal)),incoming,a.a*a.a);
-        vec3 F = enabled(F_PBR) ? fresnel(mix(vec3(0.04),a.rgb,n.a),dot(normal,-ray)) : vec3(0);
-        result += (1.0-n.a)*a.rgb*incoming*(1.0-F)+specular*F*(1.0-0.68*a.a);
-    }
+    result += ambient(normal,-ray,a,n.a);
     if (x.y < scene.sea.x)
     {
         // Sunlight on the seabed has already crossed the air/water boundary.
@@ -56,10 +68,9 @@ vec3 shade(vec3 x, vec4 a, vec4 n, vec3 light, vec3 ray, float shadow)
         result = a.rgb*attenuation*(vec3(0.08,0.16,0.18)+keyLight()*max(0.0,dot(normal,light))*shadow*focus/PI);
     }
     if (a.r>1.2) result = a.rgb * 3.0;
-    if (n.w<0.0) result = a.rgb;
     vec3 toLamp = vec3(-10,18.87,-18)-scene.origin.xyz-x;
     result += vec3(13,6,2)*a.rgb*max(0.0,dot(normal,normalize(toLamp)))/(1.0+dot(toLamp,toLamp));
-    return result;
+    return clamp(result,0.0,60000.0);
 }
 
 #ifdef FORWARD
@@ -67,6 +78,7 @@ vec3 forwardLight(vec3 point,vec4 albedo,vec4 orientation)
 {
     vec3 light = scene.sun.y<0.0 ? -scene.sun.xyz : scene.sun.xyz;
     vec3 ray = normalize(point-scene.eyeTime.xyz);
+    if (scene.counts.y==13.0) return albedo.rgb;
     float shadow = sampleShadow(point,normalize(orientation.xyz),light,cascade(point),floor(gl_FragCoord.xy));
     return shade(point,albedo,orientation,light,ray,shadow);
 }

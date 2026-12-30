@@ -36,8 +36,9 @@ void main()
         vec4 n = texelFetch(normalMap,p,0);
         vec3 normal = normalize(n.xyz);
         int layer = cascade(x);
-        float shadow = scene.lighting.y==3.0 && dist<84.0 ?
-            imageLoad(fogColor,p).r : sampleShadow(x,normal,light,layer,vec2(p));
+        float trace = scene.lighting.y==3.0 ? 1.0-smoothstep(70.0,84.0,dist) : 0.0;
+        float shadow = trace==1.0 ? 0.0 : sampleShadow(x,normal,light,layer,vec2(p));
+        if (trace>0.0) shadow = mix(shadow,imageLoad(fogColor,p).r,trace);
         result = enabled(F_Deferred) ? shade(x,a,n,light,ray,shadow) : a.rgb;
         if (view==1 || view==11) result = a.rgb;
         if (view==2) result = normal*0.5+0.5;
@@ -45,7 +46,31 @@ void main()
         if (view==4) result = vec3(1.0-exp(-dist/65.0));
         if (view==5) result = vec3(0.5+texelFetch(motionMap,p,0).xy*25.0,0.5);
 
-        if (view==7) result = (layer<0 ? vec3(0.2) : vec3(layer==0,layer==1,layer==2))*(0.23+0.74*shadow);
+        if (view==7)
+        {
+            result = vec3(0.2);
+            if (layer>=0)
+            {
+                vec3 colors[4]=vec3[4](vec3(1,0,0),vec3(0,1,0),vec3(0,0,1),vec3(0.2));
+                result=mix(colors[layer],colors[layer+1],cascadeFade(x,layer));
+            }
+            result *= 0.23+0.74*shadow;
+        }
+        if (view==13)
+        {
+            result = vec3(shadow);
+            if (inspecting(F_PBR)) result = n.a<0.0 ? a.rgb : brdf(normal,light,-ray,a.rgb,a.a,n.a);
+            if (inspecting(F_IBL)) result = ambient(normal,-ray,a,n.a);
+            if (inspecting(F_RayTracing))
+            {
+                result=vec3(0);
+                if ((scene.diagnostic.z&4u)!=0u)
+                {
+                    vec2 visibility=imageLoad(fogColor,p).rg;
+                    result=vec3(1.0-visibility,dot(imageLoad(waterColor,p).rgb,LUMA));
+                }
+            }
+        }
     }
     if (view==6 || inspecting(F_HiZ))
     {
@@ -65,5 +90,5 @@ void main()
         result = uv.y < 0.5 ? (uv.x < 0.5 ? a.rgb : n.xyz*0.5+0.5) :
             (uv.x < 0.5 ? vec3(a.a,n.a,0) : vec3(v*15.0+0.5,pow(readZ(q),550.0)));
     }
-    imageStore(directColor,p,vec4(result,dist));
+    imageStore(directColor,p,vec4(clamp(result,vec3(0),vec3(60000)),dist));
 }

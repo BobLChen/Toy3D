@@ -12,7 +12,7 @@ namespace Toy3D.Vulkan;
 
 internal sealed unsafe partial class CoastRenderer
 {
-    internal delegate void DrawObjects(RenderSlot slot, SceneFrame frame, PipelineLayout layout, DescriptorSetLayout material);
+    internal delegate void DrawObjects(RenderSlot slot, SceneFrame frame, PipelineLayout layout, DescriptorSetLayout material, bool shadow);
     internal delegate BufferSlice StageData(ReadOnlySpan<byte> bytes);
     private CoastGraph _graph;
     private CommandBuffer _cmd;
@@ -35,6 +35,10 @@ internal sealed unsafe partial class CoastRenderer
     private int _settleFrames;
     private DlssSession? _dlss;
     private Vector2 _jitter;
+    private (Vector4 Sun, Vector4 Haze, float Altitude, UInt128 Mask, RenderFeature Debug)? _skyKey;
+    private (AmbientOcclusion AO, ShadowFilter Shadow, bool GI, bool ScreenGI, bool IBL, bool SSR,
+        float Radius, float SunRadius, float Filter, int Bounces) _lastLight;
+    private bool _refreshSky, _dfgReady, _iblReady;
     private float _delta;
     public CoastStatus Status { get; private set; }
     public bool DlssActive { get; private set; }
@@ -48,7 +52,7 @@ internal sealed unsafe partial class CoastRenderer
         public Vector4 EyeTime, Sun, Origin, Size, Jitter, Sky, Lighting, Sea, Lens, Post, Style, Options, Wind, Fx, Counts;
         public uint Low, Mid, High, Reserved;
         public uint Debug, Mip, Paths, Passes;
-        public Vector4 Streaming;
+        public Vector4 Streaming, LightParameters;
     }
 
     public static Extent2D InternalSize(CoastFrame frame, Extent2D display)
@@ -107,10 +111,28 @@ internal sealed unsafe partial class CoastRenderer
                     break;
                 case "EarlyHiZ":
                 case "HiZ": Pyramid(); break;
-                case "Sky": Screen("sky", _targets[20].Extent); break;
+                case "Sky":
+                    if (_refreshSky)
+                    {
+                        Screen("sky", new(256, 128));
+                        _iblReady = false;
+                    }
+                    if (coast.Ibl && !_iblReady)
+                    {
+                        ComputeBarrier();
+                        Push(_dfgReady ? 0u : 1u);
+                        Screen("prefilter", new(128, 192));
+                        _dfgReady = _iblReady = true;
+                    }
+                    break;
                 case "RayQueries": Screen("rays", _size); break;
                 case "Lighting": Screen("lighting", _size); break;
-                case "ScreenSpace": Screen("screen", _size); break;
+                case "ScreenSpace":
+                    // Ray visibility is consumed at the same pixel before reusing the fog image for the bilateral pass.
+                    Screen("indirect", _size);
+                    ComputeBarrier();
+                    Screen("screen", _size);
+                    break;
                 case "Spectrum":
                     Push(0);
                     Dispatch("fft", WaveSide, 1);
@@ -152,7 +174,7 @@ internal sealed unsafe partial class CoastRenderer
         }
         var active = coast.Reconstruction == Reconstruction.DLSS && !DlssActive ? Reconstruction.TAAU : coast.Reconstruction;
         Status = new(coast.Film.Reconstruction, active, interpolate, _rays != null, features.GpuDriven,
-            features.Deferred, MeshActive, RateActive, _debug, _disabled);
+            features.Deferred, MeshActive, RateActive, _debug, _disabled, coast.SelectShadow(features.Rays), coast.SelectOcclusion(features.Rays));
         CopyCounters(slot);
         _initialized = true;
         _frame++;
@@ -293,8 +315,8 @@ internal sealed unsafe partial class CoastRenderer
             -MathF.Cos(azimuth) * MathF.Cos(altitude));
         var lighting = coast.Lighting;
         bool hardware = _context.SupportsPathTracing && coast.Rays;
-        var ao = !hardware && coast.Occlusion == AmbientOcclusion.RayTraced ? AmbientOcclusion.GTAO : coast.Occlusion;
-        var shadows = !hardware && coast.Shadows == ShadowFilter.RayTraced ? ShadowFilter.PCSS : coast.Shadows;
+        var ao = coast.SelectOcclusion(hardware);
+        var shadows = coast.SelectShadow(hardware);
         var ocean = coast.Ocean;
         var fx = coast.Effects;
         if (fx != null || sky.Weather != Weather.Clear)
@@ -314,8 +336,11 @@ internal sealed unsafe partial class CoastRenderer
         var view = Matrix4x4.CreateTranslation(origin) * frame.Camera.View;
         var vp = view * projection;
         var previous = Matrix4x4.CreateTranslation(origin - _previousOrigin) * _previous;
-        _reset = !_initialized || _worldChanged || time < _lastTime || coast.Reconstruction != _lastMode ||
+        var lightKey = (ao, shadows, hardware && coast.RayGI, coast.ScreenGI, coast.Ibl, coast.Reflections,
+            lighting.OcclusionRadius, lighting.SunRadius, lighting.FilterRadius, lighting.DiffuseBounces);
+        _reset = lightKey != _lastLight || !_initialized || _worldChanged || time < _lastTime || coast.Reconstruction != _lastMode ||
             world.View != _lastView || sky.Weather != _weather || world.DebugFeature != _debug || world.DisabledMask != _disabled;
+        _lastLight = lightKey;
         _debug = world.DebugFeature;
         _disabled = world.DisabledMask;
         _settleFrames = _reset || vp != _previous ? 1 : Math.Min(_settleFrames + 1, 16);
@@ -337,8 +362,8 @@ internal sealed unsafe partial class CoastRenderer
             Origin = new(origin, dt), Size = new(_size.Width, _size.Height, _display.Width, _display.Height),
             Jitter = new(jitter, _frame % 65536, _reset ? 1 : 0),
             Sky = new(sky.CloudCover, sky.Haze, sky.HeightFog, (int)sky.Weather * sky.Intensity),
-            Lighting = new((int)ao, (int)shadows, lighting.ScreenGI ? 1 : 0,
-                (lighting.Reflections ? 1 : 0) + (lighting.EnvironmentLight ? 2 : 0) + (hardware && coast.RayGI ? 4 : 0)),
+            Lighting = new((int)ao, (int)shadows, coast.ScreenGI ? 1 : 0,
+                (coast.Reflections ? 1 : 0) + (coast.Ibl ? 2 : 0) + (hardware && coast.RayGI ? 4 : 0)),
             Sea = new(ocean?.Level ?? -10000, ocean?.Swell ?? 0, ocean?.Foam ?? 0,
                 (_graph.Features.Spectrum ? 1 : 0) + (ocean?.GerstnerWaves == true ? 2 : 0)),
             Lens = new(lens?.ApertureRadius ?? 0, lens?.FocusDistance ?? 10, film.MotionBlur, film.LensFlare),
@@ -352,8 +377,13 @@ internal sealed unsafe partial class CoastRenderer
             Debug = (uint)_debug, Mip = (uint)Math.Clamp(world.DepthMip, 0, _pyramid.Length - 1),
             Paths = (MeshActive ? 1u : 0u) | (RateActive ? 2u : 0u) | (hardware ? 4u : 0u),
             Passes = (uint)_graph.Steps.Length,
+            LightParameters = new(Math.Clamp(lighting.OcclusionRadius, 0.05f, 6), Math.Clamp(lighting.SunRadius, 0.001f, 0.1f),
+                Math.Clamp(lighting.DiffuseBounces, 1, 4), Math.Clamp(lighting.FilterRadius, 0.25f, 9)),
             Streaming = new(_world.Resident, _world.Changes.Count, _world.Loading ? 1 : 0, _world.HiddenCells),
         };
+        var skyKey = (parameters.Sun, parameters.Sky, localEye.Y, _disabled, _debug);
+        _refreshSky = _skyKey != skyKey;
+        _skyKey = skyKey;
         _previous = vp;
         _previousOrigin = origin;
         _lastTime = time;
@@ -378,6 +408,12 @@ internal sealed unsafe partial class CoastRenderer
     private static int DiagnosticView(Coast world) => world.DebugFeature switch
     {
         RenderFeature.None => (int)world.View,
+        RenderFeature.SSAO or RenderFeature.HBAO or RenderFeature.GTAO or RenderFeature.RTAO => (int)CoastView.Occlusion,
+        RenderFeature.GI or RenderFeature.SSGI => (int)CoastView.Indirect,
+        RenderFeature.SSR => (int)CoastView.Reflections,
+        RenderFeature.CSM => (int)CoastView.Cascades,
+        RenderFeature.RayTracing or RenderFeature.PBR or RenderFeature.IBL or RenderFeature.PCF or RenderFeature.PCSS or
+            RenderFeature.VSM or RenderFeature.RayTracedShadow => 13,
         RenderFeature.HiZ => (int)CoastView.HiZ,
         RenderFeature.WorldPartition or RenderFeature.WorldStreaming or RenderFeature.FloatingOrigin or RenderFeature.PVS or
             RenderFeature.Heightmap or RenderFeature.TerrainLOD or RenderFeature.GeometryClipmap or RenderFeature.VirtualTexture or

@@ -4,65 +4,22 @@
 #include "reflection.glsl"
 layout(local_size_x=8,local_size_y=8) in;
 
-float integrate(float n,float h)
+vec4 indirectAt(ivec2 p, vec3 normal, float distance)
 {
-    return 0.25*(cos(n)+2.0*h*sin(n)-cos(2.0*h-n));
-}
-
-void indirectLight(ivec2 p,vec2 uv,vec3 x,vec3 normal,vec3 v,float dist,out float ao,out vec3 gi)
-{
-    int mode = int(scene.lighting.x);
-    float radius = clamp(0.08*dist,0.55,3.0);
-    float pixels = clamp(radius*scene.size.y/dist,2.0,84.0);
-    float phase = hash(vec2(p)+mod((scene.options.x==0.0 ? 0.0 : scene.jitter.z),8.0))*PI;
-    vec3 incoming=vec3(0);
-    float obscured=0.0,vis=0.0;
-    for (int i=0;i<4;i++)
+    vec4 sum=vec4(0);
+    float total=0.0;
+    for (int y=-1;y<=1;y++)
+    for (int x=-1;x<=1;x++)
     {
-        float a = phase+float(i)*(PI/4.0);
-        vec2 axis = vec2(cos(a),sin(a));
-        vec3 t = normalize(worldAt(uv+axis/scene.size.xy,readZ(uv))-x);
-        vec3 plane = normalize(cross(v,t));
-        vec3 tangent = cross(plane,v);
-        vec3 projected = normal-plane*dot(normal,plane);
-        float angle = atan(dot(projected,tangent),max(0.0001,dot(projected,v)));
-        vec2 horizon = vec2(-1);
-        for (int side=0;side<2;side++)
-        {
-            float maxElevation = 0.0;
-            for (int j=0;j<5;j++)
-            {
-                float stepSize = (float(j)+0.5+0.35*phase/PI)*0.2;
-                vec2 offset = axis*(side==0?-1.0:1.0)*(1.0+stepSize*stepSize*pixels);
-                ivec2 q = clamp(p+ivec2(round(offset)),ivec2(0),ivec2(scene.size.xy)-1);
-                float d = texelFetch(depthMap,q,0).r;
-                if (d==1.0) continue;
-                vec3 delta = worldAt((vec2(q)+0.5)/scene.size.xy,d)-x;
-                float r = length(delta);
-                if (r<0.001 || r>radius) continue;
-                vec3 direction = delta/r;
-                float attenuation = 1.0-(r*r)/(radius*radius);
-                float cosN = max(0.0,dot(direction,normal)-0.045);
-                if (mode==1) obscured += (cosN>0.03 ? attenuation : 0.0)/40.0;
-                if (mode==2) maxElevation=max(maxElevation,cosN*attenuation);
-                if (mode==3) horizon[side]=max(horizon[side],mix(-1.0,dot(v,direction),attenuation));
-                if (scene.lighting.z>0.0)
-                {
-                    float emit = max(0.0,-dot(texelFetch(normalMap,q,0).xyz,direction));
-                    incoming += min(vec3(5),imageLoad(directColor,q).rgb)*emit*cosN*attenuation;
-                }
-            }
-            if (mode==2) obscured+=maxElevation/8.0;
-        }
-        if (mode==3)
-        {
-            vec2 h = acos(clamp(horizon,-1.0,1.0))*vec2(-1,1);
-            h = clamp(h,angle-PI*0.5,angle+PI*0.5);
-            vis += length(projected)*(integrate(angle,h.x)+integrate(angle,h.y))*0.25;
-        }
+        ivec2 q=clamp(p+ivec2(x,y),ivec2(0),ivec2(scene.size.xy)-1);
+        if (texelFetch(depthMap,q,0).r==1.0) continue;
+        float dz=abs(imageLoad(directColor,q).a-distance);
+        float cosine=saturate(dot(texelFetch(normalMap,q,0).xyz,normal));
+        float weight=exp2(-float(x*x+y*y)-dz/max(0.03,0.012*distance))*pow(cosine,20.0);
+        sum+=imageLoad(fogColor,q)*weight;
+        total+=weight;
     }
-    gi = incoming*(3.8/40.0);
-    ao = mode==3 ? clamp(vis,0.08,1.0) : max(0.08,1.0-obscured);
+    return total>0.0001 ? sum/total : imageLoad(fogColor,p);
 }
 
 void main()
@@ -79,26 +36,28 @@ void main()
         vec3 ray = normalize(x-scene.eyeTime.xyz);
         vec3 n = normalize(texelFetch(normalMap,p,0).xyz);
         vec4 base = texelFetch(colorMap,p,0);
-        vec3 gi = vec3(0), reflection = vec3(0);
-        float ao = 1.0;
-        if ((scene.lighting.x>0.0 || scene.lighting.z>0.0) && s.a < 185.0)
-            indirectLight(p,uv,x,n,-ray,s.a,ao,gi);
-        if (scene.lighting.x==4.0) ao=imageLoad(fogColor,p).g;
-        if ((int(scene.lighting.w)&4)!=0) gi+=imageLoad(waterColor,p).rgb;
-        s.rgb = s.rgb*mix(0.28,1.0,ao)+gi*base.rgb;
-        if ((int(scene.lighting.w)&1)!=0 && base.a<0.62 && x.y>=scene.sea.x)
+        vec4 incoming=indirectAt(p,n,s.a);
+        vec3 gi=incoming.rgb,reflection=vec3(0);
+        float ao=scene.lighting.x==0.0 ? 1.0 : incoming.a;
+        float metal=texelFetch(normalMap,p,0).a;
+        if (metal>=0.0) s.rgb=s.rgb*mix(0.28,1.0,ao)+gi*min(base.rgb,vec3(1))*(1.0-metal);
+        if ((int(scene.lighting.w)&1)!=0 && base.a<0.68 && metal>=0.0 && x.y>=scene.sea.x)
         {
             ivec2 hit;
             vec3 direction = reflect(ray,n);
             if (march(x+n*0.036,direction,0.21,hit))
             {
-                reflection = imageLoad(directColor,hit).rgb;
-                float f = 0.04+0.92*pow(1.0-saturate(dot(n,-ray)),5.0);
-                s.rgb += (reflection-min(skyLookup(direction),s.rgb))*f*(1.0-base.a);
+                float confidence=hitConfidence(hit)*(1.0-smoothstep(0.25,0.68,base.a));
+                vec3 reflected = imageLoad(directColor,hit).rgb;
+                reflection=reflected*confidence;
+                vec3 f0=mix(vec3(0.04),min(base.rgb,vec3(1)),metal);
+                vec3 f=f0+(1.0-f0)*pow(1.0-saturate(dot(n,-ray)),5.0);
+                vec3 env=(int(scene.lighting.w)&2)!=0 ? skyLookup(direction) : vec3(0);
+                s.rgb=max(vec3(0),s.rgb+(reflected-env)*f*confidence);
             }
         }
         if (debug==8) s.rgb=vec3(ao);
-        if (debug==9) s.rgb=gi;
+        if (debug==9) s.rgb=inspecting(F_SSGI) ? log2(1.0+gi*32.0) : gi;
         if (debug==10) s.rgb=reflection;
     }
     imageStore(surfaceColor,p,s);

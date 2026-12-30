@@ -13,7 +13,7 @@ void main()
     for (int x=-3;x<=3;x++)
     {
         float weight = float((4-abs(x))*(4-abs(y)));
-        float z = texelFetch(shadows,clamp(p+ivec2(x,y),start,start+1023),0).r;
+        float z = texelFetch(shadows,clamp(p+ivec2(x,y),start,start+1023),0).r-0.5;
         sum += vec2(z,z*z)*weight;
         total += weight;
     }

@@ -16,6 +16,12 @@ if (args is ["--gallery", var directory])
     return;
 }
 
+if (args is ["--lighting"] or ["--lighting", _])
+{
+    Measure("Material and light readback", () => LightingCases.Run(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--terrain"] or ["--terrain", _])
 {
     Measure("Partition, streaming and height tiles", TerrainCases.Streaming);

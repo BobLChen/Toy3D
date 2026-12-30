@@ -10,6 +10,15 @@ void main()
 {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(p,ivec2(scene.size.zw)))) return;
+    if (scene.options.x==0.0)
+    {
+        // Native rendering is a one-to-one copy. Even tiny fractional weights contaminate ID and coverage views.
+        vec4 value = imageLoad(surfaceColor,p);
+        if (any(isnan(value)) || any(isinf(value))) value = vec4(0);
+        if (evenFrame()) imageStore(historyA,p,value);
+        else imageStore(historyB,p,value);
+        return;
+    }
     vec2 uv = (vec2(p)+0.5)/scene.size.zw;
     vec2 pos = uv*scene.size.xy + scene.jitter.xy - 0.5;
     ivec2 center = ivec2(round(pos));

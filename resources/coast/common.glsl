@@ -22,6 +22,7 @@ layout(std430, binding = 0) readonly buffer Parameters
     uvec4 disabled;
     uvec4 diagnostic;
     vec4 streaming;
+    vec4 lightParameters;
     uvec4 passes[32];
 } scene;
 
@@ -128,17 +129,23 @@ vec2 velocity(vec3 position, vec2 uv)
 }
 
 float readZ(vec2 uv) { return textureLod(depthMap, uv, 0.0).r; }
-vec3 skyLookup(vec3 dir)
+vec4 envFetch(ivec2 p, int base, ivec2 size)
 {
-    vec2 uv = vec2(atan(dir.x, -dir.z) / (2.0 * PI) + 0.5, acos(clamp(dir.y, -1.0, 1.0)) / PI);
-    vec2 p = uv * vec2(256, 128) - 0.5;
-    ivec2 i = ivec2(floor(p)), limit = ivec2(255, 127);
-    vec2 t = fract(p);
-    return mix(mix(imageLoad(environmentMap, clamp(i, ivec2(0), limit)).rgb,
-                   imageLoad(environmentMap, clamp(i + ivec2(1, 0), ivec2(0), limit)).rgb, t.x),
-               mix(imageLoad(environmentMap, clamp(i + ivec2(0, 1), ivec2(0), limit)).rgb,
-                   imageLoad(environmentMap, clamp(i + 1, ivec2(0), limit)).rgb, t.x), t.y);
+    return imageLoad(environmentMap,ivec2((p.x+size.x)%size.x,base+clamp(p.y,0,size.y-1)));
 }
+
+vec3 environmentAt(vec3 dir, int base, ivec2 size)
+{
+    float phi = abs(dir.x)+abs(dir.z)>1e-8 ? atan(dir.x,-dir.z) : 0.0;
+    vec2 uv = vec2(phi/(2.0*PI)+0.5,acos(clamp(dir.y,-1.0,1.0))/PI);
+    vec2 p = uv * vec2(size) - 0.5;
+    ivec2 i = ivec2(floor(p));
+    vec2 t = fract(p);
+    return mix(mix(envFetch(i,base,size),envFetch(i+ivec2(1,0),base,size),t.x),
+               mix(envFetch(i+ivec2(0,1),base,size),envFetch(i+1,base,size),t.x),t.y).rgb;
+}
+
+vec3 skyLookup(vec3 dir) { return environmentAt(dir,0,ivec2(256,128)); }
 
 uint addressOf(uint mip, vec2 uv)
 {

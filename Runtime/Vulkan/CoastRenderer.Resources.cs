@@ -26,6 +26,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
     internal BufferSlice DepthChain => _buffers[5];
     internal BufferSlice DrawCommands => _buffers[3];
     internal ImageTarget SceneDepth => _targets[12];
+    internal ImageTarget Environment => _targets[20];
     private readonly BufferPool _pool;
     private readonly BufferPool _readback;
     private readonly Dictionary<RenderSlot, BufferSlice> _counters = [];
@@ -153,7 +154,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         Image(17, _display, Hdr, StorageUsage);
         Image(18, _display, Hdr, StorageUsage);
         Image(19, MomentSize(_graph), Format.R32G32Sfloat, StorageUsage);
-        Image(20, new(256, 128), Hdr, StorageUsage);
+        Image(20, new(256, 320), Hdr, StorageUsage);
         if (_graph.ReuseLighting) _targets[21] = _targets[15];
         else Image(21, _size, Hdr, StorageUsage);
         Image(22, _size, Hdr, StorageUsage);

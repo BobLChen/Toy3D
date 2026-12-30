@@ -5,7 +5,7 @@ using Toy3D.Core.Reflection;
 namespace Toy3D.Scenes;
 
 public enum CoastView { Beauty, Albedo, Normal, Roughness, Depth, Motion, HiZ, Cascades, Occlusion, Indirect, Reflections, VirtualPages }
-public enum ShadowFilter { PCF, PCSS, Variance, RayTraced }
+public enum ShadowFilter { PCF, PCSS, Variance, RayTraced, Hard }
 public enum AmbientOcclusion { Off, SSAO, HBAO, GTAO, RayTraced }
 public enum Weather { Clear, Rain, Snow }
 public enum Reconstruction { Native, TAA, TAAU, DLSS }
@@ -54,6 +54,10 @@ public sealed class CoastLighting : Component
 {
     [EngineProperty] public ShadowFilter Shadows { get; set; } = ShadowFilter.PCSS;
     [EngineProperty] public AmbientOcclusion Occlusion { get; set; } = AmbientOcclusion.GTAO;
+    [EngineProperty(Minimum = 0.05, Maximum = 6, Step = 0.05)] public float OcclusionRadius { get; set; } = 1.7f;
+    [EngineProperty(Minimum = 0.25, Maximum = 9, Step = 0.1)] public float FilterRadius { get; set; } = 1.4f;
+    [EngineProperty(Minimum = 0.001, Maximum = 0.1, Step = 0.001)] public float SunRadius { get; set; } = 0.032f;
+    [EngineProperty(Minimum = 1, Maximum = 4)] public int DiffuseBounces { get; set; } = 2;
     [EngineProperty] public bool RayGI { get; set; }
     [EngineProperty] public bool ScreenGI { get; set; } = true;
     [EngineProperty] public bool Reflections { get; set; } = true;

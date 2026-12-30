@@ -81,14 +81,15 @@ void main()
             vec3 transmission = exp(-absorption*max(0.0,bent.a-t));
             vec3 refraction = mix(deep,bent.rgb,transmission);
             vec3 reflected = reflect(ray,n);
-            vec3 reflection = skyLookup(reflected);
+            vec3 reflection = skyLookup(reflected), ssr=vec3(0);
             if ((int(scene.lighting.w)&1)!=0 && t<160.0)
             {
                 ivec2 hit;
                 if (march(x+n*0.095,reflected,0.42,hit))
                 {
-                    float fade = min(1.0,5.0*(1.0-abs(2.0*hit.x/scene.size.x-1.0)));
-                    reflection = mix(reflection,imageLoad(surfaceColor,hit).rgb,fade);
+                    float fade=hitConfidence(hit)*(1.0-smoothstep(128.0,160.0,t));
+                    ssr=vec3(0.15,0.72,1.0)*fade;
+                    reflection=mix(reflection,imageLoad(surfaceColor,hit).rgb,fade);
                 }
             }
             float fresnel = 0.021+0.979*pow(1.0-saturate(dot(n,-ray)),5.0);
@@ -110,10 +111,10 @@ void main()
             vec3 foamLight = (skyLookup(vec3(0.1,0.99,0.03))+keyLight()*(0.049+visibility*light.y/PI))*0.93;
             s.rgb = mix(mix(refraction,reflection,fresnel)+glint,foamLight,foam);
             s.rgb = max(vec3(0),s.rgb);
-            if (scene.counts.y==10.0) s.rgb=reflection;
+            if (scene.counts.y==10.0) s.rgb=inspecting(F_SSR) ? ssr : reflection;
             s.a = t;
         }
     }
-    if (below && !debug) s.rgb=mix(deep,s.rgb,exp(-absorption*s.a));
+    if (below && !debug && !inspecting(F_SSR)) s.rgb=mix(deep,s.rgb,exp(-absorption*s.a));
     imageStore(waterColor,p,s);
 }

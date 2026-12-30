@@ -47,7 +47,7 @@
 - 虚拟纹理按层级和世界区块查询环形页表。物理页槽可重用，移动时只上传新页和接缝有变化的页。CPU 和 GPU 各自生成可见页位图，完成后通过 VisiblePages 查看主视图使用量。关闭虚拟纹理后直接使用物理页号。[bake.comp.glsl](../../resources/coast/bake.comp.glsl) 在 GPU 运行时为新页合成草地和小径。关闭 Runtime Virtual Texture 时片元直接计算材质，重新开启后全量重烘焙一次。当前用途是地形高度与材质，数据存储在分页缓冲区中。没有通用磁盘纹理反馈、缺页中断或硬件稀疏驻留。
 - PCG 根据种子、坡度和高度放置松树、草簇和岩石。[BeaconMesh](BeaconMesh.cs) 生成灯塔、房屋和围栏。PVS 对 8 米观察格和整个物体包围盒之间的截面逐块检查，只有截面全部位于地形之下时才排除该区块。缓存最多 64 个观察格。树和草独立控制密度。近树在 47 至 59 米之间与远树进行互补覆盖过渡，树冠和草叶向运动矢量提供风致位移。
 - [cull.comp.glsl](../../resources/coast/cull.comp.glsl) 做视锥剔除、当前帧 Hi-Z 遮挡测试和远树 LOD 选择，生成间接绘制命令。先绘制地形、建筑和场景物体，按覆盖区域的最大深度剔除细节，再补画并重建最终深度链。近树使用几何，远树使用相机朝向的 Billboard Impostor。关闭 Billboard 后卡片朝向固定，关闭 Impostor 改用几何。支持时地形第 2 级起使用 2×2 VRS，草地走 [Mesh Shader](../../resources/coast/meadow.mesh.glsl)。普通顶点路径复用相同的生成函数。
-- Editor 新增的网格使用 [CoastObject](../../resources/coastObject.shader)，复用网格、实例、贴图和采样器，进入级联阴影和 G-buffer。当前使用固定粗糙度和透明度裁剪。自定义前向 Shader 要在普通三维场景执行。程序化地形、树和草通过组件调节，不单独创建层级节点。
+- Editor 新增的网格使用 [CoastObject](../../resources/coastObject.shader)，复用网格、实例、贴图和采样器，进入级联阴影和 G-buffer。实例携带材质粗糙度、金属标志、自发光与上次构建的变换。相机外仍可能投影的网格独立成批，只在阴影绘制时使用。自发光材质采用无光照路径，透明度使用裁剪。自定义前向 Shader 要在普通三维场景执行。程序化地形、树和草通过组件调节，不单独创建层级节点。
 
 ### 导入高度图
 
@@ -57,8 +57,11 @@
 
 ### 光照和海洋
 
-- HDR 线性空间中使用 GGX 微表面模型、Schlick 菲涅耳和天空环境光照。三层 CSM 使用 3072×1024 深度图集，可选 PCF、PCSS 或方差阴影贴图。SSAO、HBAO 和 GTAO 分别评估深度邻域、方向地平线和切片可见积分。[屏幕空间通道](../../resources/coast/screen.comp.glsl) 使用直接光、深度及法线计算 SSGI，SSR 在深度链上检测交点，屏幕外反射回退到天空。
-- [混合光追](../Vulkan/CoastRenderer.Rays.cs) 按需构建 BLAS/TLAS，计算着色器复用地形和植物顶点生成逻辑。光追包含近两级地形、岩石、近树、灯塔和场景网格。草叶、远树卡片和海面不进入加速结构，透明裁剪使用不透明近似。[rayQuery](../../resources/coast/rays.comp.glsl) 计算近场太阳阴影、半径 1.7 米的 RTAO 和一次余弦加权漫反射。84 米以外的阴影回到级联图，光追间接光和遮蔽在 110 米内计算。分区或网格改变时会同步并重建，快速飞行可能出现耗时尖峰。
+- 线性 HDR 采用 GGX、相关 Smith 遮蔽和 Schlick 菲涅耳。[IBL](../../resources/coast/prefilter.comp.glsl) 将 256×128 天空、余弦漫反射积分、五档粗糙度的镜面预过滤和 64×64 双通道 BRDF 积分表放在 256×320 的 RGBA16F 图集内。天空条件变化时更新光照，积分表在视图创建后只算一次。环境经度接缝使用环绕过滤。
+- [CSM](../../resources/coast/shadow.glsl) 用 3072×1024 深度图集，以 24、90、380 米为各级半径。投影对齐纹素，在每级外缘平滑过渡。关闭级联后保留最远级。Shadows 组选择 PCF、PCSS、VSM 或光追，取消当前选择后使用硬阴影。PCF 的 Filter Radius 以纹素为单位，PCSS 和光追的 Sun Radius 控制太阳角半径。VSM 使用中心化深度的一阶与二阶矩，各级独立过滤。
+- [屏幕空间采样](../../resources/coast/indirect.comp.glsl) 按米计算半径。SSAO 计算近邻遮挡，HBAO 积分双向地平线上升角，GTAO 积分法线投影切片的可见弧。SSGI 根据两端法线、屏幕边界和连线深度拒绝贡献，和光追间接光在远处交接。[双边滤波](../../resources/coast/screen.comp.glsl) 复用稍后存放雾的 RGBA16F 图像。SSR 检查深度、厚度及命中法线，向边界与粗糙表面衰减。屏外信息仍依赖环境光。
+- 在 Materials & light、Shadows 和 Ambient occlusion 分组选择 Debug 可临时预览一种方法。SSGI 视图用 log₂(1 + 32 × 辐亮度) 显示暗部。SSR 的水面青色表示命中置信度。光追视图红、绿、蓝分别表示太阳遮挡、环境遮挡与间接光。
+- [混合光追](../Vulkan/CoastRenderer.Rays.cs) 按需构建 BLAS/TLAS，计算着色器复用地形和植物顶点生成逻辑。光追包含近两级地形、岩石、近树、灯塔和场景网格。草叶、远树卡片和海面不进入加速结构，透明裁剪使用不透明近似。[rayQuery](../../resources/coast/rays.comp.glsl) 计算近场太阳阴影、半径可调的 RTAO 和 1 至 4 次余弦加权漫反射。70 至 84 米的阴影逐渐回到级联图，90 至 110 米衰减光追间接光和遮蔽。分区或网格改变时会同步并重建，快速飞行可能出现耗时尖峰。
 - [天空](../../resources/coast/sky.comp.glsl) 积分 Rayleigh 和 Mie 散射，生成 256×128 的环境图。[大气](../../resources/coast/atmosphere.comp.glsl) 对云层和高度雾做光线步进，包含沿光源方向的云密度采样、级联遮挡和夜间旋转灯束。
 - [海洋](../../resources/coast/fft.comp.glsl) 从 Phillips 频谱演化复振幅，使用两趟 128 点逆 FFT 得到周期波场。[海面通道](../../resources/coast/ocean.comp.glsl) 叠加 Gerstner 波，计算水面交点、菲涅耳、屏幕反射、折射、深度吸收、岸边与波峰泡沫。水下使用折射、全反射近似和分通道吸收。水面交点使用固定次数迭代，极端视角或高波幅下精度有限。
 

@@ -15,11 +15,13 @@ internal sealed unsafe class ImageTarget : IDisposable
     public ImageView View { get; }
     public ImageSubresourceRange Range { get; }
     public Extent2D Extent { get; }
+    public Format Format { get; }
 
     public ImageTarget(VulkanContext context, Extent2D extent, Format format, uint levels, bool depth, ImageUsageFlags usage = 0)
     {
         _context = context;
         Extent = extent;
+        Format = format;
         Range = new()
         {
             AspectMask = depth ? ImageAspectFlags.DepthBit : ImageAspectFlags.ColorBit,
