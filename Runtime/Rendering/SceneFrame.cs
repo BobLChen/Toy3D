@@ -94,6 +94,8 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
     internal IReadOnlyList<DrawBatch> UploadBatches => _transparent.Count == 0 ? ShadowBatches : _uploads;
     internal IReadOnlyList<DrawBatch> ShadowBatches => _casters.Count == 0 ? _batches : _shadowBatches;
     internal const int MaxLights = 64;
+    internal const int MaxLocalShadows = 16;
+    public int LocalShadowCount { get; private set; }
     internal readonly List<(LocalLight Source, Matrix4x4 World, float Distance)> Lights = new(MaxLights);
     public int LocalLightCount => Lights.Count;
     public int Culled { get; private set; }
@@ -119,6 +121,7 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
         }
         _generation++;
         Lights.Clear();
+        LocalShadowCount = 0;
         _visible.Clear();
         _casters.Clear();
         _transparent.Clear();
@@ -160,6 +163,7 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
         {
             _eye = Camera.World.Translation;
             _relativeFrustum = new(Camera.ViewRelativeTo(_eye) * Camera.Projection);
+            GatherLights(world, Coast);
         }
         _stream.Begin(Coast, _eye);
         ClearColor = TransparentBackground ? default : options.Background;
@@ -174,23 +178,6 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
                 direction = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitZ, node.World));
                 radiance = light.Color * light.Intensity;
                 hasLight = true;
-            }
-            if (Coast != null && node.Get<LocalLight>() is { Enabled: true, Intensity: > 0 } local)
-            {
-                var pose = node.World;
-                var relative = pose.Translation - _eye;
-                var radius = new Vector3(local.Range);
-                if (_relativeFrustum.Intersects(new(relative - radius, relative + radius)))
-                {
-                    float distance = relative.LengthSquared();
-                    int at = Lights.Count;
-                    while (at > 0 && Lights[at - 1].Distance > distance) at--;
-                    if (at < MaxLights)
-                    {
-                        if (Lights.Count == MaxLights) Lights.RemoveAt(MaxLights - 1);
-                        Lights.Insert(at, (local, pose, distance));
-                    }
-                }
             }
             if (node.Get<MeshFilter>() is not { Enabled: true } filter ||
                 node.Get<MeshRenderer>() is not { Enabled: true } renderer) continue;
@@ -244,6 +231,41 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
         _models.Trim(_generation);
         _textures.Trim(_generation);
         _shaders.Trim(_generation);
+    }
+
+    // Collect before mesh extraction so off-camera casters are included even when a lamp follows its geometry.
+    private void GatherLights(SceneWorld world, CoastFrame coast)
+    {
+        coast.LocalRays = false;
+        for (int i = 0; i < world.Nodes.Count; i++)
+        {
+            var node = world.Nodes[i];
+            if (node.Get<LocalLight>() is { Enabled: true, Intensity: > 0 } local && node.ActiveInHierarchy)
+            {
+                var pose = node.World;
+                var relative = pose.Translation - _eye;
+                var radius = new Vector3(local.Range);
+                if (_relativeFrustum.Intersects(new(relative - radius, relative + radius)))
+                {
+                    float distance = relative.LengthSquared();
+                    int at = Lights.Count;
+                    while (at > 0 && Lights[at - 1].Distance > distance) at--;
+                    if (at < MaxLights)
+                    {
+                        if (Lights.Count == MaxLights) Lights.RemoveAt(MaxLights - 1);
+                        Lights.Insert(at, (local, pose, distance));
+                    }
+                }
+            }
+        }
+        if (!coast.On(RenderFeature.Deferred)) return;
+        foreach (var (light, _, _) in Lights)
+        {
+            if (light.Shadows == LocalShadow.Off || light.ShadowStrength <= 0) continue;
+            if (light.Shadows == LocalShadow.RayTraced && coast.On(RenderFeature.RayTracedShadow) && coast.On(RenderFeature.RayTracing))
+                coast.LocalRays = true;
+            if (++LocalShadowCount == MaxLocalShadows) break;
+        }
     }
 
     private void Append(List<Item> items, List<DrawBatch> batches)

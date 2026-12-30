@@ -62,7 +62,7 @@ internal sealed unsafe partial class CoastRenderer
 
     private struct LocalLamp
     {
-        public Vector4 PositionRange, RadianceOuter, DirectionInner;
+        public Vector4 PositionRange, RadianceOuter, DirectionInner, Shadow;
     }
 
     [System.Runtime.CompilerServices.InlineArray(SceneFrame.MaxLights)]
@@ -368,18 +368,28 @@ internal sealed unsafe partial class CoastRenderer
             Streaming = new(_world.Resident, _world.Changes.Count, _world.Loading ? 1 : 0, _world.HiddenCells),
         };
         parameters.LightCount.X = frame.Lights.Count;
+        int shadowed = 0, traced = 0;
         for (int i = 0; i < frame.Lights.Count; i++)
         {
             var (source, lampPose, _) = frame.Lights[i];
             var direction = Vector3.Normalize(Vector3.TransformNormal(-Vector3.UnitZ, lampPose));
             float outer = source.Type == LocalLightType.Point ? -2 : MathF.Cos(float.DegreesToRadians(source.OuterDegrees / 2));
+            // Positive values index the ray visibility mask. Negative values use a bounded depth march.
+            int slot = 0;
+            if (shadowed < frame.LocalShadowCount && source.Shadows != LocalShadow.Off && source.ShadowStrength > 0)
+            {
+                shadowed++;
+                slot = source.Shadows == LocalShadow.RayTraced && hardware && coast.LocalRays ? ++traced : -1;
+            }
             parameters.Lamps[i] = new()
             {
                 PositionRange = new(lampPose.Translation - origin, source.Range),
+                Shadow = new(slot, source.ShadowStrength, source.ShadowBias, source.ShadowRadius),
                 RadianceOuter = new(source.Color * source.Intensity, outer),
                 DirectionInner = new(direction, MathF.Cos(float.DegreesToRadians(source.InnerDegrees / 2))),
             };
         }
+        parameters.LightCount.Y = traced;
         // Only the atmospheric model and its three component diagnostics alter the sky or IBL maps.
         uint scatterMask = (uint)(_disabled >> ((int)RenderFeature.AtmosphericScattering - 1)) & 0x47u;
         var skyView = _debug is RenderFeature.AtmosphericScattering or RenderFeature.Rayleigh or RenderFeature.Mie

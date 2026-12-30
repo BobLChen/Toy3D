@@ -240,6 +240,9 @@ internal sealed partial class StudioInspector : StudioPanel
             if (instance is Transform && property.Name == "Enabled" || property.Name == "Keywords") continue;
             if (instance is Coast && targets.Length == 1 && property.Name is "MeshShading" or "VariableRate" or "OcclusionCulling" or "Foliage" or "Grass" or "UsePvs") continue;
             if (instance is MeshFilter { Shape: not Primitive.Imported } && property.Name is "Mesh" or "Submesh") continue;
+            if (instance is LocalLight { Shadows: LocalShadow.Off } && property.Name is "ShadowStrength" or "ShadowBias") continue;
+            if (instance is LocalLight { Shadows: not LocalShadow.RayTraced } && property.Name == "ShadowRadius") continue;
+            if (instance is LocalLight { Type: LocalLightType.Point } && property.Name is "InnerDegrees" or "OuterDegrees") continue;
             if (instance is Collider c && targets.Length == 1 && property.Name switch
             {
                 nameof(Collider.Size) => c.Shape != ColliderShape.Box,

@@ -38,6 +38,51 @@ mat3 basis(vec3 n)
     return mat3(tangent,cross(n,tangent),n);
 }
 
+uint localOcclusion(vec3 x, vec3 n)
+{
+    uint mask = 0u;
+    int remaining = int(scene.lightCount.y);
+    for (int i = 0; i < int(scene.lightCount.x) && remaining > 0; ++i)
+    {
+        LocalLamp lamp = scene.lamps[i];
+        if (lamp.shadow.x <= 0.0) continue;
+        --remaining;
+        vec3 d = lamp.positionRange.xyz - x;
+        float d2 = dot(d, d);
+        if (d2 >= lamp.positionRange.w * lamp.positionRange.w || dot(d,n) <= 0.0) continue;
+        if (lamp.radianceOuter.w > -1.0 && dot(-normalize(d), lamp.directionInner.xyz) <= lamp.radianceOuter.w) continue;
+        vec3 start = x + n * lamp.shadow.z;
+        d = lamp.positionRange.xyz - start;
+        float distance = length(d);
+        if (distance <= 0.015) continue;
+        vec3 axis = d / distance;
+        uint slot = uint(lamp.shadow.x) - 1u;
+        bool center = blocked(start, axis, distance - 0.007);
+        if (slot >= 8u)
+        {
+            if (center) mask |= 1u << (16u + slot);
+            continue;
+        }
+        uint count = center ? 7u : 0u;
+        if (lamp.shadow.w > 0.0)
+        {
+            count = center ? 1u : 0u;
+            mat3 disk = basis(axis);
+            float phase = hash(vec2(gl_GlobalInvocationID.xy)) * 2.0 * PI;
+            for (int j = 0; j < 6; ++j)
+            {
+                float angle = phase + float(j) * 2.399963;
+                float radius = sqrt((float(j) + 1.0) / 7.0) * lamp.shadow.w;
+                vec3 sampleDir = d + disk * vec3(cos(angle), sin(angle), 0.0) * radius;
+                float range = length(sampleDir);
+                if (blocked(start, sampleDir / range, range - 0.007)) ++count;
+            }
+        }
+        mask |= count << (3u * slot);
+    }
+    return mask;
+}
+
 vec3 bounce(vec3 x,vec3 dir,vec3 light,vec2 seed)
 {
     vec3 radiance=vec3(0), weight=vec3(1);
@@ -90,11 +135,13 @@ void main()
     vec2 uv=(vec2(p)+0.5)/scene.size.xy;
     float z=texelFetch(depthMap,p,0).r;
     float visible=1.0,ao=1.0;
+    uint lampMask=0u;
     vec3 indirect=vec3(0);
     if (z<1.0)
     {
         vec3 x=worldAt(uv,z);
         float dist=viewDistance(x);
+        if (scene.lightCount.y>0.0) lampMask=localOcclusion(x,normalize(texelFetch(normalMap,p,0).xyz));
         // Beyond the blended shadow radius only AO and diffuse bounces consume ray results.
         if (dist<110.0)
         {
@@ -146,6 +193,8 @@ void main()
         }
     }
     // Reuse fog and water storage until the atmospheric passes overwrite them.
-    imageStore(fogColor,p,vec4(visible,ao,0,1));
-    imageStore(waterColor,p,vec4(clamp(indirect,0.0,60000.0),1));
+    // Three FP16 channels store 11 + 11 + 10 integer bits exactly. Slots 0..7
+    // encode coverage in sevenths. Slots 8..15 store one hard-shadow bit each.
+    imageStore(fogColor,p,vec4(visible,ao,float(lampMask & 2047u),float((lampMask >> 11) & 2047u)));
+    imageStore(waterColor,p,vec4(clamp(indirect,0.0,60000.0),float(lampMask >> 22)));
 }

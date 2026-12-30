@@ -43,7 +43,7 @@ internal sealed unsafe partial class CoastRenderer
         if (requested && !_context.SupportsPathTracing && !_rayWarning)
         {
             _rayWarning = true;
-            Console.WriteLine("[Coast] No ray query support. Using PCSS/GTAO for requested ray effects.");
+            Console.WriteLine("[Coast] No ray query support. Using PCSS, GTAO and screen-space local shadows where applicable.");
         }
         RayVertexUploadBytes = 0;
         bool moved = false;

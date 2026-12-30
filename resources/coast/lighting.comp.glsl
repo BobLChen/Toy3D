@@ -1,6 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
+#define COAST_DEFERRED_LIGHTING
 #include "material.glsl"
 #include "visibility.glsl"
 layout(local_size_x=8,local_size_y=8) in;

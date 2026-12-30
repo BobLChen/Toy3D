@@ -5,11 +5,16 @@ using Toy3D.Core.Reflection;
 namespace Toy3D.Scenes;
 
 public enum LocalLightType { Point, Spot }
+public enum LocalShadow { Off, ScreenSpace, RayTraced }
 
 [EngineType("LocalLight")]
 public sealed class LocalLight : Component
 {
     [EngineProperty] public LocalLightType Type { get; set; }
+    [EngineProperty] public LocalShadow Shadows { get; set; }
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float ShadowStrength { get; set; } = 1;
+    [EngineProperty(Minimum = 0.001, Maximum = 0.5, Step = 0.001)] public float ShadowBias { get; set; } = 0.02f;
+    [EngineProperty(Minimum = 0, Maximum = 5, Step = 0.01)] public float ShadowRadius { get; set; }
     [EngineProperty] public Vector3 Color { get; set; } = Vector3.One;
     [EngineProperty(Minimum = 0, Maximum = 100000, Step = 1)] public float Intensity { get; set; } = 12;
     [EngineProperty(Minimum = 0.01, Maximum = 10000)] public float Range { get; set; } = 6;
@@ -18,6 +23,9 @@ public sealed class LocalLight : Component
 
     internal void Validate()
     {
+        if (!Enum.IsDefined(Shadows) || ShadowStrength is not (>= 0 and <= 1) ||
+            ShadowBias is not (>= 0.001f and <= 0.5f) || ShadowRadius is not (>= 0 and <= 5))
+            throw new InvalidDataException("Invalid local shadow settings.");
         if (!Enum.IsDefined(Type) || !float.IsFinite(Color.LengthSquared()) || Color.X < 0 || Color.Y < 0 || Color.Z < 0 ||
             !(Intensity is >= 0 and <= 100000 && Range is >= 0.01f and <= 10000 && OuterDegrees is >= 1 and <= 179 &&
                 InnerDegrees >= 0 && InnerDegrees < OuterDegrees))

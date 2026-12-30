@@ -5,7 +5,7 @@
 | 模块与参照 | 起点 | 已补能力与边界 |
 | --- | --- | --- |
 | 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | [C# 游戏脚本](Scripts/Gameplay/README.md)、第三人称相机、发布包预制体与材质实例、场景切换、[分区预制体流送](Scene/SceneStreaming.cs)、初始化失败回退、存档槽、指定版本迁移与 PC 偏好设置。还缺多用户分区协作和大规模实体调度 |
-| 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 点光、聚光和网格粒子，Inspector 可配置和试发射。尚缺材质图、粒子节点图、局部光阴影和渲染调试器 |
+| 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 点光、聚光、[局部光阴影](#局部光与特效)和网格粒子，Inspector 可配置和试发射。尚缺材质图、粒子节点图和渲染调试器 |
 | [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色、五种关节、网格碰撞、四轮车、[风吹布料与冲量破碎](Examples/Physics/README.md#布料和破碎)。对照 [UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)，尚缺布料自碰撞、任意网格切割和破坏层级 |
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、CPU 蒙皮、渐进形态动画、双骨骼 IK、Editor 拖动、[一维混合树](Scene/AnimationPlayer.Blend.cs)、[二维混合空间](Scene/BlendSpace2D.cs)。还缺重定向和 GPU 蒙皮 |
 | [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | WAV、48 kHz 立体声、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、可选 Opus 压缩、异步流式解码、设备选择和重连。缺多声道环绕输出和独立的音频混音线程 |
@@ -64,6 +64,12 @@ dotnet run --project Tools/AssetBuilder -c Release -- --msix .\bin\GameV2 .\bin\
 ## 局部光与特效
 
 [LocalLight 和 ParticleEmitter](Scene/Effects.cs) 可以直接添加到节点。Coast 实时前向和延迟管线按相机距离选取视锥内最多 64 盏局部灯。点光使用距离衰减，聚光沿本地负 Z 轴发射，内外角以度为单位。简单管线和路径追踪暂不支持这些灯。
+
+延迟管线下，Local Light 的 Shadows 默认关闭。Screen Space 沿表面到光源的线段查询最近 3.6 米内的屏幕深度，适合接触阴影。它看不到屏幕外和被遮盖的物体，厚度估算可能产生漏光或多余阴影。Ray Traced 用硬件射线查询，可遮挡来自屏幕外的光。设备或管线关闭光追时自动回退到屏幕空间。正向管线和透明表面保持直接光照。
+
+距离相机最近的 16 盏请求阴影的灯可用 Shadow Strength 控制强度，用 Shadow Bias 调节法线偏移。前 8 盏使用光追的灯可设置 Shadow Radius，单位为米。半径大于零时每像素采样光源圆盘 7 次，其余灯或半径为零时采样 1 次。覆盖率暂存于已有的射线查询图像中。[GPU 测试](testcase/Rendering/LampCases.cs) 检查点光、锥形范围、半影、多个灯位、开关和无光追时的画面。
+
+![两盏局部灯的软阴影](Runtime/Rendering/LocalShadows.png)
 
 Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子模板。采用有上限的世界空间实例池，支持初始爆发、连续发射、脚本 Emit、加速度、随机种子、颜色大小渐变和可选的 PhysX 射线反弹。颜色的透明度需要透明材质。停止或停用会释放实例池。播放时可在 Inspector 试发射并查看粒子数。Signal Run 的拾取物会关闭自身的光源，并在拾取者身上触发粒子和声音。联机时由服务器指定拾取者，重连不重播旧特效。
 
@@ -135,6 +141,7 @@ dotnet run --project testcase/Physics -c Release
 dotnet run --project testcase/Rendering -c Debug -- --imports
 dotnet run --project testcase/Rendering -c Debug -- --relay
 dotnet run --project testcase/Rendering -c Debug -- --cells
+dotnet run --project testcase/Rendering -c Debug -- --lamps
 dotnet run --project Editor -c Release -- --project Examples/Relay --smoke-test
 ```
 

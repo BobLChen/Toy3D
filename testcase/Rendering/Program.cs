@@ -123,6 +123,13 @@ if (args is ["--atmosphere"] or ["--atmosphere", _])
     return;
 }
 
+if (args is ["--lamps"] or ["--lamps", _])
+{
+    Measure("Point and spot shadow visibility", () => LampCases.Run(args.Length == 2 ? args[1] : null));
+    Measure("Local shadows without hardware ray queries", () => LampCases.Run(null, "triangle"));
+    return;
+}
+
 if (args is ["--lighting"] or ["--lighting", _])
 {
     Measure("Material and light readback", () => LightingCases.Run(args.Length == 2 ? args[1] : null));
