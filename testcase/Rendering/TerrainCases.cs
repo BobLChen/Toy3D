@@ -1,0 +1,309 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Numerics;
+using RuntimeProfiling;
+using Silk.NET.Vulkan;
+using Toy3D;
+using Toy3D.Assets;
+using Toy3D.Assets.Build;
+using Toy3D.Rendering;
+using Toy3D.Scenes;
+using VulkanMemory;
+using static Tests;
+using F = Toy3D.Scenes.RenderFeature;
+
+internal static class TerrainCases
+{
+    public static Vector4[] Settled(SceneRenderer device, FloatRenderTarget target, SceneFrame frame, int samples = 1,
+        Action<CommandBuffer>? capture = null)
+    {
+        var result = target.DrawScene(frame, samples, capture);
+        var start = Stopwatch.GetTimestamp();
+        while (device.Streaming)
+        {
+            if (Stopwatch.GetElapsedTime(start).TotalSeconds > 30) throw new TimeoutException("Terrain stream stalled.");
+            Thread.Sleep(2);
+            result = target.DrawScene(frame, capture: capture);
+        }
+        return result.ToArray();
+    }
+
+    public static void Streaming()
+    {
+        var random = new Random(4873);
+        foreach (var lod in new[] { true, false })
+            foreach (var rings in new[] { true, false })
+                for (int i = 0; i < 128; i++)
+                {
+                    var eye = new Vector3(random.Next(-100000, 100000), 0, random.Next(-100000, 100000));
+                    var layout = TerrainLayout.At(eye, lod, rings);
+                    var keys = layout.Pages();
+                    Check(keys.Length <= CoastTerrain.Capacity && keys.Select(p => p.VirtualId).Distinct().Count() == keys.Length);
+                    int extent = 8 * (CoastTerrain.TileSize << (lod ? CoastTerrain.Levels - 1 : 0));
+                    Check(keys.Sum(p => p.Size * p.Size) == extent * extent);
+                    var lookup = keys.ToHashSet();
+                    foreach (var key in keys)
+                    {
+                        for (int level = key.Level + 1; level < CoastTerrain.Levels; level++)
+                            if (lookup.Contains(TerrainLayout.Locate(key.Corner, level))) throw new InvalidDataException("Overlapping cells.");
+                    }
+                    Check(lookup.Contains(TerrainLayout.Locate(new(eye.X, eye.Z), 0)));
+                }
+        Check(TerrainLayout.Locate(new(-0.01f, -16), 0) == new CoastTerrain.Address(-1, -1, 0));
+        Check(TerrainLayout.Locate(new(-16.01f, 16), 0) == new CoastTerrain.Address(-2, 1, 0));
+        Reject<ArgumentOutOfRangeException>(() => TerrainLayout.At(new(float.PositiveInfinity), true, true));
+        Reject<ArgumentOutOfRangeException>(() => TerrainLayout.Locate(default, 8));
+
+        using (var generated = new CoastTerrain())
+        using (var library = new AssetManager())
+        {
+            var world = new Coast();
+            var from = new Vector3(4, 8.55f, 20);
+            var start = Stopwatch.GetTimestamp();
+            generated.Update(from, world, library);
+            double cold = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            var items = generated.Items.ToArray();
+            Seams(generated);
+            int full = items.Length;
+            world.TreeDensity = world.GrassDensity = 0;
+            generated.Update(from, world, library);
+            Check(generated.Items.All(p => p.Shape.W is not (2 or 3 or 4)));
+            int empty = generated.Items.Count;
+            world.TreeDensity = world.GrassDensity = 0.5f;
+            generated.Update(from, world, library);
+            Check(generated.Items.Count > empty && generated.Items.Count < full && generated.Changes.Count == 0);
+            world.TreeDensity = world.GrassDensity = 1;
+            generated.Update(from, world, library);
+            Check(generated.Items.SequenceEqual(items));
+            var to = from + new Vector3(32, 0, 0);
+            start = Stopwatch.GetTimestamp();
+            generated.Update(to, world, library);
+            double enqueue = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            Check(generated.Loading && generated.Changes.Count == 0 && generated.Resident == CoastTerrain.Capacity);
+            generated.Update(to, world, library, false);
+            double total = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            Console.WriteLine($"[Terrain] cold {cold:F2} ms, request {enqueue:F2} ms, ready {total:F2} ms, {generated.DirtyCount} dirty.");
+            Seams(generated);
+            generated.Update(from, world, library, false);
+            Check(generated.Items.SequenceEqual(items));
+            world.SetFeature(F.GeometryClipmap, false);
+            generated.Update(from, world, library, false);
+            Seams(generated);
+            world.SetFeature(F.GeometryClipmap, true);
+            world.UsePvs = false;
+            world.Seed = 116;
+            generated.Update(from, world, library, false);
+            Check(!generated.Items.SequenceEqual(items));
+            int hidden = 0;
+            world.UsePvs = true;
+            for (int j = 0; j < 9; j++)
+                for (int i = 0; i < 9; i++)
+                {
+                    generated.Update(new Vector3(i * 8 - 32, 12, j * 8 - 32), world, library, false);
+                    hidden += generated.HiddenCells;
+                }
+            Check(generated.CachedClusters == 64 && hidden > 0);
+            Console.WriteLine($"[Terrain] {hidden} PVS exclusions over 81 clusters.");
+        }
+
+        using var temp = new TestDirectory();
+        var project = ProjectPaths.Create(temp.Root, "Tiles");
+        string directory = Directory.CreateDirectory(Path.Combine(project.Sources, "Terrain", "0")).FullName;
+        byte[] bytes = new byte[CoastTerrain.PageSize * sizeof(float)];
+        for (int i = 0; i < CoastTerrain.PageSize; i++)
+            BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(4 * i), 10 + (i % 33) * 0.5f + (i / 33) * 0.25f);
+        File.WriteAllBytes(Path.Combine(directory, "-1_0.r32"), bytes);
+        File.WriteAllBytes(Path.Combine(directory, "0_0.r32"), [1, 2, 3]);
+        Reject<InvalidDataException>(() => CoastTerrain.DecodeTile(new byte[11]));
+        foreach (float value in new[] { float.NaN, float.PositiveInfinity, -32001f })
+        {
+            BinaryPrimitives.WriteSingleLittleEndian(bytes, value);
+            Reject<InvalidDataException>(() => CoastTerrain.DecodeTile(bytes));
+        }
+        File.WriteAllBytes(Path.Combine(directory, "1_0.r32"), bytes);
+        var builder = new ProjectBuilder(project);
+        builder.Build();
+        using var assets = new AssetManager(project, 0);
+        using var terrain = new CoastTerrain();
+        var c = new Coast();
+        c.SetFeature(F.ProceduralGeneration, false);
+        c.SetFeature(F.PCG, false);
+        var origin = new Vector3(-8, 32, 4);
+        Check(terrain.Update(origin, c, assets));
+        Check(assets.ResidentCount == 0 && terrain.LoadedTiles == 1 && terrain.InvalidTiles == 2);
+        Check(terrain.TryHeight(new(-8.125f, 4.375f), out float h) && Math.Abs(h - 20.0625f) < 1e-4f);
+        Check(terrain.TryHeight(new(0, 1), out var shared) && shared == 26.5f);
+        Check(terrain.TryHeight(new(0.5f, 1), out var fallback) && fallback == 0);
+        Check(terrain.Samples(new(-1, 0, 0))[32 + 2 * 33] == terrain.Samples(new(0, 0, 0))[2 * 33]);
+        Check(terrain.Changes.Single(p => p.Slot == (int)terrain.Table[7].X).Values.All(v => v.Y == 1 && v.Z == 0.5f));
+        Check(terrain.Items.All(t => t.Shape.W is 0 or 5));
+        var table = terrain.Table.ToArray();
+        var other = new Vector3(1300, 10, -714);
+        c.SetFeature(F.WorldStreaming, false);
+        terrain.Update(other, c, assets);
+        Check(!terrain.Loading && terrain.Table.SequenceEqual(table) && terrain.Changes.Count == 0);
+        c.SetFeature(F.WorldStreaming, true);
+        terrain.Update(other, c, assets);
+        Check(terrain.Loading && terrain.Table.SequenceEqual(table));
+        terrain.Update(origin, c, assets);
+        Settle(origin);
+        Check(terrain.Cancelled > 0 && terrain.Table.SequenceEqual(table) && terrain.LoadedTiles == 1);
+        for (int i = 0; i < 81; i++)
+        {
+            c.Seed = random.Next();
+            terrain.Update(new Vector3(i * -113, 5, i * 64), c, assets);
+            Check(terrain.Resident <= CoastTerrain.Capacity && terrain.CachedClusters <= 64);
+        }
+        Settle(other);
+        Check(terrain.LoadedTiles == 0 && terrain.InvalidTiles == 0);
+        Check(terrain.Origin.X == 1280 && terrain.Origin.Z == -768);
+        c.SetFeature(F.FloatingOrigin, false);
+        var before = terrain.Items[0].Bounds + new Vector4(terrain.Origin, 0);
+        Check(terrain.Update(other, c, assets) && terrain.Origin == Vector3.Zero && terrain.Items[0].Bounds == before);
+        c.SetFeature(F.FloatingOrigin, true);
+        Settle(origin);
+        Check(terrain.LoadedTiles == 1);
+        c.SetFeature(F.RuntimeVirtualTexture, false);
+        Check(terrain.Update(origin, c, assets) && terrain.BakeCount == 0);
+        c.SetFeature(F.RuntimeVirtualTexture, true);
+        Check(terrain.Update(origin, c, assets) && terrain.BakeCount == terrain.Resident && terrain.Changes.Count == 0);
+        c.SetFeature(F.Heightmap, false);
+        Settle(origin);
+        Check(terrain.LoadedTiles == 0 && terrain.TryHeight(new(-6, 4), out h) && h == 0);
+        c.SetFeature(F.Heightmap, true);
+        File.Delete(Path.Combine(directory, "0_0.r32"));
+        File.Delete(Path.Combine(directory, "1_0.r32"));
+        for (int i = 0; i < CoastTerrain.PageSize; i++) BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(4 * i), 7);
+        File.WriteAllBytes(Path.Combine(directory, "-1_0.r32"), bytes);
+        builder.Build();
+        assets.Reload();
+        Settle(origin);
+        Check(terrain.InvalidTiles == 0 && terrain.TryHeight(new(-6, 4), out h) && h == 7);
+        var next = origin + new Vector3(32, 0, 0);
+        Settle(next);
+        Check(terrain.Changes.Count is > 0 and < CoastTerrain.Capacity);
+        c.SetFeature(F.WorldPartition, false);
+        Settle(origin);
+        Check(terrain.Changes.Count == terrain.Resident);
+        c.SetFeature(F.TerrainLOD, false);
+        Settle(other);
+        Check(terrain.Resident == 64 && terrain.Addresses.All(p => p.Level == 0));
+        terrain.Update(origin, c, assets);
+        terrain.Dispose();
+        Reject<ObjectDisposedException>(() => terrain.Update(origin, c, assets));
+        Console.WriteLine($"[Terrain] {terrain.Cancelled} obsolete batches cancelled. {terrain.Evicted} slots evicted.");
+
+        void Settle(Vector3 position)
+        {
+            var start = Stopwatch.GetTimestamp();
+            while (true)
+            {
+                terrain.Update(position, c, assets);
+                if (!terrain.Loading) break;
+                if (Stopwatch.GetElapsedTime(start).TotalSeconds > 10) throw new TimeoutException("Terrain failed to settle.");
+                Thread.Sleep(1);
+            }
+            Check(terrain.Resident <= CoastTerrain.Capacity && terrain.Table.Count(t => t.X >= 0) == terrain.Resident);
+        }
+    }
+
+    private static void Seams(CoastTerrain world)
+    {
+        int transitions = 0;
+        var pages = world.Addresses.ToHashSet();
+        foreach (var key in pages)
+            foreach (var edge in new[] { Vector2.UnitX, -Vector2.UnitX, Vector2.UnitY, -Vector2.UnitY })
+            {
+                var mid = key.Corner + (new Vector2(0.5f) + edge * 0.5f) * key.Size;
+                var other = mid + edge * 0.125f;
+                for (int level = key.Level; level < CoastTerrain.Levels; level++)
+                {
+                    var neighbor = TerrainLayout.Locate(other, level);
+                    if (!pages.Contains(neighbor)) continue;
+                    if (level > key.Level) transitions++;
+                    var direction = new Vector2(Math.Abs(edge.Y), Math.Abs(edge.X));
+                    float maxError = 0;
+                    for (int i = 0; i <= CoastTerrain.Cells; i++)
+                    {
+                        var p = mid + direction * ((i / (float)CoastTerrain.Cells - 0.5f) * key.Size);
+                        maxError = Math.Max(maxError, Math.Abs(Height(key, p) - Height(neighbor, p)));
+                    }
+                    Check(maxError <= 0.0001f, $"Edge {key} / {neighbor} gap {maxError}");
+                    break;
+                }
+            }
+        Check(transitions > 0);
+        float Height(CoastTerrain.Address key, Vector2 p)
+        {
+            var grid = (p - key.Corner) * (CoastTerrain.Cells / (float)key.Size);
+            return CoastTerrain.Sample(world.Samples(key), grid.X, grid.Y);
+        }
+    }
+
+    public static void Gpu(string? directory)
+    {
+        const int w = 513, h = 289;
+        var project = new ProjectPaths("Examples/Headland");
+        _ = new ProjectBuilder(project).Build();
+        using var assets = new AssetManager(project);
+        using var world = SceneLoading.Startup(project, assets);
+        using var frame = new SceneFrame(assets);
+        using var device = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
+        using var target = new FloatRenderTarget(device, w, h);
+        frame.Build(world, (float)w / h);
+        var coast = frame.Coast!;
+        var c = coast.World;
+        coast.Film.Reconstruction = Reconstruction.Native;
+        coast.Lighting.Shadows = ShadowFilter.PCSS;
+        coast.Film.FilmGrain = 0;
+        coast.Film.AutoExposure = false;
+        var camera = coast.Lens!.Node.Transform;
+        var start = camera.Position;
+        var reference = Draw();
+        Check(device.VisiblePages > 0 && device.VisiblePages < device.ResidentPages);
+        Console.WriteLine($"[Terrain] {device.DeviceName} · {device.VisiblePages}/{device.ResidentPages} visible pages");
+        c.SetFeature(F.VirtualTexture, false);
+        Check(Difference(reference, Draw()) < 0.0001);
+        c.SetFeature(F.VirtualTexture, true);
+        c.SetFeature(F.RuntimeVirtualTexture, false);
+        Check(Difference(reference, Draw()) > 1e-6);
+        c.SetFeature(F.RuntimeVirtualTexture, true);
+        Check(Difference(reference, Draw()) < 0.0001);
+        c.SetFeature(F.PVS, false);
+        Check(Difference(reference, Draw()) < 0.001);
+        c.SetFeature(F.PVS, true);
+        foreach (var f in new[] { F.WorldPartition, F.WorldStreaming, F.FloatingOrigin, F.PVS, F.Heightmap, F.TerrainLOD,
+                     F.GeometryClipmap, F.VirtualTexture, F.RuntimeVirtualTexture, F.ProceduralGeneration, F.PCG })
+        {
+            camera.Position = f == F.FloatingOrigin ? start + new Vector3(131, 8, 0) : start;
+            c.DebugFeature = f;
+            var on = Draw();
+            Check(Difference(reference, on) > 0.01, $"Diagnostic {f}");
+            if (directory != null) VisibilityCases.Save(directory, f.ToString(), on, w, h);
+            c.SetFeature(f, false);
+            var off = Draw();
+            Check(Difference(off, on) > 1e-6, $"Control {f}");
+            c.SetFeature(f, true);
+        }
+        c.DebugFeature = F.None;
+        camera.Position = start;
+        Check(Difference(reference, Draw()) < 0.0001);
+        var bytes = device.Statistics.ImageBytes;
+        for (int step = 0; step < 7; step++)
+        {
+            camera.Position = start + new Vector3(32 * (step + 1), 0, 0);
+            Draw();
+            Check(device.PageUpdates is > 0 and < CoastTerrain.Capacity && device.Statistics.ImageBytes == bytes);
+        }
+
+        Vector4[] Draw()
+        {
+            frame.Build(world, (float)w / h);
+            var pixels = Settled(device, target, frame);
+            Check(pixels.All(p => float.IsFinite(p.LengthSquared()) && p.W == 1));
+            return pixels;
+        }
+
+        static double Difference(Vector4[] a, Vector4[] b) => a.Zip(b, (x, y) => (double)Vector4.Distance(x, y)).Average();
+    }
+}

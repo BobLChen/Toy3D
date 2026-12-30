@@ -1,3 +1,6 @@
+#include "terrainMaterial.glsl"
+#include "terrainView.glsl"
+
 vec4 terrainMaterial(vec2 grid,uint virtualID)
 {
     vec2 p=clamp(grid,0.0,32.0);
@@ -13,6 +16,14 @@ void main()
     vec3 p = positionKind.xyz;
     vec3 world = p + scene.origin.xyz;
     int kind = int(round(positionKind.w));
+#ifndef SHADOW
+    // Complementary coverage at the same pixel avoids double opacity during the LOD transition.
+    if (kind==2 || kind==3)
+    {
+        float rank = hash(floor(gl_FragCoord.xy));
+        if (kind==2 ? rank<tint.a : rank>=tint.a) discard;
+    }
+#endif
     if (kind == 2 && tint.g>tint.r)
     {
         float branch = noise2(vec2(aux.x*11.0,aux.y*22.0));
@@ -29,8 +40,9 @@ void main()
 #ifndef SHADOW
     vec3 n = normalize(normalBlend.xyz);
     vec3 albedo = tint.rgb;
+    vec4 material = vec4(0);
     float roughness = 0.8;
-    float metal = tint.a;
+    float metal = kind==5 ? tint.a : 0.0;
     if (kind <= 1)
     {
         vec2 stone = world.xz * 1.7 + world.y * vec2(0.43,3.15);
@@ -47,7 +59,8 @@ void main()
             n = normalize(mix(n, face * sign(dot(face,n)), 0.79));
             rock *= tint.rgb * 6.2;
         }
-        vec4 material = kind==0 ? terrainMaterial(aux.xy,uint(round(aux.w))) : vec4(0);
+        if (kind==0) material = enabled(F_RuntimeVirtualTexture) ? terrainMaterial(aux.xy,uint(round(aux.w))) :
+            groundCover(world.xz,normalBlend.a);
         albedo = mix(rock,material.rgb * (0.71 + strata * 0.78),max(grass,material.a));
         roughness = mix(0.19,0.88,smoothstep(0.1,1.0,world.y - scene.sea.x));
         albedo *= mix(0.42,1.0,roughness);
@@ -89,6 +102,8 @@ void main()
 #ifdef FORWARD
     albedoRoughness.rgb = forwardLight(p,albedoRoughness,normalMetal);
 #endif
+    if (scene.diagnostic.x>=F_PVS && scene.diagnostic.x<=F_PCG)
+        albedoRoughness.rgb = terrainView(kind,p,world,n,material,tint,aux,albedo);
     bool mesh = kind==4 && (scene.diagnostic.z&1u)!=0u;
     bool coarse = cmd.value.z==12u && (scene.diagnostic.z&2u)!=0u;
     if (inspecting(F_MeshShader) || inspecting(F_VRS) || inspecting(F_Grass) || inspecting(F_Foliage) ||
@@ -100,6 +115,6 @@ void main()
         albedoRoughness.rgb = selected ? (inspecting(F_Billboard) ? vec3(aux.xy,0.15) : vec3(0.12,0.95,0.49)) :
             vec3(0.04+0.12*saturate(n.y));
     }
-    motion = velocity(kind==4 ? p + vec3(aux.z,0,aux.w) : p,gl_FragCoord.xy / scene.size.xy);
+    motion = velocity(kind>=2 && kind<=4 ? p + vec3(aux.z,0,aux.w) : p,gl_FragCoord.xy / scene.size.xy);
 #endif
 }

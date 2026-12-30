@@ -21,6 +21,7 @@ layout(std430, binding = 0) readonly buffer Parameters
     vec4 counts;
     uvec4 disabled;
     uvec4 diagnostic;
+    vec4 streaming;
     uvec4 passes[32];
 } scene;
 
@@ -43,7 +44,8 @@ const uint DIRTY_PAGES = PAGE_TABLE+7u*64u;
 
 uint pageSlot(uint virtualID)
 {
-    return uint(pages.texels[PAGE_TABLE+virtualID].x);
+    if (!enabled(F_VirtualTexture)) return min(virtualID,351u);
+    return uint(clamp(pages.texels[PAGE_TABLE+min(virtualID,447u)].x,0.0,351.0));
 }
 #ifdef COAST_CULL
 layout(std430, binding = 3) buffer Commands { uint values[]; } draws;

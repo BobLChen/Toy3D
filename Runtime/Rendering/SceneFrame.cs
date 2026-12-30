@@ -57,6 +57,7 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
     private bool _disposed;
     private Comparison<Item>? _sort;
 
+    internal AssetManager Assets => assets;
     public CameraView Camera { get; private set; }
     public SceneData Scene { get; private set; }
     public Vector4 ClearColor { get; private set; }

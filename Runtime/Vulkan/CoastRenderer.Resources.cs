@@ -49,6 +49,8 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
     public int Triangles { get; private set; }
     public int Impostors { get; private set; }
     public int GrassClusters { get; private set; }
+    public int VisiblePages { get; private set; }
+    public bool Streaming => _world.Loading;
     public int PageUpdates => _world.Changes.Count;
     public int HiddenCells => _world.HiddenCells;
     public ulong BufferBytes => _pool.CapacityBytes + _readback.CapacityBytes + (_rays?.Bytes ?? 0);
@@ -324,6 +326,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
 
     public void Dispose()
     {
+        _world.Dispose();
         _rays?.Dispose();
         _dlss?.Dispose();
         foreach (var pipeline in _programs.Values) _vk.DestroyPipeline(_device, pipeline, null);

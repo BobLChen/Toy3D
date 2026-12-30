@@ -13,7 +13,7 @@ internal static class CoastCases
 {
     public static void Streaming()
     {
-        var world = new CoastTerrain();
+        using var world = new CoastTerrain();
         var eye = new Vector3(4, 8.55f, 20);
         Check(world.Update(eye, 87, true, true, true));
         Check(world.Resident == CoastTerrain.Capacity && world.Changes.Count == world.Resident);
@@ -28,7 +28,7 @@ internal static class CoastCases
         float height = world.Height(32, 42);
         Check(!world.Update(eye, 87, true, true, true) && world.Changes.Count == 0);
         Check(world.Update(eye + Vector3.UnitX * 32, 87, true, true, true));
-        Check(world.Evicted is > 0 and < CoastTerrain.Capacity && world.Changes.Count == world.Evicted);
+        Check(world.Evicted is > 0 and < CoastTerrain.Capacity && world.Changes.Count >= world.Evicted && world.Changes.Count < CoastTerrain.Capacity);
         Check(world.Update(new(1025, 3, -1050), 87, true, true, true));
         Check(world.Origin == new Vector3(1024, 0, -1152) && world.Resident == CoastTerrain.Capacity);
         int builds = world.VisibilityBuilds;
@@ -287,7 +287,7 @@ internal static class CoastCases
         Vector4[] Draw(int frames = 1)
         {
             frame.Build(world, (float)target.Width / target.Height);
-            var result = target.DrawScene(frame, frames).ToArray();
+            var result = TerrainCases.Settled(device, target, frame, frames);
             Check(result.All(v => float.IsFinite(v.LengthSquared()) && v.W == 1));
             return result;
         }

@@ -1,9 +1,12 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
+using Toy3D.Assets;
+using Toy3D.Scenes;
 
 namespace Toy3D.Rendering;
 
 /// <summary>Nested heightfield rings. A virtual address names a level and tile, independent of its atlas slot.</summary>
-internal sealed class CoastTerrain
+internal sealed partial class CoastTerrain : IDisposable
 {
     public const int Cells = 32, Side = Cells + 1, PageSize = Side * Side, Levels = 7;
     public const int TileSize = 16, Capacity = 64 + (Levels - 1) * 48;
@@ -25,21 +28,56 @@ internal sealed class CoastTerrain
     {
         public readonly Address Key = key;
         public readonly int Slot = slot;
-        public readonly Vector4[] Texels = new Vector4[PageSize];
+        public readonly Vector4[] Source = new Vector4[PageSize];
+        private Vector4[]? _patched;
+        public Vector4[] Texels => _patched ?? Source;
+        public Page WithEdges(Vector4[] values)
+        {
+            var page = (Page)MemberwiseClone();
+            page._patched = values;
+            page.Low = float.MaxValue;
+            page.High = float.MinValue;
+            foreach (var v in values)
+            {
+                page.Low = Math.Min(page.Low, v.X);
+                page.High = Math.Max(page.High, v.X);
+            }
+            return page;
+        }
+
         public readonly List<Item> Props = [];
+        public bool Authored, Unavailable;
         public float Low = float.MaxValue, High = float.MinValue;
     }
 
-    private readonly Dictionary<Address, Page> _pages = [];
-    private readonly Stack<int> _free = new(Enumerable.Range(0, Capacity).Reverse());
-    private readonly HashSet<Address> _active = [];
-    private readonly Dictionary<(int X, int Y, int Z), HashSet<Address>> _visibility = [];
+    private readonly record struct Request(TerrainLayout Layout, Content Content, bool Partition);
+    private readonly record struct Settings(bool Foliage, bool Grass, bool Pvs, bool Rebase, bool VirtualTexture,
+        bool RuntimeTexture, float TreeDensity, float GrassDensity);
+    private sealed record Batch(Request Key, Sampler Sampler, Dictionary<Address, Page> Pages, int NewCount, Page[] DirtyPages);
+    private sealed record Pending(Request Key, CancellationTokenSource Stop, Task<Batch> Task);
+
+    private Dictionary<Address, Page> _pages = [];
+    private readonly Dictionary<((int X, int Y, int Z) Eye, TerrainLayout Layout), HashSet<Address>> _visibility = [];
     private readonly List<(int Slot, Vector4[] Values)> _changes = [];
-    private (int X, int Y, int Z, int Seed, bool Foliage, bool Grass, bool Pvs)? _cell;
-    private int _seed;
+    private (int X, int Y, int Z, Settings Features)? _cell;
+    private Sampler _sampler = new(new(0, true, true, true, null), null);
+    private Pending? _pending;
+    private Request? _resident;
+    private bool _disposed;
+    public bool Loading => _pending != null;
+    public int Cancelled { get; private set; }
+    public int InvalidTiles { get; private set; }
+    public int LoadedTiles { get; private set; }
+    public int BakeCount { get; private set; }
+    public int DirtyCount { get; private set; }
+    public int CachedClusters => _visibility.Count;
+    internal ReadOnlySpan<Vector4> Samples(Address address) => _pages[address].Texels;
+    internal IEnumerable<Address> Addresses => _pages.Keys;
     public Vector3 Origin { get; private set; }
     public IReadOnlyList<(int Slot, Vector4[] Values)> Changes => _changes;
-    public List<Item> Items { get; } = [];
+    private List<Item> _spare = [];
+    public List<Item> Items { get; private set; } = [];
+    public bool GeometryChanged { get; private set; }
     public int Resident => _pages.Count;
     public int HiddenCells { get; private set; }
     public int VisibilityBuilds { get; private set; }
@@ -55,212 +93,277 @@ internal sealed class CoastTerrain
         return h ^ (h >> 16);
     }
 
-    private static float Fade(float a, float b, float x)
+    public bool Update(Vector3 eye, int seed, bool foliage, bool grass, bool pvs) =>
+        Update(eye, new(TerrainLayout.At(eye, true, true), new(seed, true, true, true, null), true),
+            new(foliage, grass, pvs, true, true, true, 1, 1), null, false);
+
+    public bool Update(Vector3 eye, Coast world, AssetManager assets, bool asynchronous = true)
     {
-        float t = Math.Clamp((x - a) / (b - a), 0, 1);
-        return t * t * (3 - 2 * t);
+        bool On(RenderFeature feature) => world.IsEnabled(feature);
+        var layout = TerrainLayout.At(eye, On(RenderFeature.TerrainLOD), On(RenderFeature.GeometryClipmap));
+        if (!On(RenderFeature.WorldStreaming) && _resident is { } last)
+            layout = layout with { X = last.Layout.X, Z = last.Layout.Z };
+        var content = new Content(world.Seed, On(RenderFeature.Heightmap), On(RenderFeature.ProceduralGeneration),
+            On(RenderFeature.PCG), assets.Catalog);
+        var settings = new Settings(world.Foliage && On(RenderFeature.Foliage), world.Grass && On(RenderFeature.Grass),
+            world.UsePvs && On(RenderFeature.PVS), On(RenderFeature.FloatingOrigin), On(RenderFeature.VirtualTexture),
+            On(RenderFeature.RuntimeVirtualTexture), world.TreeDensity, world.GrassDensity);
+        return Update(eye, new(layout, content, On(RenderFeature.WorldPartition)), settings, assets, asynchronous);
     }
 
-    private float Noise(float x, float z)
+    private bool Update(Vector3 eye, Request request, Settings settings, AssetManager? assets, bool asynchronous)
     {
-        int u = (int)MathF.Floor(x), v = (int)MathF.Floor(z);
-        float sx = Fade(0, 1, x - u), sz = Fade(0, 1, z - v);
-        float a = float.Lerp(Hash(u, v, _seed), Hash(u + 1, v, _seed), sx);
-        float b = float.Lerp(Hash(u, v + 1, _seed), Hash(u + 1, v + 1, _seed), sx);
-        return float.Lerp(a, b, sz) * (2f / uint.MaxValue) - 1;
-    }
-
-    public float Height(float x, float z)
-    {
-        float detail = Noise(x * 0.14f, z * 0.14f) + 0.37f * Noise(x * 0.54f, z * 0.54f)
-            + 0.11f * Noise(x * 1.8f, z * 1.8f);
-        float distance = MathF.Sqrt(x * x + z * z);
-        float coast = -10 - x + 0.26f * z + 5 * Noise(z * 0.042f, 0.45f);
-        float baseHeight = -4 + 10 * Fade(-7, 9, coast) + MathF.Max(coast - 12, 0) * 0.24f;
-        float head = Vector2.Distance(new(x, z), new(Beacon.X, Beacon.Z));
-        float platform = BeaconY - 11 * Fade(6.5f, 12, head + detail * 1.45f);
-        float cliff = 4.2f - 0.62f * (16 - z) - x * 0.21f;
-        float land = MathF.Max(MathF.Max(platform, baseHeight), cliff);
-        land += detail * float.Lerp(0.06f, 1.1f, Fade(5, 10, head));
-        // A chain of distant islands with ridged, erosion-like octaves.
-        float ridge = 0, amplitude = 1, frequency = 0.004f;
-        for (int i = 0; i < 7; i++)
-        {
-            ridge += amplitude * (1 - MathF.Abs(Noise(x * frequency + 12.3f, z * frequency - 3.7f)));
-            amplitude *= 0.54f;
-            frequency *= 2.07f;
-        }
-        float peaks = (ridge - 1.19f) * 78 + 31 * Noise(x * 0.0075f, z * 0.0075f);
-        peaks *= float.Lerp(0.72f, 1.55f, Fade(170, 690, distance));
-        if (x > 0 && z < 0) peaks -= 99 * Fade(0.08f, 0.38f, x / distance);
-        return float.Lerp(land, peaks, Fade(52, 150, distance));
-    }
-
-    public bool Update(Vector3 eye, int seed, bool foliage, bool grass, bool pvs)
-    {
-        if (!float.IsFinite(eye.LengthSquared()) || eye.LengthSquared() > 1e14f)
-            throw new ArgumentOutOfRangeException(nameof(eye));
-        var cell = ((int)MathF.Floor(eye.X / 8), (int)MathF.Floor(eye.Y / 8), (int)MathF.Floor(eye.Z / 8), seed, foliage, grass, pvs);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        GeometryChanged = false;
         _changes.Clear();
-        if (_cell == cell) return false;
-        _cell = cell;
-        bool reseed = _seed != seed;
-        _seed = seed;
-        Origin = new(MathF.Floor(eye.X / 128) * 128, 0, MathF.Floor(eye.Z / 128) * 128);
-        _active.Clear();
-        int lastX = 0, lastZ = 0;
-        for (int level = 0; level < Levels; level++)
+        BakeCount = DirtyCount = 0;
+        bool changed = false;
+        bool wasLoading = Loading;
+        if (_pending is { } pending)
         {
-            int size = TileSize << level;
-            int cx = (int)MathF.Floor(eye.X / (2 * size)) * 2;
-            int cz = (int)MathF.Floor(eye.Z / (2 * size)) * 2;
-            for (int z = cz - 4; z < cz + 4; z++)
-            for (int x = cx - 4; x < cx + 4; x++)
+            if (pending.Key != request && !pending.Stop.IsCancellationRequested)
             {
-                if (level > 0 && x >= lastX - 2 && x < lastX + 2 && z >= lastZ - 2 && z < lastZ + 2) continue;
-                _active.Add(new(x, z, level));
+                pending.Stop.Cancel();
+                Cancelled++;
             }
-            lastX = cx / 2;
-            lastZ = cz / 2;
+            if (pending.Task.IsCompleted || !asynchronous)
+            {
+                _pending = null;
+                try
+                {
+                    var completed = pending.Task.GetAwaiter().GetResult();
+                    if (!pending.Stop.IsCancellationRequested && completed.Key == request && request.Content.Catalog == assets?.Catalog)
+                    {
+                        Commit(completed);
+                        changed = true;
+                    }
+                }
+                catch (OperationCanceledException) when (pending.Stop.IsCancellationRequested ||
+                    (assets != null && pending.Key.Content.Catalog != assets.Catalog)) { }
+                finally { pending.Stop.Dispose(); }
+            }
         }
-        foreach (var (key, page) in _pages)
+        if (_resident != request && _pending == null)
         {
-            if (!reseed && _active.Contains(key)) continue;
-            _pages.Remove(key);
-            _free.Push(page.Slot);
-            Evicted++;
+            var sampler = request.Content == _sampler.Source ? _sampler : new Sampler(request.Content, assets);
+            var reusable = _resident?.Content == request.Content && request.Partition ? _pages : null;
+            if (asynchronous && _resident != null)
+            {
+                var stop = new CancellationTokenSource();
+                _pending = new(request, stop, Task.Run(() => Build(request, sampler, reusable, stop.Token), stop.Token));
+            }
+            else
+            {
+                Commit(Build(request, sampler, reusable, CancellationToken.None));
+                changed = true;
+            }
         }
+        var cluster = ((int)MathF.Floor(eye.X / 8), (int)MathF.Floor(eye.Y / 8), (int)MathF.Floor(eye.Z / 8));
+        settings = settings with { Pvs = settings.Pvs && AboveTerrain(eye) };
+        var cell = (cluster.Item1, cluster.Item2, cluster.Item3, settings);
+        if (!changed && _cell == cell && wasLoading == Loading) return false;
+        bool rebake = settings.RuntimeTexture && _cell?.Features.RuntimeTexture == false;
+        _cell = cell;
+        Origin = settings.Rebase ? new(MathF.Floor(eye.X / 128) * 128, 0, MathF.Floor(eye.Z / 128) * 128) : default;
+        if (rebake)
+        {
+            DirtyCount = 0;
+            foreach (var page in _pages.Values) Dirty[DirtyCount++] = Table[page.Key.VirtualId];
+        }
+        BakeCount = settings.RuntimeTexture ? DirtyCount : 0;
+        (Items, _spare) = (_spare, Items);
+        Rebuild(eye, cluster, settings);
+        GeometryChanged = changed || !CollectionsMarshal.AsSpan(Items).SequenceEqual(CollectionsMarshal.AsSpan(_spare));
+        return true;
+    }
+
+    // Reserve physical slots in a private snapshot. Commit only after all tiles are ready.
+    private static Batch Build(Request request, Sampler sampler, Dictionary<Address, Page>? reusable, CancellationToken token)
+    {
+        var keys = request.Layout.Pages();
+        if (keys.Length > Capacity) throw new InvalidOperationException("Terrain residency budget exceeded.");
+        bool[] used = new bool[Capacity], mapped = new bool[VirtualPages];
+        foreach (var key in keys)
+        {
+            if (mapped[key.VirtualId]) throw new InvalidOperationException("Conflicting virtual addresses.");
+            mapped[key.VirtualId] = true;
+            if (reusable != null && reusable.TryGetValue(key, out var page)) used[page.Slot] = true;
+        }
+        var pages = new Dictionary<Address, Page>(keys.Length);
         List<Page> missing = [];
-        foreach (var key in _active)
+        int slot = 0;
+        foreach (var key in keys)
         {
-            if (_pages.ContainsKey(key)) continue;
-            var page = new Page(key, _free.Pop());
-            _pages.Add(key, page);
-            missing.Add(page);
+            token.ThrowIfCancellationRequested();
+            if (reusable == null || !reusable.TryGetValue(key, out var page))
+            {
+                while (used[slot]) slot++;
+                page = new Page(key, slot++);
+                missing.Add(page);
+            }
+            pages.Add(key, page);
         }
-        Parallel.ForEach(missing, Fill);
-        Array.Fill(Table, new Vector4(-1));
-        foreach (var (address, page) in _pages)
-            Table[address.VirtualId] = new(page.Slot, address.X, address.Z, address.Level);
-        foreach (var page in missing)
+        Parallel.ForEach(missing, new ParallelOptions
         {
-            Dirty[_changes.Count] = Table[page.Key.VirtualId];
+            CancellationToken = token,
+            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, 8),
+        }, page => sampler.Fill(page, token));
+        List<Page> dirty = new(missing.Count);
+        foreach (var key in keys)
+        {
+            token.ThrowIfCancellationRequested();
+            var original = pages[key];
+            var current = Stitch(original, pages);
+            pages[key] = current;
+            if (current != original || !used[current.Slot]) dirty.Add(current);
+        }
+        return new(request, sampler, pages, missing.Count, [.. dirty]);
+    }
+
+    private void Commit(Batch batch)
+    {
+        if (_resident is not { } last || last.Content != batch.Key.Content ||
+            last.Layout.Clipmap != batch.Key.Layout.Clipmap || last.Layout.Lod != batch.Key.Layout.Lod)
+            _visibility.Clear();
+        Evicted += _pages.Count - (batch.Pages.Count - batch.NewCount);
+        _pages = batch.Pages;
+        _resident = batch.Key;
+        _sampler = batch.Sampler;
+        Array.Fill(Table, new Vector4(-1));
+        LoadedTiles = InvalidTiles = 0;
+        foreach (var (address, page) in _pages)
+        {
+            Table[address.VirtualId] = new(page.Slot, address.X, address.Z, address.Level);
+            if (page.Authored) LoadedTiles++;
+            if (page.Unavailable) InvalidTiles++;
+        }
+        int failures = batch.DirtyPages.Count(p => p.Unavailable);
+        if (failures > 0) Console.Error.WriteLine($"[Terrain] Ignored {failures} invalid or unreadable height tiles. Using fallback heights.");
+        foreach (var page in batch.DirtyPages)
+        {
+            Dirty[DirtyCount++] = Table[page.Key.VirtualId];
             _changes.Add((page.Slot, page.Texels));
         }
+    }
 
+    private void Rebuild(Vector3 eye, (int X, int Y, int Z) cluster, Settings settings)
+    {
         Items.Clear();
         HiddenCells = 0;
-        if (reseed) _visibility.Clear();
-        var cluster = (cell.Item1, cell.Item2, cell.Item3);
         HashSet<Address>? hidden = null;
-        if (pvs && !_visibility.TryGetValue(cluster, out hidden))
+        var view = (cluster, _resident!.Value.Layout);
+        if (settings.Pvs && _pending == null && !_visibility.TryGetValue(view, out hidden))
         {
-            var observer = new Vector3(cell.Item1 * 8 + 4, cell.Item2 * 8 + 8, cell.Item3 * 8 + 4);
+            var observer = new Vector3(cluster.X * 8 + 4, cluster.Y * 8 + 8, cluster.Z * 8 + 4);
             hidden = [];
             foreach (var page in _pages.Values)
                 if (page.Props.Count > 0 && !PotentiallyVisible(observer, page)) hidden.Add(page.Key);
             if (_visibility.Count >= 64) _visibility.Remove(_visibility.Keys.First());
-            _visibility.Add(cluster, hidden);
+            _visibility.Add(view, hidden);
             VisibilityBuilds++;
         }
-        foreach (var key in _active)
+        foreach (var (key, page) in _pages)
         {
-            var page = _pages[key];
             float size = key.Size;
             var center = new Vector3(key.Corner.X + size * 0.5f, (page.Low + page.High) * 0.5f, key.Corner.Y + size * 0.5f);
             float radius = MathF.Sqrt(size * size * 0.5f + MathF.Pow((page.High - page.Low) * 0.5f, 2));
+            bool excluded = hidden?.Contains(key) == true;
+            int address = settings.VirtualTexture ? key.VirtualId : page.Slot;
             Items.Add(new(new(center - Origin, radius + size * 0.12f),
-                new(size, key.Level, key.VirtualId, (int)Kind.Ground), new(1, 1, 1, 1)));
+                new(size, key.Level, address, (int)Kind.Ground), new(excluded ? 0 : 1, page.Authored ? 1 : 0, 1, 1)));
             if (page.Props.Count == 0) continue;
-            if (hidden?.Contains(key) == true) { HiddenCells++; continue; }
+            if (excluded) { HiddenCells++; continue; }
             foreach (var prop in page.Props)
             {
                 var type = (Kind)prop.Shape.W;
-                if (!foliage && type is Kind.Pine or Kind.Impostor || !grass && type == Kind.Grass) continue;
-                if (Items.Count >= MaxObjects - 1) break;
+                if (type is Kind.Pine or Kind.Impostor && (!settings.Foliage || prop.Color.W >= settings.TreeDensity)) continue;
+                if (type == Kind.Grass && (!settings.Grass || prop.Color.W >= settings.GrassDensity)) continue;
+                if (Items.Count >= MaxObjects - Capacity - 1) break;
                 Items.Add(prop with { Bounds = prop.Bounds - new Vector4(Origin, 0) });
             }
         }
         if (Vector3.Distance(eye, Beacon) < 2000)
             Items.Add(new(new(Beacon + Vector3.UnitY * 6 - Origin, 18), new(1, 0, 0, (int)Kind.Building), Vector4.One));
+    }
+
+    internal bool TryHeight(Vector2 point, out float height)
+    {
+        for (int level = 0; level < Levels; level++)
+        {
+            var key = TerrainLayout.Locate(point, level);
+            if (!_pages.TryGetValue(key, out var page)) continue;
+            var local = Vector2.Clamp((point - key.Corner) * (Cells / (float)key.Size), Vector2.Zero, new(Cells));
+            height = Sample(page.Texels, local.X, local.Y);
+            return true;
+        }
+        height = 0;
+        return false;
+    }
+
+    private bool AboveTerrain(Vector3 eye) => TryHeight(new(eye.X, eye.Z), out float ground) && eye.Y > ground;
+
+    // A single cross section must block the entire frustum from the 8 m observer cell
+    // to the union of all prop bounds. A few blocked sample rays would not prove this.
+    private bool PotentiallyVisible(Vector3 eye, Page page)
+    {
+        var center = page.Key.Corner + new Vector2(page.Key.Size * 0.5f);
+        var observer = new Vector2(eye.X, eye.Z);
+        if (Vector2.Distance(observer, center) < 40) return true;
+        Vector2 min = new(float.MaxValue), max = new(float.MinValue);
+        float top = float.MinValue;
+        foreach (var prop in page.Props)
+        {
+            var b = prop.Bounds;
+            var point = new Vector2(b.X, b.Z);
+            min = Vector2.Min(min, point - new Vector2(b.W));
+            max = Vector2.Max(max, point + new Vector2(b.W));
+            top = Math.Max(top, b.Y + b.W);
+        }
+        for (int i = 1; i < 16; i++)
+        {
+            float t = i / 16f;
+            var lo = Vector2.Lerp(observer - new Vector2(4), min, t);
+            var hi = Vector2.Lerp(observer + new Vector2(4), max, t);
+            float limit = float.Lerp(eye.Y, top, t) + 0.05f;
+            if (Covered(lo, hi, limit)) return false;
+        }
         return true;
     }
 
-    // Precompute the potentially visible vegetation cells for the current 8 m observer cluster.
-    private bool PotentiallyVisible(Vector3 eye, Page page)
+    private bool Covered(Vector2 lo, Vector2 hi, float limit)
     {
-        var p = page.Key.Corner;
-        var center = p + new Vector2(page.Key.Size * 0.5f);
-        if (Vector2.Distance(new(eye.X, eye.Z), center) < 40) return true;
-        for (int x = 0; x <= 2; x++)
-        for (int z = 0; z <= 2; z++)
+        for (int level = 0; level < Levels; level++)
         {
-            var top = new Vector3(p.X + x * page.Key.Size * 0.5f, page.High + 14, p.Y + z * page.Key.Size * 0.5f);
-            bool blocked = false;
-            for (int k = 1; k < 16; k++)
+            var a = TerrainLayout.Locate(lo, level);
+            var b = TerrainLayout.Locate(hi, level);
+            if (b.X - a.X > 3 || b.Z - a.Z > 3 || !_pages.ContainsKey(a)) continue;
+            for (int z = a.Z; z <= b.Z; z++)
+            for (int x = a.X; x <= b.X; x++)
             {
-                Vector3 sample = Vector3.Lerp(eye, top, k / 16f);
-                if (Height(sample.X, sample.Z) > sample.Y + 5) { blocked = true; break; }
+                var key = new Address(x, z, level);
+                if (!_pages.TryGetValue(key, out var tile) || tile.High <= limit) return false;
+                if (tile.Low > limit) continue;
+                float scale = Cells / (float)key.Size;
+                var first = Vector2.Max(Vector2.Zero, (lo - key.Corner) * scale);
+                var last = Vector2.Min(new(Cells), (hi - key.Corner) * scale);
+                int right = (int)MathF.Ceiling(last.X), bottom = (int)MathF.Ceiling(last.Y);
+                for (int j = (int)first.Y; j <= bottom; j++)
+                for (int i = (int)first.X; i <= right; i++)
+                    if (tile.Texels[j * Side + i].X <= limit) return false;
             }
-            if (!blocked) return true;
+            return true;
         }
         return false;
     }
 
-    private void Fill(Page page)
+    public void Dispose()
     {
-        var key = page.Key;
-        var start = key.Corner;
-        float step = key.Size / (float)Cells;
-        // Each physical page bakes the procedural height, slope and surface blends used by the draw shaders.
-        for (int z = 0; z < Side; z++)
-        for (int x = 0; x < Side; x++)
-        {
-            float wx = start.X + step * x, wz = start.Y + step * z;
-            float h = Height(wx, wz);
-            page.Low = Math.Min(page.Low, h);
-            page.High = Math.Max(page.High, h);
-            float e = step * 0.4f;
-            float dx = (Height(wx + e, wz) - Height(wx - e, wz)) / (2 * e);
-            float dz = (Height(wx, wz + e) - Height(wx, wz - e)) / (2 * e);
-            float grass = Fade(0.7f, 2.4f, h) * (1 - Fade(0.48f, 1.18f, MathF.Sqrt(dx * dx + dz * dz)));
-            page.Texels[z * Side + x] = new(h, dx, dz, grass);
-        }
-        if (key.Level > 3 || page.High < -1.5f) return;
-        int samples = key.Level == 0 ? 365 : key.Level == 1 ? 36 : 60;
-        uint state = Hash(key.X, key.Z, _seed + key.Level);
-        float Next()
-        {
-            state = state * 1664525u + 1013904223u;
-            return (state >> 8) * (1f / 16777216);
-        }
-        for (int i = 0; i < samples; i++)
-        {
-            int x = (int)(Next() * Cells), z = (int)(Next() * Cells);
-            var v = page.Texels[z * Side + x];
-            float wx = start.X + (x + Next()) * step, wz = start.Y + (z + Next()) * step;
-            float h = Height(wx, wz);
-            if (Vector2.Distance(new(wx, wz), new(Beacon.X, Beacon.Z)) < 6) continue;
-            float scale = Next(), yaw = Next() * 6.2831853f;
-            if (i < 14 && h > -1.2f && (v.W < 0.5f || Next() < 0.2f))
-            {
-                float r = (0.34f + 1.36f * scale * scale) * (1 + key.Level);
-                Add(Kind.Boulder, r, 0.17f * r, new(0.17f, 0.154f, 0.137f, Next()));
-            }
-            else if (i < 60 && v.W > 0.45f && h > 2.4f && h < 90 &&
-                (wx < -14 || Math.Abs(wz) > 40 || wx > 13) && Noise(wx * 0.067f, wz * 0.067f) > -0.22f)
-            {
-                float tall = (3.5f + 6 * scale) * (1 + 0.25f * key.Level);
-                Add(key.Level == 0 ? Kind.Pine : Kind.Impostor, tall, tall * 0.5f, new(0.049f, 0.118f, 0.057f, Next()));
-            }
-            else if (i >= 60 && key.Level == 0 && v.W > 0.37f && h > 1.2f)
-            {
-                Add(Kind.Grass, 0.18f + scale * 0.44f, 0.15f, new(0.235f, 0.315f, 0.052f, Next()));
-            }
-
-            void Add(Kind kind, float size, float center, Vector4 tint) =>
-                page.Props.Add(new(new(wx, h + center, wz, size * 1.25f),
-                    new(size, yaw, center, (int)kind), tint));
-        }
+        _disposed = true;
+        if (_pending is not { } pending) return;
+        _pending = null;
+        pending.Stop.Cancel();
+        try { pending.Task.GetAwaiter().GetResult(); }
+        catch (OperationCanceledException) when (pending.Stop.IsCancellationRequested) { }
+        finally { pending.Stop.Dispose(); }
     }
 }

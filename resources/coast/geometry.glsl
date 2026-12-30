@@ -18,7 +18,7 @@ VertexData grass(Item item, uint vertex)
     float blade = float(vertex / 3u);
     int k = int(vertex % 3u);
     float tip = k == 2 ? 1.0 : 0.0;
-    float h = item.shape.x;
+    float h = item.shape.x * (1.0-smoothstep(37.0,43.0,length(item.bounds.xyz-scene.eyeTime.xyz)));
     float yaw = item.shape.y + blade * 2.4;
     vec2 axis = vec2(cos(yaw), sin(yaw));
     vec3 p = item.bounds.xyz;
@@ -26,7 +26,7 @@ VertexData grass(Item item, uint vertex)
     p.xz += h * axis * (0.1 + blade * 0.07);
     p.xz += vec2(-axis.y,axis.x) * (k == 0 ? -0.034 : (k == 1 ? 0.034 : 0.0));
     float phase = dot(p.xz + scene.origin.xz, vec2(0.81,0.63)) + scene.eyeTime.w * 3.2;
-    vec2 wind = scene.wind.xy * h * tip * 0.07;
+    vec2 wind = clamp(scene.wind.xy,vec2(-3),vec2(3)) * h * tip * 0.07;
     vec2 motion = wind * (sin(phase - scene.origin.w * 3.2) - sin(phase));
     p.xz += tip * axis * h * 0.26 + wind * (1.0 + sin(phase));
     p.y += h * tip * (0.66 + 0.55 * hash(vec2(blade,item.color.a)));
@@ -116,6 +116,16 @@ VertexData geometry(Item item, uint kind, uint index)
         p += point.position.xyz - vec3(0,6,0);
         n = point.normal.xyz;
         tint = point.color;
+    }
+    if (kind == 2u || kind == 3u)
+    {
+        float height = saturate((p.y-item.bounds.y+item.shape.z)/scale);
+        float phase = dot(item.bounds.xz+scene.origin.xz,vec2(0.17,0.31))+scene.eyeTime.w*1.7;
+        vec2 bend = clamp(scene.wind.xy,vec2(-8),vec2(8)) * height*height*scale*0.004;
+        p.xz += (1.0+sin(phase))*bend;
+        aux.zw = (sin(phase-scene.origin.w*1.7)-sin(phase))*bend;
+        tint.a = item.shape.w==2.0 && enabled(F_Impostor) ?
+            smoothstep(47.0,59.0,length(item.bounds.xyz-scene.eyeTime.xyz)) : float(kind==3u);
     }
     return VertexData(vec4(p,kind), vec4(n,blend), tint, aux);
 }

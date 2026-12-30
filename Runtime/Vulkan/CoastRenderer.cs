@@ -40,7 +40,7 @@ internal sealed unsafe partial class CoastRenderer
     public bool DlssActive { get; private set; }
     public bool GeneratedFrame { get; private set; }
     public int GeneratedCount { get; private set; }
-    public bool Accumulating => _pending || (_settleFrames < 16 && _lastMode != Reconstruction.Native);
+    public bool Accumulating => _world.Loading || _pending || (_settleFrames < 16 && _lastMode != Reconstruction.Native);
 
     private struct Uniforms
     {
@@ -48,6 +48,7 @@ internal sealed unsafe partial class CoastRenderer
         public Vector4 EyeTime, Sun, Origin, Size, Jitter, Sky, Lighting, Sea, Lens, Post, Style, Options, Wind, Fx, Counts;
         public uint Low, Mid, High, Reserved;
         public uint Debug, Mip, Paths, Passes;
+        public Vector4 Streaming;
     }
 
     public static Extent2D InternalSize(CoastFrame frame, Extent2D display)
@@ -90,7 +91,7 @@ internal sealed unsafe partial class CoastRenderer
                 case "Stream": Stream(frame, coast, stage); break;
                 case "Acceleration": UpdateAcceleration(frame, stage, waitForSlots, serial); break;
                 case "VirtualTexture":
-                    if (_world.Changes.Count > 0) Dispatch("bake", (uint)_world.Changes.Count, 1);
+                    if (_world.BakeCount > 0) Dispatch("bake", (uint)_world.BakeCount, 1);
                     break;
                 case "Cull" when !features.GpuDriven: break;
                 case "Cull":
@@ -157,7 +158,7 @@ internal sealed unsafe partial class CoastRenderer
         _frame++;
     }
 
-    private const int CounterCount = 109;
+    private const int FeedbackStart = 112, CounterCount = FeedbackStart + CoastTerrain.VirtualPages / 32;
 
     private void CopyCounters(RenderSlot slot)
     {
@@ -185,6 +186,9 @@ internal sealed unsafe partial class CoastRenderer
             visible += count;
             triangles += count * (int)entries[i * 8] / 3;
         }
+        VisiblePages = 0;
+        foreach (var mask in entries[FeedbackStart..]) VisiblePages += BitOperations.PopCount(mask);
+        visible -= (int)entries[109];
         Visible = visible + (int)entries[106];
         Rejected = (int)entries[104] - visible + (int)entries[107];
         Occluded = (int)entries[105];
@@ -253,15 +257,14 @@ internal sealed unsafe partial class CoastRenderer
         var lens = coast.Lens;
         Matrix4x4.Invert(frame.Camera.View, out var pose);
         var eye = pose.Translation;
-        bool changed = _world.Update(eye, world.Seed, world.Foliage && coast.On(RenderFeature.Foliage),
-            world.Grass && coast.On(RenderFeature.Grass), world.UsePvs && coast.On(RenderFeature.PVS));
-        _worldChanged = changed;
+        bool changed = _world.Update(eye, world, frame.Assets);
+        _worldChanged = _world.GeometryChanged;
         if (changed)
         {
-            Upload(1, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_world.Items)), stage);
-            Upload(2, MemoryMarshal.AsBytes(_world.Table.AsSpan()), stage, CoastTerrain.TableOffset * 16);
-            if (_world.Changes.Count > 0)
-                Upload(2, MemoryMarshal.AsBytes(_world.Dirty.AsSpan(0, _world.Changes.Count)), stage, CoastTerrain.DirtyOffset * 16);
+            if (_worldChanged) Upload(1, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_world.Items)), stage);
+            if (_world.Changes.Count > 0) Upload(2, MemoryMarshal.AsBytes(_world.Table.AsSpan()), stage, CoastTerrain.TableOffset * 16);
+            if (_world.DirtyCount > 0)
+                Upload(2, MemoryMarshal.AsBytes(_world.Dirty.AsSpan(0, _world.DirtyCount)), stage, CoastTerrain.DirtyOffset * 16);
             foreach (var (slot, values) in _world.Changes)
                 Upload(2, MemoryMarshal.AsBytes(values.AsSpan()), stage, (ulong)slot * CoastTerrain.PageSize * 16);
         }
@@ -311,7 +314,7 @@ internal sealed unsafe partial class CoastRenderer
         var view = Matrix4x4.CreateTranslation(origin) * frame.Camera.View;
         var vp = view * projection;
         var previous = Matrix4x4.CreateTranslation(origin - _previousOrigin) * _previous;
-        _reset = !_initialized || changed || time < _lastTime || coast.Reconstruction != _lastMode ||
+        _reset = !_initialized || _worldChanged || time < _lastTime || coast.Reconstruction != _lastMode ||
             world.View != _lastView || sky.Weather != _weather || world.DebugFeature != _debug || world.DisabledMask != _disabled;
         _debug = world.DebugFeature;
         _disabled = world.DisabledMask;
@@ -349,6 +352,7 @@ internal sealed unsafe partial class CoastRenderer
             Debug = (uint)_debug, Mip = (uint)Math.Clamp(world.DepthMip, 0, _pyramid.Length - 1),
             Paths = (MeshActive ? 1u : 0u) | (RateActive ? 2u : 0u) | (hardware ? 4u : 0u),
             Passes = (uint)_graph.Steps.Length,
+            Streaming = new(_world.Resident, _world.Changes.Count, _world.Loading ? 1 : 0, _world.HiddenCells),
         };
         _previous = vp;
         _previousOrigin = origin;
@@ -375,7 +379,10 @@ internal sealed unsafe partial class CoastRenderer
     {
         RenderFeature.None => (int)world.View,
         RenderFeature.HiZ => (int)CoastView.HiZ,
-        RenderFeature.MeshShader or RenderFeature.VRS or RenderFeature.Grass or RenderFeature.Foliage or
+        RenderFeature.WorldPartition or RenderFeature.WorldStreaming or RenderFeature.FloatingOrigin or RenderFeature.PVS or
+            RenderFeature.Heightmap or RenderFeature.TerrainLOD or RenderFeature.GeometryClipmap or RenderFeature.VirtualTexture or
+            RenderFeature.RuntimeVirtualTexture or RenderFeature.ProceduralGeneration or RenderFeature.PCG or
+            RenderFeature.MeshShader or RenderFeature.VRS or RenderFeature.Grass or RenderFeature.Foliage or
             RenderFeature.Impostor or RenderFeature.Billboard => (int)CoastView.Albedo,
         RenderFeature.RenderGraph or RenderFeature.GPUDriven or RenderFeature.OcclusionCulling or
             RenderFeature.FrustumCulling or RenderFeature.Deferred => 12,

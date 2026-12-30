@@ -68,7 +68,8 @@ void main()
     bool occluder = kind == 0u || kind == 5u;
     if ((phase == 1u && !occluder) || (phase == 2u && occluder)) return;
     if (kind == 4u && dist > 43.0) return;
-    if (kind == 2u && cards && dist > 53.0) kind = 3u;
+    bool transition = kind == 2u && cards && dist > 47.0 && dist < 59.0;
+    if (kind == 2u && cards && dist >= 59.0) kind = 3u;
     mat4 planes = transpose(scene.vp);
     if (enabled(F_FrustumCulling))
     for (int i = 0; i < 6; i++)
@@ -81,6 +82,16 @@ void main()
         mark(center, 3u);
         atomicAdd(draws.values[105],1u);
         return;
+    }
+    if (kind==0u)
+    {
+        uint page = uint(obj.shape.z);
+        atomicOr(draws.values[112u + page/32u],1u << (page%32u));
+    }
+    if (transition)
+    {
+        appendObject(3u,id);
+        atomicAdd(draws.values[109],1u);
     }
     mark(center, 1u);
     appendObject(kind==0u && obj.shape.y>=2.0 ? 12u : kind, id);

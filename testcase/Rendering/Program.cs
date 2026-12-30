@@ -16,6 +16,13 @@ if (args is ["--gallery", var directory])
     return;
 }
 
+if (args is ["--terrain"] or ["--terrain", _])
+{
+    Measure("Partition, streaming and height tiles", TerrainCases.Streaming);
+    Measure("Terrain diagnostics", () => TerrainCases.Gpu(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--visibility"] or ["--visibility", _])
 {
     Measure("Graph and feature settings", VisibilityCases.Graph);

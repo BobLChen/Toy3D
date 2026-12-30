@@ -206,7 +206,7 @@ internal static class VisibilityCases
             Vector4[] Draw()
             {
                 frame.Build(world, (float)w / h);
-                var pixels = target.DrawScene(frame, capture: capture.Record).ToArray();
+                var pixels = TerrainCases.Settled(device, target, frame, capture: capture.Record);
                 Check(pixels.All(p => float.IsFinite(p.LengthSquared()) && p.W == 1));
                 return pixels;
             }

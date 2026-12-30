@@ -36,6 +36,8 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
     public int Impostors => _coast?.Impostors ?? 0;
     public int GrassClusters => _coast?.GrassClusters ?? 0;
     public int HiddenCells => _coast?.HiddenCells ?? 0;
+    public int VisiblePages => _coast?.VisiblePages ?? 0;
+    public bool Streaming => _coast?.Streaming == true;
     public int PageUpdates => _coast?.PageUpdates ?? 0;
     public int ResidentPages => _coast?.Pages ?? 0;
     private PathTracer? _tracer;

@@ -45,10 +45,19 @@ internal sealed unsafe partial class CoastRenderer
             for (int i = 0; i < _cpuVisibility.Groups.Length; i++)
             {
                 var instances = _cpuVisibility.Groups[i];
+                if (i is 0 or 12)
+                {
+                    foreach (uint index in instances)
+                    {
+                        int page = (int)_world.Items[(int)index].Shape.Z;
+                        entries[FeedbackStart + page / 32] |= 1u << (page % 32);
+                    }
+                }
                 entries[i * 8 + 1] = (uint)instances.Count;
                 if (instances.Count != 0)
                     Upload(3, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(instances)), stage, (256UL + (ulong)i * CoastTerrain.MaxObjects) * 4);
             }
+            entries[109] = _cpuVisibility.Overlap;
             if (diagnostic) Upload(3, MemoryMarshal.AsBytes(_cpuVisibility.Map.AsSpan()), stage, DebugMapStart);
         }
         else if (diagnostic)

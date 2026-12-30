@@ -12,6 +12,8 @@ internal sealed partial class StudioInspector
     private static readonly (string Name, RenderFeature[] Features)[] FeatureGroups =
     [
         ("Frame & visibility", [RenderGraph, Deferred, GPUDriven, HiZ, FrustumCulling, OcclusionCulling, MeshShader, VRS]),
+        ("World & terrain", [WorldPartition, WorldStreaming, FloatingOrigin, PVS, Heightmap, TerrainLOD, GeometryClipmap,
+            VirtualTexture, RuntimeVirtualTexture, ProceduralGeneration, PCG]),
         ("Vegetation", [Grass, Foliage, Impostor, Billboard]),
     ];
 
@@ -35,6 +37,7 @@ internal sealed partial class StudioInspector
         {
             bool enabled = world.IsEnabled(feature) && (feature switch
             {
+                PVS => world.UsePvs,
                 MeshShader => world.MeshShading,
                 VRS => world.VariableRate,
                 OcclusionCulling => world.OcclusionCulling,
@@ -47,6 +50,7 @@ internal sealed partial class StudioInspector
                 world.SetFeature(feature, on);
                 switch (feature)
                 {
+                    case PVS: world.UsePvs = on; break;
                     case MeshShader: world.MeshShading = on; break;
                     case VRS: world.VariableRate = on; break;
                     case OcclusionCulling: world.OcclusionCulling = on; break;
@@ -88,6 +92,17 @@ internal sealed partial class StudioInspector
         OcclusionCulling => "Top down. White camera, green visible, orange hidden by current depth.",
         MeshShader => "Green marks grass drawn with mesh shaders. Gray indicates vertex fallback.",
         VRS => "Green marks geometry using the 2×2 shading rate. Gray uses the normal rate.",
+        WorldPartition => "Colors label independent cells. Disabling partitioning replaces the region as one batch.",
+        WorldStreaming => "Green resident, amber pending, gray frozen. Disable to pin the current region.",
+        FloatingOrigin => "Red and green show local X/Z. Blue identifies the 128 m origin block.",
+        PVS => "Red tiles omit hidden props. Green remains potentially visible.",
+        Heightmap => "Red and green show height. Blue shows slope.",
+        TerrainLOD => "Color identifies the terrain level. Disable for a single resolution.",
+        GeometryClipmap => "White tile edges, blue to green LOD rings. Disable for quadtree selection.",
+        VirtualTexture => "Red virtual address, green physical slot, blue page-table lookup.",
+        RuntimeVirtualTexture => "Red and green material channels, blue path coverage. Gray uses direct evaluation.",
+        ProceduralGeneration => "Green generated height, blue project tile, gray flat fallback.",
+        PCG => "Orange rocks, green trees, yellow-green grass.",
         Billboard => "Red and green show the camera-facing card UVs.",
         _ => "Green marks the selected geometry.",
     };

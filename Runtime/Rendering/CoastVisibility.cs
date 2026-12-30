@@ -7,6 +7,7 @@ namespace Toy3D.Rendering;
 internal sealed class CoastVisibility
 {
     public List<uint>[] Groups { get; } = Enumerable.Range(0, 13).Select(_ => new List<uint>()).ToArray();
+    public uint Overlap { get; private set; }
     public uint[] Map { get; } = new uint[256 * 256];
 
     public static bool Intersects(Matrix4x4 m, Vector3 center, float radius)
@@ -23,6 +24,7 @@ internal sealed class CoastVisibility
 
     public void Build(IReadOnlyList<Item> items, Matrix4x4 vp, Vector3 eye, bool frustum, bool impostors, bool diagnostic)
     {
+        Overlap = 0;
         foreach (var group in Groups) group.Clear();
         if (diagnostic) Array.Clear(Map);
         for (int i = 0; i < items.Count; i++)
@@ -35,10 +37,19 @@ internal sealed class CoastVisibility
             float distance = Vector3.Distance(eye, center);
             if (distance < 510 + b.W && (kind != Kind.Grass || distance < 22)) Groups[6 + (int)kind].Add((uint)i);
             if (kind == Kind.Grass && distance > 43) continue;
-            if (kind == Kind.Pine && impostors && distance > 53) kind = Kind.Impostor;
+            bool crossFade = kind == Kind.Pine && impostors && distance is > 47 and < 59;
+            if (kind == Kind.Pine && impostors && distance >= 59) kind = Kind.Impostor;
             bool visible = !frustum || Intersects(vp, center, b.W);
             int group = kind == Kind.Ground && instance.Shape.Y >= 2 ? 12 : (int)kind;
-            if (visible) Groups[group].Add((uint)i);
+            if (visible)
+            {
+                Groups[group].Add((uint)i);
+                if (crossFade)
+                {
+                    Groups[(int)Kind.Impostor].Add((uint)i);
+                    Overlap++;
+                }
+            }
             if (!diagnostic) continue;
             int x = (int)MathF.Floor(center.X - eye.X + 128);
             int z = (int)MathF.Floor(center.Z - eye.Z + 128);

@@ -22,6 +22,8 @@ public sealed partial class Coast : ScriptComponent
     [EngineProperty] public bool UsePvs { get; set; } = true;
     [EngineProperty] public bool Foliage { get; set; } = true;
     [EngineProperty] public bool Grass { get; set; } = true;
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.05)] public float TreeDensity { get; set; } = 1;
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.05)] public float GrassDensity { get; set; } = 1;
     [EngineProperty] public bool Animate { get; set; } = true;
     [EngineProperty(Minimum = 0, Maximum = 86400, Step = 0.1)] public float StartSeconds { get; set; } = 4;
     public double Elapsed { get; private set; }

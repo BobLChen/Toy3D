@@ -10,6 +10,8 @@
 
 [VisibilityCases](Rendering/VisibilityCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --visibility` 检查图调度、开关序列化、实际深度和间接命令。可在参数末尾附加一个新的空目录，导出诊断图。用 `dotnet run --project Editor -c Release -- --project (Resolve-Path Examples/Headland).Path --smoke-test` 验证 Inspector、撤销、缩放与播放。
 
+[TerrainCases](Rendering/TerrainCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --terrain` 检查分区覆盖、粗细接缝、流送取消、导入高度页与损坏回退、植被密度、PVS 和 GPU 调试视图。可追加空目录导出画面。
+
 [GraphicsCases](Assets/GraphicsCases.cs) 随 Assets 组运行。覆盖 PNG/JPEG、非二次幂及单像素边长、线性和 sRGB Mip、glTF/GLB、交错数据、三种索引宽度、子网格、贴图、采样器、依赖和损坏文件。
 
 [Scene](Scene/Program.cs) 用 `dotnet run --project testcase/Scene -c Release` 验证层级变换与深度限制、跨场景引用、序列化、预制体、组件和 10,000 次固定更新，覆盖多选、操作失败回滚、合并拖动、撤销重做、暂停单步和播放还原。

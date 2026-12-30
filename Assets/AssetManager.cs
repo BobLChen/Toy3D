@@ -20,6 +20,9 @@ public sealed class AssetCatalog
     public AssetRecord this[string path] => _byPath.TryGetValue(ProjectPaths.Normalize(path), out var record) ? record :
         throw new InvalidDataException($"Unknown asset '{path}'.");
 
+    public bool TryGet(string path, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out AssetRecord? asset) =>
+        _byPath.TryGetValue(ProjectPaths.Normalize(path), out asset);
+
     public AssetCatalog(AssetManifest manifest)
     {
         if (manifest.Version != 1 || manifest.Entries == null) throw new InvalidDataException("Unsupported asset catalog.");

@@ -19,17 +19,19 @@
 
 ## 2. 分区、虚拟纹理与植被
 
-- [ ] 47 World Partition 世界分区。确定性分区地址、范围查询和边界归属。
-- [ ] 46 World Streaming 世界流式加载。有界异步读入、取消、过期丢弃和预算驱逐。
+[地形检查](../../testcase/Rendering/TerrainCases.cs) 在上述设备上通过 5,210 项 CPU 检查和 70 项 GPU 检查。固定种子采样 512 组布局，核对地形面积、覆盖、跨级接缝与高度文件。一次 Release 记录中，首批同步耗时 178.27 ms。沿 X 移动 32 米后请求返回用时 0.39 ms，包含后台生成在内共 19.79 ms，更新 36 页。该数字不包含 GPU 上传和光追重建。GPU 主视图收到 130 / 352 页的可见反馈。Debug 未报告 VUID 或同步错误，加载器仍提示外部 Arm 清单缺失。世界流送和虚拟纹理的验收范围限于已接入的高度页及地形材质。
+
+- [x] 47 World Partition 世界分区。确定性分区地址、范围查询和边界归属。
+- [x] 46 World Streaming 世界流式加载。有界异步读入、取消、过期丢弃和预算驱逐。
 - [ ] 48 Floating Origin 浮动原点。跨原点连续性、负坐标与远距离精度。
-- [ ] 45 PVS。分区可见集合保守性、失效和复用。
-- [ ] 49 Heightmap 高度图。采样、边缘、法线及输入校验。
+- [x] 45 PVS。分区可见集合保守性、失效和复用。
+- [x] 49 Heightmap 高度图。采样、边缘、法线及输入校验。
 - [ ] 50 Terrain LOD 地形细节层次。跨层误差、切换和裂缝检查。
-- [ ] 51 Geometry Clipmap 几何裁剪图。逐层环更新、瞬移和接缝。
-- [ ] 52 Virtual Texture 虚拟纹理。虚实映射、缺页替代、反馈和驻留预算。
-- [ ] 53 Runtime Virtual Texture 运行时虚拟纹理。增量烘焙、脏区传播和重用。
-- [ ] 54 Procedural Generation 程序化生成。多种子重现性与范围验证。
-- [ ] 55 PCG 程序化内容生成。规则过滤、密度和区块独立生成。
+- [x] 51 Geometry Clipmap 几何裁剪图。逐层环更新、瞬移和接缝。
+- [x] 52 Virtual Texture 虚拟纹理。虚实映射、缺页替代、反馈和驻留预算。
+- [x] 53 Runtime Virtual Texture 运行时虚拟纹理。增量烘焙、脏区传播和重用。
+- [x] 54 Procedural Generation 程序化生成。多种子重现性与范围验证。
+- [x] 55 PCG 程序化内容生成。规则过滤、密度和区块独立生成。
 - [ ] 56 Foliage Rendering 植被渲染。风动、阴影、剔除与距离过渡。
 - [ ] 57 Grass Rendering 草地渲染。密度、簇边界与退化绘制。
 - [ ] 41 Impostor。近远过渡、视角和阴影一致性。

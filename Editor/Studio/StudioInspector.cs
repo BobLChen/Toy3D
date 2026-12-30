@@ -160,7 +160,7 @@ internal sealed partial class StudioInspector : StudioPanel
         foreach (var property in Studio.World.Schema.Types.Get(instance.GetType()).InspectorProperties)
         {
             if (instance is Transform && property.Name == "Enabled" || property.Name == "Keywords") continue;
-            if (instance is Coast && targets.Length == 1 && property.Name is "MeshShading" or "VariableRate" or "OcclusionCulling" or "Foliage" or "Grass") continue;
+            if (instance is Coast && targets.Length == 1 && property.Name is "MeshShading" or "VariableRate" or "OcclusionCulling" or "Foliage" or "Grass" or "UsePvs") continue;
             if (instance is MeshFilter { Shape: not Primitive.Imported } && property.Name is "Mesh" or "Submesh") continue;
             var value = property.GetValue(instance);
             var title = property.Name switch
