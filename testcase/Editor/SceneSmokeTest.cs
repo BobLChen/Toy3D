@@ -931,11 +931,77 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Click("Resume");
         await Frame(host.Frames);
         Check(history.Recording, "Resume capture");
+        if (Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } folder)
+            await InspectStacks(panel, folder);
         Click("Clear");
         Check(history.Count == 0, "Clear profiler");
         host.DockFactory.SetActiveDockable(host.DockFactory.Console);
         await Frame(host.Frames);
         Check(!history.Visible, "Inactive profiler");
+    }
+
+    private async Task InspectStacks(StudioProfiler panel, string folder)
+    {
+        if (Application.Current?.ApplicationLifetime is not Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop)
+            throw new InvalidOperationException("Expected a desktop application.");
+        var start = panel.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Stacks");
+        long before = host.Frames;
+        start.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(start.Content as string == "Cancel", "Managed sampler started");
+        FlameGraphWindow? viewer = null;
+        for (int i = 0; i < 320 && viewer == null; i++)
+        {
+            await Task.Delay(50);
+            viewer = desktop.Windows.OfType<FlameGraphWindow>().SingleOrDefault();
+            if (viewer == null && start.Content as string == "Stacks") break;
+        }
+        if (viewer == null) throw new InvalidOperationException("Stack capture window did not open.");
+        try
+        {
+            viewer.UpdateLayout();
+            var profile = viewer.Profile;
+            var root = profile.Root;
+            const Diagnostics.StackMetric cpu = Diagnostics.StackMetric.Managed;
+            const Diagnostics.StackMetric allocation = Diagnostics.StackMetric.AllocatedBytes;
+            Check(host.Frames > before + 2 && root.Total(cpu) > 0 && root.Total(allocation) > 0, "Sample while playing");
+            Check(profile.Nodes.Any(n => n.Name.Contains("Toy3D.") && n.Total(cpu) > 0), "Resolve engine symbols");
+            using var json = System.Text.Json.JsonDocument.Parse(profile.Export());
+            Check(json.RootElement.GetProperty("nodes").GetArrayLength() == profile.Nodes.Count, "Export managed stacks");
+            T Find<T>(string tag) where T : Control => viewer.GetVisualDescendants().OfType<T>().Single(c => c.Tag as string == tag);
+            void Save(string name)
+            {
+                viewer.UpdateLayout();
+                var content = (Control)viewer.Content!;
+                using var image = new Avalonia.Media.Imaging.RenderTargetBitmap(new((int)content.Bounds.Width, (int)content.Bounds.Height));
+                image.Render(content);
+                using var stream = new FileStream(Path.Combine(folder, name + ".png"), FileMode.CreateNew, FileAccess.Write);
+                image.Save(stream, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+            }
+            Save("Flame");
+            var threads = Find<ComboBox>("Stack thread");
+            threads.SelectedIndex = 0;
+            Check(viewer.FocusNode == root && threads.ItemCount > 1, "All thread view");
+            var search = Find<TextBox>("Stack search");
+            search.Text = "Toy3D.";
+            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+            var sites = viewer.GetVisualDescendants().OfType<Button>().Where(b => b.Tag is Diagnostics.StackNode).ToArray();
+            Check(sites.Length != 0 && sites.All(b => ((Diagnostics.StackNode)b.Tag!).Name.Contains("Toy3D.", StringComparison.OrdinalIgnoreCase)),
+                "Filter functions");
+            sites[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(viewer.FocusNode != root, "Zoom into sampled call path");
+            search.Text = "";
+            var metric = Find<ComboBox>("Stack metric");
+            metric.SelectedIndex = 1;
+            Check(viewer.FocusNode == root && viewer.FocusNode.Total(Diagnostics.StackMetric.External) > 0, "External stack samples");
+            metric.SelectedIndex = 2;
+            Check(Find<Control>("Flame graph") != null && viewer.FocusNode.Total(allocation) > 0, "Allocation graph");
+            Save("Allocations");
+            Console.WriteLine($"[Stacks] {host.Frames - before} rendered frames, {profile.Nodes.Count} nodes, " +
+                $"{root.Total(cpu)} managed samples, {root.Total(allocation)} B allocation ticks, {profile.LostEvents} lost");
+        }
+        finally { viewer.Close(); }
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        Check(start.Content as string == "Stacks", "Capture button restored");
     }
 
     private async Task ParticleTools(StudioSession studio, StudioInspector inspector)

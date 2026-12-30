@@ -22,6 +22,7 @@
   <ItemGroup>
     <ProjectReference Include="../Tools/AssetBuilder/Toy3D.AssetBuilder.csproj" />
     <ProjectReference Include="../Runtime/Toy3D.Runtime.csproj" />
+    <ProjectReference Include="../Tools/StackSampler/Toy3D.StackSampler.csproj" />
     <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="$(AvaloniaVersion)" />

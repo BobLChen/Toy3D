@@ -6,6 +6,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Toy3D.Assets;
+using Toy3D.Diagnostics;
 using Toy3D.Editor.Views;
 using static Toy3D.Editor.Theme.Palette;
 using static Toy3D.Editor.Views.EditorUI;
@@ -32,6 +33,26 @@ internal sealed class StudioProfiler : WorkspaceView
         var clear = Command("Clear");
         var export = Command("Export");
         var graph = Command("Graph");
+        var stacks = Command("Stacks");
+        ToolTip.SetTip(stacks, "Sample this editor's managed threads and allocations for three seconds. Click again to cancel.");
+        CancellationTokenSource? recording = null;
+        stacks.Click += async (_, _) =>
+        {
+            if (recording != null) { recording.Cancel(); return; }
+            if (TopLevel.GetTopLevel(this) is not Window window) return;
+            using var stop = new CancellationTokenSource();
+            recording = stop;
+            stacks.Content = "Cancel";
+            try
+            {
+                var result = await ManagedSampler.CaptureAsync(TimeSpan.FromSeconds(3), stop.Token);
+                if (stop.IsCancellationRequested || !window.IsVisible) return;
+                await new FlameGraphWindow(result).ShowDialog(window);
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            catch (Exception error) { studio.Error(error); }
+            finally { recording = null; stacks.Content = "Stacks"; }
+        };
         ToolTip.SetTip(graph, "Inspect pass order, dependencies and resource lifetimes");
         graph.Click += async (_, _) =>
         {
@@ -51,7 +72,7 @@ internal sealed class StudioProfiler : WorkspaceView
         var bar = new Grid
         {
             Margin = new(10, 0, 5, 0), ColumnDefinitions = new("*,Auto"),
-            Children = { Row(12, cpu, gpu, cursor), Row(2, pause, previous, next, graph, clear, export) },
+            Children = { Row(12, cpu, gpu, cursor), Row(2, pause, previous, next, stacks, graph, clear, export) },
         };
         Grid.SetColumn(bar.Children[1], 1);
         var list = new Grid
@@ -97,12 +118,13 @@ internal sealed class StudioProfiler : WorkspaceView
             studio.Redraw();
             Refresh();
         };
-        root.DetachedFromVisualTree += (_, _) => { timer.Stop(); history.Visible = false; };
+        root.DetachedFromVisualTree += (_, _) => { recording?.Cancel(); timer.Stop(); history.Visible = false; };
         root.SizeChanged += (_, _) =>
         {
             list.IsVisible = root.Bounds.Width >= 603;
-            cursor.IsVisible = root.Bounds.Width >= 595;
-            previous.IsVisible = next.IsVisible = root.Bounds.Width >= 523;
+            cursor.IsVisible = root.Bounds.Width >= 650;
+            gpu.IsVisible = root.Bounds.Width >= 478;
+            previous.IsVisible = next.IsVisible = root.Bounds.Width >= 580;
         };
         chart.PointerPressed += (_, e) =>
         {
