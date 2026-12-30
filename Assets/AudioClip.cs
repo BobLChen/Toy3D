@@ -55,9 +55,30 @@ public sealed record AudioClip(int SampleRate, int Channels, float[] Samples)
 
 public sealed partial class AssetManager
 {
+    public AudioStream StreamAudio(Guid id)
+    {
+        var record = Require(id, AssetKind.Audio);
+        if (record.Storage == AssetStorage.Legacy) throw new InvalidDataException("Rebuild audio for streaming.");
+        return OpenAudio(record);
+    }
+
+    private AudioStream OpenAudio(AssetRecord record)
+    {
+        var stream = _store!.OpenRead(record);
+        try { return new(stream, record.Length); }
+        catch { stream.Dispose(); throw; }
+    }
+
     public AssetLease<AudioClip> AcquireAudio(Guid id)
     {
-        Require(id, AssetKind.Audio);
+        var record = Require(id, AssetKind.Audio);
+        if (record.Storage != AssetStorage.Legacy)
+            return _cache.Acquire(Prefix(record), () =>
+            {
+                using var file = OpenAudio(record);
+                var decoded = file.Decode();
+                return (decoded, decoded.Samples.LongLength * sizeof(float));
+            });
         return Acquire(id, bytes =>
         {
             var clip = AudioClip.Decode(bytes);

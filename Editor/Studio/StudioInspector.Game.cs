@@ -120,9 +120,17 @@ internal sealed partial class StudioInspector
                 session.Redraw();
             }));
         }
-        if (node?.Get<AudioSource>() is { } source && source.Sound != Guid.Empty)
+        var source = node?.Get<AudioSource>();
+        Slider? audioTime = null;
+        if (source != null && source.Sound != Guid.Empty)
         {
             var audio = Group(body, "Audio preview", "Bolt");
+            audioTime = new Slider { Minimum = 0, Maximum = 1, Tag = "Audio time" };
+            audioTime.ValueChanged += (_, _) =>
+            {
+                if (!updating && source.Playing) source.Seek(audioTime.Value * source.Duration);
+            };
+            audio.Children.Add(audioTime);
             audio.Children.Add(ActionButton("Play / stop sound", () => session.Guard(() =>
             {
                 if (source.Playing) source.Stop();
@@ -140,7 +148,15 @@ internal sealed partial class StudioInspector
             })));
         var volume = new Slider { Minimum = 0, Maximum = 1, Value = scene.Audio.Master };
         volume.ValueChanged += (_, _) => scene.Audio.Master = (float)volume.Value;
-        rows.Children.Add(Field("Master", volume));
+        var buses = Group(body, "Audio mixer", "Bolt");
+        buses.Children.Add(Field("Master", volume));
+        foreach (var bus in Enum.GetValues<AudioBus>())
+        {
+            var gain = new Slider { Minimum = 0, Maximum = 2, Value = scene.Audio.Volume(bus) };
+            gain.ValueChanged += (_, _) => scene.Audio.SetVolume(bus, (float)gain.Value);
+            buses.Children.Add(Field(bus.ToString(), gain));
+        }
+        buses.Children.Add(ActionButton("Reconnect output", scene.Audio.ResetOutput));
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(125) };
         void Refresh()
         {
@@ -152,6 +168,13 @@ internal sealed partial class StudioInspector
             if (particles != null) info.Text += $"\n{particles.Live.Length:N0} / {particles.Capacity:N0} particles";
             if (node?.Get<Vehicle>() is { } car) info.Text += $"\n{car.Speed * 3.6f:F1} km/h    ·    {car.GroundedWheels} wheels grounded";
             updating = true;
+            if (audioTime != null && source != null)
+            {
+                audioTime.IsEnabled = source.Playing;
+                if (!audioTime.IsPointerOver) audioTime.Value = source.Playing ? source.Time / source.Duration : 0;
+                info.Text += $"\n{source.Time:F1} / {source.Duration:F1} s    ·    {source.BufferedBytes / 1024.0:F1} KB PCM";
+                if (source.Occluded) info.Text += "    ·    Occluded";
+            }
             if (channel != null && morph != null && !morph.IsPointerOver) morph.Value = channel.Weight;
             if (animator != null && seek != null && !seek.IsPointerOver) seek.Value = animator.Time;
             updating = false;

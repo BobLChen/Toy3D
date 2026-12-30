@@ -25,6 +25,7 @@ Measure("Starter project", Starter);
 Measure("Cooked game content", Cook);
 Measure("Scene switching, scoped saves and rollback", Saves);
 Measure("Spatial audio, resampling, buses and release", Sound);
+Measure("Streamed PCM, page boundaries, occlusion and reverb", StreamedSound);
 Measure("Clip events, blending, leases and skinning", Animation);
 Measure("shader imports", Shader);
 Measure("live reload", () => Watch().GetAwaiter().GetResult());
@@ -170,6 +171,89 @@ static void Sound()
     world.Delete(emitter.Node);
     engine.Tick(0.01);
     Check(assets.ResidentCount == 0);
+}
+
+static void StreamedSound()
+{
+    using var temp = new TestDirectory();
+    var project = ProjectPaths.Create(temp.Root, "Music");
+    var builder = new ProjectBuilder(project);
+    const int frames = 48000 * 20 + 7;
+    static short Pcm(int frame) => (short)(10000 + frame % 4096);
+    using (var w = new BinaryWriter(File.Create(Path.Combine(project.Sources, "Music.wav"))))
+    {
+        w.Write("RIFF"u8); w.Write(36 + 4 * frames); w.Write("WAVEfmt "u8); w.Write(16);
+        w.Write((short)1); w.Write((short)2); w.Write(48000); w.Write(192000); w.Write((short)4); w.Write((short)16);
+        w.Write("data"u8); w.Write(4 * frames);
+        for (int i = 0; i < frames; i++) { w.Write(Pcm(i)); w.Write((short)(Pcm(i) / 2)); }
+    }
+    var id = builder.Build().Catalog["Music.wav"].Id;
+    using var world = new SceneWorld();
+    world.Add<AudioListener>(world.Create("Listener"));
+    var pillar = world.Create("Pillar");
+    pillar.Transform.Position = new(0, 0, 1);
+    world.Add<Collider>(pillar).Layer = 4;
+    var speaker = world.Create("Speaker");
+    speaker.Transform.Position = new(0, 0, 2);
+    var source = world.Add<AudioSource>(speaker);
+    source.Spatial = false;
+    source.Streaming = true;
+    source.Sound = id;
+    world.Save(Path.Combine(project.Sources, "Main.toy3d"));
+    project.Configure(project.Settings with { StartupScene = "Main.toy3d" });
+    string game = Path.Combine(temp.Root, "Cooked");
+    builder.Cook(game);
+    using var assets = new AssetManager(new ProjectPaths(game), 0);
+    using (var stream = assets.StreamAudio(id))
+    {
+        Check(stream.Frames == frames && stream.BufferedBytes == 0 && stream.PageReads == 0);
+        Check(stream.Sample(0) == Pcm(0) / 32768f && stream.PageReads == 1);
+        Check(stream.Sample(2 * frames - 2) == Pcm(frames - 1) / 32768f && stream.PageReads == 2);
+        Reject<ArgumentOutOfRangeException>(() => stream.Sample(2 * frames));
+        for (int i = 0; i < frames; i += 12347)
+            Check(stream.Sample(i * 2) == Pcm(i) / 32768f && stream.BufferedBytes <= 256 * 1024);
+    }
+    using var engine = new Toy3D.Core.EngineHost();
+    engine.Add(new SceneSimulation(world, assets));
+    engine.Start();
+    Check(assets.ResidentBytes == 0 && source.Playing && source.BufferedBytes == 0);
+    float[] samples = new float[2 * 48000];
+    source.Seek(16383.5 / 48000);
+    source.Pitch = 0.5f;
+    world.Audio.Mix(samples.AsSpan(0, 4));
+    Check(Math.Abs(samples[0] - (Pcm(16383) + Pcm(16384)) / 65536f) < 1e-6f);
+    Check(Math.Abs(samples[2] - Pcm(16384) / 32768f) < 1e-6f);
+    Check(source.BufferedBytes == 256 * 1024 && assets.ResidentBytes == 0);
+    source.Pitch = 1;
+    source.Loop = true;
+    source.Seek((frames - 1.0) / 48000);
+    world.Audio.Mix(samples.AsSpan(0, 4));
+    Check(Math.Abs(samples[2] - Pcm(0) / 32768f) < 1e-6f);
+    Reject<ArgumentOutOfRangeException>(() => source.Seek(-1));
+    source.Spatial = true;
+    source.OcclusionLayers = 1 << 4;
+    world.Audio.Mix(samples.AsSpan(0, 96));
+    Check(source.Occluded && samples[0] < 0.02f && samples[95] < 0.1f);
+    pillar.Active = false;
+    engine.Tick(0.02);
+    world.Audio.Mix(samples.AsSpan(0, 96));
+    Check(!source.Occluded && samples[0] > 0.15f);
+    source.ReverbSend = 1;
+    source.Loop = false;
+    source.Seek((frames - 500.0) / 48000);
+    world.Audio.Mix(samples);
+    Check(!source.Playing && source.BufferedBytes == 0 && world.Audio.Voices == 0);
+    Check(samples[2000] == 0 && samples[3000] > 0.01f && samples[3001] == 0 && world.Audio.ReverbActive);
+    world.Audio.Master = 0;
+    world.Audio.Mix(samples);
+    Check(samples.All(v => v == 0));
+    world.Audio.Mix(samples);
+    Check(!world.Audio.ReverbActive);
+    source.Play();
+    world.Delete(speaker);
+    engine.Tick(0);
+    Check(!source.Playing && source.BufferedBytes == 0);
+    Console.WriteLine("[Audio] 960007 stereo frames, 256 KB PCM window, page seams and loop verified");
 }
 
 static void Rig()
