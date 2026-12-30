@@ -6,12 +6,25 @@ layout(local_size_x=8,local_size_y=8) in;
 layout(binding=23,std430) readonly buffer Points { vec4 vertices[]; } points;
 layout(binding=24) uniform accelerationStructureEXT landscape;
 
+uint maskFlags()
+{
+    return scene.wind.w>0.0 || scene.fieldParameters.z>0.0 ? gl_RayFlagsNoOpaqueEXT : gl_RayFlagsOpaqueEXT;
+}
+bool retain(uint triangle,vec3 point)
+{
+    float threshold=points.vertices[3u*triangle+1u].w;
+    if (threshold<0.0) threshold=scene.wind.w;
+    return threshold==0.0 || !removed(dissolveMask(point+scene.origin.xyz),threshold);
+}
+
 bool blocked(vec3 x,vec3 dir,float distance)
 {
     rayQueryEXT ray;
-    rayQueryInitializeEXT(ray,landscape,gl_RayFlagsTerminateOnFirstHitEXT|gl_RayFlagsOpaqueEXT,0xff,
+    rayQueryInitializeEXT(ray,landscape,gl_RayFlagsTerminateOnFirstHitEXT|maskFlags(),0xff,
         x,0.007,dir,distance);
-    while (rayQueryProceedEXT(ray)) {}
+    while (rayQueryProceedEXT(ray))
+        if (retain(uint(rayQueryGetIntersectionPrimitiveIndexEXT(ray,false)),x+dir*rayQueryGetIntersectionTEXT(ray,false)))
+            rayQueryConfirmIntersectionEXT(ray);
     return rayQueryGetIntersectionTypeEXT(ray,true)!=gl_RayQueryCommittedIntersectionNoneEXT;
 }
 
@@ -27,8 +40,10 @@ vec3 bounce(vec3 x,vec3 dir,vec3 light,vec2 seed)
     for (int i=0;i<int(scene.lightParameters.z);i++)
     {
         rayQueryEXT query;
-        rayQueryInitializeEXT(query,landscape,gl_RayFlagsOpaqueEXT,0xff,x,0.012,dir,38.0);
-        while (rayQueryProceedEXT(query)) {}
+        rayQueryInitializeEXT(query,landscape,maskFlags(),0xff,x,0.012,dir,38.0);
+        while (rayQueryProceedEXT(query))
+            if (retain(uint(rayQueryGetIntersectionPrimitiveIndexEXT(query,false)),x+dir*rayQueryGetIntersectionTEXT(query,false)))
+                rayQueryConfirmIntersectionEXT(query);
         if (rayQueryGetIntersectionTypeEXT(query,true)==gl_RayQueryCommittedIntersectionNoneEXT) break;
         uint index=uint(rayQueryGetIntersectionPrimitiveIndexEXT(query,true))*3u;
         vec4 a=points.vertices[index];

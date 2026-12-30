@@ -32,6 +32,8 @@ layout(std430, binding = 0) readonly buffer Parameters
     vec4 simulation;
     vec4 film;
     vec4 grading;
+    vec4 distortion;
+    vec4 fieldParameters;
     uvec4 passes[32];
 } scene;
 
@@ -113,6 +115,22 @@ float fbm(vec2 p)
         a *= 0.49;
     }
     return sum;
+}
+
+vec2 noiseCoordinates(vec2 p)
+{
+    float seed=scene.simulation.x;
+    return p*scene.fieldParameters.y+vec2(mod(seed,256.0),floor(seed/256.0))*0.03125;
+}
+
+float dissolveMask(vec3 world)
+{
+    return saturate(fbm(noiseCoordinates(world.xy*2.3+world.z)));
+}
+bool removed(float mask,float threshold) { return threshold>=1.0 || mask<threshold; }
+vec3 dissolveView(float mask,float threshold)
+{
+    return enabled(F_Dissolve) ? vec3(1.0-smoothstep(0.0,0.08,mask-threshold),mask,0) : vec3(0);
 }
 
 vec3 worldAt(vec2 uv, float depth)

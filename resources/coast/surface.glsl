@@ -36,8 +36,8 @@ void main()
         float width = (1.0 - aux.y) * (0.52 - 0.26 * branch);
         if (abs(aux.x - 0.5) > (aux.y < 0.12 ? 0.042 : width)) discard;
     }
-    float dissolve = kind==5 ? saturate(fbm(world.xy*2.3+world.z)) : 1.0;
-    if (kind==5 && (scene.wind.w>=1.0 || dissolve<scene.wind.w)) discard;
+    float dissolve = kind==5 ? dissolveMask(world) : 1.0;
+    if (kind==5 && removed(dissolve,scene.wind.w)) discard;
 #ifndef SHADOW
     vec3 n = normalize(normalBlend.xyz);
     vec3 albedo = tint.rgb;
@@ -116,8 +116,7 @@ void main()
         albedoRoughness.rgb = selected ? (inspecting(F_Billboard) ? vec3(aux.xy,0.15) : vec3(0.12,0.95,0.49)) :
             vec3(0.04+0.12*saturate(n.y));
     }
-    if (inspecting(F_Dissolve)) albedoRoughness.rgb=kind==5 && enabled(F_Dissolve) ?
-        vec3(1.0-smoothstep(0.0,0.08,dissolve-scene.wind.w),dissolve,0) : vec3(0);
+    if (inspecting(F_Dissolve)) albedoRoughness.rgb=kind==5 ? dissolveView(dissolve,scene.wind.w) : vec3(0);
     motion = velocity(kind>=2 && kind<=4 ? p + vec3(aux.z,0,aux.w) : p,gl_FragCoord.xy / scene.size.xy);
 #endif
 }

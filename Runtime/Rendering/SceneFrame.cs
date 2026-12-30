@@ -23,6 +23,7 @@ public readonly record struct InstanceData(Matrix4x4 Model, Vector4 Tint, Vector
     public Vector2 Surface { get; init; }
     public Vector3 Emission { get; init; }
     public Matrix4x4 Previous { get; init; }
+    public float Dissolve { get; init; }
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -231,6 +232,7 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
             Surface = new(material?.Surface == SurfaceModel.Mirror ? 0 : material?.Roughness ?? 0.55f,
                 material?.Surface is SurfaceModel.Metal or SurfaceModel.Mirror ? 1 : 0),
             Emission = material?.Emission ?? default,
+            Dissolve = Coast?.On(RenderFeature.Dissolve) == true ? Math.Clamp(material?.Dissolve ?? 0, 0, 1) : 0,
         };
         if (!transparent && (Trace != null || Coast?.Rays == true))
         {

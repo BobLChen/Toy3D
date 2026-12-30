@@ -12,7 +12,7 @@
 
 [FilmCases](Rendering/FilmCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --film` 验证 LUT 导入、曝光直方图、焦平面、成像通道、时域历史和插帧帧序。追加空目录可导出画面。另用 `--dlss` 强制检查本机 NGX 实际评估。
 
-[ParticleCases](Rendering/ParticleCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --particles` 检查 CPU 轨迹、GPU 状态和暂停、流体投影、密集分箱、透明乱序、遮挡和调试开关。可追加空目录导出画面。
+[ParticleCases](Rendering/ParticleCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --particles` 检查 CPU 轨迹、GPU 状态和暂停、流体投影、密集分箱、透明乱序、遮挡和调试开关。同一命令的 [EffectCases](Rendering/EffectCases.cs) 读取拖尾几何，核对深度软化曲线、遮挡、流动场、噪声和光栅及光追阴影中的材质溶解。可追加空目录导出画面。
 
 [OceanCases](Rendering/OceanCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --ocean` 检查频谱共轭性、直接离散傅里叶求和、Gerstner 位移与坡度、泡沫平流与衰减、界面吸收和全反射。可追加空目录导出画面。
 

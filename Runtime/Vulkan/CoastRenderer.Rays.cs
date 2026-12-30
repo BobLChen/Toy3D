@@ -69,7 +69,8 @@ internal sealed unsafe partial class CoastRenderer
                 foreach (var index in obj.Mesh.Indices.AsSpan(part.FirstIndex, part.IndexCount))
                 {
                     var v = Vector3.Transform(obj.Mesh.Vertices[index].Position, obj.Instance.Model) - _world.Origin;
-                    vertices[cursor++] = new(v, tint);
+                    vertices[cursor] = new(v, cursor % 3 == 1 ? obj.Instance.Dissolve : tint);
+                    cursor++;
                 }
             }
             Write(_rays.Vertices, MemoryMarshal.AsBytes(vertices.AsSpan()), (ulong)vertexCount * 16);

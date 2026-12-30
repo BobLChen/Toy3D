@@ -20,7 +20,9 @@ void main()
             VertexData v=geometry(item,kind,i);
             vec3 color=kind==0u ? mix(vec3(0.17,0.14,0.11),vec3(0.14,0.19,0.04),v.normalBlend.w) : v.tint.rgb;
             uint rgb=packUnorm4x8(vec4(color,0));
-            points.vertices[start+i]=vec4(v.positionKind.xyz,float(rgb));
+            // Each triangle stores tint in vertex 0 and the dissolve selector in vertex 1.
+            float attributeValue=i%3u==1u ? (kind==5u ? -1.0 : 0.0) : float(rgb);
+            points.vertices[start+i]=vec4(v.positionKind.xyz,attributeValue);
         }
     }
 }

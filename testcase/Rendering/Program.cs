@@ -27,6 +27,7 @@ if (args is ["--particles"] or ["--particles", _])
 {
     Measure("Particle and trail sampling", ParticleCases.Cpu);
     Measure("Particles, fluid and transparency", () => ParticleCases.Gpu(args.Length == 2 ? args[1] : null));
+    Measure("Ribbon, intersections and material effects", () => EffectCases.Run(args.Length == 2 ? args[1] : null));
     return;
 }
 

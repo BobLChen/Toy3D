@@ -170,5 +170,9 @@ public sealed class CoastEffects : Component
     [EngineProperty] public bool Trails { get; set; } = true;
     [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float Dissolve { get; set; }
     [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float Distortion { get; set; } = 0.25f;
+    [EngineProperty] public Vector3 DistortionSource { get; set; } = new(-10, 18.87f, -18);
+    [EngineProperty(Minimum = 0.01, Maximum = 50, Step = 0.05)] public float DistortionRadius { get; set; } = 2;
+    [EngineProperty(Minimum = -5, Maximum = 5, Step = 0.01)] public float FlowSpeed { get; set; } = 0.34f;
+    [EngineProperty(Minimum = 0.05, Maximum = 16, Step = 0.05)] public float NoiseFrequency { get; set; } = 1;
     [EngineProperty] public Vector2 Wind { get; set; } = new(2, 0.6f);
 }

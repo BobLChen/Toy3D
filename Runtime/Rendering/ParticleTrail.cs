@@ -22,7 +22,9 @@ internal sealed class ParticleTrail
         if (!float.IsFinite(now) || !float.IsFinite(position.LengthSquared()) || !float.IsFinite(lifetime) || lifetime <= 0)
             throw new ArgumentException("Trail position, time and lifetime must be finite with a positive lifetime.");
         if (_count > 0 && (now < Time(0) || Vector3.DistanceSquared(position, Point(0)) > 9)) Reset();
-        while (_count > 0 && now - Time(_count - 1) > lifetime) _count--;
+        // Compare timestamps in the same representation used when seeding a full-length strip.
+        float cutoff = now - lifetime;
+        while (_count > 0 && Time(_count - 1) < cutoff) _count--;
         bool keep = _count == 1 || _count > 1 && (now - Time(1) >= lifetime / (Capacity - 1) ||
             Vector3.DistanceSquared(position, Point(1)) >= 0.12f * 0.12f);
         if (_count == 0 || keep && now > Time(0))

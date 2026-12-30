@@ -38,21 +38,29 @@ float softness(float distance)
     return enabled(F_SoftParticle) ? smoothstep(0.0,scene.particles.z,distance) : 1.0;
 }
 
-vec2 distortion(vec2 uv)
+vec2 distortion(vec2 uv,float depth)
 {
-    vec2 lamp=project(vec3(-10,18.87,-18)-scene.origin.xyz);
-    float heat=1.0-smoothstep(0.0,0.047,length(uv-lamp));
-    vec2 warp=vec2(noise2(uv*146.0+scene.eyeTime.w),noise2(uv*112.0-scene.eyeTime.w))-0.5;
-    return warp*heat*scene.wind.z;
+    if (scene.wind.z<=0.0) return vec2(0);
+    vec4 clip=scene.vp*vec4(scene.distortion.xyz,1);
+    if (clip.w<=0.0) return vec2(0);
+    float distance=length(scene.distortion.xyz-scene.eyeTime.xyz);
+    float radius=scene.distortion.w;
+    float coverage=smoothstep(distance-radius,distance,depth);
+    vec2 p=(uv-(clip.xy/clip.w*0.5+0.5))*scene.size.xy/scene.size.y;
+    float heat=1.0-smoothstep(0.0,0.5*radius*scene.fieldParameters.w/clip.w,length(p));
+    if (heat*coverage==0.0) return vec2(0);
+    vec2 warp=vec2(noise2(noiseCoordinates(uv*146.0+scene.eyeTime.w)),
+                   noise2(noiseCoordinates(uv*112.0-scene.eyeTime.w)))-0.5;
+    return warp*heat*coverage*scene.wind.z;
 }
 
 float flowNoise(vec2 uv)
 {
     vec2 v=flowMap(uv)*0.14;
-    float first=fract(scene.eyeTime.w*0.34);
+    float first=fract(scene.eyeTime.w*scene.fieldParameters.x);
     float second=fract(first+0.5);
     float weight=abs(first*2.0-1.0);
-    return mix(noise2((uv-first*v)*37.0),noise2((uv-second*v)*37.0),weight);
+    return mix(noise2(noiseCoordinates((uv-first*v)*37.0)),noise2(noiseCoordinates((uv-second*v)*37.0)),weight);
 }
 
 vec3 inspectField(vec2 uv)
@@ -65,7 +73,7 @@ vec3 inspectField(vec2 uv)
         return sprite.rgb*sprite.a;
     }
     if (inspecting(F_FlowMap)) return vec3(0.5+0.5*flowMap(uv),flowNoise(uv));
-    if (inspecting(F_Noise)) return vec3(fbm(uv*9.0+scene.simulation.x*0.03125));
+    if (inspecting(F_Noise)) return vec3(fbm(noiseCoordinates(uv*9.0)));
     if (inspecting(F_VectorField)) return 0.5+0.5*vectorField(vec3(uv,fract(scene.eyeTime.w*0.03125)));
     if (inspecting(F_FluidSimulation) && scene.fx.z>0.0)
     {
@@ -90,7 +98,7 @@ void main()
         imageStore(surfaceColor,p,vec4(inspectField(uv),s.a));
         return;
     }
-    vec2 warp=distortion(uv);
+    vec2 warp=distortion(uv,s.a);
     if (inspecting(F_Distortion))
     {
         imageStore(surfaceColor,p,vec4(abs(warp)*32.0,length(warp)*16.0,s.a));
@@ -100,7 +108,7 @@ void main()
     {
         ivec2 q=clamp(p+ivec2(round(warp*8.0)),ivec2(0),ivec2(scene.size.xy)-1);
         vec4 sampleColor=imageLoad(fogColor,q);
-        if (sampleColor.a>=s.a*0.94) s.rgb=sampleColor.rgb;
+        if (abs(sampleColor.a-s.a)<max(0.12,s.a*0.06)) s.rgb=sampleColor.rgb;
     }
     vec4 sum=vec4(0);
     float transmittance=1.0;
@@ -109,24 +117,39 @@ void main()
         sum=min(imageLoad(waterColor,p),vec4(65504));
         transmittance=enabled(F_OIT) ? exp(-texelFetch(colorMap,p,0).r) : 1.0-sum.a;
     }
+    uint base=tileStart(p/16);
+    float stop=s.a;
+    if (enabled(F_SoftParticle) && (draws.values[base]>0u || scene.fx.z>0.0))
+    {
+        // Restore the unquantized surface distance. Retain a nearer water interface from the ocean pass.
+        float z=texelFetch(depthMap,p,0).r;
+        if (z<1.0)
+        {
+            float opaque=length(worldAt(uv,z)-scene.eyeTime.xyz);
+            if (opaque<=stop*1.001) stop=opaque;
+        }
+    }
     vec2 pixel=vec2(p)+0.5;
+    vec3 diagnostic=vec3(0);
     if (scene.fx.z>0.0 && (!debug || inspecting(F_OIT) || inspecting(F_SoftParticle)))
     {
         vec3 origin=scene.emitter.xyz-scene.origin.xyz;
         vec3 ray=rayAt(uv);
         float t=abs(ray.z)<1e-6 ? -1.0 : (origin.z-scene.eyeTime.z)/ray.z;
         vec2 pos=(scene.eyeTime.xy+ray.xy*t-origin.xy)/8.0+vec2(0.25,0.024);
-        if (t>0.0 && t<s.a && all(greaterThanEqual(pos,vec2(0))) && all(lessThan(pos,vec2(1))))
+        if (t>0.0 && t<stop && all(greaterThanEqual(pos,vec2(0))) && all(lessThan(pos,vec2(1))))
         {
             ivec2 q=ivec2(pos*128.0);
             vec4 smoke=simulation.values[q.x+q.y*128];
-            float alpha=smoke.z*0.64*softness(s.a-t);
+            float fade=softness(stop-t);
+            float detail=enabled(F_FlowMap) ? 0.75+0.5*flowNoise(pos) : 1.0;
+            float alpha=smoke.z*detail*0.64*fade;
+            if (inspecting(F_SoftParticle) && enabled(F_SoftParticle) && smoke.z>0.001)
+                diagnostic=vec3(1.0-fade,fade,smoke.z);
             vec3 color=vec3(0.26,0.25,0.23)*keyLight()*0.28+smoke.w*vec3(0.2,0.087,0.03);
             blend(sum,transmittance,color,alpha,t);
         }
     }
-    uint base=tileStart(p/16);
-    vec3 diagnostic=vec3(0);
     // Iterate only occupied words. IDs are stable regardless of the order in which workgroups emitted them.
     for (uint group=0u;group<9u;group++)
     {
@@ -145,13 +168,18 @@ void main()
                 if ((inspecting(F_GPUParticle) || inspecting(F_ComputeParticles)) && cpu) continue;
                 vec4 line=simulation.values[SPRITE_BASE+id*2u];
                 vec4 shape=simulation.values[SPRITE_BASE+id*2u+1u];
-                if (shape.w>s.a) continue;
+                float depth=shape.w;
                 vec2 local;
                 float coverage;
                 if (shape.x<0.0)
                 {
                     vec2 coord;
-                    if (!ribbonUV(id-GPU_COUNT,pixel,coord)) continue;
+                    float clipDepth;
+                    if (!ribbonUV(id-GPU_COUNT,pixel,coord,clipDepth)) continue;
+                    vec3 forward=vec3(scene.vp[0].w,scene.vp[1].w,scene.vp[2].w);
+                    if (dot(forward,forward)>0.5)
+                        depth=clipDepth/max(0.001,dot(forward,rayAt(uv)));
+                    if (depth>stop) continue;
                     local=vec2(coord.x*2.0-1.0,0);
                     coverage=1.0-local.x*local.x;
                     if (inspecting(F_Ribbon)) diagnostic=max(diagnostic,vec3(coord,0.35));
@@ -163,8 +191,8 @@ void main()
                     local=(pixel-line.xy-along*d)/shape.x;
                     coverage=1.0-dot(local,local);
                 }
-                if (coverage<=0.0) continue;
-                float fade=softness(s.a-shape.w);
+                if (depth>stop || coverage<=0.0) continue;
+                float fade=softness(stop-depth);
                 float alpha=shape.y*coverage*fade;
                 vec3 color;
                 if (id<SPRAY_COUNT)
@@ -192,7 +220,7 @@ void main()
                     vec3 v=simulation.values[PARTICLE_BASE+id*2u+1u].xyz;
                     diagnostic=max(diagnostic,vec3(0.5+0.2*v.x,0.5+0.05*v.y,shape.z));
                 }
-                blend(sum,transmittance,color,alpha,shape.w);
+                blend(sum,transmittance,color,alpha,depth);
             }
         }
     }

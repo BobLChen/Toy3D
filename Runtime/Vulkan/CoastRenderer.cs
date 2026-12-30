@@ -65,7 +65,7 @@ internal sealed unsafe partial class CoastRenderer
         public uint Low, Mid, High, Reserved;
         public uint Debug, Mip, Paths, Passes;
         public Vector4 Streaming, LightParameters, Atmosphere, Precipitation, Absorption, WaveParameters;
-        public Vector4 Emitter, Particles, Simulation, Film, Grading;
+        public Vector4 Emitter, Particles, Simulation, Film, Grading, Distortion, FieldParameters;
     }
 
     public static Extent2D InternalSize(CoastFrame frame, Extent2D display)
@@ -478,6 +478,9 @@ internal sealed unsafe partial class CoastRenderer
                 coast.On(RenderFeature.Dissolve) ? fx?.Dissolve ?? 0 : 0),
             Fx = new(gpu && fx?.Spray == true ? 1 : 0, cpu ? 1 : 0, _graph.Features.Smoke ? 1 : 0,
                 fx?.Trails == true && coast.On(RenderFeature.Trail) ? 1 : 0),
+            Distortion = new((fx?.DistortionSource ?? default) - origin, Math.Clamp(fx?.DistortionRadius ?? 2, 0.01f, 50)),
+            FieldParameters = new(Math.Clamp(fx?.FlowSpeed ?? 0.34f, -5, 5), Math.Clamp(fx?.NoiseFrequency ?? 1, 0.05f, 16),
+                hardware && frame.TraceObjects.Exists(item => item.Instance.Dissolve > 0) ? 1 : 0, MathF.Abs(projection.M22)),
             Emitter = new(fx?.Emitter ?? default, Math.Clamp(fx?.RibbonWidth ?? 0.036f, 0.003f, 0.2f)),
             Particles = new(_cpuSegments, Math.Clamp(fx?.SprayCount ?? 0, 0, 1024),
                 Math.Clamp(fx?.SoftDistance ?? 0.34f, 0.01f, 2), Math.Clamp(fx?.FieldStrength ?? 0, 0, 4)),

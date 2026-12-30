@@ -16,6 +16,8 @@ Shader "Toy3D/CoastObject"
             layout(location = 6) in vec4 column3;
             layout(location = 7) in vec4 tint;
             layout(location = 8) in vec2 tiling;
+            layout(location = 15) in float amount;
+            layout(location = 7) flat out float dissolve;
         #ifndef SHADOW
             layout(location = 9) in vec2 material;
             layout(location = 10) in vec3 emission;
@@ -39,6 +41,7 @@ Shader "Toy3D/CoastObject"
                 direction = normalize(transpose(inverse(mat3(model)))*normal);
                 texcoord = uv*tiling;
                 color = tint;
+                dissolve = amount;
             #ifdef SHADOW
                 gl_Position = scene.lightVP[cmd.value.y]*vec4(point,1);
             #else
@@ -61,6 +64,7 @@ Shader "Toy3D/CoastObject"
             layout(location = 1) in vec3 direction;
             layout(location = 2) in vec2 texcoord;
             layout(location = 3) in vec4 color;
+            layout(location = 7) flat in float dissolve;
             layout(set = 1, binding = 0) uniform sampler2D albedo;
         #ifndef SHADOW
             layout(location = 6) in vec3 oldPoint;
@@ -74,6 +78,12 @@ Shader "Toy3D/CoastObject"
         #endif
             void main()
             {
+                float mask=1.0;
+                if (dissolve>0.0 || inspecting(F_Dissolve))
+                {
+                    mask=dissolveMask(point+scene.origin.xyz);
+                    if (removed(mask,dissolve)) discard;
+                }
                 vec4 sampleColor = color * texture(albedo,texcoord);
             #ifdef TRANSPARENT
                 float alpha=saturate(sampleColor.a);
@@ -104,6 +114,7 @@ Shader "Toy3D/CoastObject"
             #ifdef FORWARD
                 base.rgb = forwardLight(point,base,orientation);
             #endif
+                if (inspecting(F_Dissolve)) base.rgb=dissolveView(mask,dissolve);
                 motion = velocity(scene.jitter.w>0.0 ? point : oldPoint,gl_FragCoord.xy/scene.size.xy);
             #endif
             #endif

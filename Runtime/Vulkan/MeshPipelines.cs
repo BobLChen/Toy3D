@@ -104,6 +104,7 @@ internal sealed class MeshPipelines : IDisposable
                 (8, Format.R32G32Sfloat) => 80,
                 (9, Format.R32G32Sfloat) => 88,
                 (10, Format.R32G32B32Sfloat) => 96,
+                (15, Format.R32Sfloat) => 172,
                 (>= 11 and <= 14, Format.R32G32B32A32Sfloat) => 108 + 16 * (v.Location - 11),
                 _ => throw new InvalidDataException($"Unexpected mesh vertex input at {v.Location}."),
             },
