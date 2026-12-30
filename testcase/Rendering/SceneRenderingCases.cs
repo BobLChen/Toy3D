@@ -174,6 +174,52 @@ internal static class SceneRenderingCases
         Check(demo.Hits > 0 && ball.Transform.Position.Z < 2);
     }
 
+    public static void Fabric(string? directory)
+    {
+        const int w = 1280, h = 720;
+        using var world = SceneWorld.Load("Examples/Physics/Assets/Fabric.toy3d");
+        using var assets = new AssetManager();
+        using var frame = new SceneFrame(assets);
+        using var gpu = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
+        using var target = new FloatRenderTarget(gpu, w, h);
+        using var engine = new Toy3D.Core.EngineHost();
+        var cloth = world.Nodes.Select(n => n.Get<Cloth>()).Single(c => c != null)!;
+        var wall = world.Nodes.Select(n => n.Get<Breakable>()).Single(c => c != null)!;
+        Vector4[] Draw(string name)
+        {
+            frame.Build(world, (float)w / h);
+            var pixels = target.DrawScene(frame, 4).ToArray();
+            Check(pixels.All(p => float.IsFinite(p.LengthSquared()) && p.W == 1));
+            if (directory != null) VisibilityCases.Save(directory, name, pixels, w, h);
+            return pixels;
+        }
+        var editor = Draw("rest");
+        engine.Add(new SceneSimulation(world, assets));
+        engine.Start();
+        var pinned = cloth.Positions[0];
+        var before = Draw("hanging");
+        int initialMismatch = 0;
+        for (int i = 0; i < editor.Length; i++)
+            if (Vector4.DistanceSquared(editor[i], before[i]) > 0.025f) initialMismatch++;
+        Check(initialMismatch < w * h / 100);
+        for (int i = 0; i < 50; i++) engine.Tick(1.0 / 60);
+        var after = Draw("fracture");
+        Check(wall.Broken && world.Nodes.Count(n => n.Parent == wall.Debris) == 36);
+        Check(cloth.Positions[0] == pinned && cloth.Positions[^1].Z > 0.5f);
+        int fabric = 0, debris = 0;
+        for (int i = 0; i < after.Length; i++)
+        {
+            if (Vector4.DistanceSquared(before[i], after[i]) <= 0.025f) continue;
+            if (i % w < w * 0.43) fabric++;
+            if (i % w > w * 0.55) debris++;
+        }
+        Console.WriteLine($"[Fabric] {gpu.DeviceName} · {fabric} changed pixels on left, {debris} on right");
+        Check(fabric > 5000 && debris > 10000);
+        for (int i = 50; i < 180; i++) engine.Tick(1.0 / 60);
+        Draw("fragments");
+        Check(world.Nodes.Where(n => n.Parent == wall.Debris).All(n => n.World.Translation.Y > 0.1f));
+    }
+
     public static void RoundTrip()
     {
         using var scene = new SceneWorld();

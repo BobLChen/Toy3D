@@ -90,10 +90,11 @@ internal sealed class StudioOverlay(Workspace host, StudioSession studio, bool g
             var low = new Vector3(-0.5f);
             var high = new Vector3(0.5f);
             if (filter.Shape == Primitive.Plane) low.Y = high.Y = 0;
-            if (filter.Shape == Primitive.Triangle) low.Z = high.Z = 0;
-            if (filter.Shape == Primitive.Imported)
+            if (filter.Shape is Primitive.Triangle or Primitive.Quad) low.Z = high.Z = 0;
+            if (filter.Shape == Primitive.Imported || filter.Deformed != null)
             {
-                if (!studio.Frame.TryGetMesh(filter.Mesh, out var mesh)) continue;
+                var mesh = filter.Deformed;
+                if (mesh == null && !studio.Frame.TryGetMesh(filter.Mesh, out mesh)) continue;
                 low = mesh.Bounds[0].Min;
                 high = mesh.Bounds[0].Max;
                 foreach (var part in mesh.Bounds)

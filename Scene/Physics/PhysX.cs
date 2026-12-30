@@ -34,7 +34,7 @@ internal static class PhysX
         Options Flags, uint Layer, int Mask);
 
     [StructLayout(LayoutKind.Sequential)]
-    internal readonly record struct Contact(uint First, uint Second, Notification Flags, Vector3 Point, Vector3 Normal);
+    internal readonly record struct Contact(uint First, uint Second, Notification Flags, Vector3 Point, Vector3 Normal, Vector3 Impulse);
 
     [StructLayout(LayoutKind.Sequential)]
     internal readonly record struct Hit(uint Id, float Distance, Vector3 Point, Vector3 Normal);
@@ -69,7 +69,7 @@ internal static class PhysX
     [DllImport(Library)] internal static extern void pxApply(nint actor, in Forces forces);
     [DllImport(Library)] internal static extern int pxStep(World world, float seconds);
     [DllImport(Library)] internal static extern int pxRead(nint actor, out State state);
-    [DllImport(Library)] internal static extern void pxEvent(World world, int index, out Contact contact);
+    [DllImport(Library)] internal static extern void pxContactEvent(World world, int index, out Contact contact);
     [DllImport(Library)] internal static extern nint pxConnect(World world, nint a, nint b, in JointData data);
     [DllImport(Library)] internal static extern int pxBroken(nint joint);
     [DllImport(Library)] internal static extern void pxDisconnect(World world, nint joint);

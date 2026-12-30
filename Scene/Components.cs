@@ -79,7 +79,7 @@ public sealed class Transform : Component
     }
 }
 
-public enum Primitive { Cube, Plane, Sphere, Triangle, Imported }
+public enum Primitive { Cube, Plane, Sphere, Triangle, Imported, Quad }
 
 [EngineType("MeshFilter")]
 public sealed class MeshFilter : Component

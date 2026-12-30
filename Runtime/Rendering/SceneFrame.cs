@@ -199,9 +199,9 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
             var transform = node.World;
             if (Coast != null && renderer.StreamWithWorld &&
                 !_stream.Include(node.Id, transform.Translation, filter, renderer, Coast.Rays)) continue;
-            var mesh = filter.Shape == Primitive.Imported
-                ? filter.Deformed ?? _models.Get(filter.Mesh, _generation, assets, static (a, id) => a.AcquireMesh(id))
-                : Primitives.Get(filter.Shape);
+            var mesh = filter.Deformed ?? (filter.Shape == Primitive.Imported
+                ? _models.Get(filter.Mesh, _generation, assets, static (a, id) => a.AcquireMesh(id))
+                : Primitives.Get(filter.Shape));
             if (filter.Submesh >= mesh.Parts.Length || filter.Submesh < -1)
                 throw new InvalidDataException("Submesh outside model.");
             if (emitter != null)

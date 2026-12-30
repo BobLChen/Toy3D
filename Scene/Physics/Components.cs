@@ -5,8 +5,9 @@ namespace Toy3D.Scenes;
 
 public enum ColliderShape { Box, Sphere, Capsule, TriangleMesh, ConvexHull }
 
-/// <summary>Point and inward normal describe the first contact. Exits and triggers carry zero vectors.</summary>
-public readonly record struct Collision(Collider Other, bool IsTrigger, Vector3 Point, Vector3 Normal);
+/// <summary>Point and inward normal describe the first contact. Impulse sums normal impulses on this body in N·s.
+/// Exits and triggers carry zero vectors.</summary>
+public readonly record struct Collision(Collider Other, bool IsTrigger, Vector3 Point, Vector3 Normal, Vector3 Impulse = default);
 public readonly record struct RaycastHit(Collider Collider, float Distance, Vector3 Point, Vector3 Normal);
 
 /// <summary>A shape is static unless the same node has an enabled rigid body. Dimensions are in local metres.</summary>

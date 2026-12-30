@@ -20,7 +20,7 @@ public sealed partial class PhysicsWorld
         public MeshKey? Mesh;
     }
 
-    private readonly record struct Notice(Collider A, Collider B, bool Enter, bool Trigger, Vector3 Point, Vector3 Normal);
+    private readonly record struct Notice(Collider A, Collider B, bool Enter, bool Trigger, Vector3 Point, Vector3 Normal, Vector3 Impulse = default);
 
     private readonly List<Collider> _sources = [];
     private readonly Dictionary<Collider, Actor> _actors = [];
@@ -131,7 +131,7 @@ public sealed partial class PhysicsWorld
             foreach (var actor in _dynamic) ReadBack(actor);
             for (int i = 0; i < count; i++)
             {
-                pxEvent(_native, i, out var contact);
+                pxContactEvent(_native, i, out var contact);
                 Collect(contact);
             }
         }
@@ -139,8 +139,8 @@ public sealed partial class PhysicsWorld
         // User code may delete nodes or change components. No native enumeration is live at this point.
         foreach (var e in _notices)
         {
-            if (Available(e.A)) e.A.Notify(e.Enter, new(e.B, e.Trigger, e.Point, e.Normal));
-            if (Available(e.B)) e.B.Notify(e.Enter, new(e.A, e.Trigger, e.Point, -e.Normal));
+            if (Available(e.A)) e.A.Notify(e.Enter, new(e.B, e.Trigger, e.Point, e.Normal, e.Impulse));
+            if (Available(e.B)) e.B.Notify(e.Enter, new(e.A, e.Trigger, e.Point, -e.Normal, -e.Impulse));
         }
         _notices.Clear();
     }
@@ -154,7 +154,7 @@ public sealed partial class PhysicsWorld
         bool enter = (contact.Flags & Notification.Enter) != 0;
         bool trigger = (contact.Flags & Notification.Trigger) != 0;
         if (enter ? !_touching.TryAdd(key, trigger) : !_touching.Remove(key)) return;
-        _notices.Add(new(a.Collider, b.Collider, enter, trigger, contact.Point, contact.Normal));
+        _notices.Add(new(a.Collider, b.Collider, enter, trigger, contact.Point, contact.Normal, contact.Impulse));
     }
 
     private void Remove(Actor actor)

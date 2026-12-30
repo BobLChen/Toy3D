@@ -28,10 +28,10 @@ namespace
         float friction, sliding, restitution, mass, linearDamping, angularDamping;
         uint32_t shape, motion, flags, layer, mask;
     };
-    struct Contact { uint32_t first, second, flags; PxVec3 point, normal; };
+    struct Contact { uint32_t first, second, flags; PxVec3 point, normal, impulse; };
     struct Hit { uint32_t id; float distance; PxVec3 point, normal; };
     static_assert(sizeof(Pose) == 28 && sizeof(State) == 52 && sizeof(Definition) == 68);
-    static_assert(sizeof(Forces) == 48 && sizeof(Contact) == 36 && sizeof(Hit) == 32);
+    static_assert(sizeof(Forces) == 48 && sizeof(Contact) == 48 && sizeof(Hit) == 32);
 
     constexpr uint32_t Trigger = 1, DisableGravity = 2, Continuous = 4;
     constexpr uint32_t Kinematic = 2;
@@ -105,16 +105,19 @@ namespace
             {
                 const auto& pair = pairs[i];
                 if (pair.flags & (PxContactPairFlag::eREMOVED_SHAPE_0 | PxContactPairFlag::eREMOVED_SHAPE_1)) continue;
-                Contact contact{id(header.actors[0]), id(header.actors[1]), 0, PxVec3(0), PxVec3(0)};
+                Contact contact{id(header.actors[0]), id(header.actors[1]), 0, PxVec3(0), PxVec3(0), PxVec3(0)};
                 if (pair.events & PxPairFlag::eNOTIFY_TOUCH_FOUND)
                 {
                     contact.flags = Enter;
-                    PxContactPairPoint point;
-                    if (pair.extractContacts(&point, 1)) { contact.point = point.position; contact.normal = point.normal; }
+                    // contactCount is PxU8. Sum the solver impulses across the manifold.
+                    PxContactPairPoint points[256];
+                    const PxU32 n = pair.extractContacts(points, 256);
+                    if (n) { contact.point = points[0].position; contact.normal = points[0].normal; }
+                    for (PxU32 p = 0; p < n; ++p) contact.impulse += points[p].impulse;
                     record(contact);
                 }
                 if (pair.events & PxPairFlag::eNOTIFY_TOUCH_LOST)
-                    record({contact.first, contact.second, 0, PxVec3(0), PxVec3(0)});
+                    record({contact.first, contact.second, 0, PxVec3(0), PxVec3(0), PxVec3(0)});
             }
         }
 
@@ -125,7 +128,7 @@ namespace
                 const auto& pair = pairs[i];
                 if (pair.flags & (PxTriggerPairFlag::eREMOVED_SHAPE_TRIGGER | PxTriggerPairFlag::eREMOVED_SHAPE_OTHER)) continue;
                 const bool enter = pair.status == PxPairFlag::eNOTIFY_TOUCH_FOUND;
-                record({id(pair.triggerActor), id(pair.otherActor), enter ? Sensor | Enter : Sensor, PxVec3(0), PxVec3(0)});
+                record({id(pair.triggerActor), id(pair.otherActor), enter ? Sensor | Enter : Sensor, PxVec3(0), PxVec3(0), PxVec3(0)});
             }
         }
 
@@ -326,7 +329,7 @@ API int pxRead(PxRigidDynamic* body, State& state) noexcept
     return body->isSleeping() ? 1 : 0;
 }
 
-API void pxEvent(World* world, int index, Contact& contact) noexcept
+API void pxContactEvent(World* world, int index, Contact& contact) noexcept
 {
     if (index >= 0 && static_cast<size_t>(index) < world->events.size()) contact = world->events[index];
 }

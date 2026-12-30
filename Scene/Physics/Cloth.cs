@@ -1,0 +1,210 @@
+using System.Numerics;
+using Toy3D.Assets;
+using Toy3D.Core;
+using Toy3D.Core.Geometry;
+using Toy3D.Core.Reflection;
+
+namespace Toy3D.Scenes;
+
+public enum ClothPins { Top, Corners, Left, Free }
+
+/// <summary>World-space cloth on a local XY grid. XPBD distance constraints and one-way PhysX contacts.</summary>
+[EngineType("Cloth")]
+public sealed class Cloth : ScriptComponent
+{
+    [EngineProperty(Minimum = 2, Maximum = 48)] public int Columns { get; set; } = 16;
+    [EngineProperty(Minimum = 2, Maximum = 48)] public int Rows { get; set; } = 12;
+    [EngineProperty] public ClothPins Pins { get; set; }
+    [EngineProperty(Minimum = 1, Maximum = 16)] public int Iterations { get; set; } = 6;
+    [EngineProperty(Minimum = 0, Maximum = 1)] public float Damping { get; set; } = 0.04f;
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.00001)] public float Compliance { get; set; } = 0.00001f;
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.001)] public float BendCompliance { get; set; } = 0.005f;
+    [EngineProperty] public Vector3 Wind { get; set; } = new(0, 0, 4);
+    [EngineProperty(Minimum = 0, Maximum = 1)] public float Gust { get; set; } = 0.45f;
+    [EngineProperty(Minimum = 0, Maximum = 10)] public float GravityScale { get; set; } = 1;
+    [EngineProperty(Minimum = 0, Maximum = 1)] public float CollisionRadius { get; set; } = 0.02f;
+    [EngineProperty] public int CollisionLayers { get; set; } = -1;
+
+    private readonly record struct Link(int A, int B, float Length, bool Bend);
+    private readonly List<Link> _links = [];
+    private Vector3[] _positions = [], _previous = [];
+    private Vertex[] _vertices = [];
+    private uint[] _indices = [];
+    private float[] _lambda = [];
+    private bool[] _pinned = [];
+    private MeshFilter? _filter;
+    private int _width, _height;
+    private ClothPins _pins;
+    private float _seconds;
+    private bool _dirty;
+    public ReadOnlySpan<Vector3> Positions => _positions;
+
+    public override void Start() => Reset();
+
+    private void Validate()
+    {
+        if (Columns is < 2 or > 48 || Rows is < 2 or > 48 || !Enum.IsDefined(Pins) ||
+            Iterations is < 1 or > 16 || Damping is not (>= 0 and <= 1) || Compliance is not (>= 0 and <= 1) ||
+            BendCompliance is not (>= 0 and <= 1) || CollisionRadius is not (>= 0 and <= 1) ||
+            Gust is not (>= 0 and <= 1) || GravityScale is not (>= 0 and <= 10) || !(Wind.LengthSquared() <= 1e8f))
+            throw new InvalidDataException("Invalid cloth dimensions, constraints or forces.");
+    }
+
+    public void Reset()
+    {
+        Validate();
+        if (Node.Get<MeshFilter>() is not { Shape: Primitive.Quad } filter)
+            throw new InvalidDataException("Cloth requires a Quad mesh filter.");
+        _filter = filter;
+        _width = Columns + 1;
+        _height = Rows + 1;
+        _pins = Pins;
+        _seconds = 0;
+        int count = _width * _height;
+        _positions = new Vector3[count];
+        _previous = new Vector3[count];
+        _pinned = new bool[count];
+        _vertices = new Vertex[count];
+        _indices = new uint[Columns * Rows * 6];
+        _links.Clear();
+        var pose = Node.World;
+        for (int y = 0, it = 0; y < _height; y++)
+        for (int x = 0; x < _width; x++)
+        {
+            int i = y * _width + x;
+            _pinned[i] = Pins switch
+            {
+                ClothPins.Top => y == 0,
+                ClothPins.Corners => y == 0 && (x == 0 || x == Columns),
+                ClothPins.Left => x == 0,
+                _ => false,
+            };
+            var uv = new Vector2((float)x / Columns, (float)y / Rows);
+            _vertices[i] = new(Rest(uv), Vector3.UnitZ, uv);
+            _positions[i] = _previous[i] = Vector3.Transform(Rest(uv), pose);
+            if (x > 0) Join(i, i - 1);
+            if (y > 0) Join(i, i - _width);
+            if (x > 1) Join(i, i - 2, true);
+            if (y > 1) Join(i, i - 2 * _width, true);
+            if (x == 0 || y == 0) continue;
+            Join(i, i - _width - 1);
+            Join(i - 1, i - _width);
+            _indices[it++] = (uint)(i - _width - 1);
+            _indices[it++] = (uint)(i - 1);
+            _indices[it++] = (uint)(i - _width);
+            _indices[it++] = (uint)(i - _width);
+            _indices[it++] = (uint)(i - 1);
+            _indices[it++] = (uint)i;
+        }
+        _lambda = new float[_links.Count];
+        _dirty = true;
+        Upload();
+
+        void Join(int a, int b, bool bend = false)
+        {
+            if (!_pinned[a] || !_pinned[b])
+                _links.Add(new(a, b, Vector3.Distance(_positions[a], _positions[b]), bend));
+        }
+    }
+
+    private static Vector3 Rest(Vector2 uv) => new(uv.X - 0.5f, 0.5f - uv.Y, 0);
+
+    public override void FixedUpdate(in FrameTime time)
+    {
+        Validate();
+        if (_width != Columns + 1 || _height != Rows + 1 || _pins != Pins || _filter is not { IsAlive: true }) Reset();
+        float dt = (float)time.FixedDeltaSeconds;
+        _seconds += dt;
+        var pose = Node.World;
+        var gravity = Node.Scene.Settings.Gravity * GravityScale;
+        float damping = MathF.Pow(1 - Damping, dt * 60);
+        for (int i = 0; i < _positions.Length; i++)
+        {
+            if (_pinned[i])
+            {
+                _previous[i] = _positions[i] = Vector3.Transform(Rest(_vertices[i].UV), pose);
+                continue;
+            }
+            var p = _positions[i];
+            float wave = 1 + Gust * MathF.Sin(_seconds * 3 + p.X * 2 + p.Y);
+            _positions[i] += (p - _previous[i]) * damping + (gravity + Wind * wave) * (dt * dt);
+            _previous[i] = p;
+        }
+
+        Array.Clear(_lambda);
+        float stretch = Compliance / (dt * dt), bend = BendCompliance / (dt * dt);
+        for (int pass = 0; pass < Iterations; pass++)
+        for (int j = 0; j < _links.Count; j++)
+        {
+            int k = (pass & 1) == 0 ? j : _links.Count - j - 1;
+            var link = _links[k];
+            var delta = _positions[link.B] - _positions[link.A];
+            float length = delta.Length();
+            if (length < 1e-8f) continue;
+            float alpha = link.Bend ? bend : stretch;
+            int weight = _pinned[link.A] || _pinned[link.B] ? 1 : 2;
+            float change = (link.Length - length - alpha * _lambda[k]) / (weight + alpha);
+            _lambda[k] += change;
+            var correction = delta * (change / length);
+            if (!_pinned[link.A]) _positions[link.A] -= correction;
+            if (!_pinned[link.B]) _positions[link.B] += correction;
+        }
+        if (CollisionRadius > 0 && CollisionLayers != 0 && Node.Scene.Physics.Loaded) Collide();
+        _dirty = true;
+    }
+
+    private void Collide()
+    {
+        var sphere = QueryShape.Sphere(CollisionRadius);
+        var ignore = Node.Get<Collider>();
+        for (int i = 0; i < _positions.Length; i++)
+        {
+            if (_pinned[i]) continue;
+            var motion = _positions[i] - _previous[i];
+            float distance = motion.Length();
+            if (distance < 1e-7f) continue;
+            foreach (var hit in Node.Scene.Physics.Sweep(sphere, _previous[i], motion, CollisionLayers, false, ignore))
+            {
+                if (Vector3.Dot(hit.Normal, motion) >= 0) continue;
+                _positions[i] = _previous[i] + motion * (Math.Max(0, hit.Distance - 0.0005f) / distance);
+                _previous[i] = _positions[i];
+                break;
+            }
+        }
+    }
+
+    public override void LateUpdate(in FrameTime time)
+    {
+        if (_dirty) Upload();
+    }
+
+    private void Upload()
+    {
+        var inverse = Transform3.Inverse(Node.World);
+        for (int i = 0; i < _vertices.Length; i++)
+            _vertices[i] = _vertices[i] with { Position = Vector3.Transform(_positions[i], inverse) };
+        for (int i = 0; i < _vertices.Length; i++)
+        {
+            int x = i % _width;
+            var du = _vertices[x == Columns ? i : i + 1].Position - _vertices[x == 0 ? i : i - 1].Position;
+            var dv = _vertices[i < _width ? i : i - _width].Position -
+                _vertices[i + _width >= _vertices.Length ? i : i + _width].Position;
+            var n = Vector3.Cross(du, dv);
+            _vertices[i] = _vertices[i] with { Normal = n.LengthSquared() > 1e-12f ? Vector3.Normalize(n) : Vector3.UnitZ };
+        }
+        _filter!.Deformed = new(_vertices, _indices);
+        _dirty = false;
+    }
+
+    public override void Stop()
+    {
+        if (_filter != null) _filter.Deformed = null;
+        _filter = null;
+        _positions = _previous = [];
+        _vertices = [];
+        _pinned = [];
+        _indices = [];
+        _lambda = [];
+        _links.Clear();
+    }
+}

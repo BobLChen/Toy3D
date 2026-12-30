@@ -115,6 +115,11 @@ internal sealed partial class StudioInspector : StudioPanel
         Offer<Collider>();
         Offer<RigidBody>();
         Offer<Joint>();
+        offered.Add(typeof(Cloth));
+        offered.Add(typeof(Breakable));
+        if (nodes.All(n => n.Get<MeshFilter>()?.Shape is null or Primitive.Quad)) Offer<Cloth>();
+        if (nodes.All(n => n.Get<MeshFilter>()?.Shape is null or Primitive.Cube &&
+            n.Get<Collider>() is null or { Shape: ColliderShape.Box, IsTrigger: false, Enabled: true })) Offer<Breakable>();
         Offer<CharacterMotor>();
         Offer<Vehicle>();
         Offer<VehicleWheel>();
@@ -182,11 +187,19 @@ internal sealed partial class StudioInspector : StudioPanel
                     {
                         var collider = world.Add<Collider>(node);
                         if (node.Get<MeshFilter>()?.Shape == Primitive.Sphere) collider.Shape = ColliderShape.Sphere;
+                        if (node.Get<MeshFilter>()?.Shape == Primitive.Quad) collider.Size = new(1, 1, 0.04f);
                         if (node.Get<MeshFilter>()?.Shape == Primitive.Plane)
                         {
                             collider.Size = new(1, 0.1f, 1);
                             collider.Center = new(0, -0.05f, 0);
                         }
+                    }
+                    if (typeof(T) == typeof(Cloth) || typeof(T) == typeof(Breakable))
+                    {
+                        bool cloth = typeof(T) == typeof(Cloth);
+                        if (node.Get<MeshFilter>() == null) world.Add<MeshFilter>(node).Shape = cloth ? Primitive.Quad : Primitive.Cube;
+                        if (node.Get<MeshRenderer>() == null) world.Add<MeshRenderer>(node).Material = world.CreateMaterial(cloth ? "Cloth" : "Debris");
+                        if (!cloth && node.Get<Collider>() == null) world.Add<Collider>(node);
                     }
                     if (typeof(T) == typeof(ParticleEmitter))
                     {

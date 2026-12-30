@@ -287,6 +287,20 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(labels.Contains("Mass") && labels.Contains("Radius") && labels.Contains("Restitution"), "Physics properties");
         studio.Undo();
         studio.Undo();
+        foreach (var (kind, name) in new[] { ("Empty", "Cloth"), ("Cube", "Breakable") })
+        {
+            studio.Create(kind);
+            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+            var option = inspector.GetVisualDescendants().OfType<Button>().Where(b => b.ContextMenu != null)
+                .SelectMany(b => b.ContextMenu!.Items.OfType<MenuItem>()).Single(m => m.Header as string == name);
+            option.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var node = studio.Document.Selected.Single();
+            Check(node.Get<MeshRenderer>()?.Material != null && (kind == "Empty"
+                ? node.Get<Cloth>() != null && node.Get<MeshFilter>()?.Shape == Primitive.Quad
+                : node.Get<Breakable>() != null && node.Get<Collider>()?.Shape == ColliderShape.Box), name);
+            studio.Undo();
+            studio.Undo();
+        }
         Check(original.SequenceEqual(studio.World.Serialize()), "Undo physics edits");
 
         var id = studio.World.Nodes.Single(n => n.Name == "Striker").Id;

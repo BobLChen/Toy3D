@@ -10,6 +10,7 @@ public static class Primitives
     {
         Primitive.Triangle => Triangle.Value,
         Primitive.Plane => Plane.Value,
+        Primitive.Quad => Quad.Value,
         Primitive.Cube => Cube.Value,
         Primitive.Sphere => Sphere.Value,
         _ => throw new ArgumentOutOfRangeException(nameof(shape)),
@@ -22,6 +23,7 @@ public static class Primitives
         new(new(0, 0.5f, 0), Vector3.UnitZ, new(0.5f, 0)),
     ], [0, 1, 2]));
 
+    private static readonly Lazy<MeshData> Quad = new(() => Faces([Vector3.UnitZ], 0));
     private static readonly Lazy<MeshData> Plane = new(() => Faces([Vector3.UnitY], 0));
     private static readonly Lazy<MeshData> Cube = new(() =>
         Faces([Vector3.UnitY, -Vector3.UnitY, Vector3.UnitX, -Vector3.UnitX, Vector3.UnitZ, -Vector3.UnitZ], 0.5f));

@@ -12,6 +12,20 @@ dotnet run -c Release -- --physics
 
 ![第 38 个物理步的撞击画面](Impact.png)
 
+## 布料和破碎
+
+```powershell
+dotnet run -c Release -- --scene Examples/Physics/Assets/Fabric.toy3d
+```
+
+在 Editor 的 Physics 项目中打开 [Fabric.toy3d](Assets/Fabric.toy3d)，按播放。左侧布料用两个顶角固定在架子上，右侧球体撞碎墙板。下图来自 Vulkan 渲染测试的第 50 个物理步。
+
+![受风的幕布与碎裂的墙板](Fabric.png)
+
+- 给空对象或 Quad 添加 [Cloth](../../Scene/Physics/Cloth.cs)。初始布面位于本地 XY 平面，尺寸跟随初始缩放。Pins 选择固定上沿、两个顶角、左沿或自由下落。Wind 是世界坐标的加速度，Gust 控制阵风，Compliance 和 Bend Compliance 越小，约束越硬。Collision Radius 为 0 可关闭碰撞。每个方向支持 2 到 48 个网格单元。求解器在 CPU 上用 XPBD 距离约束处理拉伸、剪切和弯曲，用 PhysX 球体扫掠避开场景物体。碰撞只影响布料，未处理自碰撞和撕裂。读档时从初始布面重新求解。
+- 给空对象或带实心 Box 碰撞体的 Cube 添加 [Breakable](../../Scene/Physics/Breakable.cs)。首次接触时 Collision.Impulse 返回作用在本物体上的法向冲量向量和，单位为 N·s。Threshold 控制门槛，Impact Layers 过滤撞击来源。碎片数为 Columns × Rows × Layers，总数在 2 至 128 之间。碎片均分动态物体质量或 Static Mass，每片至少 1 g。Debris Seconds 为 0 时保留碎片，调用 `Repair()` 复原。读档可恢复碎片、速度和剩余存活时间。目前按盒子规则分块，不适用于任意三角网格。
+- `dotnet run --project testcase/Physics -c Release` 检查冲量、质量、碰撞、固定点、读档和回收。`dotnet run --project testcase/Rendering -c Debug -- --physics` 在 GPU 上检查开场、布料变化、墙板碎裂和原版撞击示例。
+
 ## 在 Editor 中配置
 
 ```powershell

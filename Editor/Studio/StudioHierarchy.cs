@@ -14,7 +14,7 @@ namespace Toy3D.Editor.Studio;
 
 internal sealed class StudioHierarchy : StudioPanel
 {
-    public static readonly string[] Kinds = ["Empty", "Cube", "Sphere", "Plane", "Triangle", "Camera", "Directional Light"];
+    public static readonly string[] Kinds = ["Empty", "Cube", "Sphere", "Plane", "Quad", "Triangle", "Camera", "Directional Light"];
     private Point _start;
     private Guid? _source;
     private bool _dragging;

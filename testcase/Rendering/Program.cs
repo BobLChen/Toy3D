@@ -19,6 +19,7 @@ if (args is ["--relay"] or ["--relay", _])
 if (args is ["--physics"] or ["--physics", _])
 {
     Measure("PhysX impact and Vulkan transform sync", () => SceneRenderingCases.Physics(args.Length == 2 ? args[1] : null));
+    Measure("Wind cloth and fractured panel rendered in Vulkan", () => SceneRenderingCases.Fabric(args.Length == 2 ? args[1] : null));
     return;
 }
 
@@ -241,7 +242,7 @@ static void Queue()
     material.Keywords = [];
     frame.Build(world, 1);
     Check(assets.ResidentCount == 1);
-    foreach (var shape in new[] { Primitive.Cube, Primitive.Sphere, Primitive.Plane, Primitive.Triangle })
+    foreach (var shape in new[] { Primitive.Cube, Primitive.Sphere, Primitive.Plane, Primitive.Quad, Primitive.Triangle })
     {
         var mesh = Primitives.Get(shape);
         Check(mesh.Indices.All(i => i < mesh.Vertices.Length));

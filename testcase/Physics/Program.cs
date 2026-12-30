@@ -798,6 +798,116 @@ Measure("Auto-discovered gameplay scripts, collision camera and late update", ()
     _ = scene.Serialize();
 });
 
+Measure("Contact impulses, breakable cells, expiry and repair", () =>
+{
+    using var scene = new SceneWorld();
+    var ground = Floor(scene);
+    var block = Shape(scene, new(0, 2, 0));
+    var body = block.Get<RigidBody>()!;
+    body.Mass = 2;
+    var collider = block.Get<Collider>()!;
+    var material = scene.CreateMaterial("Porcelain");
+    scene.Add<MeshFilter>(block);
+    var renderer = scene.Add<MeshRenderer>(block);
+    renderer.Material = material;
+    var fracture = scene.Add<Breakable>(block);
+    fracture.Columns = 3;
+    fracture.Rows = fracture.Layers = 2;
+    fracture.DebrisSeconds = 0.5f;
+    var up = Vector3.Zero;
+    var down = Vector3.Zero;
+    collider.Entered += c => up = c.Impulse;
+    ground.Entered += c => { if (c.Other == collider) down = c.Impulse; };
+    using var host = Play(scene);
+    for (int i = 0; i < 100 && !fracture.Broken; i++) host.Tick(Step);
+    Console.WriteLine($"[Impact] impulse {up} N·s, reaction {down} N·s");
+    Check(up.Y is > 9 and < 13 && up + down == default);
+    Check(fracture.Broken && !collider.Enabled && !renderer.Enabled && fracture.Debris is { IsAlive: true });
+    var fragments = scene.Nodes.Where(n => n.Parent == fracture.Debris).ToArray();
+    Check(fragments.Length == 12 && fragments.All(n => n.Get<MeshRenderer>()!.Material == material));
+    Check(Math.Abs(fragments.Sum(n => n.Get<RigidBody>()!.Mass) - 2) < 0.0001);
+    fracture.Fracture();
+    host.Tick(Step);
+    Check(scene.Physics.ActorCount == 13);
+    using (var load = SceneWorld.Deserialize(scene.Serialize()))
+    using (var replay = Play(load))
+    {
+        var restored = load.Find<Breakable>(fracture.Id)!;
+        Check(restored.Broken && restored.Debris?.Id == fracture.Debris?.Id && load.Physics.ActorCount == 13);
+        restored.Repair();
+        replay.Tick(Step);
+        Check(load.Nodes.Count == 2 && !restored.Broken && restored.Node.Get<MeshRenderer>()!.Enabled);
+    }
+    for (int i = 0; i < 32; i++) host.Tick(Step);
+    Check(fracture.Broken && fracture.Debris == null && scene.Physics.ActorCount == 1 && scene.Nodes.Count == 2);
+    fracture.Threshold = 1000;
+    fracture.Repair();
+    block.Transform.Position = new(0, 2, 0);
+    for (int i = 0; i < 90; i++) host.Tick(Step);
+    Check(!fracture.Broken && renderer.Enabled && collider.Enabled && scene.Physics.ActorCount == 2);
+    fracture.Fracture(new(0, 10, 0));
+    Check(scene.Nodes.Where(n => n.Parent == fracture.Debris).All(n => n.Get<RigidBody>()!.LinearVelocity.Y > 3));
+    scene.Delete(block);
+    host.Tick(Step);
+    Check(scene.Nodes.Count == 1 && scene.Physics.ActorCount == 1);
+    var invalid = scene.Add<Breakable>(ground.Node);
+    invalid.Rows = invalid.Columns = invalid.Layers = 8;
+    Reject<InvalidDataException>(() => host.Tick(Step));
+});
+
+Measure("Cloth suspension, wind, pinning, collisions and reset", () =>
+{
+    using var scene = new SceneWorld();
+    var floor = Floor(scene);
+    floor.Layer = 3;
+    var fabric = scene.CreateMesh(Primitive.Quad);
+    var filter = fabric.Get<MeshFilter>()!;
+    fabric.Transform.Position = new(0, 2, 0);
+    fabric.Transform.Scale = new(3, 2, 1);
+    var cloth = scene.Add<Cloth>(fabric);
+    cloth.Columns = 12;
+    cloth.Rows = 8;
+    cloth.Wind = new(0, 0, 8);
+    using (var host = Play(scene))
+    {
+        Check(filter.Deformed is { Vertices.Length: 117, Indices.Length: 576 });
+        var top = cloth.Positions[0];
+        for (int i = 0; i < 120; i++) host.Tick(Step);
+        Check(cloth.Positions[0] == top && top == new Vector3(-1.5f, 3, 0));
+        Check(cloth.Positions[^1].Z > 0.4f && cloth.Positions[^1].Y > 1);
+        Check(filter.Deformed!.Vertices.All(v => Math.Abs(v.Normal.LengthSquared() - 1) < 0.001f));
+        for (int i = 1; i < cloth.Positions.Length; i++)
+            if (i % 13 != 0) Check(Vector3.Distance(cloth.Positions[i], cloth.Positions[i - 1]) < 0.28f);
+        fabric.Transform.Position += Vector3.UnitX;
+        host.Tick(Step);
+        Check(cloth.Positions[0] == top + Vector3.UnitX);
+        cloth.Pins = ClothPins.Free;
+        cloth.Wind = default;
+        cloth.CollisionLayers = 1 << 3;
+        for (int i = 0; i < 150; i++) host.Tick(Step);
+        float lowest = cloth.Positions.ToArray().Min(p => p.Y);
+        Check(lowest is >= 0.019f and < 0.03f);
+        cloth.CollisionLayers = 1;
+        for (int i = 0; i < 40; i++) host.Tick(Step);
+        Check(cloth.Positions.ToArray().Min(p => p.Y) < -0.1f);
+        cloth.Enabled = false;
+        host.Tick(Step);
+        Check(filter.Deformed == null && cloth.Positions.IsEmpty);
+        cloth.Columns = 4;
+        cloth.Rows = 4;
+        cloth.Pins = ClothPins.Left;
+        cloth.Enabled = true;
+        host.Tick(Step);
+        Check(cloth.Positions.Length == 25 && cloth.Positions[0] == top + Vector3.UnitX);
+        cloth.Pins = ClothPins.Corners;
+        cloth.Reset();
+        Check(cloth.Positions[24].Y == 1);
+    }
+    Check(filter.Deformed == null);
+    cloth.Columns = 49;
+    Reject<InvalidDataException>(() => Play(scene));
+});
+
 internal sealed class MeshStore(Dictionary<Guid, byte[]> data) : IAssetStore
 {
     public int Opened;
