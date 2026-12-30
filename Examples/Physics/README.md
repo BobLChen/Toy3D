@@ -35,6 +35,25 @@ dotnet run -c Release -- --scene Examples/Physics/Assets/Fabric.toy3d
 - **Fracture Levels** 选择 1 到 4 级。设为 3 并按 2×2×1 分块时，物体先分成 4 块，每块可以再独立碎裂两次，最终最多 64 块。Child Threshold Scale 将上一级的冲量阈值按比例传给碎片。整个物体完全破碎后最多 256 块。子碎片继承材质、碰撞层、角速度和接触位置处的线速度。单独修复某一块只回收它的子碎片，主物体过期或修复时收回整组。[分级破碎测试](../../testcase/Physics/FractureCases.cs) 还包含 PhysX 自由落地导致的二次撞碎。
 - `dotnet run --project testcase/Physics -c Release` 检查冲量、质量、碰撞、固定点、读档和回收。`dotnet run --project testcase/Rendering -c Debug -- --physics` 在 GPU 上检查开场、布料变化、墙板碎裂和原版撞击示例。
 
+## 导入网格布料
+
+打开 [Pennant.toy3d](Assets/Pennant.toy3d) 并选中 **Sun pennant**。播放后按 **Cut center**，中间的共享边断开，两片旗面各自下落。**Reset cloth** 恢复初始网格。首次从命令行运行时先构建工程资源。
+
+```powershell
+dotnet run --project Tools/AssetBuilder -c Release -- Examples/Physics
+dotnet run -c Release -- --scene Examples/Physics/Assets/Pennant.toy3d
+```
+
+| 风吹旗帜 | 沿共享边剪开 |
+| --- | --- |
+| ![五种材质拼成的太阳旗](Pennant.png) | ![沿旗帜中线剪开后的运动](PennantCut.png) |
+
+给带静态 Imported Mesh Filter 的节点添加 [Cloth](../../Scene/Physics/Cloth.Imported.cs)。使用原有三角面、UV 和材质分区，所有分区参与求解。**Weld Seams** 根据端点位置完全相同、绕向相反的共享边合并模拟粒子，保留渲染接缝。若模型含有几何重合、应当彼此独立的布层，可以关闭它。模型需要绕向一致、无退化面的三角形，每条边最多接两个面。每个组件最多 32,768 个源顶点、8,192 个三角形、撕裂前 4,096 个模拟粒子。蒙皮或形态动画与布料需使用独立的 Mesh Filter。
+
+- Top 和 Left 以本地坐标的上边或左边为准。**Pin Band** 按包围盒高度或宽度的比例向内扩展固定区域。Corners 取最靠近两个上角的粒子。形变时固定点随节点移动。
+- 弯曲约束连接共享边两侧的对顶点。自动撕裂根据这两个顶点间的距离相对静止状态的伸长率判断。脚本调用 `cloth.CutSurface(Vector3.UnitX, cloth.RestCenter.X)`，按局部静止姿态中三角形中心与平面的关系选取已有边，不会在面内新增切线。
+- [项目资源测试](../../testcase/Assets/ClothMeshCases.cs) 使用 `--cloth` 检查烘焙、焊接、交叉剪切、法线、自动撕裂与资源释放。[Vulkan 测试](../../testcase/Rendering/SceneRenderingCases.cs) 使用 `--pennant` 检查真实画面、拾取与复原。
+
 ## 在 Editor 中配置
 
 ```powershell
@@ -79,4 +98,4 @@ shape.Entered += hit => Console.WriteLine(hit.Other.Node.Name);
 
 [原生接口](../../Scene/Physics/Native/Bridge.cpp) 将 SDK 静态链接进 `Toy3D.PhysX.dll`，通过 [C# 绑定](../../Scene/Physics/PhysX.cs) 按需加载。发布时带上该动态库和 `ThirdParty` 下的授权文件。没有活动碰撞体时无需创建原生场景。各播放实例共享进程级 SDK，独立管理物理场景和对象，最后一个实例退出时释放 SDK。使用 CPU 刚体。另见[网格碰撞、关节、车辆和多命中查询](../../PC.md#物理查询与约束)。
 
-两张配图由 [GPU 读回测试](../../testcase/Rendering/SceneRenderingCases.cs) 在 RTX 4080 上生成。复现命令见[物理测试说明](../../testcase/README.md)。
+场景配图由 [GPU 读回测试](../../testcase/Rendering/SceneRenderingCases.cs) 在 RTX 4080 上生成。复现命令见[物理测试说明](../../testcase/README.md)。

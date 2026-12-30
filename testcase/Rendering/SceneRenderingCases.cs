@@ -306,6 +306,52 @@ internal static class SceneRenderingCases
         Check(demo.Hits > 0 && ball.Transform.Position.Z < 2);
     }
 
+    public static void Pennant(string? directory)
+    {
+        const int w = 1080, h = 864;
+        var project = new ProjectPaths("Examples/Physics");
+        new Toy3D.Assets.Build.ProjectBuilder(project).Build();
+        using var assets = new AssetManager(project);
+        using var world = SceneWorld.Load(Path.Combine(project.Sources, "Pennant.toy3d"));
+        using var frame = new SceneFrame(assets);
+        using var gpu = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
+        using var target = new FloatRenderTarget(gpu, w, h);
+        using var engine = new Toy3D.Core.EngineHost();
+        var cloth = world.Nodes.Select(n => n.Get<Cloth>()).Single(c => c != null)!;
+        Vector4[] Draw(string name)
+        {
+            frame.Build(world, (float)w / h);
+            var pixels = target.DrawScene(frame, 4).ToArray();
+            Check(pixels.All(p => float.IsFinite(p.LengthSquared()) && p.W == 1));
+            if (directory != null) VisibilityCases.Save(directory, name, pixels, w, h);
+            return pixels;
+        }
+        var edit = Draw("source");
+        engine.Add(new SceneSimulation(world, assets));
+        engine.Start();
+        Check(cloth.Imported && cloth.Positions.Length == 1485);
+        var rest = Draw("pinned");
+        Check(frame.Pick(new(0.5f, 0.5f)) == cloth.Node.Id);
+        for (int i = 0; i < 55; i++) engine.Tick(1.0 / 60);
+        var live = Draw("pennant");
+        int points = cloth.Positions.Length;
+        int cut = cloth.CutSurface(Vector3.UnitX, cloth.RestCenter.X);
+        Check(cut > 20 && cloth.Positions.Length > points);
+        for (int i = 0; i < 35; i++) engine.Tick(1.0 / 60);
+        var split = Draw("cut");
+        cloth.Reset();
+        var reset = Draw("reset");
+        int Different(Vector4[] a, Vector4[] b)
+        {
+            int n = 0;
+            for (int i = 0; i < a.Length; i++) if (Vector4.DistanceSquared(a[i], b[i]) > 0.03f) n++;
+            return n;
+        }
+        int initial = Different(edit, rest), wind = Different(rest, live), torn = Different(live, split), restored = Different(rest, reset);
+        Console.WriteLine($"[Pennant] {gpu.DeviceName} · {cut} cut edges · pixels on start {initial}, wind {wind}, cut {torn}, reset {restored}");
+        Check(initial < w * h / 30 && wind > 10000 && torn > 5000 && restored < w * h / 100);
+    }
+
     public static void Fabric(string? directory)
     {
         const int w = 1280, h = 720;

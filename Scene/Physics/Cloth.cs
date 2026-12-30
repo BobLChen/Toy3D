@@ -8,7 +8,7 @@ namespace Toy3D.Scenes;
 
 public enum ClothPins { Top, Corners, Left, Free }
 
-/// <summary>World-space cloth on a local XY grid. XPBD distance constraints and one-way PhysX contacts.</summary>
+/// <summary>World-space cloth on a local XY grid or imported triangle surface. XPBD distance constraints and one-way PhysX contacts.</summary>
 [EngineType("Cloth")]
 public sealed partial class Cloth : ScriptComponent
 {
@@ -44,7 +44,7 @@ public sealed partial class Cloth : ScriptComponent
 
     private void Validate()
     {
-        if (Columns is < 2 or > 48 || Rows is < 2 or > 48 || !Enum.IsDefined(Pins) ||
+        if (Columns is < 2 or > 48 || Rows is < 2 or > 48 || !Enum.IsDefined(Pins) || PinBand is not (>= 0 and <= 1) ||
             Iterations is < 1 or > 16 || Damping is not (>= 0 and <= 1) || Compliance is not (>= 0 and <= 1) ||
             BendCompliance is not (>= 0 and <= 1) || CollisionRadius is not (>= 0 and <= 1) ||
             TearStrain is not (>= 0 and <= 10) || TearsPerStep is < 1 or > 32 ||
@@ -56,8 +56,10 @@ public sealed partial class Cloth : ScriptComponent
     public void Reset()
     {
         Validate();
-        if (Node.Get<MeshFilter>() is not { Shape: Primitive.Quad } filter)
-            throw new InvalidDataException("Cloth requires a Quad mesh filter.");
+        if (Node.Get<MeshFilter>() is not { Shape: Primitive.Quad or Primitive.Imported } filter || filter.Skin != null)
+            throw new InvalidDataException("Cloth requires a quad or a static imported mesh.");
+        _surface?.Dispose();
+        _surface = null;
         _filter = filter;
         _width = Columns + 1;
         _height = Rows + 1;
@@ -68,6 +70,11 @@ public sealed partial class Cloth : ScriptComponent
         _cut = [];
         _tearWork = null;
         _neighbors = [];
+        if (filter.Shape == Primitive.Imported)
+        {
+            LoadSurface(filter);
+            return;
+        }
         int count = _width * _height;
         _positions = new Vector3[count];
         _previous = new Vector3[count];
@@ -123,7 +130,8 @@ public sealed partial class Cloth : ScriptComponent
     public override void FixedUpdate(in FrameTime time)
     {
         Validate();
-        if (_width != Columns + 1 || _height != Rows + 1 || _pins != Pins || _filter is not { IsAlive: true }) Reset();
+        if (_width != Columns + 1 || _height != Rows + 1 || _pins != Pins || _filter is not { IsAlive: true } ||
+            (_surface == null ? _filter.Shape != Primitive.Quad : !_surface.Matches(this, _filter))) Reset();
         float dt = (float)time.FixedDeltaSeconds;
         _seconds += dt;
         var pose = Node.World;
@@ -133,7 +141,7 @@ public sealed partial class Cloth : ScriptComponent
         {
             if (_pinned[i])
             {
-                _previous[i] = _positions[i] = Vector3.Transform(Rest(_vertices[i].UV), pose);
+                _previous[i] = _positions[i] = Vector3.Transform(_surface?.Rest[i] ?? Rest(_vertices[i].UV), pose);
                 continue;
             }
             var p = _positions[i];
@@ -142,7 +150,11 @@ public sealed partial class Cloth : ScriptComponent
             _previous[i] = p;
         }
 
-        if (TearStrain > 0) Tear();
+        if (TearStrain > 0)
+        {
+            if (_surface == null) Tear();
+            else TearSurface();
+        }
         Array.Clear(_lambda);
         float stretch = Compliance / (dt * dt), bend = BendCompliance / (dt * dt);
         for (int pass = 0; pass < Iterations; pass++)
@@ -198,9 +210,9 @@ public sealed partial class Cloth : ScriptComponent
         var inverse = Transform3.Inverse(Node.World);
         for (int i = 0; i < _vertices.Length; i++)
             _vertices[i] = _vertices[i] with { Position = Vector3.Transform(_positions[i], inverse) };
-        if (TornEdges > 0) UpdateTornNormals();
+        if (TornEdges > 0 || _surface != null) UpdateTriangleNormals();
         else UpdateNormals();
-        _filter!.Deformed = new(_vertices, _indices);
+        _filter!.Deformed = _surface?.Render(_vertices) ?? new(_vertices, _indices);
         _dirty = false;
     }
 
@@ -221,6 +233,8 @@ public sealed partial class Cloth : ScriptComponent
     {
         if (_filter != null) _filter.Deformed = null;
         _filter = null;
+        _surface?.Dispose();
+        _surface = null;
         _positions = _previous = [];
         _vertices = [];
         _pinned = [];

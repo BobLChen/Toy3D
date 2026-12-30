@@ -178,7 +178,8 @@ internal sealed partial class StudioInspector
         {
             rows.Children.Add(Views.EditorUI.Row(6, ActionButton("Cut center", () => session.Guard(() =>
             {
-                curtain.Cut(curtain.Columns / 2, 0, curtain.Columns / 2, curtain.Rows);
+                if (curtain.Imported) curtain.CutSurface(System.Numerics.Vector3.UnitX, curtain.RestCenter.X);
+                else curtain.Cut(curtain.Columns / 2, 0, curtain.Columns / 2, curtain.Rows);
                 session.Redraw();
             })), ActionButton("Reset cloth", () => session.Guard(() =>
             {

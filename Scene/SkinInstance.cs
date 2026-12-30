@@ -147,6 +147,8 @@ internal sealed partial class SkinInstance : IDisposable
             clusters.TryGetValue(filter.Mesh, out var weights);
             byMesh.TryGetValue(filter.Mesh, out var elements);
             if (weights == null && elements == null) continue;
+            if (filter.Node.Get<Cloth>() is { Enabled: true })
+                throw new InvalidDataException("Cloth and skin or morph animation require separate mesh filters.");
             result.Add(new(assets, filter, weights ?? [], nodes, data, elements, definitions, channels, ref budget));
         }
     }

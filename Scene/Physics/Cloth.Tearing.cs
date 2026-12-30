@@ -22,6 +22,14 @@ public sealed partial class Cloth
     {
         public readonly int[] Parent = new int[size], Assigned = new int[size], Corners = new int[size], Source = new int[size];
         public readonly bool[] Used = new bool[size];
+
+        public int Root(int i)
+        {
+            while (Parent[i] != i) i = Parent[i] = Parent[Parent[i]];
+            return i;
+        }
+
+        public void Union(int a, int b) => Parent[Root(a)] = Root(b);
     }
 
     // Two interior seams per cell, numbered by the cell on the right (vertical) or below (horizontal).
@@ -40,6 +48,7 @@ public sealed partial class Cloth
     /// <summary>Open a straight segment along interior cell boundaries. Grid coordinates include both endpoints.</summary>
     public int Cut(int x0, int y0, int x1, int y1)
     {
+        if (_surface != null) throw new InvalidOperationException("Use CutSurface for an imported mesh.");
         if (_positions.Length == 0 || Columns != _width - 1 || Rows != _height - 1 || _pins != Pins)
             throw new InvalidOperationException("Initialize or reset the cloth before cutting.");
         if ((uint)x0 > Columns || (uint)x1 > Columns || (uint)y0 > Rows || (uint)y1 > Rows)
@@ -54,6 +63,16 @@ public sealed partial class Cloth
             for (int x = Math.Min(x0, x1); x < Math.Max(x0, x1); x++) Separate(Seam(x, y0, false));
         if (TornEdges != previous) { RebuildTornMesh(); Upload(); }
         return TornEdges - previous;
+    }
+
+    private static void Candidate(Span<(int Edge, float Load)> entries, ref int length, int edge, float load)
+    {
+        int at = length;
+        while (at > 0 && entries[at - 1].Load < load) at--;
+        if (at == entries.Length) return;
+        length = Math.Min(length + 1, entries.Length);
+        for (int i = length - 1; i > at; --i) entries[i] = entries[i - 1];
+        entries[at] = (edge, load);
     }
 
     private void Tear()
@@ -86,16 +105,6 @@ public sealed partial class Cloth
         float Squared(int a, int b) => Vector3.DistanceSquared(_positions[_indices[a]], _positions[_indices[b]]);
         float Horizontal(int i) => Math.Max(Squared(i, i + 2), Squared(i + 1, i + 5));
         float Vertical(int i) => Math.Max(Squared(i, i + 1), Squared(i + 2, i + 5));
-
-        static void Candidate(Span<(int Edge, float Load)> entries, ref int length, int edge, float load)
-        {
-            int at = length;
-            while (at > 0 && entries[at - 1].Load < load) at--;
-            if (at == entries.Length) return;
-            length = Math.Min(length + 1, entries.Length);
-            for (int i = length - 1; i > at; --i) entries[i] = entries[i - 1];
-            entries[at] = (edge, load);
-        }
     }
 
     // Each quad has four corners. A particle is shared only by corners still connected around
@@ -112,13 +121,13 @@ public sealed partial class Cloth
             int k = (y * Columns + x) * 4;
             if (x > 0 && !Open(Seam(x, y, true)))
             {
-                Union(k, k - 3);
-                Union(k + 2, k - 1);
+                work.Union(k, k - 3);
+                work.Union(k + 2, k - 1);
             }
             if (y > 0 && !Open(Seam(x, y, false)))
             {
-                Union(k, k - 4 * Columns + 2);
-                Union(k + 1, k - 4 * Columns + 3);
+                work.Union(k, k - 4 * Columns + 2);
+                work.Union(k + 1, k - 4 * Columns + 3);
             }
         }
 
@@ -132,7 +141,7 @@ public sealed partial class Cloth
         ReadOnlySpan<int> offsets = [0, 2, 1, 5];
         for (int i = 0; i < size; i++)
         {
-            int root = Root(i);
+            int root = work.Root(i);
             if (assigned[root] < 0)
             {
                 int original = (int)_indices[i / 4 * 6 + offsets[i % 4]];
@@ -193,14 +202,6 @@ public sealed partial class Cloth
         if (_lambda.Length < _links.Count) Array.Resize(ref _lambda, _links.Count + _links.Count / 4);
         _dirty = true;
 
-        int Root(int i)
-        {
-            while (parent[i] != i) i = parent[i] = parent[parent[i]];
-            return i;
-        }
-
-        void Union(int a, int b) => parent[Root(a)] = Root(b);
-
         void Join(int a, int b, bool bend = false)
         {
             if (!Neighbor(a, b, bend)) return;
@@ -220,7 +221,7 @@ public sealed partial class Cloth
         }
     }
 
-    private void UpdateTornNormals()
+    private void UpdateTriangleNormals()
     {
         for (int i = 0; i < _vertices.Length; i++) _vertices[i] = _vertices[i] with { Normal = default };
         for (int k = 0; k < _indices.Length; k += 3)

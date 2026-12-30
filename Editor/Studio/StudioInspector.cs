@@ -157,7 +157,7 @@ internal sealed partial class StudioInspector : StudioPanel
         Offer<Joint>();
         offered.Add(typeof(Cloth));
         offered.Add(typeof(Breakable));
-        if (nodes.All(n => n.Get<MeshFilter>()?.Shape is null or Primitive.Quad)) Offer<Cloth>();
+        if (nodes.All(n => n.Get<MeshFilter>()?.Shape is null or Primitive.Quad or Primitive.Imported)) Offer<Cloth>();
         if (nodes.All(n => n.Get<MeshFilter>()?.Shape is null or Primitive.Cube &&
             n.Get<Collider>() is null or { Shape: ColliderShape.Box, IsTrigger: false, Enabled: true })) Offer<Breakable>();
         Offer<CharacterMotor>();
@@ -281,6 +281,8 @@ internal sealed partial class StudioInspector : StudioPanel
                 "Clip" or "MovingClip" => player.BlendClips.Length != 0,
                 _ => false,
             })) continue;
+            if (instance is Cloth fabric && (fabric.Node.Get<MeshFilter>()?.Shape == Primitive.Imported
+                ? property.Name is "Columns" or "Rows" : property.Name is "PinBand" or "WeldSeams")) continue;
             if (instance is Breakable { FractureLevels: 1 } && property.Name == "ChildThresholdScale") continue;
             if (instance is SplitScreen split && targets.Length == 1 && (property.Name switch
             {

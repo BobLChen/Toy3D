@@ -37,6 +37,11 @@ if (args is ["--retarget"])
     Measure("FK transfer, joint mapping, motion and FBX export", RetargetCases.Run);
     return;
 }
+if (args is ["--cloth"])
+{
+    Measure("Cooked mesh cloth, seams and tears", ClothMeshCases.Run);
+    return;
+}
 if (args is ["--motion"])
 {
     Measure("Motion search, trajectories, direction and leases", MotionCases.Run);
@@ -115,6 +120,7 @@ Measure("Clip events, blending, leases and skinning", Animation);
 Measure("2D blend space geometry", BlendCases.Geometry);
 Measure("Phase-synced blend trees and on-demand clip residency", BlendCases.Run);
 Measure("Motion search, trajectories, direction and leases", MotionCases.Run);
+Measure("Cooked mesh cloth, seams and tears", ClothMeshCases.Run);
 Measure("shader imports", Shader);
 Measure("live reload", () => Watch().GetAwaiter().GetResult());
 

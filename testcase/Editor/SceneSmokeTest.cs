@@ -42,7 +42,7 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
             window.Close();
             return;
         }
-        if (studio.World.Settings.Name == "Fabric and fracture")
+        if (studio.World.Settings.Name is "Fabric and fracture" or "Sun pennant")
         {
             var fabricScene = studio.World.Serialize();
             var id = studio.World.Nodes.Single(n => n.Get<Cloth>() != null).Id;
@@ -58,8 +58,16 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Action("Cut center");
             await Frame(host.Frames);
-            Check(cloth.TornEdges == cloth.Rows && cloth.Positions.Length == vertices + cloth.Rows + 1, "Open fabric seam");
-            Check(cloth.Node.Get<MeshFilter>()!.Deformed!.Vertices.Length == cloth.Positions.Length, "Update paused mesh");
+            if (cloth.Imported)
+            {
+                Check(cloth.TornEdges > 0 && cloth.Positions.Length > vertices, "Open triangle mesh seam");
+                Check(cloth.Node.Get<MeshFilter>()!.Deformed!.Parts.Length == 5, "Keep imported material slots");
+            }
+            else
+            {
+                Check(cloth.TornEdges == cloth.Rows && cloth.Positions.Length == vertices + cloth.Rows + 1, "Open fabric seam");
+                Check(cloth.Node.Get<MeshFilter>()!.Deformed!.Vertices.Length == cloth.Positions.Length, "Update paused mesh");
+            }
             Action("Reset cloth");
             await Frame(host.Frames);
             Check(cloth.TornEdges == 0 && cloth.Positions.Length == vertices, "Restore paused mesh");
