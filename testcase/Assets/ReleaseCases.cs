@@ -44,6 +44,21 @@ internal static class ReleaseCases
                 package.GetEntry("Content/new") != null);
         Reject<IOException>(() => GameRelease.Archive(installed, zip));
 
+        void Msix(string id = "Toy3D.Test", string publisher = "CN=Toy3D", string version = "1.0.0.0",
+            string? certificate = null, string file = "Game.msix") =>
+            GameRelease.MsixAsync(installed, Folder(file), id, publisher, version, certificate).GetAwaiter().GetResult();
+        foreach (string id in new[] { "a", "Bad/Name", ".Start", "invalid space", new string('A', 51) })
+            Reject<ArgumentException>(() => Msix(id));
+        foreach (string invalid in new[] { "0.1.0.0", "1.0.0", "1.0.0.-1", "1.0.0.65536", "1.0.0.0.0", "1.00.0.0" })
+            Reject<ArgumentException>(() => Msix(version: invalid));
+        Reject<ArgumentException>(() => Msix(publisher: "Toy3D"));
+        Reject<ArgumentException>(() => Msix(publisher: "CN=Bad\nName"));
+        Reject<ArgumentException>(() => Msix(certificate: "fd /a"));
+        Reject<ArgumentException>(() => Msix(certificate: new string('Z', 40)));
+        Reject<IOException>(() => Msix(file: "Game.exe"));
+        Reject<IOException>(() => Msix(file: "Installed/Game.msix"));
+        Check(!File.Exists(Folder("Game.msix")) && !Directory.EnumerateDirectories(temp.Root, ".toy-msix-*").Any());
+
         File.WriteAllText(payload, "xx");
         Reject<InvalidDataException>(() => GameRelease.ApplyPatch(a, patch, Folder("Damaged")));
         Check(!Directory.Exists(Folder("Damaged")) && !Directory.EnumerateDirectories(temp.Root, ".toy-update-*").Any());

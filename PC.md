@@ -13,7 +13,7 @@
 | [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、局部避让、视野、听觉、巡逻、追踪、C# 行为树和路径调试。缺多边形导航网格和行为树可视化编辑器 |
 | [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | 可信局域网 TCP 主机、专服、客户端、受限输入、变换和激活同步、平滑、重连、动态预制体、角色输入预测和校正。缺公网安全、匹配和完整世界回滚 |
 | 编辑器 | 场景层级、Inspector、撤销、预制体、运行快照、热重载 | C# Inspector 配置组件、动作映射、动画预览和音频试听、模拟统计、路径显示、发布、[Profiler](Editor/Studio/README.md#性能分析)。缺通用时间轴和调用栈火焰图 |
-| [构建发布](https://dev.epicgames.com/documentation/en-us/unreal-engine/packaging-your-project) | 需用户单独指定工程 | Windows 自包含发布、依赖裁剪、自动启动、校验清单、ZIP 和文件级差分更新。暂无安装程序和发布者签名 |
+| [构建发布](https://dev.epicgames.com/documentation/en-us/unreal-engine/packaging-your-project) | 需用户单独指定工程 | Windows 自包含发布、依赖裁剪、自动启动、校验清单、ZIP、文件级差分更新、MSIX、可选证书签名与签名校验。未实测受信任签名安装与商店分发 |
 
 ## 导出 Windows 游戏
 
@@ -38,6 +38,18 @@ dotnet run --project Tools/AssetBuilder -c Release -- --apply .\bin\GameV1 .\bin
 ```
 
 校验扫描清单中的路径、文件大小和 SHA-256，并检查额外文件。截图、日志和用户数据应放在安装目录之外。补丁包含基线版本标识、目标清单和不同内容的文件，每份内容最多携带一次。相同文件和改名文件从基线复用，目标版本中已删除的文件不会复制。应用补丁在临时目录重建并检查整个目录，然后移到指定的新路径。该过程需要一个完整版本的磁盘空间。清单只检查内容是否一致，没有发布者认证，仅使用可信来源的游戏与补丁。
+
+### Windows 安装包
+
+安装 Windows SDK 的 x64 [MakeAppx](https://learn.microsoft.com/en-us/windows/msix/package/create-app-package-with-makeappx-tool) 和 [SignTool](https://learn.microsoft.com/en-us/windows/msix/package/sign-app-package-using-signtool)。工具从已安装 SDK 中选最新的可用版本。以下命令从已校验的玩家目录生成未签名 MSIX，供解包检查。
+
+```powershell
+dotnet run --project Tools/AssetBuilder -c Release -- --msix .\bin\GameV2 .\bin\GameV2-unsigned.msix Toy3D.SignalRun "CN=Toy3D" 2.0.0.0
+```
+
+包内 Game 目录保留完整的发布布局。[打包工具](Tools/AssetBuilder/GameRelease.Msix.cs) 在输出前逐个核对包内文件的长度和 SHA-256，包含发布清单。包使用游戏项目名、默认立方体图标和 Windows 桌面完整信任入口。最低系统版本为 Windows 10 2004，仍须满足显卡驱动要求。
+
+直接安装要求有效且受信任的签名。使用新输出路径，将发布者替换为实际代码签名证书的 Subject，在命令末尾追加当前用户个人证书库中对应的 40 位十六进制指纹。指纹只用于选择证书。SignTool 以 SHA-256 签名并执行 `verify /pa`，失败不发布。工具没有引入私钥文件、修改信任设置或接入时间戳服务。后续升级沿用包标识和发布者，递增四段版本号。便携目录使用前面的差分命令，已安装的 MSIX 由 Windows 管理更新。
 
 ## 物理查询与约束
 

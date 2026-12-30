@@ -12,6 +12,10 @@ try
             GameRelease.Archive(source, archive);
             Console.WriteLine($"Created {archive}");
             return;
+        case ["--msix", var build, var package, var identity, var publisher, var version, .. var sign] when sign.Length <= 1:
+            await GameRelease.MsixAsync(build, package, identity, publisher, version, sign.SingleOrDefault());
+            Console.WriteLine(sign.Length == 0 ? $"Unsigned package for inspection: {package}" : $"Signed and verified {package}");
+            return;
         case ["--patch", var previous, var next, var patch]:
             Console.WriteLine($"Wrote {GameRelease.CreatePatch(previous, next, patch)} changed files to {patch}");
             return;
@@ -48,6 +52,6 @@ if (args is ["--import", var target, _, ..])
     }
     return;
 }
-if (args is not [var root]) throw new ArgumentException("Usage: Toy3D.AssetBuilder [--new] <project> | --import <project> <file> ... | --publish <project> <new directory> | --verify <build> | --zip <build> <new archive.zip> | --patch <old> <new> <changes> | --apply <old> <changes> <new directory>");
+if (args is not [var root]) throw new ArgumentException("Usage: Toy3D.AssetBuilder [--new] <project> | --import <project> <file> ... | --publish <project> <new directory> | --verify <build> | --zip <build> <new archive.zip> | --msix <build> <new.msix> <identity> <publisher> <version> [thumbprint] | --patch <old> <new> <changes> | --apply <old> <changes> <new directory>");
 var result = new ProjectBuilder(new ProjectPaths(root)).Build();
 Console.WriteLine($"Assets · {result.Built} built · {result.Reused} reused");

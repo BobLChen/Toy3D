@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace Toy3D.Assets.Build;
 
 /// <summary>File-level release manifests for trusted builds. Hashes detect damage, they do not authenticate a publisher.</summary>
-public static class GameRelease
+public static partial class GameRelease
 {
     public const string Index = "Toy3D.release.json";
     private const string Delta = "Update.json";
