@@ -47,6 +47,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
     public void Update(in FrameTime time)
     {
         Synchronize();
+        world.Streaming.Update(world);
         foreach (var script in _active)
             if (script is TwoBoneIK constraint) constraint.Restore();
         foreach (var script in _active)
@@ -97,6 +98,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
         for (int i = _active.Count - 1; i >= 0; i--)
             try { _active[i].Stop(); }
             catch (Exception error) { (failures ??= []).Add(error); }
+        world.Streaming.Stop();
         _crowd.Clear();
         _active.Clear();
         _started.Clear();

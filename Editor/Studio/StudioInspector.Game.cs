@@ -144,6 +144,9 @@ internal sealed partial class StudioInspector
         }
         if (node?.Get<NavigationGrid>() is { } grid)
             rows.Children.Add(ActionButton("Rebuild navigation", () => session.Guard(grid.Bake)));
+        var cell = node?.Get<StreamingCell>();
+        if (cell != null)
+            rows.Children.Add(ActionButton("Retry streaming cell", () => session.Guard(cell.Retry)));
         var particles = node?.Get<ParticleEmitter>();
         if (particles != null)
             rows.Children.Add(ActionButton("Emit particles", () => session.Guard(() =>
@@ -173,6 +176,9 @@ internal sealed partial class StudioInspector
             if (session.World != scene) return;
             info.Text = $"Step {scene.Physics.Steps:N0}    ·    {scene.Physics.ActorCount} bodies    ·    {scene.Physics.JointCount} joints\n" +
                 $"{scene.Audio.Voices} voices    ·    {session.Assets.ResidentBytes / 1048576.0:F2} MB assets";
+            if (scene.Streaming.Count > 0)
+                info.Text += $"\n{scene.Streaming.Loaded} / {scene.Streaming.Count} cells    ·    {scene.Streaming.Pending} pending";
+            if (cell != null) info.Text += $"\n{cell.State}    ·    {cell.Error ?? cell.Instance?.Name ?? "Streaming cell"}";
             if (node?.Get<NavigationAgent>() is { } agent) info.Text += $"\n{agent.State}    ·    {agent.Path.Count} path points";
             if (node?.Get<NavigationGrid>() is { } nav) info.Text += $"\n{nav.Walkable} walkable cells";
             if (particles != null) info.Text += $"\n{particles.Live.Length:N0} / {particles.Capacity:N0} particles";

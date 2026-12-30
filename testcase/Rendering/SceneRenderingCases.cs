@@ -10,6 +10,57 @@ using F = Toy3D.Scenes.RenderFeature;
 
 internal static class SceneRenderingCases
 {
+    public static void Cells(string? directory)
+    {
+        const int w = 768, h = 432;
+        using var temp = new TestDirectory();
+        var project = Toy3D.Assets.Build.StarterProject.Create(temp.Root);
+        using var assets = new AssetManager(project, 0);
+        using var world = SceneLoading.Startup(project, assets);
+        var cube = world.Nodes.Single(n => n.Get<MeshFilter>()?.Shape == Primitive.Cube);
+        world.Delete(cube);
+        var cell = world.Add<StreamingCell>(world.Create("District"));
+        cell.Prefab = assets.Catalog["Cube.prefab"].Id;
+        cell.Observer = world.Create("Player");
+        cell.LoadDistance = 10;
+        cell.UnloadMargin = 2;
+        cell.Observer.Transform.Position = new(13, 0, 0);
+        using var frame = new SceneFrame(assets);
+        using var gpu = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
+        using var target = new FloatRenderTarget(gpu, w, h);
+        using var engine = new Toy3D.Core.EngineHost();
+        engine.Add(new SceneSimulation(world, assets));
+        engine.Start();
+        engine.Tick(0);
+        Vector4[] Draw(string name)
+        {
+            frame.Build(world, (float)w / h);
+            var pixels = target.DrawScene(frame, 4).ToArray();
+            Console.WriteLine($"Cell {name}: alpha {pixels.Min(v => v.W)}..{pixels.Max(v => v.W)}, invalid {pixels.Count(v => !float.IsFinite(v.LengthSquared()))}");
+            if (directory != null) VisibilityCases.Save(directory, name, pixels, w, h);
+            Check(pixels.All(p => float.IsFinite(p.LengthSquared()) && MathF.Abs(p.W - 1f) < 1e-5f));
+            return pixels;
+        }
+        var distant = Draw("distant");
+        cell.Observer.Transform.Position = new(9, 0, 0);
+        for (int i = 0; i < 3000 && cell.State != CellState.Loaded; i++)
+        {
+            engine.Tick(0);
+            Thread.Sleep(1);
+        }
+        Check(cell.Instance?.Name == "Cube" && cell.Error == null);
+        var loaded = Draw("resident");
+        int changed = loaded.Zip(distant, (a, b) => Vector4.Distance(a, b)).Count(d => d > 0.1f);
+        Console.WriteLine($"Streaming cell changed {changed} pixels.");
+        Check(changed > 1000);
+        cell.Observer.Transform.Position = new(11, 0, 0);
+        engine.Tick(0);
+        Check(Draw("retained").SequenceEqual(loaded));
+        cell.Observer.Transform.Position = new(13, 0, 0);
+        engine.Tick(0);
+        Check(cell.Instance == null && Draw("evicted").SequenceEqual(distant));
+    }
+
     public static void Relay(string? directory)
     {
         const int w = 1280, h = 720;

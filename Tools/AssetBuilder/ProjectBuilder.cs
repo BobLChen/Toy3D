@@ -211,6 +211,9 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
             var data = item.GetProperty("data");
             switch (item.GetProperty("type").GetString())
             {
+                case "StreamingCell":
+                    if (Read("Prefab", out var prefab)) yield return (prefab, AssetKind.Prefab);
+                    break;
                 case "AudioSource":
                     if (Read("Sound", out var sound)) yield return (sound, AssetKind.Audio);
                     break;

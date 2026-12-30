@@ -95,6 +95,14 @@ internal sealed partial class StudioSession
         SceneRenderer.ValidateShader(variant.Value.Interface);
     }
 
+    public void AddCell(AssetRecord asset) => Edit(world =>
+    {
+        if (asset.Kind != AssetKind.Prefab) throw new InvalidDataException("Select a prefab.");
+        var marker = world.Create(Path.GetFileNameWithoutExtension(asset.Path) + " · Cell");
+        world.Add<StreamingCell>(marker).Prefab = asset.Id;
+        Document.Select([marker.Id]);
+    });
+
     public void Use(AssetRecord asset)
     {
         Edit(world =>

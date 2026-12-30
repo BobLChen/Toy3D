@@ -10,6 +10,12 @@ using Toy3D.Scenes;
 using VulkanMemory;
 using static Tests;
 
+if (args is ["--cells"] or ["--cells", _])
+{
+    Measure("Streaming cell appearance and eviction", () => SceneRenderingCases.Cells(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--relay"] or ["--relay", _])
 {
     Measure("PC project from cooked assets", () => SceneRenderingCases.Relay(args.Length == 2 ? args[1] : null));

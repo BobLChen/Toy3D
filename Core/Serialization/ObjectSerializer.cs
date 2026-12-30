@@ -36,7 +36,7 @@ public sealed partial class ObjectSerializer
         _migrations.Add((type.Name, fromVersion), upgrade);
     }
 
-    public byte[] Serialize(ObjectStore store)
+    public byte[] Serialize(ObjectStore store, IReadOnlySet<EngineObject>? omit = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         store.CheckWritable();
@@ -50,6 +50,7 @@ public sealed partial class ObjectSerializer
         writer.WriteStartArray("objects");
         foreach (var item in store.Objects)
         {
+            if (omit?.Contains(item) == true) continue;
             var type = _registry.Get(item.GetType());
             writer.WriteStartObject();
             writer.WriteString("id", item.Id);
@@ -61,6 +62,17 @@ public sealed partial class ObjectSerializer
             {
                 if (property.Transient) continue;
                 var value = property.GetValue(item);
+                if (omit != null)
+                {
+                    if (value is EngineObject link && omit.Contains(link))
+                    {
+                        if (!property.AllowsNull) throw new InvalidDataException($"Required reference to omitted object in {property.Name}.");
+                        value = null;
+                    }
+                    if (property.ElementType?.IsAssignableTo(typeof(EngineObject)) == true &&
+                        value is System.Collections.IList list && list.OfType<EngineObject>().Any(omit.Contains))
+                        throw new InvalidDataException($"Collection references an omitted object in {property.Name}.");
+                }
                 property.Validate(item, value);
                 writer.WritePropertyName(property.Name);
                 PropertyJson.Write(writer, value, ref remaining);
@@ -160,10 +172,10 @@ public sealed partial class ObjectSerializer
         return Deserialize(bytes);
     }
 
-    public void Save(string path, ObjectStore store)
+    public void Save(string path, ObjectStore store, IReadOnlySet<EngineObject>? omit = null)
     {
         var destination = Path.GetFullPath(path);
-        var bytes = Serialize(store);
+        var bytes = Serialize(store, omit);
         var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
         var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         try

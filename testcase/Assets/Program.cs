@@ -6,6 +6,11 @@ using Toy3D.Assets.Build;
 using Toy3D.Scenes;
 using static Tests;
 
+if (args is ["--streaming"])
+{
+    Measure("Streaming cells", StreamingCases.Run);
+    return;
+}
 if (args is ["--audio-output"])
 {
     Measure("Windows 48 kHz output, selection and fallback", OpusCases.Output);
@@ -38,6 +43,7 @@ Measure("PNG, JPEG and mipmaps", GraphicsCases.Texture);
 Measure("glTF and GLB", GraphicsCases.Models);
 Measure("Starter project", Starter);
 Measure("Cooked game content", Cook);
+Measure("Async cells, physics, cancellation and save restore", StreamingCases.Run);
 Measure("Network prefab authority, late join, churn and revision checks", NetworkCases.Run);
 Measure("Windows release verification, ZIP and content patch", ReleaseCases.Run);
 Measure("Scene switching, scoped saves and rollback", Saves);

@@ -124,6 +124,12 @@ internal sealed partial class StudioInspector
                 () => Studio.Use(asset), "Plus", true);
             use.HorizontalAlignment = HorizontalAlignment.Stretch;
             group.Children.Add(use);
+            if (asset.Kind == AssetKind.Prefab)
+            {
+                var stream = ActionButton("Add as streaming cell", () => Studio.AddCell(asset), "Plus");
+                stream.HorizontalAlignment = HorizontalAlignment.Stretch;
+                group.Children.Add(stream);
+            }
         }
 
         if (asset.Kind == AssetKind.Audio)

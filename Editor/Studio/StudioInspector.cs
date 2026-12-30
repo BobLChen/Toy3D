@@ -124,6 +124,7 @@ internal sealed partial class StudioInspector : StudioPanel
         Offer<CharacterMotor>();
         Offer<Vehicle>();
         Offer<VehicleWheel>();
+        Offer<StreamingCell>();
         Offer<NavigationGrid>();
         Offer<NavigationAgent>();
         Offer<AnimationPlayer>();
@@ -309,6 +310,7 @@ internal sealed partial class StudioInspector : StudioPanel
         {
             var kind = field.Name switch
             {
+                "Prefab" => AssetKind.Prefab,
                 "Sound" => AssetKind.Audio,
                 "Shader" => AssetKind.Shader, "Mesh" => AssetKind.Model, "Clip" or "MovingClip" => AssetKind.Animation,
                 _ => AssetKind.Texture,

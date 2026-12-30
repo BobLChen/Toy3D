@@ -4,7 +4,7 @@
 
 | 模块与参照 | 起点 | 已补能力与边界 |
 | --- | --- | --- |
-| 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | [C# 游戏脚本](Scripts/Gameplay/README.md)、第三人称相机、发布包预制体与材质实例、场景切换、初始化失败回退、存档槽、指定版本迁移与 PC 偏好设置。还缺分区协作和大规模实体调度 |
+| 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | [C# 游戏脚本](Scripts/Gameplay/README.md)、第三人称相机、发布包预制体与材质实例、场景切换、[分区预制体流送](Scene/SceneStreaming.cs)、初始化失败回退、存档槽、指定版本迁移与 PC 偏好设置。还缺多用户分区协作和大规模实体调度 |
 | 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 点光、聚光和网格粒子，Inspector 可配置和试发射。尚缺材质图、粒子节点图、局部光阴影和渲染调试器 |
 | [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色、五种关节、网格碰撞、四轮车、[风吹布料与冲量破碎](Examples/Physics/README.md#布料和破碎)。对照 [UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)，尚缺布料自碰撞、任意网格切割和破坏层级 |
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、CPU 蒙皮、渐进形态动画、双骨骼 IK、Editor 拖动和[一维混合树](Scene/AnimationPlayer.Blend.cs)。还缺二维混合、重定向和 GPU 蒙皮 |
@@ -95,6 +95,14 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 - [TwoBoneIK](Scene/TwoBoneIK.cs) 加在手或脚，父节点是肘或膝，祖父节点是肩或髋。指定链外的 Target 作为目标，Pole 指定弯曲方向，Weight 混合姿势，Rotation Weight 控制末端朝向。上级使用均匀缩放。每帧在动画采样后、蒙皮前求解，无法触达时保持骨长。
 - [FBX 测试](testcase/Assets/ModelFixture.cs) 包含两个材质槽、一个移动骨骼和两个中间权重。运行 Rendering 的 `--imports` 检查每个顶点和实际绘制面积，附加输出目录可保存起始、中间、结束和手动控制帧。
 
+## 分区预制体
+
+Project 中选择 .prefab，点击 Add as streaming cell，或者在物体上添加 Streaming Cell 并指定 Prefab。移动标记可以平移整个分区，子树保留预制体的本地位姿。默认由主相机的 XZ 坐标决定距离。可指定 Observer 跟踪玩家，也可以关闭 Planar 使用三维距离。进入 Load Distance 开始加载，超过该距离加 Unload Margin 后卸载。Play 时 Inspector 显示加载数量、状态、错误和重试按钮。
+
+按距离优先调度，每个世界同时最多四个读取任务。后台读入、解压并校验，主线程每帧最多展开一个预制体。退出范围或停止播放会取消待处理的请求。重新进入时重建子树，碰撞体随下一个物理步加入或移除。单个预制体的场景描述上限为 16 MB，贴图和网格继续使用各自的资源缓存。与 [Coast 的网格流送](Runtime/Rendering/README.md) 可独立使用。
+
+支持 Transform、Mesh Filter、Mesh Renderer、Local Light、Collider 和 Spin。动态刚体、角色和长期任务状态应放在常驻节点。运行时加载的子树和专用材质不进入存档，保存时对它们的可空引用写成空值。多人场景使用各端自己的观察位置，涉及联机角色碰撞的内容应常驻。[逻辑测试](testcase/Assets/StreamingCases.cs) 覆盖 32 个分区、传送、读取中停止、回收、存档重建与 PhysX 射线。[渲染测试](testcase/Rendering/SceneRenderingCases.cs) 在相机固定时移动观察者，检查进入、保持和卸载后的 Vulkan 画面。
+
 ## 单机场景与存档
 
 启用场景设置 Game Menu，从项目入口启动单机 Player 后按 Esc，运行时用自研 UI 绘制中英文菜单。窗口尺寸、全屏、帧率上限、主音量、音频输出和语言在应用后保存。联机与 Editor 不会弹出单机菜单。存储位置是 `%LOCALAPPDATA%\Toy3D\<启动场景资产 GUID>`，分别保存 Desktop.json 和独立的 Slot-N.save 文件。
@@ -114,6 +122,7 @@ dotnet run --project testcase/Scene -c Release
 dotnet run --project testcase/Physics -c Release
 dotnet run --project testcase/Rendering -c Debug -- --imports
 dotnet run --project testcase/Rendering -c Debug -- --relay
+dotnet run --project testcase/Rendering -c Debug -- --cells
 dotnet run --project Editor -c Release -- --project Examples/Relay --smoke-test
 ```
 

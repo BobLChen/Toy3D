@@ -84,6 +84,7 @@ public sealed class SceneWorld : IDisposable
     public Multiplayer? Network { get; internal set; }
     public InputActions Input { get; internal set; } = new();
     public Toy3D.Assets.AssetManager? Assets { get; internal set; }
+    public SceneStreaming Streaming { get; } = new();
     public PhysicsWorld Physics { get; } = new();
     public IReadOnlyList<GameObject> Nodes => _nodes;
     public IEnumerable<Material> Materials => _store.Objects.OfType<Material>();
@@ -302,6 +303,16 @@ public sealed class SceneWorld : IDisposable
         return Instantiate(prefab, parent, true);
     }
 
+    internal GameObject InstantiateCell(byte[] content, GameObject parent)
+    {
+        using var prefab = Deserialize(content, Schema);
+        foreach (var node in prefab.Nodes)
+            foreach (var part in node.Components)
+                if (part is not (Transform or MeshFilter or MeshRenderer or LocalLight or Collider or Spin))
+                    throw new InvalidDataException($"Unsupported streaming cell component: {part.Name}.");
+        return Instantiate(prefab, parent, true);
+    }
+
     private GameObject Instantiate(SceneWorld prefab, GameObject? parent, bool transientMaterials)
     {
         if (prefab.Nodes.Where(n => n.Parent == null).Take(2).ToArray() is not [var root])
@@ -400,6 +411,7 @@ public sealed class SceneWorld : IDisposable
             node.Get<AudioSource>()?.Validate();
             node.Get<AnimationPlayer>()?.ValidateBlend();
             node.Get<LocalLight>()?.Validate();
+            node.Get<StreamingCell>()?.Validate();
             if (node.Get<Camera>() is { } camera && camera.Near >= camera.Far)
                 throw new InvalidDataException("Expected camera near < far.");
             if (node.Get<MeshRenderer>()?.Material is { } material) Require(material);
@@ -410,13 +422,13 @@ public sealed class SceneWorld : IDisposable
     public byte[] Serialize()
     {
         Validate();
-        return Schema.Serializer.Serialize(_store);
+        return Schema.Serializer.Serialize(_store, Streaming.TemporaryObjects(this));
     }
 
     public void Save(string path)
     {
         Validate();
-        Schema.Serializer.Save(path, _store);
+        Schema.Serializer.Save(path, _store, Streaming.TemporaryObjects(this));
     }
 
     public static SceneWorld Load(string path, SceneSchema? schema = null) =>
