@@ -1,0 +1,1996 @@
+{
+  "format": "Toy3D",
+  "version": 1,
+  "objects": [
+    {
+      "id": "45d03ab0-e045-592b-adcc-7379bf54121d",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Reference Camera",
+      "data": {}
+    },
+    {
+      "id": "59382140-97d7-54e5-9e48-f80f53fbbc20",
+      "type": "Transform",
+      "version": 1,
+      "name": "Camera",
+      "data": {
+        "Node": "45d03ab0-e045-592b-adcc-7379bf54121d",
+        "Position": [
+          0.0072405338287353516,
+          0.9124049544334412,
+          -0.2275838851928711
+        ],
+        "Rotation": [
+          0.007045890604694141,
+          0.4127840720444469,
+          -0.0031932850101201895,
+          0.9107960629157527
+        ]
+      }
+    },
+    {
+      "id": "301a4d79-beaf-50e6-9718-784f9ee37809",
+      "type": "Camera",
+      "version": 1,
+      "name": "Camera",
+      "data": {
+        "Node": "45d03ab0-e045-592b-adcc-7379bf54121d",
+        "Near": 0.002,
+        "Far": 30,
+        "FieldOfViewDegrees": 55,
+        "AspectRatio": 1
+      }
+    },
+    {
+      "id": "9d078e98-dac1-5cdc-97f7-18b087d42004",
+      "type": "Scene",
+      "version": 1,
+      "name": "Bathroom",
+      "data": {
+        "Background": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "MainCamera": "301a4d79-beaf-50e6-9718-784f9ee37809",
+        "PathTracing": true,
+        "MaxBounces": 12
+      }
+    },
+    {
+      "id": "0e7bafda-9715-5ce9-b622-276ca3e61d63",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Rug",
+      "data": {}
+    },
+    {
+      "id": "2f453272-e192-520b-8cd9-8afc86ab7e0d",
+      "type": "Transform",
+      "version": 1,
+      "name": "Rug",
+      "data": {
+        "Node": "0e7bafda-9715-5ce9-b622-276ca3e61d63",
+        "Position": [
+          -0.5513995289802551,
+          0.004875000100582838,
+          -1.4883819818496704
+        ]
+      }
+    },
+    {
+      "id": "2b61506a-9ef0-519d-bc14-1adee4c077ff",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Rug",
+      "data": {
+        "Node": "0e7bafda-9715-5ce9-b622-276ca3e61d63",
+        "Mesh": "225e0235-35ea-5def-bc36-5d8f7e95679f",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "001d5801-f2de-51df-8290-12cefd98420c",
+      "type": "Material",
+      "version": 1,
+      "name": "Rug",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          1,
+          1,
+          1,
+          1.0
+        ],
+        "Roughness": 0,
+        "Texture": "60c0f61c-061b-5478-bd9b-d3303b724548",
+        "OpacityMap": "0ef213e3-1788-513a-bbae-b3f0e14e25d1"
+      }
+    },
+    {
+      "id": "93e38849-13ec-57bf-a294-bfdf1cdaff04",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Rug",
+      "data": {
+        "Node": "0e7bafda-9715-5ce9-b622-276ca3e61d63",
+        "Material": "001d5801-f2de-51df-8290-12cefd98420c"
+      }
+    },
+    {
+      "id": "7b6ba399-f0b8-5149-9968-8b9ee5b15ce4",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Wood",
+      "data": {}
+    },
+    {
+      "id": "3edd7c74-aa87-5081-af05-c06351f29c6a",
+      "type": "Transform",
+      "version": 1,
+      "name": "Wood",
+      "data": {
+        "Node": "7b6ba399-f0b8-5149-9968-8b9ee5b15ce4",
+        "Position": [
+          -1.3151564598083496,
+          1.0976735353469849,
+          -2.2200560569763184
+        ]
+      }
+    },
+    {
+      "id": "4e24618a-58a1-553d-bf34-6ef2c4a8edde",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Wood",
+      "data": {
+        "Node": "7b6ba399-f0b8-5149-9968-8b9ee5b15ce4",
+        "Mesh": "f9a9b041-4e85-5e12-91ec-bf346f032362",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "55dbda14-e684-5ce9-b88c-aa59eb27e911",
+      "type": "Material",
+      "version": 1,
+      "name": "Wood",
+      "data": {
+        "Surface": "Coated",
+        "Tint": [
+          1,
+          1,
+          1,
+          1.0
+        ],
+        "Roughness": 0.15,
+        "Texture": "b6ddb17f-3d65-5b25-822e-30f741a46680"
+      }
+    },
+    {
+      "id": "4a2285cf-6a4e-5500-be79-dbfb9bf6c548",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Wood",
+      "data": {
+        "Node": "7b6ba399-f0b8-5149-9968-8b9ee5b15ce4",
+        "Material": "55dbda14-e684-5ce9-b88c-aa59eb27e911"
+      }
+    },
+    {
+      "id": "861d6857-c552-51ca-b104-4f96cc2db720",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Mirror",
+      "data": {}
+    },
+    {
+      "id": "eeee15f7-cb99-5df7-9a00-b266615997ab",
+      "type": "Transform",
+      "version": 1,
+      "name": "Mirror",
+      "data": {
+        "Node": "861d6857-c552-51ca-b104-4f96cc2db720",
+        "Position": [
+          -1.3638033866882324,
+          1.497709035873413,
+          -2.4368510246276855
+        ]
+      }
+    },
+    {
+      "id": "86be2cce-9423-549b-8a04-6ebdc34a8dab",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Mirror",
+      "data": {
+        "Node": "861d6857-c552-51ca-b104-4f96cc2db720",
+        "Mesh": "9040219f-2f7d-5542-8d90-36660599a2fe",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "39a86b23-b5fb-5243-ab94-00cb5a0fcc4f",
+      "type": "Material",
+      "version": 1,
+      "name": "Mirror",
+      "data": {
+        "Surface": "Mirror",
+        "Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Roughness": 0
+      }
+    },
+    {
+      "id": "61db76ed-bf2b-5b3b-8b7c-20f664fff25c",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Mirror",
+      "data": {
+        "Node": "861d6857-c552-51ca-b104-4f96cc2db720",
+        "Material": "39a86b23-b5fb-5243-ab94-00cb5a0fcc4f"
+      }
+    },
+    {
+      "id": "6cb3b07f-2ce8-5580-854b-a928ec03c6d3",
+      "type": "GameObject",
+      "version": 1,
+      "name": "StainlessSmooth",
+      "data": {}
+    },
+    {
+      "id": "ed69f991-eae2-56f5-94d2-467505d97519",
+      "type": "Transform",
+      "version": 1,
+      "name": "StainlessSmooth",
+      "data": {
+        "Node": "6cb3b07f-2ce8-5580-854b-a928ec03c6d3",
+        "Position": [
+          -1.3466124534606934,
+          0.5190650224685669,
+          -1.596469521522522
+        ]
+      }
+    },
+    {
+      "id": "f92f24c1-c087-50e9-9600-280c7a41c513",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "StainlessSmooth",
+      "data": {
+        "Node": "6cb3b07f-2ce8-5580-854b-a928ec03c6d3",
+        "Mesh": "e2ccd44a-9d2b-54c2-b8c6-24860648fcc7",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "7a23b63b-40f4-54c3-b9f8-c7328cdb6e58",
+      "type": "Material",
+      "version": 1,
+      "name": "StainlessSmooth",
+      "data": {
+        "Surface": "Metal",
+        "Tint": [
+          0.913,
+          0.922,
+          0.924,
+          1.0
+        ],
+        "Roughness": 0
+      }
+    },
+    {
+      "id": "12bb7c2f-72fc-560f-88a2-624a7720687a",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "StainlessSmooth",
+      "data": {
+        "Node": "6cb3b07f-2ce8-5580-854b-a928ec03c6d3",
+        "Material": "7a23b63b-40f4-54c3-b9f8-c7328cdb6e58"
+      }
+    },
+    {
+      "id": "3acf68d6-156e-5c44-81e1-f04b78127314",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Porcelain",
+      "data": {}
+    },
+    {
+      "id": "b01ceeba-a431-5c82-a098-102a42a0eb95",
+      "type": "Transform",
+      "version": 1,
+      "name": "Porcelain",
+      "data": {
+        "Node": "3acf68d6-156e-5c44-81e1-f04b78127314",
+        "Position": [
+          -1.598246455192566,
+          0.3632909953594208,
+          -0.5695509910583496
+        ]
+      }
+    },
+    {
+      "id": "f964c325-521c-5e44-9646-3f28fc579765",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Porcelain",
+      "data": {
+        "Node": "3acf68d6-156e-5c44-81e1-f04b78127314",
+        "Mesh": "53ce32d3-96f0-5489-b439-e4649fe0bae3",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "39311f61-9aad-5c65-90be-f303f6ea7bec",
+      "type": "Material",
+      "version": 1,
+      "name": "Porcelain",
+      "data": {
+        "Surface": "Coated",
+        "Tint": [
+          0.612066,
+          0.612066,
+          0.612066,
+          1.0
+        ],
+        "Roughness": 0
+      }
+    },
+    {
+      "id": "44fea27b-2fe0-54ec-99ea-a31544de4695",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Porcelain",
+      "data": {
+        "Node": "3acf68d6-156e-5c44-81e1-f04b78127314",
+        "Material": "39311f61-9aad-5c65-90be-f303f6ea7bec"
+      }
+    },
+    {
+      "id": "8db57319-38da-5356-aef8-795c8f5a0057",
+      "type": "GameObject",
+      "version": 1,
+      "name": "StainlessRough",
+      "data": {}
+    },
+    {
+      "id": "5df9c808-07b6-5838-875c-59e216f9610d",
+      "type": "Transform",
+      "version": 1,
+      "name": "StainlessRough",
+      "data": {
+        "Node": "8db57319-38da-5356-aef8-795c8f5a0057",
+        "Position": [
+          -1.0989055633544922,
+          0.16042649745941162,
+          -0.7600910067558289
+        ]
+      }
+    },
+    {
+      "id": "37658014-0599-5958-b4fe-9421675e60dd",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "StainlessRough",
+      "data": {
+        "Node": "8db57319-38da-5356-aef8-795c8f5a0057",
+        "Mesh": "ee6bbc38-c7a3-5928-8f45-0c0eecfc582d",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "ca586a99-b741-5793-9cd1-7ff4c5ab75ff",
+      "type": "Material",
+      "version": 1,
+      "name": "StainlessRough",
+      "data": {
+        "Surface": "Metal",
+        "Tint": [
+          0.913,
+          0.922,
+          0.924,
+          1.0
+        ],
+        "Roughness": 0.1
+      }
+    },
+    {
+      "id": "e9ac2bb8-8767-5eb2-8e01-93c1825d76cf",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "StainlessRough",
+      "data": {
+        "Node": "8db57319-38da-5356-aef8-795c8f5a0057",
+        "Material": "ca586a99-b741-5793-9cd1-7ff4c5ab75ff"
+      }
+    },
+    {
+      "id": "8fe05fb0-9a15-581a-bd71-ece987d91819",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Floor",
+      "data": {}
+    },
+    {
+      "id": "3e6793c8-4008-5844-9f9d-8b0c29037b5d",
+      "type": "Transform",
+      "version": 1,
+      "name": "Floor",
+      "data": {
+        "Node": "8fe05fb0-9a15-581a-bd71-ece987d91819",
+        "Position": [
+          0.0,
+          -0.005630999803543091,
+          -1.274796962738037
+        ]
+      }
+    },
+    {
+      "id": "b081abca-eedb-5293-8503-5c10d360d84b",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Floor",
+      "data": {
+        "Node": "8fe05fb0-9a15-581a-bd71-ece987d91819",
+        "Mesh": "7d6b1229-2e67-5663-8bfb-7a1925da10df",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "259f484e-821f-522a-9294-ffa60486c9ba",
+      "type": "Material",
+      "version": 1,
+      "name": "Floor",
+      "data": {
+        "Surface": "Coated",
+        "Tint": [
+          1,
+          1,
+          1,
+          1.0
+        ],
+        "Roughness": 0.2,
+        "Texture": "d49bbbb2-c52b-5476-9a31-f138e21f1c9f",
+        "HeightMap": "d49bbbb2-c52b-5476-9a31-f138e21f1c9f",
+        "BumpScale": 0.00012
+      }
+    },
+    {
+      "id": "1f092eeb-7bda-5a93-be10-843b8cfa07ec",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Floor",
+      "data": {
+        "Node": "8fe05fb0-9a15-581a-bd71-ece987d91819",
+        "Material": "259f484e-821f-522a-9294-ffa60486c9ba"
+      }
+    },
+    {
+      "id": "a713e6b4-d329-5ecc-8f99-9a3b2a98014b",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Pots",
+      "data": {}
+    },
+    {
+      "id": "3cd50a10-e98a-5673-bcd3-b68045e0d93e",
+      "type": "Transform",
+      "version": 1,
+      "name": "Pots",
+      "data": {
+        "Node": "a713e6b4-d329-5ecc-8f99-9a3b2a98014b",
+        "Position": [
+          -1.4241559505462646,
+          0.8207889795303345,
+          -2.2237966060638428
+        ]
+      }
+    },
+    {
+      "id": "907244ef-4f72-5c4e-9c3b-3a361834ddea",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Pots",
+      "data": {
+        "Node": "a713e6b4-d329-5ecc-8f99-9a3b2a98014b",
+        "Mesh": "7207d1fd-44cd-5179-9cd0-96cae8b27f74",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "8ff3ab46-4815-5120-8a32-308155871cb7",
+      "type": "Material",
+      "version": 1,
+      "name": "Pots",
+      "data": {
+        "Surface": "Coated",
+        "Tint": [
+          0.00631,
+          0.00631,
+          0.00631,
+          1.0
+        ],
+        "Roughness": 0.1
+      }
+    },
+    {
+      "id": "492044e5-2e15-54f7-a04e-552811af2bf3",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Pots",
+      "data": {
+        "Node": "a713e6b4-d329-5ecc-8f99-9a3b2a98014b",
+        "Material": "8ff3ab46-4815-5120-8a32-308155871cb7"
+      }
+    },
+    {
+      "id": "335732a6-19f9-5355-a1e5-b40680730e4c",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Marble",
+      "data": {}
+    },
+    {
+      "id": "c2e25b55-d7f4-59e7-99d7-0d24bd2dcc77",
+      "type": "Transform",
+      "version": 1,
+      "name": "Marble",
+      "data": {
+        "Node": "335732a6-19f9-5355-a1e5-b40680730e4c",
+        "Position": [
+          -1.356141448020935,
+          0.8054205179214478,
+          -2.242208957672119
+        ]
+      }
+    },
+    {
+      "id": "1d000247-2d3c-5bbc-8ec3-8a9f392aff98",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Marble",
+      "data": {
+        "Node": "335732a6-19f9-5355-a1e5-b40680730e4c",
+        "Mesh": "aadeaef2-1e43-5e26-9a58-3784f581bd2b",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "d95b39eb-b797-54a2-9f0c-ffbb471c33d0",
+      "type": "Material",
+      "version": 1,
+      "name": "Marble",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          1,
+          1,
+          1,
+          1.0
+        ],
+        "Roughness": 0,
+        "Texture": "0bc83d1b-5847-5b42-9a64-49c93cfef2a3"
+      }
+    },
+    {
+      "id": "f21c08a2-ecc5-5c51-b9d2-c68399dd03dc",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Marble",
+      "data": {
+        "Node": "335732a6-19f9-5355-a1e5-b40680730e4c",
+        "Material": "d95b39eb-b797-54a2-9f0c-ffbb471c33d0"
+      }
+    },
+    {
+      "id": "ef188a69-821a-5757-98ac-24e0ca2d2369",
+      "type": "GameObject",
+      "version": 1,
+      "name": "BulbGlass",
+      "data": {}
+    },
+    {
+      "id": "cdc95bf4-a742-534e-9e38-441c676eeeec",
+      "type": "Transform",
+      "version": 1,
+      "name": "BulbGlass",
+      "data": {
+        "Node": "ef188a69-821a-5757-98ac-24e0ca2d2369",
+        "Position": [
+          -1.3560199737548828,
+          1.894945502281189,
+          -2.200134515762329
+        ]
+      }
+    },
+    {
+      "id": "f2fa76bd-9e82-5c4f-8db1-7870fec29f7b",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "BulbGlass",
+      "data": {
+        "Node": "ef188a69-821a-5757-98ac-24e0ca2d2369",
+        "Mesh": "842f3497-d546-5bf1-bfe8-e2829ef0820a",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "b61760a5-349b-54fa-b4a4-ecaa3cecbc38",
+      "type": "Material",
+      "version": 1,
+      "name": "BulbGlass",
+      "data": {
+        "Surface": "ThinGlass",
+        "Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Roughness": 0
+      }
+    },
+    {
+      "id": "a5e4444c-d7b2-598d-bea7-6d8ecfadb8de",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "BulbGlass",
+      "data": {
+        "Node": "ef188a69-821a-5757-98ac-24e0ca2d2369",
+        "Material": "b61760a5-349b-54fa-b4a4-ecaa3cecbc38"
+      }
+    },
+    {
+      "id": "72bca8a8-26fa-526e-8885-a541f3341014",
+      "type": "GameObject",
+      "version": 1,
+      "name": "BlackPlastic",
+      "data": {}
+    },
+    {
+      "id": "8cc570f0-dec9-5345-8cfa-af5af9972bab",
+      "type": "Transform",
+      "version": 1,
+      "name": "BlackPlastic",
+      "data": {
+        "Node": "72bca8a8-26fa-526e-8885-a541f3341014",
+        "Position": [
+          -1.5184544324874878,
+          2.14642596244812,
+          -1.2112780809402466
+        ]
+      }
+    },
+    {
+      "id": "5ff2027f-8148-57bb-a7db-39d90e45819f",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "BlackPlastic",
+      "data": {
+        "Node": "72bca8a8-26fa-526e-8885-a541f3341014",
+        "Mesh": "a37ab770-c132-5dc4-bc27-237f7b91e592",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "f23ec1da-9db6-5fec-8f00-954d7a367ec4",
+      "type": "Material",
+      "version": 1,
+      "name": "BlackPlastic",
+      "data": {
+        "Surface": "Coated",
+        "Tint": [
+          0.00631,
+          0.00631,
+          0.00631,
+          1.0
+        ],
+        "Roughness": 0.2
+      }
+    },
+    {
+      "id": "69251834-9e8d-5f43-859f-900033fd992c",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "BlackPlastic",
+      "data": {
+        "Node": "72bca8a8-26fa-526e-8885-a541f3341014",
+        "Material": "f23ec1da-9db6-5fec-8f00-954d7a367ec4"
+      }
+    },
+    {
+      "id": "66c3663a-350b-532a-9c6c-b32413a1f9b4",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Blinds",
+      "data": {}
+    },
+    {
+      "id": "42f9c2f1-fddc-5a49-b04c-20534b3a669d",
+      "type": "Transform",
+      "version": 1,
+      "name": "Blinds",
+      "data": {
+        "Node": "66c3663a-350b-532a-9c6c-b32413a1f9b4",
+        "Position": [
+          -2.511056900024414,
+          1.3907264471054077,
+          -1.4015920162200928
+        ]
+      }
+    },
+    {
+      "id": "3f5de281-fe73-55ad-9314-20f615b4f956",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Blinds",
+      "data": {
+        "Node": "66c3663a-350b-532a-9c6c-b32413a1f9b4",
+        "Mesh": "6ce0c2b2-86cf-574c-bae9-ed52259eb816",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "a2502734-80f5-5351-90de-fde1e6796ed9",
+      "type": "Material",
+      "version": 1,
+      "name": "Blinds",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          0.893289,
+          0.893289,
+          0.893289,
+          1.0
+        ],
+        "Roughness": 0
+      }
+    },
+    {
+      "id": "ebc384d1-048d-54ed-bb90-2fe00eae60ff",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Blinds",
+      "data": {
+        "Node": "66c3663a-350b-532a-9c6c-b32413a1f9b4",
+        "Material": "a2502734-80f5-5351-90de-fde1e6796ed9"
+      }
+    },
+    {
+      "id": "5b1d42e6-f98d-58c6-a609-aa2cd79963a8",
+      "type": "GameObject",
+      "version": 1,
+      "name": "WoodFrame",
+      "data": {}
+    },
+    {
+      "id": "c52821fc-25a8-5245-995a-af2396daf1c5",
+      "type": "Transform",
+      "version": 1,
+      "name": "WoodFrame",
+      "data": {
+        "Node": "5b1d42e6-f98d-58c6-a609-aa2cd79963a8",
+        "Position": [
+          -2.4832260608673096,
+          1.4116765260696411,
+          -2.230314016342163
+        ]
+      }
+    },
+    {
+      "id": "c948f345-51d4-51b7-a987-03c20be7b441",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "WoodFrame",
+      "data": {
+        "Node": "5b1d42e6-f98d-58c6-a609-aa2cd79963a8",
+        "Mesh": "72e2dd22-871f-54fe-ae36-02cba1685815",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "d59a6da3-c557-53f2-a831-4cbf5bb18187",
+      "type": "Material",
+      "version": 1,
+      "name": "WoodFrame",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          1,
+          1,
+          1,
+          1.0
+        ],
+        "Roughness": 0,
+        "Texture": "a8393a5c-fdfa-5784-9b4f-07a08b50be54"
+      }
+    },
+    {
+      "id": "ade33c6d-7749-5824-af65-7b6a4710007f",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "WoodFrame",
+      "data": {
+        "Node": "5b1d42e6-f98d-58c6-a609-aa2cd79963a8",
+        "Material": "d59a6da3-c557-53f2-a831-4cbf5bb18187"
+      }
+    },
+    {
+      "id": "faf8e93e-e400-58aa-85e1-8e674e8ab813",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Painting3",
+      "data": {}
+    },
+    {
+      "id": "1610ca3b-0e24-520d-91ab-291f19bf5fc2",
+      "type": "Transform",
+      "version": 1,
+      "name": "Painting3",
+      "data": {
+        "Node": "faf8e93e-e400-58aa-85e1-8e674e8ab813",
+        "Position": [
+          -2.4888339042663574,
+          1.3638429641723633,
+          -0.6572489738464355
+        ]
+      }
+    },
+    {
+      "id": "7b04713e-4970-5202-b57c-3a9294c8d87f",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Painting3",
+      "data": {
+        "Node": "faf8e93e-e400-58aa-85e1-8e674e8ab813",
+        "Mesh": "2271fb9a-2b17-5d44-9a02-8c05ca0098f1",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "4edbb9c5-d5a4-5a8e-bca7-5813c407a1f7",
+      "type": "Material",
+      "version": 1,
+      "name": "Painting3",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          0.058187179267406464,
+          0.03423020616173744,
+          0.017936432734131813,
+          1.0
+        ],
+        "Roughness": 0
+      }
+    },
+    {
+      "id": "ddf4d438-6326-5fde-9712-62ff799638ec",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Painting3",
+      "data": {
+        "Node": "faf8e93e-e400-58aa-85e1-8e674e8ab813",
+        "Material": "4edbb9c5-d5a4-5a8e-bca7-5813c407a1f7"
+      }
+    },
+    {
+      "id": "09a63527-4a66-53c7-90c8-193547735368",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Painting1",
+      "data": {}
+    },
+    {
+      "id": "610d9bfe-4355-56ff-a472-5b8ae031b979",
+      "type": "Transform",
+      "version": 1,
+      "name": "Painting1",
+      "data": {
+        "Node": "09a63527-4a66-53c7-90c8-193547735368",
+        "Position": [
+          -2.485424518585205,
+          1.4117025136947632,
+          -2.230309009552002
+        ]
+      }
+    },
+    {
+      "id": "300a6120-7b10-5255-afd2-03b06499e855",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Painting1",
+      "data": {
+        "Node": "09a63527-4a66-53c7-90c8-193547735368",
+        "Mesh": "2cf4f4f8-f227-5dfd-a5fb-41574b41fce0",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "1c0d0e3c-81cb-59e2-a8ed-1d7a52ca8fde",
+      "type": "Material",
+      "version": 1,
+      "name": "Painting1",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          1,
+          1,
+          1,
+          1.0
+        ],
+        "Roughness": 0,
+        "Texture": "389a06a2-76d2-51bf-9814-ca6c686797be"
+      }
+    },
+    {
+      "id": "5b145455-e5e2-5d2a-b139-a187d04eb5a1",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Painting1",
+      "data": {
+        "Node": "09a63527-4a66-53c7-90c8-193547735368",
+        "Material": "1c0d0e3c-81cb-59e2-a8ed-1d7a52ca8fde"
+      }
+    },
+    {
+      "id": "c600741b-344a-52d5-8b63-8271e5c8f4c8",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Painting4",
+      "data": {}
+    },
+    {
+      "id": "38d117fa-58d4-5eea-a52d-11cf5082c81f",
+      "type": "Transform",
+      "version": 1,
+      "name": "Painting4",
+      "data": {
+        "Node": "c600741b-344a-52d5-8b63-8271e5c8f4c8",
+        "Position": [
+          -2.4888339042663574,
+          1.449711561203003,
+          -0.3649749755859375
+        ]
+      }
+    },
+    {
+      "id": "19ea5489-96ca-5c84-9d4d-a371ed01a89c",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Painting4",
+      "data": {
+        "Node": "c600741b-344a-52d5-8b63-8271e5c8f4c8",
+        "Mesh": "b325a572-d5bc-5dc1-bc28-411a229963ca",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "b8734e95-323f-50c4-afa0-cdf48c1569e8",
+      "type": "Material",
+      "version": 1,
+      "name": "Painting4",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          0.0477757565677166,
+          0.020951131358742714,
+          0.007155036553740501,
+          1.0
+        ],
+        "Roughness": 0
+      }
+    },
+    {
+      "id": "78ff7258-f3c1-5bc3-9d54-fe44973c759a",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Painting4",
+      "data": {
+        "Node": "c600741b-344a-52d5-8b63-8271e5c8f4c8",
+        "Material": "b8734e95-323f-50c4-afa0-cdf48c1569e8"
+      }
+    },
+    {
+      "id": "f67eaf32-1b90-524d-960c-0486e6fb677f",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Filaments",
+      "data": {}
+    },
+    {
+      "id": "92b9cf99-8633-5ec0-92cf-236c42735ba8",
+      "type": "Transform",
+      "version": 1,
+      "name": "Filaments",
+      "data": {
+        "Node": "f67eaf32-1b90-524d-960c-0486e6fb677f",
+        "Position": [
+          -1.3528084754943848,
+          1.8967199325561523,
+          -2.2030985355377197
+        ]
+      }
+    },
+    {
+      "id": "48af4fa0-fdae-53c9-9082-4e93a54b7227",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Filaments",
+      "data": {
+        "Node": "f67eaf32-1b90-524d-960c-0486e6fb677f",
+        "Mesh": "72d3bc36-d0d5-5368-b3da-a9e50b6620b1",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "53d44d6b-e9ba-5e20-b9ad-eadd9b82b00d",
+      "type": "Material",
+      "version": 1,
+      "name": "Filaments",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          0,
+          0,
+          0,
+          1.0
+        ],
+        "Roughness": 0
+      }
+    },
+    {
+      "id": "6a711a52-9f92-5d8e-861b-23503d1a13fb",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Filaments",
+      "data": {
+        "Node": "f67eaf32-1b90-524d-960c-0486e6fb677f",
+        "Material": "53d44d6b-e9ba-5e20-b9ad-eadd9b82b00d"
+      }
+    },
+    {
+      "id": "1c832628-3af0-5d80-a3b0-3ee6b59a2b90",
+      "type": "GameObject",
+      "version": 1,
+      "name": "GreyWall",
+      "data": {}
+    },
+    {
+      "id": "04ea6298-f9a5-5de8-b2fd-fd4b11b3ee75",
+      "type": "Transform",
+      "version": 1,
+      "name": "GreyWall",
+      "data": {
+        "Node": "1c832628-3af0-5d80-a3b0-3ee6b59a2b90",
+        "Position": [
+          -0.0002925395965576172,
+          1.3959234952926636,
+          -1.3432475328445435
+        ]
+      }
+    },
+    {
+      "id": "6c67366e-6aad-503b-8557-ecd998245542",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "GreyWall",
+      "data": {
+        "Node": "1c832628-3af0-5d80-a3b0-3ee6b59a2b90",
+        "Mesh": "76a72f42-ba40-5b80-9809-9c3b27b62b3b",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "da01d89f-925d-58a5-9ee2-14cc857fb11f",
+      "type": "Material",
+      "version": 1,
+      "name": "GreyWall",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          0.893289,
+          0.893289,
+          0.893289,
+          1.0
+        ],
+        "Roughness": 0
+      }
+    },
+    {
+      "id": "ebd6196d-b6de-537c-9b2e-fa9b27a2eca1",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "GreyWall",
+      "data": {
+        "Node": "1c832628-3af0-5d80-a3b0-3ee6b59a2b90",
+        "Material": "da01d89f-925d-58a5-9ee2-14cc857fb11f"
+      }
+    },
+    {
+      "id": "c50e0c66-60a3-5c14-aac3-5251c7bb6353",
+      "type": "GameObject",
+      "version": 1,
+      "name": "WhiteWood",
+      "data": {}
+    },
+    {
+      "id": "b122db17-3d65-57ae-9b53-979df8dd34d6",
+      "type": "Transform",
+      "version": 1,
+      "name": "WhiteWood",
+      "data": {
+        "Node": "c50e0c66-60a3-5c14-aac3-5251c7bb6353",
+        "Position": [
+          -2.5573086738586426,
+          1.1667859554290771,
+          -1.274796962738037
+        ]
+      }
+    },
+    {
+      "id": "0ff3b3c4-e3a2-5e32-a3f6-aa556eebe4ac",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "WhiteWood",
+      "data": {
+        "Node": "c50e0c66-60a3-5c14-aac3-5251c7bb6353",
+        "Mesh": "a51edf34-6899-586e-93b9-227b5984b277",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "e115fa36-87a5-53ef-ba62-4da8921ef07f",
+      "type": "Material",
+      "version": 1,
+      "name": "WhiteWood",
+      "data": {
+        "Surface": "Coated",
+        "Tint": [
+          0.893289,
+          0.893289,
+          0.893289,
+          1.0
+        ],
+        "Roughness": 0.1
+      }
+    },
+    {
+      "id": "9e8dacb3-56d3-50a1-8a7e-8cc7cd47bfb1",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "WhiteWood",
+      "data": {
+        "Node": "c50e0c66-60a3-5c14-aac3-5251c7bb6353",
+        "Material": "e115fa36-87a5-53ef-ba62-4da8921ef07f"
+      }
+    },
+    {
+      "id": "abb06c88-67d7-5939-9a1d-5d4c2e3e9f8c",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Ceiling",
+      "data": {}
+    },
+    {
+      "id": "5309610a-eb62-5530-9183-07cd107b8b94",
+      "type": "Transform",
+      "version": 1,
+      "name": "Ceiling",
+      "data": {
+        "Node": "abb06c88-67d7-5939-9a1d-5d4c2e3e9f8c",
+        "Position": [
+          0.0002925395965576172,
+          1.3962160348892212,
+          -1.3429549932479858
+        ]
+      }
+    },
+    {
+      "id": "f2bfb9f0-f231-5530-8f93-45074d5fb615",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Ceiling",
+      "data": {
+        "Node": "abb06c88-67d7-5939-9a1d-5d4c2e3e9f8c",
+        "Mesh": "cf7708ec-9740-5ff8-96af-15587d9bfc4b",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "4ef0a389-0c85-5ba6-bb72-12a74b3c00f6",
+      "type": "Material",
+      "version": 1,
+      "name": "Ceiling",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          0.684615,
+          0.684615,
+          0.684615,
+          1.0
+        ],
+        "Roughness": 0
+      }
+    },
+    {
+      "id": "4e8ad312-d794-5bd4-b4b7-c53e76514272",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Ceiling",
+      "data": {
+        "Node": "abb06c88-67d7-5939-9a1d-5d4c2e3e9f8c",
+        "Material": "4ef0a389-0c85-5ba6-bb72-12a74b3c00f6"
+      }
+    },
+    {
+      "id": "85697895-0608-573b-bc49-b0f06e17d875",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Wallpaper",
+      "data": {}
+    },
+    {
+      "id": "da47f1f6-006c-5548-b5fa-69f20b2d891e",
+      "type": "Transform",
+      "version": 1,
+      "name": "Wallpaper",
+      "data": {
+        "Node": "85697895-0608-573b-bc49-b0f06e17d875",
+        "Position": [
+          0.0,
+          1.3959230184555054,
+          -0.1862960010766983
+        ]
+      }
+    },
+    {
+      "id": "92660875-1ef7-5e79-ad00-bf651fe9c3d0",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Wallpaper",
+      "data": {
+        "Node": "85697895-0608-573b-bc49-b0f06e17d875",
+        "Mesh": "04e60153-e109-5f67-8718-bc2b31a9e4be",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "1b0e9d9d-4172-5c59-8ff8-c84a479537ba",
+      "type": "Material",
+      "version": 1,
+      "name": "Wallpaper",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          1,
+          1,
+          1,
+          1.0
+        ],
+        "Roughness": 0,
+        "Texture": "398b0f44-91d7-5eea-aff0-e6e7aa17bbe9"
+      }
+    },
+    {
+      "id": "c78a5d3b-6959-59f1-a5ce-fe9bc8f519fe",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Wallpaper",
+      "data": {
+        "Node": "85697895-0608-573b-bc49-b0f06e17d875",
+        "Material": "1b0e9d9d-4172-5c59-8ff8-c84a479537ba"
+      }
+    },
+    {
+      "id": "46c303e5-ae4d-5aac-a52f-4633e55dface",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Leaves",
+      "data": {}
+    },
+    {
+      "id": "8321c99c-f4ec-52ec-8fb8-9a2e529885a3",
+      "type": "Transform",
+      "version": 1,
+      "name": "Leaves",
+      "data": {
+        "Node": "46c303e5-ae4d-5aac-a52f-4633e55dface",
+        "Position": [
+          -2.3816044330596924,
+          0.7330330014228821,
+          -1.148519515991211
+        ]
+      }
+    },
+    {
+      "id": "4d4331e2-eac3-5880-bd96-ce38aa2ecc0b",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Leaves",
+      "data": {
+        "Node": "46c303e5-ae4d-5aac-a52f-4633e55dface",
+        "Mesh": "b7838c10-5ffc-5f82-bdaf-fc71d001af15",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "88bd9f09-ebf9-5c89-9f2b-ca2c04448d65",
+      "type": "Material",
+      "version": 1,
+      "name": "Leaves",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          0.573158860206604,
+          0.2157643884420395,
+          0.022012993693351746,
+          1.0
+        ],
+        "Roughness": 0
+      }
+    },
+    {
+      "id": "eefcf46b-d5e1-5000-a72f-6370b8ccd147",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Leaves",
+      "data": {
+        "Node": "46c303e5-ae4d-5aac-a52f-4633e55dface",
+        "Material": "88bd9f09-ebf9-5c89-9f2b-ca2c04448d65"
+      }
+    },
+    {
+      "id": "d87df351-7c84-526c-94eb-b6a6f1fedb9e",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Stems",
+      "data": {}
+    },
+    {
+      "id": "8c0fa3ec-643d-56b4-9ed6-6f6fa72659e6",
+      "type": "Transform",
+      "version": 1,
+      "name": "Stems",
+      "data": {
+        "Node": "d87df351-7c84-526c-94eb-b6a6f1fedb9e",
+        "Position": [
+          -2.3786280155181885,
+          0.624940037727356,
+          -1.1471354961395264
+        ]
+      }
+    },
+    {
+      "id": "9f318fb3-1d7d-50d8-9ab4-486f0d0a3a4d",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Stems",
+      "data": {
+        "Node": "d87df351-7c84-526c-94eb-b6a6f1fedb9e",
+        "Mesh": "4353af2b-ae59-5882-8bb4-974248cc9116",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "a38e5c16-4152-5927-b462-2e3f66317bd3",
+      "type": "Material",
+      "version": 1,
+      "name": "Stems",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          0.06381487101316452,
+          0.022012993693351746,
+          0.0012017394183203578,
+          1.0
+        ],
+        "Roughness": 0
+      }
+    },
+    {
+      "id": "f0b9c405-a20f-5fd5-9abe-17f89b69d8d1",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Stems",
+      "data": {
+        "Node": "d87df351-7c84-526c-94eb-b6a6f1fedb9e",
+        "Material": "a38e5c16-4152-5927-b462-2e3f66317bd3"
+      }
+    },
+    {
+      "id": "0ef1ab37-7d10-5645-9706-b6fb64ca952b",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Vase",
+      "data": {}
+    },
+    {
+      "id": "ec8578a1-df98-54c0-9507-3c43e48b9a41",
+      "type": "Transform",
+      "version": 1,
+      "name": "Vase",
+      "data": {
+        "Node": "0ef1ab37-7d10-5645-9706-b6fb64ca952b",
+        "Position": [
+          -2.3836660385131836,
+          0.28649649024009705,
+          -1.147336483001709
+        ]
+      }
+    },
+    {
+      "id": "d4338eac-2ff1-5247-a2ef-8fb3416fa8d2",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Vase",
+      "data": {
+        "Node": "0ef1ab37-7d10-5645-9706-b6fb64ca952b",
+        "Mesh": "d6bbb86b-79e9-521f-9567-8b07d2aa1929",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "62ba2427-7b12-5d51-b1d7-e992b8239280",
+      "type": "Material",
+      "version": 1,
+      "name": "Vase",
+      "data": {
+        "Surface": "Coated",
+        "Tint": [
+          0.612066,
+          0.612066,
+          0.612066,
+          1.0
+        ],
+        "Roughness": 0
+      }
+    },
+    {
+      "id": "68dc1d64-6bcc-52e3-991d-f25c50b268d4",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Vase",
+      "data": {
+        "Node": "0ef1ab37-7d10-5645-9706-b6fb64ca952b",
+        "Material": "62ba2427-7b12-5d51-b1d7-e992b8239280"
+      }
+    },
+    {
+      "id": "3031ddef-f9b3-5e34-b759-bec0335aabcd",
+      "type": "GameObject",
+      "version": 1,
+      "name": "WindowFrame",
+      "data": {}
+    },
+    {
+      "id": "748e8fe0-32c9-572b-951f-f027b3cdd27d",
+      "type": "Transform",
+      "version": 1,
+      "name": "WindowFrame",
+      "data": {
+        "Node": "3031ddef-f9b3-5e34-b759-bec0335aabcd",
+        "Position": [
+          -2.591531991958618,
+          1.381812572479248,
+          -1.4012525081634521
+        ]
+      }
+    },
+    {
+      "id": "e3b653b7-c79f-5c90-847a-a9a9d3efe709",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "WindowFrame",
+      "data": {
+        "Node": "3031ddef-f9b3-5e34-b759-bec0335aabcd",
+        "Mesh": "b5026efb-8fb2-5e89-b28a-1d440802ed6e",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "e335d83d-1a7b-5ff8-b3f5-21e7ee4fd426",
+      "type": "Material",
+      "version": 1,
+      "name": "WindowFrame",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          0.00631,
+          0.00631,
+          0.00631,
+          1.0
+        ],
+        "Roughness": 0
+      }
+    },
+    {
+      "id": "758cbd72-1204-5ae6-9664-c3c3e359f8f0",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "WindowFrame",
+      "data": {
+        "Node": "3031ddef-f9b3-5e34-b759-bec0335aabcd",
+        "Material": "e335d83d-1a7b-5ff8-b3f5-21e7ee4fd426"
+      }
+    },
+    {
+      "id": "15c4888f-232f-5865-867a-66466b3b4696",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Paper",
+      "data": {}
+    },
+    {
+      "id": "05f7ffe2-fcfc-53a0-a21a-59b557e3bff1",
+      "type": "Transform",
+      "version": 1,
+      "name": "Paper",
+      "data": {
+        "Node": "15c4888f-232f-5865-867a-66466b3b4696",
+        "Position": [
+          -1.8563005924224854,
+          1.5531024932861328,
+          -2.230313539505005
+        ]
+      }
+    },
+    {
+      "id": "6c57e9e4-2b69-5b42-a7de-aeb3b2d6188b",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Paper",
+      "data": {
+        "Node": "15c4888f-232f-5865-867a-66466b3b4696",
+        "Mesh": "e769e73e-dfa1-522b-b6b5-bffbb556ce1b",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "8424c782-4f60-5e86-b248-1bd82e39f392",
+      "type": "Material",
+      "version": 1,
+      "name": "Paper",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          0.578596,
+          0.578596,
+          0.578596,
+          1.0
+        ],
+        "Roughness": 0
+      }
+    },
+    {
+      "id": "53cda14a-7080-595c-9591-98f3073f2742",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Paper",
+      "data": {
+        "Node": "15c4888f-232f-5865-867a-66466b3b4696",
+        "Material": "8424c782-4f60-5e86-b248-1bd82e39f392"
+      }
+    },
+    {
+      "id": "0fd9c85d-3163-5836-ac7e-19d83e39afb9",
+      "type": "GameObject",
+      "version": 1,
+      "name": "WoodDiffuse",
+      "data": {}
+    },
+    {
+      "id": "12320509-1ed5-53a8-9600-58f736e066ae",
+      "type": "Transform",
+      "version": 1,
+      "name": "WoodDiffuse",
+      "data": {
+        "Node": "0fd9c85d-3163-5836-ac7e-19d83e39afb9",
+        "Position": [
+          -0.5513999462127686,
+          0.0024999999441206455,
+          -1.4884330034255981
+        ]
+      }
+    },
+    {
+      "id": "943500fe-6bd6-558c-9198-95849483874a",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "WoodDiffuse",
+      "data": {
+        "Node": "0fd9c85d-3163-5836-ac7e-19d83e39afb9",
+        "Mesh": "394ceb33-c30a-5e1d-a9fd-5ec463d63f7d",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "00902858-f6f8-5660-8a44-626a406b1e0f",
+      "type": "Material",
+      "version": 1,
+      "name": "WoodDiffuse",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          1,
+          1,
+          1,
+          1.0
+        ],
+        "Roughness": 0,
+        "Texture": "b6ddb17f-3d65-5b25-822e-30f741a46680"
+      }
+    },
+    {
+      "id": "358b10f1-cdf5-5e36-ad8e-0b7c2d4361da",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "WoodDiffuse",
+      "data": {
+        "Node": "0fd9c85d-3163-5836-ac7e-19d83e39afb9",
+        "Material": "00902858-f6f8-5660-8a44-626a406b1e0f"
+      }
+    },
+    {
+      "id": "de49d2c4-706b-5b76-9638-d9a150fa27d8",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Painting2",
+      "data": {}
+    },
+    {
+      "id": "d40b9768-b66f-59df-99cd-acd6c74f6c00",
+      "type": "Transform",
+      "version": 1,
+      "name": "Painting2",
+      "data": {
+        "Node": "de49d2c4-706b-5b76-9638-d9a150fa27d8",
+        "Position": [
+          -1.9450345039367676,
+          1.7287204265594482,
+          -0.2195425033569336
+        ]
+      }
+    },
+    {
+      "id": "3037ff50-fefb-5bf3-80e7-d29570a2df4a",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Painting2",
+      "data": {
+        "Node": "de49d2c4-706b-5b76-9638-d9a150fa27d8",
+        "Mesh": "fc62719c-313e-5d6b-938b-a305853e1286",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "870d782f-454e-5ec8-9c2c-0c287d0564bf",
+      "type": "Material",
+      "version": 1,
+      "name": "Painting2",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          1,
+          1,
+          1,
+          1.0
+        ],
+        "Roughness": 0,
+        "Texture": "eb87cc0f-3f9e-5e46-9bb8-221136bf92b5"
+      }
+    },
+    {
+      "id": "8107ab06-636b-5367-be37-674d8098318c",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Painting2",
+      "data": {
+        "Node": "de49d2c4-706b-5b76-9638-d9a150fa27d8",
+        "Material": "870d782f-454e-5ec8-9c2c-0c287d0564bf"
+      }
+    },
+    {
+      "id": "9d611a80-2bac-57d8-b4b4-bcb291c12eb3",
+      "type": "GameObject",
+      "version": 1,
+      "name": "MetalPlate",
+      "data": {}
+    },
+    {
+      "id": "7c099b5a-2b7d-570b-81b2-17e4a9256ff5",
+      "type": "Transform",
+      "version": 1,
+      "name": "MetalPlate",
+      "data": {
+        "Node": "9d611a80-2bac-57d8-b4b4-bcb291c12eb3",
+        "Position": [
+          -1.450713038444519,
+          1.4554150104522705,
+          -0.2512984871864319
+        ]
+      }
+    },
+    {
+      "id": "df126b7e-dd8e-5b83-91b8-d399cdc99533",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "MetalPlate",
+      "data": {
+        "Node": "9d611a80-2bac-57d8-b4b4-bcb291c12eb3",
+        "Mesh": "982a2306-5b83-5280-adfd-264e97f62168",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "c702899a-f598-584b-99f0-31480c7fe11e",
+      "type": "Material",
+      "version": 1,
+      "name": "MetalPlate",
+      "data": {
+        "Surface": "Metal",
+        "Tint": [
+          0.3888467,
+          0.3926798,
+          0.39353160000000004,
+          1.0
+        ],
+        "Roughness": 0.05
+      }
+    },
+    {
+      "id": "6e7c9fe5-98dd-5f28-888b-fd080842d645",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "MetalPlate",
+      "data": {
+        "Node": "9d611a80-2bac-57d8-b4b4-bcb291c12eb3",
+        "Material": "c702899a-f598-584b-99f0-31480c7fe11e"
+      }
+    },
+    {
+      "id": "7024268d-0cfb-5aed-917b-e59286a21a41",
+      "type": "GameObject",
+      "version": 1,
+      "name": "BlindsString",
+      "data": {}
+    },
+    {
+      "id": "e383dba0-78f4-54d8-9d36-a13e07f3131c",
+      "type": "Transform",
+      "version": 1,
+      "name": "BlindsString",
+      "data": {
+        "Node": "7024268d-0cfb-5aed-917b-e59286a21a41",
+        "Position": [
+          -2.5111188888549805,
+          1.3726005554199219,
+          -1.3789894580841064
+        ]
+      }
+    },
+    {
+      "id": "e966206e-2a75-58eb-adb8-81e4e665f6c8",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "BlindsString",
+      "data": {
+        "Node": "7024268d-0cfb-5aed-917b-e59286a21a41",
+        "Mesh": "815cd672-a0a9-5a6b-9685-3627bc4b354d",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "5ebebdc4-eba7-560d-9dd7-7f625608324c",
+      "type": "Material",
+      "version": 1,
+      "name": "BlindsString",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          0.578596,
+          0.578596,
+          0.578596,
+          1.0
+        ],
+        "Roughness": 0
+      }
+    },
+    {
+      "id": "fb5fd732-7c16-5e47-84ad-4f9126a0fdec",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "BlindsString",
+      "data": {
+        "Node": "7024268d-0cfb-5aed-917b-e59286a21a41",
+        "Material": "5ebebdc4-eba7-560d-9dd7-7f625608324c"
+      }
+    },
+    {
+      "id": "944c4912-7161-5a00-bfc7-d8b372bc4273",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Gold",
+      "data": {}
+    },
+    {
+      "id": "a4bbfa51-71fe-54ac-964c-a0261da0b816",
+      "type": "Transform",
+      "version": 1,
+      "name": "Gold",
+      "data": {
+        "Node": "944c4912-7161-5a00-bfc7-d8b372bc4273",
+        "Position": [
+          -2.1795175075531006,
+          1.7007755041122437,
+          -0.23232199251651764
+        ]
+      }
+    },
+    {
+      "id": "bca8499a-e934-5635-9409-6d473f3664fc",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Gold",
+      "data": {
+        "Node": "944c4912-7161-5a00-bfc7-d8b372bc4273",
+        "Mesh": "5fa44e3f-e420-50ca-a6e5-3aff03519245",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "b22eb2b7-4a52-59d9-93ea-18056087ed20",
+      "type": "Material",
+      "version": 1,
+      "name": "Gold",
+      "data": {
+        "Surface": "Metal",
+        "Tint": [
+          0.77,
+          0.59,
+          0.27,
+          1.0
+        ],
+        "Roughness": 0.1
+      }
+    },
+    {
+      "id": "f7ad255d-e035-5ff6-877b-23aeedc692b0",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Gold",
+      "data": {
+        "Node": "944c4912-7161-5a00-bfc7-d8b372bc4273",
+        "Material": "b22eb2b7-4a52-59d9-93ea-18056087ed20"
+      }
+    },
+    {
+      "id": "1d6372aa-d4e8-59f1-88dc-afa14c417194",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Foam",
+      "data": {}
+    },
+    {
+      "id": "f5b5b39b-4cd8-5470-a352-ee9d8e583cb0",
+      "type": "Transform",
+      "version": 1,
+      "name": "Foam",
+      "data": {
+        "Node": "1d6372aa-d4e8-59f1-88dc-afa14c417194",
+        "Position": [
+          -1.6010234355926514,
+          0.48975348472595215,
+          -0.6851534843444824
+        ]
+      }
+    },
+    {
+      "id": "9fb81453-b626-5929-baf1-65ed275e86a6",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Foam",
+      "data": {
+        "Node": "1d6372aa-d4e8-59f1-88dc-afa14c417194",
+        "Mesh": "d9c7ba2a-649c-5a85-b2e2-8868ccd05a49",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "06073c9a-4271-5f43-9744-2df11f26f597",
+      "type": "Material",
+      "version": 1,
+      "name": "Foam",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          0.531049,
+          0.531049,
+          0.531049,
+          1.0
+        ],
+        "Roughness": 0,
+        "HeightMap": "32ce8a08-22e8-5178-af49-c92be3c04b0d",
+        "BumpScale": 0.00035
+      }
+    },
+    {
+      "id": "d099ede8-c270-569e-a6f2-5274877e38a0",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Foam",
+      "data": {
+        "Node": "1d6372aa-d4e8-59f1-88dc-afa14c417194",
+        "Material": "06073c9a-4271-5f43-9744-2df11f26f597"
+      }
+    },
+    {
+      "id": "56cebfc2-a848-5baa-a6bf-1035b9fffdd1",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Window Light",
+      "data": {}
+    },
+    {
+      "id": "e4fb1ecf-3342-5543-b33c-aa1f1244fdef",
+      "type": "Transform",
+      "version": 1,
+      "name": "Window Light",
+      "data": {
+        "Node": "56cebfc2-a848-5baa-a6bf-1035b9fffdd1",
+        "Position": [
+          -2.8982300758361816,
+          1.4050400257110596,
+          -1.3926600217819214
+        ]
+      }
+    },
+    {
+      "id": "c81202d8-272a-52fa-94f5-9d3efc2dd80e",
+      "type": "MeshFilter",
+      "version": 1,
+      "name": "Window Light",
+      "data": {
+        "Node": "56cebfc2-a848-5baa-a6bf-1035b9fffdd1",
+        "Mesh": "aac05d15-8d53-550d-a9a7-99eac26906fa",
+        "Shape": "Imported"
+      }
+    },
+    {
+      "id": "70583d87-7dec-51c2-aa75-01599d55eac6",
+      "type": "Material",
+      "version": 1,
+      "name": "Window Light",
+      "data": {
+        "Surface": "Diffuse",
+        "Tint": [
+          1,
+          1,
+          1,
+          1.0
+        ],
+        "Roughness": 0,
+        "Emission": [
+          30,
+          30,
+          30
+        ]
+      }
+    },
+    {
+      "id": "d601d30a-7eba-57f4-9bbb-6330c6020172",
+      "type": "MeshRenderer",
+      "version": 1,
+      "name": "Window Light",
+      "data": {
+        "Node": "56cebfc2-a848-5baa-a6bf-1035b9fffdd1",
+        "Material": "70583d87-7dec-51c2-aa75-01599d55eac6"
+      }
+    }
+  ]
+}

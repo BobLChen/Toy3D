@@ -10,12 +10,14 @@ internal enum VulkanFeature
     Synchronization2,
     Maintenance5,
     Maintenance6,
+    RobustBufferAccess,
     FragmentStoresAndAtomics,
     ShaderInt64,
     BufferDeviceAddress,
     ComputeDerivativeGroupLinear,
     DescriptorBuffer,
     DescriptorIndexing,
+    ShaderSampledImageArrayNonUniformIndexing,
     RuntimeDescriptorArray,
     DescriptorBindingPartiallyBound,
     DescriptorBindingUpdateUnusedWhilePending,
@@ -121,11 +123,14 @@ internal unsafe struct VulkanFeatureChain
             case VulkanFeature.Synchronization2: return ref chain->_vulkan13.Synchronization2;
             case VulkanFeature.Maintenance5: return ref chain->_vulkan14.Maintenance5;
             case VulkanFeature.Maintenance6: return ref chain->_vulkan14.Maintenance6;
+            case VulkanFeature.RobustBufferAccess: return ref chain->Core.Features.RobustBufferAccess;
             case VulkanFeature.FragmentStoresAndAtomics: return ref chain->Core.Features.FragmentStoresAndAtomics;
             case VulkanFeature.ShaderInt64: return ref chain->Core.Features.ShaderInt64;
             case VulkanFeature.BufferDeviceAddress: return ref chain->_vulkan12.BufferDeviceAddress;
             case VulkanFeature.ComputeDerivativeGroupLinear: return ref chain->_computeDerivatives.ComputeDerivativeGroupLinear;
             case VulkanFeature.DescriptorBuffer: return ref chain->_descriptorBuffer.DescriptorBuffer;
+            case VulkanFeature.ShaderSampledImageArrayNonUniformIndexing:
+                return ref chain->_vulkan12.ShaderSampledImageArrayNonUniformIndexing;
             case VulkanFeature.DescriptorIndexing: return ref chain->_vulkan12.DescriptorIndexing;
             case VulkanFeature.RuntimeDescriptorArray: return ref chain->_vulkan12.RuntimeDescriptorArray;
             case VulkanFeature.DescriptorBindingPartiallyBound: return ref chain->_vulkan12.DescriptorBindingPartiallyBound;

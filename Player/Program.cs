@@ -87,6 +87,12 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     var title = threeD ? $"Toy3D  ·  {project?.Settings.Name ?? "3D Scene"}" : "Toy3D Vulkan Triangle";
     options.Title = title;
     options.Size = new Vector2D<int>(960, 540);
+    if (world?.Settings is { PathTracing: true, MainCamera.AspectRatio: > 0 } settings)
+    {
+        float aspect = settings.MainCamera.AspectRatio;
+        options.Size = new(Math.Max(1, (int)MathF.Round(1024 * Math.Min(1, aspect))),
+            Math.Max(1, (int)MathF.Round(1024 / Math.Max(1, aspect))));
+    }
     options.FramesPerSecond = 60;
     options.UpdatesPerSecond = 60;
 

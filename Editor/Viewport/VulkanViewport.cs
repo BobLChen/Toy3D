@@ -221,7 +221,7 @@ public sealed class VulkanViewport : Control
             finally
             {
                 _queued = false;
-                if (_dirty || (presented && _workspace.Animating)) RequestFrame();
+                if (_dirty || (presented && (_workspace.Animating || _presenter?.Accumulating == true))) RequestFrame();
             }
         }
 

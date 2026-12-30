@@ -5,3 +5,4 @@ resources/*.variants
 .vs/
 *.user
 *.suo
+/Examples/Bathroom/Library/

@@ -9,6 +9,11 @@
       "commandLineArgs": "--demo",
       "hotReloadEnabled": true
     },
+    "Toy3D (Bathroom RT)": {
+      "commandName": "Project",
+      "commandLineArgs": "--project Examples/Bathroom",
+      "hotReloadEnabled": true
+    },
     "Toy3D (Scripts)": {
       "commandName": "Project",
       "hotReloadEnabled": false,

@@ -13,6 +13,10 @@ Toy3D 使用 C#、.NET 11 CoreCLR 和 Silk.NET 2.23.0 渲染 Vulkan 1.4 三维�
 
 Runtime 类库不依赖窗口框架。Player 可以独立构建和运行，无需安装或启动 Editor。两条路径都需要支持 `dynamicRendering`、`synchronization2`、`maintenance5` 和 `maintenance6`。Player 还需要 `VK_KHR_swapchain`。
 
+### 光追场景
+
+在 Visual Studio 选择 **Toy3D.Editor (Bathroom RT)** 或按[场景说明](Examples/Bathroom/README.md)从命令行打开。Editor 首次打开会构建资源，之后可用 **Toy3D (Bathroom RT)** 独立运行。支持硬件光线查询时，两者共用渐进式路径追踪。可查看[实机画面](Examples/Bathroom/Preview.png)和[渲染实现](Runtime/Rendering/README.md)。
+
 ### 创建三维工程
 
 Visual Studio 的 **Toy3D (3D)** 和 **Toy3D.Editor (3D)** 启动配置直接打开三维示例。默认配置仍打开原三角形。也可以在 Editor 选择 **File → New project…** 并指定一个空目录，在 Hierarchy 添加物体，使用 Inspector 设置材质和纹理，按 Ctrl+S 保存。
@@ -120,15 +124,17 @@ dotnet run -c Release -- --allocator first-fit
 
 ### Vulkan Profiles
 
-程序从 [vulkan-profiles.json](resources/vulkan-profiles.json) 读取 `apiVersion`、`profileOrder` 和各档的扩展、特性及属性要求。Player 为每块能绘制和呈现的 GPU 查找第一个满足的 Profile，再选择优先级最高的组合，同档优先独显。Editor 按合成器提供的 LUID 或 UUID 匹配 GPU，将 Profile 的交换链扩展要求替换为外部显存和信号量扩展。启动日志列出选中的设备、Profile 和实际启用项。
+程序从 [vulkan-profiles.json](resources/vulkan-profiles.json) 读取 `apiVersion` 和各档的扩展、特性及属性要求。三维场景优先用 `sceneProfileOrder`，未设置时和三角形一样使用 `profileOrder`。Player 为每块能绘制和呈现的 GPU 查找第一个满足的 Profile，再选择优先级最高的组合，同档优先独显。Editor 按合成器提供的 LUID 或 UUID 匹配 GPU，将 Profile 的交换链扩展要求替换为外部显存和信号量扩展。启动日志列出选中的设备、Profile 和实际启用项。
 
 | Profile | 能力要求 | 使用方式 |
 | --- | --- | --- |
-| `desktopSm6` | 在基础档上增加 Mesh / Task Shader、Descriptor Buffer、64 位原子操作等能力 | 默认优先 |
+| `desktopSm6Query` | SM6 与内联光线查询 | 三维场景优先 |
+| `rayQuery` | 基础档与内联光线查询、加速结构、缓冲设备地址等 | 其他支持光追的设备 |
+| `desktopSm6` | 在基础档上增加 Mesh / Task Shader、Descriptor Buffer、64 位原子操作等能力 | 三角形默认优先 |
 | `triangle` | 交换链和绘制三角形所需的四项特性 | 默认回退 |
 | `desktopSm6Rt` | 在 SM6 上增加加速结构、Ray Query、光追管线等能力 | 放在 `profileOrder` 首位即可优先尝试 |
 
-三档都使用 Vulkan 1.4。切换 Profile 会改变设备创建时启用的能力，示例始终绘制同一个三角形。新增扩展或特性时，同步更新 [配置校验](Runtime/Vulkan/VulkanProfileConfiguration.cs) 和 [特性绑定](Runtime/Vulkan/VulkanFeatureChain.cs)。
+各档都使用 Vulkan 1.4。切换 Profile 会改变设备创建时启用的能力。新增扩展或特性时，同步更新 [配置校验](Runtime/Vulkan/VulkanProfileConfiguration.cs) 和 [特性绑定](Runtime/Vulkan/VulkanFeatureChain.cs)。
 
 ### Vulkan 调试
 

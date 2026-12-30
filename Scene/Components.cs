@@ -87,6 +87,8 @@ public sealed class MeshFilter : Component
     [EngineProperty(Minimum = -1)] public int Submesh { get; set; } = -1;
 }
 
+public enum SurfaceModel { Diffuse, Coated, Metal, Mirror, ThinGlass, Glass }
+
 [EngineType("Material")]
 public sealed class Material : EngineObject
 {
@@ -96,6 +98,14 @@ public sealed class Material : EngineObject
     [EngineProperty(Minimum = 0, Maximum = 8, Step = 0.05)] public float Exposure { get; set; } = 1;
     [EngineProperty] public Vector2 Tiling { get; set; } = Vector2.One;
     [EngineProperty] public string[] Keywords { get; set; } = [];
+    [EngineProperty] public SurfaceModel Surface { get; set; }
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float Roughness { get; set; } = 0.3f;
+    [EngineProperty(Minimum = 1, Maximum = 4, Step = 0.01)] public float Ior { get; set; } = 1.5f;
+    [EngineProperty] public Vector3 Emission { get; set; }
+    [EngineProperty] public Guid NormalMap { get; set; }
+    [EngineProperty] public Guid HeightMap { get; set; }
+    [EngineProperty(Step = 0.0001)] public float BumpScale { get; set; }
+    [EngineProperty] public Guid OpacityMap { get; set; }
 }
 
 [EngineType("MeshRenderer")]
@@ -111,6 +121,9 @@ public sealed class MeshRenderer : Component
 public sealed class Camera : Component
 {
     [EngineProperty] public bool Orthographic { get; set; }
+    [EngineProperty(Minimum = 0, Maximum = 8, Step = 0.1)] public float AspectRatio { get; set; }
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.001)] public float ApertureRadius { get; set; }
+    [EngineProperty(Minimum = 0.001, Step = 0.1)] public float FocusDistance { get; set; } = 2;
     [EngineProperty(Minimum = 1, Maximum = 175)] public float FieldOfViewDegrees { get; set; } = 55;
     [EngineProperty(Minimum = 0.01, Maximum = 10000)] public float Height { get; set; } = 6;
     [EngineProperty(Minimum = 0.001)] public float Near { get; set; } = 0.05f;

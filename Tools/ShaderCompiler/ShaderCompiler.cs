@@ -67,7 +67,7 @@ public sealed class ShaderCompiler(string glslc = "glslc")
             var key = (stage, glsl);
             if (cache.TryGetValue(key, out var result)) return result;
             var parsed = ShaderParser.ParseGlsl(glsl);
-            var raw = Run(path, "#version 450\n" + glsl, stage, null);
+            var raw = Run(path, "#version 460\n" + glsl, stage, null);
             var layout = SpirvReflection.Read(raw);
             var code = StripDebug(raw);
             var hash = Convert.ToHexString(SHA256.HashData(code));
@@ -81,7 +81,7 @@ public sealed class ShaderCompiler(string glslc = "glslc")
     {
         // The GLSL preprocessor needs string tokens for labels and pass names. Enable them
         // for this pass only, before the manifest and individual stages are parsed.
-        const string preamble = "#version 450\n#extension GL_EXT_debug_printf : enable\n";
+        const string preamble = "#version 460\n#extension GL_EXT_debug_printf : enable\n";
         var expanded = Utf8.GetString(Run(path, preamble + source[headerEnd..], "vert", keywords)).ReplaceLineEndings("\n");
         var secondLine = expanded.IndexOf('\n', expanded.IndexOf('\n') + 1);
         if (secondLine < 0) throw new InvalidDataException("Incomplete shader preprocessor output.");

@@ -170,6 +170,9 @@ public sealed class ProjectBuilder(ProjectPaths paths, params IAssetImporter[] i
             {
                 case "Material":
                     if (Read("Texture", out var texture)) yield return (texture, AssetKind.Texture);
+                    if (Read("NormalMap", out var normal)) yield return (normal, AssetKind.Texture);
+                    if (Read("HeightMap", out var height)) yield return (height, AssetKind.Texture);
+                    if (Read("OpacityMap", out var opacity)) yield return (opacity, AssetKind.Texture);
                     if (Read("Shader", out var shader)) yield return (shader, AssetKind.Shader);
                     break;
                 case "MeshRenderer":

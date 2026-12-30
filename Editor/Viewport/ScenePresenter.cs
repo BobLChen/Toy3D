@@ -54,6 +54,8 @@ internal sealed class ScenePresenter : IAsyncDisposable
         workspace.Log($"Vulkan 1.4  ·  {workspace.Device}");
     }
 
+    public bool Accumulating => _scene?.Accumulating == true;
+
     public async Task PresentAsync(PixelSize size)
     {
         if ((_scene?.Strategy ?? _renderer!.Strategy) != _workspace.Allocator)
@@ -76,11 +78,13 @@ internal sealed class ScenePresenter : IAsyncDisposable
         {
             _studio.Build((float)size.Width / size.Height);
             _scene!.Render(_studio.Frame, size.Width, size.Height);
-            if (!_workspace.Animating || _scene.FramesPresented % 15 == 1)
+            if (!_workspace.Animating && !_scene.Accumulating || _scene.FramesPresented % 15 == 1)
             {
                 var stats = _scene.Statistics;
                 var gpu = stats.GpuMilliseconds is { } ms ? $"{ms:F2} ms" : "—";
-                _workspace.Metrics = $"{stats.DrawCalls} draws   ·   {stats.Triangles:N0} tris   ·   " +
+                var mode = _scene.TraceSamples > 0 ? $"RT · {_scene.TraceSamples} spp" :
+                    _studio.World.Settings.PathTracing && !_scene.SupportsPathTracing ? "RT unavailable" : $"{stats.DrawCalls} draws";
+                _workspace.Metrics = $"{mode}   ·   {stats.Triangles:N0} tris   ·   " +
                     $"{(stats.BufferCapacity + stats.ImageBytes) / 1048576.0:F1} MB   ·   GPU {gpu}";
             }
         }

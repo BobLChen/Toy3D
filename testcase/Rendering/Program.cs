@@ -10,9 +10,19 @@ using Toy3D.Scenes;
 using VulkanMemory;
 using static Tests;
 
+if (args is ["--bathroom", var reference])
+{
+    Measure("Bathroom · 1024 spp", () => PathTracingCases.Reference(reference));
+    return;
+}
+
 Measure("Render graph", Graph);
 Measure("Queue, culling and picking", Queue);
-if (args is not ["--cpu"]) Measure("Vulkan 1.4 readback", Gpu);
+if (args is not ["--cpu"])
+{
+    Measure("Vulkan 1.4 readback", Gpu);
+    Measure("Path tracing", () => PathTracingCases.Run(World()));
+}
 
 static void Graph()
 {
@@ -132,6 +142,25 @@ static void Gpu()
     assets.Reload();
     material.Keywords = ["UNLIT"];
     Check(Center().Y > 0.99f);
+    if (device.SupportsPathTracing)
+    {
+        var settings = world.Settings;
+        settings.PathTracing = true;
+        settings.TraceView = TraceView.Normals;
+        Fill(new SKColor(255, 188, 255));
+        builder.Build();
+        assets.Reload();
+        material.NormalMap = image.Id;
+        var normal = Center();
+        Check(normal.X > 0.82f && normal.Z is > 0.8f and < 0.9f);
+        material.NormalMap = Guid.Empty;
+        Check(Center().Z > 0.99f && device.TraceSamples == 1);
+        settings.PathTracing = false;
+        settings.TraceView = TraceView.Beauty;
+        Fill(SKColors.Lime);
+        builder.Build();
+        assets.Reload();
+    }
     foreach (var strategy in new[] { BufferAlgorithms.FirstFit, BufferAlgorithms.Linear, BufferAlgorithms.Buddy, BufferAlgorithms.Tlsf })
     {
         device.SwitchStrategy(strategy);

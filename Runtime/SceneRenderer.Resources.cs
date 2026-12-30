@@ -31,11 +31,74 @@ public sealed unsafe partial class SceneRenderer
     private readonly List<ImageTarget> _newImages = [];
     private ulong _imageBytes;
 
-    private void Prepare(RenderSlot slot, SceneFrame frame)
+    private void Prepare(RenderSlot slot, SceneFrame frame, bool trace, Extent2D extent, Format format)
     {
         _copies.Clear();
         _transfers.Clear();
         _newImages.Clear();
+        if (trace)
+        {
+            var film = PathTracer.Film(extent, frame.Trace!.Value.Aspect);
+            bool replace = _tracer?.Matches(format, Strategy) != true;
+            bool resize = replace || !_tracer!.Matches(film);
+            bool rebuild = replace || !_tracer!.Matches(frame.TraceObjects);
+            if (resize || rebuild)
+            {
+                // Descriptors and scene buffers can still be in use by another frame slot.
+                foreach (var other in _slots) Wait(other);
+            }
+            if (replace)
+            {
+                _tracer?.Dispose();
+                _tracer = null;
+                _tracer = new(_context, Strategy, format);
+            }
+            if (resize) _tracer!.Resize(film);
+            if (rebuild)
+            {
+                var scene = new TraceScene(_context, frame.TraceObjects, Strategy,
+                    (target, bytes) => _copies.Add((StageUpload(bytes), target, 0)));
+                _tracer!.SetScene(scene, map => new(GetSampler(map.Sampler), PrepareTexture(map.Image).View,
+                    ImageLayout.ShaderReadOnlyOptimal));
+            }
+            else
+            {
+                foreach (var item in frame.TraceObjects)
+                {
+                    _textures[item.Color].LastUse = _serial;
+                    if (item.Height != null) _textures[item.Height].LastUse = _serial;
+                    if (item.Opacity != null) _textures[item.Opacity].LastUse = _serial;
+                    if (item.Normal != null) _textures[item.Normal].LastUse = _serial;
+                }
+            }
+        }
+        else
+        {
+            if (_tracer != null)
+            {
+                foreach (var other in _slots) Wait(other);
+                _tracer.Dispose();
+                _tracer = null;
+            }
+            PrepareMeshes(slot, frame);
+        }
+        foreach (var (key, mesh) in _meshes)
+        {
+            if (mesh.LastUse == _serial) continue;
+            _geometry.Retire(mesh.Slice, mesh.LastUse);
+            _meshes.Remove(key);
+        }
+        foreach (var (key, image) in _textures)
+        {
+            if (image.LastUse > _completed) continue;
+            _imageBytes -= image.Target.Bytes;
+            image.Target.Dispose();
+            _textures.Remove(key);
+        }
+    }
+
+    private void PrepareMeshes(RenderSlot slot, SceneFrame frame)
+    {
         if (!frame.Instances.IsEmpty)
         {
             var bytes = MemoryMarshal.AsBytes(frame.Instances);
@@ -59,31 +122,23 @@ public sealed unsafe partial class SceneRenderer
                 _copies.Add((StageUpload(indices), allocation, mesh.IndexOffset));
             }
             mesh.LastUse = _serial;
-            var image = batch.Texture;
-            if (!_textures.TryGetValue(image, out var texture))
-            {
-                var target = new ImageTarget(_context, new((uint)image.Width, (uint)image.Height),
-                    image.Srgb ? Format.R8G8B8A8Srgb : Format.R8G8B8A8Unorm, (uint)image.Levels, false);
-                _textures.Add(image, texture = new(target));
-                _newImages.Add(target);
-                _imageBytes += target.Bytes;
-                _transfers.Add((StageUpload(image.Pixels), target, image.Levels));
-            }
-            texture.LastUse = _serial;
+            PrepareTexture(batch.Texture);
         }
-        foreach (var (key, mesh) in _meshes)
+    }
+
+    private ImageTarget PrepareTexture(TextureData image)
+    {
+        if (!_textures.TryGetValue(image, out var texture))
         {
-            if (mesh.LastUse == _serial) continue;
-            _geometry.Retire(mesh.Slice, mesh.LastUse);
-            _meshes.Remove(key);
+            var target = new ImageTarget(_context, new((uint)image.Width, (uint)image.Height),
+                image.Srgb ? Format.R8G8B8A8Srgb : Format.R8G8B8A8Unorm, (uint)image.Levels, false);
+            _textures.Add(image, texture = new(target));
+            _newImages.Add(target);
+            _imageBytes += target.Bytes;
+            _transfers.Add((StageUpload(image.Pixels), target, image.Levels));
         }
-        foreach (var (key, image) in _textures)
-        {
-            if (image.LastUse > _completed) continue;
-            _imageBytes -= image.Target.Bytes;
-            image.Target.Dispose();
-            _textures.Remove(key);
-        }
+        texture.LastUse = _serial;
+        return texture.Target;
     }
 
     private BufferSlice StageUpload(ReadOnlySpan<byte> bytes)

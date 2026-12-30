@@ -1,0 +1,218 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using BufferRanges;
+using Silk.NET.Vulkan;
+using Silk.NET.Vulkan.Extensions.KHR;
+using Toy3D.Rendering;
+using VulkanMemory;
+using static Toy3D.Vulkan.VulkanApi;
+using Access = Silk.NET.Vulkan.AccessFlags2;
+using Stage = Silk.NET.Vulkan.PipelineStageFlags2;
+
+namespace Toy3D.Vulkan;
+
+/// <summary>Static scene acceleration structures. The instance transform is identity since vertices are world-space.</summary>
+internal sealed unsafe class TraceScene : IDisposable
+{
+    internal delegate void Upload(BufferSlice target, ReadOnlySpan<byte> data);
+    private readonly Vk _vk;
+    private readonly Device _device;
+    private readonly KhrAccelerationStructure _api;
+    private readonly BufferPool _pool;
+    private readonly List<BufferSlice> _slices = [];
+    private readonly List<BufferSlice> _temporary = [];
+    private readonly TraceObject[] _objects;
+    private readonly uint _scratchAlignment;
+    private readonly BufferSlice _instance;
+    private AccelerationStructureKHR _blas, _tlas;
+    private bool _built;
+
+    public BufferSlice Vertices { get; }
+    public BufferSlice Indices { get; }
+    public BufferSlice Materials { get; }
+    public AccelerationStructureKHR TopLevel => _tlas;
+    public IReadOnlyList<TraceGeometry.Map> Maps { get; }
+    public ulong Bytes => _pool.CapacityBytes;
+    public int Triangles { get; }
+
+    public TraceScene(VulkanContext context, List<TraceObject> objects, AllocationStrategy strategy, Upload upload)
+    {
+        _vk = context.Api;
+        _device = context.Device;
+        _objects = objects.ToArray();
+        var mesh = new TraceGeometry(objects);
+        Maps = mesh.Maps;
+        Triangles = mesh.Triangles;
+        if (!_vk.TryGetDeviceExtension(context.Instance, _device, out _api))
+            throw new NotSupportedException("Cannot load VK_KHR_acceleration_structure.");
+        var capabilities = new PhysicalDeviceAccelerationStructurePropertiesKHR
+        {
+            SType = StructureType.PhysicalDeviceAccelerationStructurePropertiesKhr,
+        };
+        var properties = new PhysicalDeviceProperties2 { SType = StructureType.PhysicalDeviceProperties2, PNext = &capabilities };
+        _vk.GetPhysicalDeviceProperties2(context.PhysicalDevice, &properties);
+        uint storageLimit = properties.Properties.Limits.MaxStorageBufferRange;
+        _scratchAlignment = capabilities.MinAccelerationStructureScratchOffsetAlignment;
+        _pool = context.CreateBufferPool(1024 * 1024, BufferUsageFlags.AccelerationStructureBuildInputReadOnlyBitKhr |
+            BufferUsageFlags.AccelerationStructureStorageBitKhr | BufferUsageFlags.ShaderDeviceAddressBit |
+            BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit, BufferAccess.Device, strategy);
+        try
+        {
+            Vertices = Store(mesh.Vertices);
+            Indices = Store(mesh.Indices);
+            Materials = Store(mesh.Materials);
+            // VkAccelerationStructureInstanceKHR packs two 24:8 bitfields before the BLAS device address.
+            var shape = TrianglesGeometry();
+            _blas = Create(shape, (uint)Triangles, AccelerationStructureTypeKHR.BottomLevelKhr);
+            var address = new AccelerationStructureDeviceAddressInfoKHR
+            {
+                SType = StructureType.AccelerationStructureDeviceAddressInfoKhr, AccelerationStructure = _blas,
+            };
+            var instance = new InstanceData(Vector4.UnitX, Vector4.UnitY, Vector4.UnitZ, 0xff000000, 0,
+                _api.GetAccelerationStructureDeviceAddress(_device, &address));
+            _instance = Store<InstanceData>([instance]);
+            _temporary.Add(_instance);
+            _tlas = Create(InstancesGeometry(), 1, AccelerationStructureTypeKHR.TopLevelKhr);
+        }
+        catch { Dispose(); throw; }
+
+        BufferSlice Store<T>(T[] data) where T : unmanaged
+        {
+            var bytes = MemoryMarshal.AsBytes(data.AsSpan());
+            if (bytes.Length > storageLimit)
+                throw new NotSupportedException("Ray tracing data exceeds the GPU storage buffer range.");
+            var slice = Allocate((ulong)bytes.Length);
+            upload(slice, bytes);
+            return slice;
+        }
+    }
+
+    private readonly record struct InstanceData(Vector4 Row0, Vector4 Row1, Vector4 Row2, uint Mask, uint Flags, ulong Address);
+
+    public bool Matches(List<TraceObject> objects) => CollectionsMarshal.AsSpan(objects).SequenceEqual(_objects);
+
+    private BufferSlice Allocate(ulong size)
+    {
+        var slice = _pool.Allocate(size, 256);
+        _slices.Add(slice);
+        return slice;
+    }
+
+    private ulong Address(BufferSlice buffer)
+    {
+        var info = new BufferDeviceAddressInfo { SType = StructureType.BufferDeviceAddressInfo, Buffer = buffer.Buffer };
+        return _vk.GetBufferDeviceAddress(_device, &info) + buffer.Offset;
+    }
+
+    private AccelerationStructureGeometryKHR TrianglesGeometry() => new()
+    {
+        SType = StructureType.AccelerationStructureGeometryKhr,
+        GeometryType = GeometryTypeKHR.TrianglesKhr, Flags = GeometryFlagsKHR.OpaqueBitKhr,
+        Geometry = new() { Triangles = new()
+        {
+            SType = StructureType.AccelerationStructureGeometryTrianglesDataKhr,
+            VertexFormat = Format.R32G32B32Sfloat, VertexStride = (uint)sizeof(TraceGeometry.Point),
+            VertexData = new() { DeviceAddress = Address(Vertices) },
+            MaxVertex = (uint)(Vertices.Size / (uint)sizeof(TraceGeometry.Point)) - 1,
+            IndexType = IndexType.Uint32, IndexData = new() { DeviceAddress = Address(Indices) + 16 },
+        } },
+    };
+
+    private AccelerationStructureGeometryKHR InstancesGeometry() => new()
+    {
+        SType = StructureType.AccelerationStructureGeometryKhr, GeometryType = GeometryTypeKHR.InstancesKhr,
+        Geometry = new() { Instances = new()
+        {
+            SType = StructureType.AccelerationStructureGeometryInstancesDataKhr,
+            Data = new() { DeviceAddress = Address(_instance) },
+        } },
+    };
+
+    private readonly List<(AccelerationStructureBuildGeometryInfoKHR Build, uint Count)> _builds = [];
+
+    private AccelerationStructureKHR Create(AccelerationStructureGeometryKHR geometry, uint count,
+        AccelerationStructureTypeKHR type)
+    {
+        var build = new AccelerationStructureBuildGeometryInfoKHR
+        {
+            SType = StructureType.AccelerationStructureBuildGeometryInfoKhr,
+            Type = type, Flags = BuildAccelerationStructureFlagsKHR.PreferFastTraceBitKhr,
+            Mode = BuildAccelerationStructureModeKHR.BuildKhr, GeometryCount = 1, PGeometries = &geometry,
+        };
+        var sizes = new AccelerationStructureBuildSizesInfoKHR
+        {
+            SType = StructureType.AccelerationStructureBuildSizesInfoKhr,
+        };
+        _api.GetAccelerationStructureBuildSizes(_device, AccelerationStructureBuildTypeKHR.DeviceKhr, &build, &count, &sizes);
+        var storage = Allocate(sizes.AccelerationStructureSize);
+        var scratch = Allocate(sizes.BuildScratchSize + _scratchAlignment - 1);
+        _temporary.Add(scratch);
+        ulong mask = _scratchAlignment - 1;
+        build.ScratchData.DeviceAddress = (Address(scratch) + mask) & ~mask;
+        var info = new AccelerationStructureCreateInfoKHR
+        {
+            SType = StructureType.AccelerationStructureCreateInfoKhr, Type = type, Size = storage.Size,
+            Buffer = storage.Buffer, Offset = storage.Offset,
+        };
+        AccelerationStructureKHR result;
+        Check(_api.CreateAccelerationStructure(_device, &info, null, &result), "vkCreateAccelerationStructureKHR");
+        build.PGeometries = null;
+        build.DstAccelerationStructure = result;
+        _builds.Add((build, count));
+        return result;
+    }
+
+    public void Collect(ulong completed) => _pool.Collect(completed);
+
+    public void Build(CommandBuffer command, ulong submission)
+    {
+        if (_built) return;
+        const Stage buildStage = Stage.AccelerationStructureBuildBitKhr;
+        Barrier(_vk, command, Stage.CopyBit, Access.TransferWriteBit, buildStage | Stage.FragmentShaderBit,
+            Access.ShaderReadBit | Access.AccelerationStructureReadBitKhr);
+        foreach (var (entry, count) in _builds)
+        {
+            var geometry = entry.Type == AccelerationStructureTypeKHR.BottomLevelKhr ? TrianglesGeometry() : InstancesGeometry();
+            var info = entry;
+            info.PGeometries = &geometry;
+            var range = new AccelerationStructureBuildRangeInfoKHR { PrimitiveCount = count };
+            var ranges = &range;
+            _api.CmdBuildAccelerationStructures(command, 1, &info, &ranges);
+            Barrier(_vk, command, buildStage, Access.AccelerationStructureWriteBitKhr,
+                buildStage | Stage.FragmentShaderBit, Access.AccelerationStructureReadBitKhr);
+        }
+        _built = true;
+        foreach (var slice in _temporary)
+        {
+            _slices.Remove(slice);
+            _pool.Retire(slice, submission);
+        }
+        _temporary.Clear();
+        _builds.Clear();
+        Console.WriteLine($"[Path tracing] VK_KHR_ray_query · BLAS + TLAS · {Triangles:N0} triangles · {Maps.Count} maps");
+    }
+
+    internal static void Barrier(Vk vk, CommandBuffer command, Stage before, Access source, Stage after, Access target)
+    {
+        var barrier = new MemoryBarrier2
+        {
+            SType = StructureType.MemoryBarrier2, SrcStageMask = before, SrcAccessMask = source,
+            DstStageMask = after, DstAccessMask = target,
+        };
+        var dependency = new DependencyInfo
+        {
+            SType = StructureType.DependencyInfo, MemoryBarrierCount = 1, PMemoryBarriers = &barrier,
+        };
+        vk.CmdPipelineBarrier2(command, &dependency);
+    }
+
+    public void Dispose()
+    {
+        if (_tlas.Handle != 0) _api.DestroyAccelerationStructure(_device, _tlas, null);
+        if (_blas.Handle != 0) _api.DestroyAccelerationStructure(_device, _blas, null);
+        foreach (var slice in _slices) _pool.Retire(slice, 0);
+        _pool.Collect(ulong.MaxValue);
+        _pool.Dispose();
+        _api.Dispose();
+    }
+}

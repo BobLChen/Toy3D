@@ -67,7 +67,11 @@ internal sealed record VulkanProfileConfiguration(Version32 ApiVersion, VulkanDe
         return this with { Profiles = offscreen };
     }
 
-    public static VulkanProfileConfiguration Load(params VulkanFeature[] requiredFeatures)
+    public static VulkanProfileConfiguration Load(params VulkanFeature[] requiredFeatures) => Load(false, requiredFeatures);
+
+    public static VulkanProfileConfiguration LoadForScene(params VulkanFeature[] requiredFeatures) => Load(true, requiredFeatures);
+
+    private static VulkanProfileConfiguration Load(bool scene, VulkanFeature[] requiredFeatures)
     {
         var path = Path.Combine(AppContext.BaseDirectory, "resources", "vulkan-profiles.json");
         using var stream = File.OpenRead(path);
@@ -85,12 +89,13 @@ internal sealed record VulkanProfileConfiguration(Version32 ApiVersion, VulkanDe
                 profile => profile.Key,
                 profile => MergeProfile(document, profile.Key, profile.Value, requiredFeatures),
                 StringComparer.Ordinal);
-            if (document.ProfileOrder.Length == 0)
+            var order = scene ? document.SceneProfileOrder ?? document.ProfileOrder : document.ProfileOrder;
+            if (order.Length == 0)
             {
                 throw new InvalidDataException("profileOrder must contain at least one profile.");
             }
-            var orderedProfiles = new List<VulkanDeviceProfile>(document.ProfileOrder.Length);
-            foreach (var name in document.ProfileOrder)
+            var orderedProfiles = new List<VulkanDeviceProfile>(order.Length);
+            foreach (var name in order)
             {
                 if (string.IsNullOrWhiteSpace(name) || !profiles.TryGetValue(name, out var profile))
                 {
@@ -172,6 +177,7 @@ internal sealed record VulkanProfileConfiguration(Version32 ApiVersion, VulkanDe
     {
         public required string ApiVersion { get; init; }
         public required string[] ProfileOrder { get; init; }
+        public string[]? SceneProfileOrder { get; init; }
         public required Dictionary<string, string[]> Profiles { get; init; }
         public required Dictionary<string, Capability> Capabilities { get; init; }
     }

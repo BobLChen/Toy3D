@@ -23,6 +23,11 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
     private readonly MeshPipelines _pipelines;
     private readonly List<RenderSlot> _slots = [];
     private readonly IReadOnlyList<RenderPassPlan> _graph;
+    private PathTracer? _tracer;
+    private bool _warned;
+    public int TraceSamples => _tracer?.Samples ?? 0;
+    public bool SupportsPathTracing => _context.SupportsPathTracing;
+    public bool Accumulating => TraceSamples is > 0 and < PathTracer.SampleLimit;
     private readonly List<Task<MeshPipelines.Program>> _programs = [];
     private ulong _serial, _completed;
     private double? _gpuTime;
@@ -48,7 +53,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
     private SceneRenderer(IVkSurface? surface, SharedAdapter? adapter, FrameProfiler frames, AllocationStrategy strategy)
     {
         _frames = frames;
-        var profiles = VulkanProfileConfiguration.Load(VulkanFeature.DynamicRendering, VulkanFeature.Synchronization2,
+        var profiles = VulkanProfileConfiguration.LoadForScene(VulkanFeature.DynamicRendering, VulkanFeature.Synchronization2,
             VulkanFeature.Maintenance5, VulkanFeature.Maintenance6);
         if (surface == null) profiles = profiles.ForOffscreen(shared: adapter != null);
         _context = VulkanContext.Create(surface, adapter, profiles, frames.Profiler);
@@ -178,6 +183,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         _geometry.Collect(_completed);
         _uploads.Collect(_completed);
         _pipelines.Collect(_completed);
+        _tracer?.Collect(_completed);
     }
 
     private void Draw(RenderSlot slot, SceneFrame frame, Image image, ImageView view, Extent2D extent, Format format,
@@ -186,18 +192,27 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         _faulted = true;
         _serial++;
         _programs.Clear();
-        foreach (var batch in frame.Batches) _programs.Add(_pipelines.Request(batch.Shader, format, _serial));
-        slot.Begin(frame.Batches.Count);
-        Prepare(slot, frame);
+        bool trace = frame.TraceObjects.Count > 0 && SupportsPathTracing;
+        if (!trace)
+        {
+            if (frame.Trace != null && !SupportsPathTracing && !_warned)
+            {
+                Console.WriteLine("[Path tracing] VK_KHR_ray_query profile unavailable. Using the forward preview.");
+                _warned = true;
+            }
+            foreach (var batch in frame.Batches) _programs.Add(_pipelines.Request(batch.Shader, format, _serial));
+        }
+        slot.Begin(trace ? 0 : frame.Batches.Count);
+        Prepare(slot, frame, trace, extent, format);
         ImageTarget? depth = null;
         foreach (var pass in _graph)
         {
-            using var stage = _frames.Profiler.Begin(pass.Name);
+            using var stage = _frames.Profiler.Begin(trace && pass.Name == "Forward" ? "PathTrace" : pass.Name);
             foreach (var barrier in pass.Transitions)
             {
                 switch (barrier.Name)
                 {
-                    case "depth":
+                    case "depth" when !trace:
                         depth = slot.Depth(barrier.Slot, extent);
                         Barrier(slot.Command, depth.Image, depth.Range, barrier);
                         break;
@@ -207,7 +222,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
                     case "textures":
                         foreach (var target in _newImages) Barrier(slot.Command, target.Image, target.Range, barrier);
                         break;
-                    case "geometry" when barrier.To == ResourceState.VertexIndex && _copies.Count != 0:
+                    case "geometry" when !trace && barrier.To == ResourceState.VertexIndex && _copies.Count != 0:
                         VertexBarrier(slot.Command);
                         break;
                 }
@@ -215,6 +230,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
             switch (pass.Name)
             {
                 case "Upload": Upload(slot.Command); break;
+                case "Forward" when trace: _tracer!.Draw(slot.Command, frame, view, extent, _serial); break;
                 case "Forward": Forward(slot, frame, view, depth!.View, extent); break;
                 case "Output": readback?.Invoke(slot.Command); break;
             }
@@ -225,6 +241,15 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         foreach (var s in _slots) images += s.ImageBytes;
         Statistics = new(frame.Batches.Count, frame.Instances.Length, frame.Culled, frame.Triangles, _pipelines.Count,
             _textures.Count, _geometry.CapacityBytes + _uploads.CapacityBytes, images, _gpuTime, (int)(_serial - _completed));
+        if (_tracer != null)
+        {
+            Statistics = Statistics with
+            {
+                DrawCalls = _tracer.DrawCalls,
+                Instances = frame.TraceObjects.Count, Culled = 0, Triangles = _tracer.Triangles,
+                Pipelines = _pipelines.Count + 2, BufferCapacity = Statistics.BufferCapacity + _tracer.Bytes,
+            };
+        }
         if (_frames.Profiler.IsEnabled && _frames.FrameId % 30 == 0) _context.ReportMemoryBudget();
     }
 
@@ -238,6 +263,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
             if (slot.Instances.Size != 0) _uploads.Retire(slot.Instances, slot.Submission);
             slot.Dispose();
         }
+        _tracer?.Dispose();
         _pipelines?.Dispose();
         foreach (var sampler in _samplers.Values) _vk.DestroySampler(_device, sampler, null);
         foreach (var image in _textures.Values) image.Target.Dispose();

@@ -26,11 +26,20 @@ public sealed class SceneSchema
     }
 }
 
+public enum TraceView { Beauty, Albedo, Normals, Roughness, AmbientOcclusion, Direct, Indirect, Depth }
+
 [EngineType("Scene")]
 public sealed class SceneSettings : EngineObject
 {
     [EngineProperty] public Vector4 Background { get; set; } = new(0.035f, 0.047f, 0.07f, 1);
     [EngineProperty] public Camera? MainCamera { get; set; }
+    [EngineProperty] public bool PathTracing { get; set; }
+    [EngineProperty(Minimum = 1, Maximum = 24)] public int MaxBounces { get; set; } = 8;
+    [EngineProperty] public TraceView TraceView { get; set; }
+    [EngineProperty(Minimum = 0, Maximum = 10, Step = 0.01)] public float FogDensity { get; set; }
+    [EngineProperty(Minimum = 0, Maximum = 2, Step = 0.01)] public float Bloom { get; set; }
+    [EngineProperty] public bool Denoise { get; set; } = true;
+    [EngineProperty(Minimum = -12, Maximum = 12, Step = 0.1)] public float ExposureEV { get; set; }
 }
 
 public sealed class SceneWorld : IDisposable

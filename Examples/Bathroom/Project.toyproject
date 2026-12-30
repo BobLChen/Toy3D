@@ -1,0 +1,6 @@
+{
+  "Name": "Contemporary Bathroom",
+  "StartupScene": "Bathroom.toy3d",
+  "Version": 1,
+  "CacheMB": 128
+}

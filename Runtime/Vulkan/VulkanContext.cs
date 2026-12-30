@@ -33,6 +33,7 @@ internal sealed unsafe partial class VulkanContext : IDisposable
     public uint PresentFamily { get; }
     public Queue GraphicsQueue { get; private set; }
     public Queue PresentQueue { get; private set; }
+    public bool SupportsPathTracing { get; }
     public string DeviceName { get; }
 
     public static VulkanContext Create(IVkSurface? surface, SharedAdapter? adapter,
@@ -72,6 +73,11 @@ internal sealed unsafe partial class VulkanContext : IDisposable
             DeviceName = selected.Name;
             var profile = profileConfiguration.Profiles[selected.ProfileIndex];
             CreateDevice(profile, selected.Extensions);
+            SupportsPathTracing = profile.Features.Contains(VulkanFeature.RayQuery) &&
+                profile.Features.Contains(VulkanFeature.AccelerationStructure) &&
+                profile.Features.Contains(VulkanFeature.BufferDeviceAddress) &&
+                profile.Features.Contains(VulkanFeature.FragmentStoresAndAtomics) &&
+                profile.Features.Contains(VulkanFeature.ShaderSampledImageArrayNonUniformIndexing);
             _memory = new VmaDevice(Api, _instance, _physicalDevice, Device, profileConfiguration.ApiVersion,
                 profile.Features.Contains(VulkanFeature.BufferDeviceAddress), _memoryBudgetEnabled);
         }

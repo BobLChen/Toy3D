@@ -58,7 +58,7 @@ Shader "Example/Tint"
 - 每条 `#pragma multi_compile` 或 `#pragma shader_feature` 声明一组互斥关键字。不同组之间取笛卡尔积。关键字区分大小写，启用时定义为 1，未启用时保持未定义。每组可用 `_` 或 `__` 表示全关。单关键字的 `#pragma shader_feature INVERT` 等价于 `#pragma shader_feature _ INVERT`。多个关键字时要显式写出空选项。普通常量仍使用 GLSL `#define`。
 - Toy3D 采用 [Unity 的关键字声明规则](https://docs.unity3d.com/cn/6000.0/Manual/SL-MultipleProgramVariants-declare.html)。当前两个指令都保留全部组合，供运行时自由切换，未按材质使用情况剔除 `shader_feature` 变体。每个着色器最多 1024 个组合，超限会在编译前报错。关键字名不能跨组重用。
 - 关键字指令独占一行，作用于整份着色器。编译器在处理条件分支前收集所有声明，所以可在 Pass 中声明关键字，在前面的 Properties 里使用。
-- 编译器按组合预处理整个正文，再解析活动分支。可以用 `#if`、`#elif`、`#else` 包住属性、资源声明、函数、阶段或整个 Pass。每个组合最终须有一个具名 Pass，顺序为 `Vertex { ... }` 和 `Fragment { ... }`，入口均为 `main`。编译器统一添加 `#version 450`。两个阶段共享正文中的预处理宏，需要限制作用域时使用 `#undef`。
+- 编译器按组合预处理整个正文，再解析活动分支。可以用 `#if`、`#elif`、`#else` 包住属性、资源声明、函数、阶段或整个 Pass。每个组合最终须有一个具名 Pass，顺序为 `Vertex { ... }` 和 `Fragment { ... }`，入口均为 `main`。编译器统一添加 `#version 460`。两个阶段共享正文中的预处理宏，需要限制作用域时使用 `#undef`。
 - 在需要共享代码的位置单独写一行 `#include "common/color.glsl"`。编译器相对当前文件展开同目录及子目录的 `.glsl` 和 `.inc`，随后处理条件编译。所有被引用的文件都须存在。禁止绝对路径、向上跳转、链接和循环包含。包含栈至多 32 层，展开前所有输入累计至多 1 MB。构建会跟踪这些文件的修改。
 - `Properties` 可省略。声明的属性须对应活动的 `material` uniform 块中的同名字段。运行时按反射偏移写入默认值，填充字节及未公开字段置零。
 

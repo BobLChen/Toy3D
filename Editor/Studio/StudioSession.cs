@@ -65,7 +65,17 @@ internal sealed partial class StudioSession : IAsyncDisposable
                 foreach (var node in scene.Nodes.Where(n => n.Get<MeshFilter>() != null).ToArray()) scene.Delete(node);
                 foreach (var material in scene.Materials.ToArray()) scene.DeleteMaterial(material);
             }
-            Document.Select(scene.Nodes.Where(n => n.Get<MeshRenderer>() != null).Take(1).Select(n => n.Id));
+            if (!empty && scene.Settings.PathTracing && scene.Settings.MainCamera is { } camera)
+            {
+                _game = true;
+                var world = camera.Node.World;
+                var forward = Vector3.Normalize(Vector3.TransformNormal(-Vector3.UnitZ, world));
+                Distance = camera.FocusDistance;
+                Pivot = world.Translation + forward * Distance;
+                Yaw = MathF.Atan2(-forward.X, -forward.Z);
+                Pitch = MathF.Asin(Math.Clamp(forward.Y, -1, 1));
+            }
+            else Document.Select(scene.Nodes.Where(n => n.Get<MeshRenderer>() != null).Take(1).Select(n => n.Id));
             _saved = scene.Serialize();
             if (_builder != null)
                 _watcher = new(_builder,

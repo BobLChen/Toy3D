@@ -22,6 +22,12 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(window.GetVisualDescendants().OfType<StudioProject>().Any(), "Project");
         var inspector = window.GetVisualDescendants().OfType<StudioInspector>().Single();
         Check(inspector.GetVisualDescendants().OfType<TextBox>().Any(), "Inspector");
+        if (studio.World.Settings.PathTracing && studio.Game)
+        {
+            await TracePreview(studio);
+            window.Close();
+            return;
+        }
         if (studio.World.Nodes.Any(n => n.Get<MeshFilter>()?.Shape == Primitive.Cube))
             await Controls(studio, inspector);
         var original = studio.World.Serialize();
@@ -87,6 +93,42 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(host.Error == null && host.Messages.All(m => m.Level != LogLevel.Error), "Editor error log");
         host.Log($"3D smoke passed  ·  {host.Frames} frames  ·  {host.Metrics}", LogLevel.Ready);
         window.Close();
+    }
+
+    private async Task TracePreview(StudioSession studio)
+    {
+        Check(studio.Game, "Game view");
+        if (studio.World.Settings.MainCamera is { AspectRatio: > 0 } main)
+            Check(studio.Frame.Camera == main.View(main.AspectRatio), "Reference framing");
+        double width = window.Width, height = window.Height;
+        var original = studio.World.Serialize();
+        await Accumulate();
+        foreach (int delta in new[] { 1, 16, 37, 0 })
+        {
+            string previous = host.Resolution;
+            window.Width = width + delta;
+            window.Height = height + delta;
+            await Accumulate();
+            Check(previous != host.Resolution, "Resized the external image");
+        }
+        studio.SetGame(false);
+        studio.Navigate(12, -4, false);
+        await Accumulate();
+        host.TogglePreview();
+        await Accumulate();
+        host.TogglePreview();
+        Check(!studio.Game && !studio.Document.Playing && original.SequenceEqual(studio.World.Serialize()), "Restore RT scene");
+        studio.SetGame(true);
+        await Accumulate();
+        host.Log($"RT smoke passed  ·  {host.Frames} frames  ·  {host.Metrics}", LogLevel.Ready);
+
+        async Task Accumulate()
+        {
+            await Frame(host.Frames + 32);
+            Check(host.Error == null && host.Messages.All(m => m.Level != LogLevel.Error), "No device loss or recovery");
+            Check(host.Metrics.Contains("spp", StringComparison.Ordinal), "Progressive ray tracing");
+            Console.WriteLine($"[RT smoke] {host.Resolution} · {host.Metrics}");
+        }
     }
 
     private async Task Controls(StudioSession studio, StudioInspector inspector)

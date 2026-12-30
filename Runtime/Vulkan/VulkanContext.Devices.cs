@@ -29,7 +29,7 @@ internal sealed unsafe partial class VulkanContext
     {
         Api.GetPhysicalDeviceProperties(device, out var properties);
         if (properties.ApiVersion < _profileConfiguration.ApiVersion || !MatchesAdapter(device) ||
-            !TryFindQueues(device, out var graphicsFamily, out var presentFamily))
+            !TryFindQueues(device, out var graphicsFamily, out var presentFamily, out var graphicsFlags))
         {
             return null;
         }
@@ -63,6 +63,8 @@ internal sealed unsafe partial class VulkanContext
         for (var i = 0; i < _profileConfiguration.Profiles.Length; i++)
         {
             var profile = _profileConfiguration.Profiles[i];
+            if (profile.Features.Contains(VulkanFeature.RayQuery) &&
+                (graphicsFlags & QueueFlags.ComputeBit) == 0) continue;
             var missing = profile.MissingRequirement(extensions, &features, limits);
             if (missing is null)
             {
@@ -86,8 +88,9 @@ internal sealed unsafe partial class VulkanContext
                new ReadOnlySpan<byte>(id.DeviceUuid, (int)Vk.UuidSize).SequenceEqual(_adapter.Uuid);
     }
 
-    private bool TryFindQueues(PhysicalDevice device, out uint graphics, out uint present)
+    private bool TryFindQueues(PhysicalDevice device, out uint graphics, out uint present, out QueueFlags graphicsFlags)
     {
+        graphicsFlags = default;
         graphics = present = Vk.QueueFamilyIgnored;
         uint count = 0;
         Api.GetPhysicalDeviceQueueFamilyProperties(device, &count, null);
@@ -109,6 +112,7 @@ internal sealed unsafe partial class VulkanContext
             {
                 if (!canDraw) continue;
                 graphics = present = i;
+                graphicsFlags = families[i].QueueFlags;
                 return true;
             }
             Check(_surfaceApi.GetPhysicalDeviceSurfaceSupport(device, i, Surface, out var canPresent),
@@ -116,11 +120,13 @@ internal sealed unsafe partial class VulkanContext
             if (canDraw && canPresent)
             {
                 graphics = present = i;
+                graphicsFlags = families[i].QueueFlags;
                 return true;
             }
             if (canDraw && graphics == Vk.QueueFamilyIgnored)
             {
                 graphics = i;
+                graphicsFlags = families[i].QueueFlags;
             }
             if (canPresent && present == Vk.QueueFamilyIgnored)
             {
