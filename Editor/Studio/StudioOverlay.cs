@@ -23,6 +23,7 @@ internal sealed class StudioOverlay(Workspace host, StudioSession studio, bool g
     private static readonly Pen Major = new(Brush.Parse("#66556078"), 1);
     private static readonly Pen WalkableEdge = new(Brush.Parse("#F7BA61"), 1.5);
     private static readonly Pen Portal = new(Brush.Parse("#809CCDFE"), 1);
+    private static readonly Pen Jump = new(Amber, 2);
     private static readonly Pen Route = new(Brush.Parse("#55EFBB"), 2);
     private static readonly Pen Outline = new(Brush.Parse("#BECCBCFF"), 1.2);
     private readonly List<Handle> _handles = [];
@@ -77,6 +78,14 @@ internal sealed class StudioOverlay(Workspace host, StudioSession studio, bool g
         }
 
         drawing.DrawRectangle(Brushes.Transparent, null, new Rect(Bounds.Size));
+        foreach (var marker in studio.Document.Selected)
+        {
+            if (marker.Get<NavigationLink>() is not { Landing: { } end } link) continue;
+            var a = marker.World.Translation;
+            var b = end.World.Translation;
+            var pen = link.Enabled && marker.ActiveInHierarchy && end.ActiveInHierarchy ? Jump : Portal;
+            DrawLink(a, b, link.Motion == LinkMotion.Jump, link.Bidirectional, pen);
+        }
         if (studio.Document.Playing)
         {
             foreach (var node in studio.Document.Selected)
@@ -88,8 +97,16 @@ internal sealed class StudioOverlay(Workspace host, StudioSession studio, bool g
             foreach (var actor in studio.World.Nodes)
             {
                 if (actor.Get<NavigationAgent>() is not { Enabled: true } agent) continue;
+                int crossing = 0;
                 for (int i = 1; i < agent.Path.Count; i++)
-                    Line(agent.Path[i - 1] + Vector3.UnitY * 0.06f, agent.Path[i] + Vector3.UnitY * 0.06f, Route);
+                {
+                    if (crossing < agent.Crossings.Count && agent.Crossings[crossing].StartIndex == i - 1)
+                    {
+                        var step = agent.Crossings[crossing++];
+                        DrawLink(step.Start, step.End, step.Motion == LinkMotion.Jump, false, Jump);
+                    }
+                    else Line(agent.Path[i - 1] + Vector3.UnitY * 0.06f, agent.Path[i] + Vector3.UnitY * 0.06f, Route);
+                }
             }
         }
         foreach (var node in studio.Document.Selected)
@@ -154,6 +171,26 @@ internal sealed class StudioOverlay(Workspace host, StudioSession studio, bool g
             if (clip.W <= 0 || clip.Z < 0 || clip.Z > clip.W) return false;
             screen = new((clip.X / clip.W + 1) * 0.5 * Bounds.Width, (clip.Y / clip.W + 1) * 0.5 * Bounds.Height);
             return double.IsFinite(screen.X + screen.Y);
+        }
+
+        void DrawLink(Vector3 a, Vector3 b, bool arc, bool reverse, Pen pen)
+        {
+            float height = arc ? Math.Min(1.5f, (b - a).Length() * 0.4f) : 0;
+            Vector3 At(float t) => Vector3.Lerp(a, b, t) + Vector3.UnitY * (0.07f + 4 * height * t * (1 - t));
+            for (int i = 0; i < 20; i++) Line(At(i / 20f), At((i + 1) / 20f), pen);
+            Arrow(At(0.86f), At(1));
+            if (reverse) Arrow(At(0.14f), At(0));
+
+            void Arrow(Vector3 from, Vector3 to)
+            {
+                if (!Screen(from, out var p) || !Screen(to, out var q)) return;
+                var delta = new Vector(p.X - q.X, p.Y - q.Y);
+                if (delta.Length < 1) return;
+                var dir = delta / delta.Length;
+                var wing = new Vector(dir.Y, -dir.X) * 4;
+                drawing.DrawLine(pen, q, q + dir * 9 + wing);
+                drawing.DrawLine(pen, q, q + dir * 9 - wing);
+            }
         }
 
         void Line(Vector3 a, Vector3 b, Pen pen)

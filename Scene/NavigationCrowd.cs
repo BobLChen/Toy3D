@@ -24,7 +24,7 @@ internal sealed class NavigationCrowd
             if (!(agent.PredictionSeconds is >= 0.1f and <= 3)) throw new InvalidDataException("Invalid avoidance horizon.");
             var p = agent.Node.World.Translation;
             _agents.Add(new(motor, new(p.X, -p.Z), p.Y, motor.Intent * motor.Speed,
-                agent.Avoidance ? agent.PredictionSeconds : 0));
+                agent.Avoidance && !agent.Traversing ? agent.PredictionSeconds : 0));
             fastest = Math.Max(fastest, motor.Speed);
             horizon = Math.Max(horizon, agent.PredictionSeconds);
             radiusMax = Math.Max(radiusMax, motor.Radius);

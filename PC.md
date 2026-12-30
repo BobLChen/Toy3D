@@ -10,7 +10,7 @@
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、[GPU 和 CPU 蒙皮](Runtime/SceneRenderer.Skinning.cs)、渐进形态动画、双骨骼 IK、Editor 拖动、[一维混合树](Scene/AnimationPlayer.Blend.cs)、[二维混合空间](Scene/BlendSpace2D.cs)、[骨骼动画重定向](Tools/AssetBuilder/AnimationRetargeter.cs)。已支持[足底贴地和锁定](Scene/TwoBoneIK.Foot.cs)，还缺全身 IK |
 | [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | WAV、48 kHz 立体声和 [5.1 / 7.1 环绕声](#环绕声)、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、可选 Opus 压缩、异步流式解码、[独立混音线程](Scene/WaveDevice.cs)、设备选择和重连。尚缺多声道源文件导入和耳机 HRTF |
 | [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 四套本地动作映射、独立手柄轴与按键、重绑定、Game 视图键鼠、[本地分屏](#本地分屏)。手柄仍需实机回归 |
-| [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、[Recast 多边形导航](#多边形导航)、局部避让、视野、听觉、巡逻、追踪、C# 行为树、可视化编排、逐节点执行状态、[共享黑板](Scene/Blackboard.cs)和路径调试。尚缺跨区导航和跳跃连接 |
+| [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、[Recast 多边形导航](#多边形导航)、局部避让、视野、听觉、巡逻、追踪、C# 行为树、可视化编排、逐节点执行状态、[共享黑板](Scene/Blackboard.cs)、路径调试、[跨区寻路和跳跃连接](#跨区寻路和跳跃连接)。还缺自动寻找跳点和动态局部重烘焙 |
 | [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | TCP 主机、专服、客户端、[TLS 邀请](Scene/Multiplayer.Security.cs)、受限输入、变换和激活同步、平滑、重连、动态预制体、角色输入预测和校正。缺个人账户、匹配、中继和完整世界回滚 |
 | 编辑器 | 场景层级、Inspector、撤销、预制体、运行快照、热重载 | C# Inspector 配置组件、动作映射、动画预览和音频试听、模拟统计、路径显示、发布、[多轨时间轴](Editor/Studio/README.md#多轨时间轴)、[音频与动作片段](Scene/TimelineTrack.Clips.cs)、[镜头切换](Scene/Timeline.Cameras.cs)、[分段贝塞尔曲线](Scene/TimelineTrack.Easing.cs)、[Profiler](Editor/Studio/README.md#性能分析)。缺逐通道曲线编辑和调用栈火焰图 |
 | [构建发布](https://dev.epicgames.com/documentation/en-us/unreal-engine/packaging-your-project) | 需用户单独指定工程 | Windows 自包含发布、依赖裁剪、自动启动、校验清单、ZIP、文件级差分更新、MSIX、可选证书签名与签名校验。未实测受信任签名安装与商店分发 |
@@ -110,9 +110,19 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 
 [DotRecast](https://github.com/ikpil/DotRecast) 的 [Recast](https://www.nuget.org/packages/DotRecast.Recast/2026.3.1) 将采样转为高度场、区域、轮廓和凸多边形。[Detour](https://www.nuget.org/packages/DotRecast.Detour/2026.3.1) 在多边形之间寻路，并为相连的通道生成拐点。不可达或截断的路径返回失败。角色转弯时允许从边缘外最多 10 厘米处投影回网格，终点必须落在可行走区。查询复用每个网格的缓冲区，在模拟线程执行。起伏地面的实际移动和贴地由 Character Motor 处理。
 
-Play 后切到 Scene 并选中网格，可以查看橙色边界、蓝色多边形连接边和绿色代理路径。Inspector 显示可用采样点与多边形数，Rebuild navigation 可以重建。切换模式或更改尺寸后需要重建。当前[实现](Scene/PolygonNavigation.cs)同步重建单块区域，上下各采样 100 米，垂直量化步长 5 毫米，最多 32,767 个多边形，尚无跨区寻路。
+Play 后切到 Scene 并选中网格，可以查看橙色边界、蓝色多边形连接边和绿色代理路径。Inspector 显示可用采样点与多边形数，Rebuild navigation 可以重建。切换模式或更改尺寸后需要重建。当前[实现](Scene/PolygonNavigation.cs)同步重建单块区域，上下各采样 100 米，垂直量化步长 5 毫米，每块最多 32,767 个多边形。
 
 [导航测试](testcase/Physics/PolygonNavigationCases.cs) 在七面交错墙体间随机选择 512 组起终点，逐段用胶囊扫掠检查碰撞。另有固定路线预热后各查询 1,024 次，输出两种模式的点数、耗时和托管分配。计时不含烘焙，结果受地图、半径和采样间距影响。
+
+### 跨区寻路和跳跃连接
+
+1. 在起点地面摆一个空物体，添加 **Navigation Link**。点击 **Create landing**，用 **Select landing** 选择另一端，移动到目标地面。也可以指定现有的 Landing 物体。Scene 视图用箭头表示方向，黄色弧线只示意跳跃。
+2. From Surface 和 To Surface 留空时按两端的有效采样高度匹配导航面。区域重叠时可分别指定包含 Navigation Grid 的物体。两端可在同一张地图的孤岛上，也可以分属不同模式的地图。
+3. Motion 选择 **Walk** 或 **Jump**。Walk 需要连续地面，Jump 使用角色的 Jump Height、Speed、碰撞层、重力和固定步长。取消 Bidirectional 后只允许从起点前往 Landing。Cost 是连接长度的倍率。禁用组件、停用终点或移动标记后，导航在模拟同步时更新。
+
+与 [Unity NavMesh Link](https://docs.unity3d.com/Packages/com.unity.ai.navigation@2.0/manual/NavMeshLink.html) 一样，连接由作者指定。区内由 Grid A* 或 Detour 寻路，区间由 [NavigationMap](Scene/NavigationMap.cs) 使用 Dijkstra 搜索。两端间的区内距离按需缓存，重烘焙或连接变化后失效。单区查询仍可用 `grid.FindPath`。跨区用 `world.Navigation.FindPath(start, goal, points, crossings, motor, fixedStep)`。省略 motor 只检查连通性和成本。
+
+[导航代理](Scene/NavigationAgent.Links.cs) 在规划和出发时按实际固定步逐步检查胶囊轨迹，单段最多 1,024 步。进入连接后由 Character Motor 逐步移动，着陆后重新寻路。起跳后出现的动态障碍仍可能让动作失败。[测试](testcase/Physics/NavigationLinkCases.cs) 覆盖单向、反向、成本、断路、修改连接、低顶避让、步行，以及 30、60 和 120 Hz 下两次连续跳跃和返回。
 
 ## AI 行为
 
@@ -193,6 +203,7 @@ dotnet run --project testcase/Assets -c Release -- --timeline
 dotnet run --project testcase/Scene -c Release
 dotnet run --project testcase/Physics -c Release
 dotnet run --project testcase/Physics -c Release -- --navigation
+dotnet run --project testcase/Physics -c Release -- --links
 dotnet run --project testcase/Assets -c Release -- --map
 dotnet run --project testcase/Rendering -c Debug -- --map
 dotnet run --project testcase/Rendering -c Debug -- --imports

@@ -89,6 +89,7 @@ public sealed class SceneWorld : IDisposable
     public Toy3D.Assets.AssetManager? Assets { get; internal set; }
     public SceneStreaming Streaming { get; } = new();
     public PhysicsWorld Physics { get; } = new();
+    public NavigationMap Navigation { get; } = new();
     public IReadOnlyList<GameObject> Nodes => _nodes;
     public IEnumerable<Material> Materials => _store.Objects.OfType<Material>();
 
@@ -427,6 +428,7 @@ public sealed class SceneWorld : IDisposable
             node.Get<LocalLight>()?.Validate();
             node.Get<StreamingCell>()?.Validate();
             node.Get<NavigationAgent>()?.ValidateTree();
+            node.Get<NavigationLink>()?.Validate();
             node.Get<Timeline>()?.Validate();
             node.Get<TimelineTrack>()?.Validate();
             if (node.Get<Camera>() is { } camera && camera.Near >= camera.Far)

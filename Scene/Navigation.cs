@@ -160,6 +160,17 @@ public sealed class NavigationGrid : ScriptComponent
         return false;
     }
 
+    internal bool TryFloor(Vector3 position, out Vector3 floor)
+    {
+        floor = default;
+        if (_heights.Length == 0 || Columns != _columns || Levels != _levels || _bakedSize != CellSize ||
+            Columns * (long)Rows != _area || !float.IsFinite(position.LengthSquared())) return false;
+        int at = Cell(position);
+        if (at < 0 || position.Y < _heights[at] - MaxStep || position.Y > _heights[at] + Clearance + MaxStep) return false;
+        floor = position with { Y = _heights[at] };
+        return true;
+    }
+
     private bool Corner(int from, int to, int cell)
     {
         for (int i = cell; i < _heights.Length; i += _area)
@@ -236,12 +247,15 @@ public sealed partial class NavigationAgent : ScriptComponent
         _returning = false;
         _repath = _memory = 0;
         _grid = null;
+        ResetCrossing();
+        CompletedLinks = 0;
     }
 
     public override void Stop()
     {
         if (Node.IsAlive && Node.Get<CharacterMotor>() is { } motor) motor.Intent = default;
         _path.Clear();
+        ResetCrossing();
         Array.Clear(_trace);
         Planner.Reset();
         CanSeeTarget = false;
@@ -272,12 +286,15 @@ public sealed partial class NavigationAgent : ScriptComponent
         Array.Clear(_trace);
         if (Node.Get<CharacterMotor>() is not { Enabled: true, PlayerInput: false } motor) return;
         motor.Intent = default;
-        if (_grid is not { IsAlive: true, Enabled: true } || !_grid.Node.ActiveInHierarchy)
+        float dt = (float)time.FixedDeltaSeconds;
+        if (Traversing && AdvanceCrossing(motor, dt)) return;
+        var map = Node.Scene.Navigation;
+        if (_grid is not { IsAlive: true, Enabled: true } || !_grid.Node.ActiveInHierarchy || _revision != map.Revision)
         {
-            _grid = Node.Scene.Nodes.Select(n => n.Get<NavigationGrid>()).FirstOrDefault(g => g is { Enabled: true } && g.Node.ActiveInHierarchy);
+            _grid = map.At(Node.World.Translation);
             _repath = 0;
         }
-        if (_grid == null) { State = AgentState.Blocked; return; }
+        if (_grid == null) { State = AgentState.Blocked; _path.Clear(); ResetCrossing(); return; }
         if (!(SightDegrees is >= 0 and <= 360 && HearingRange >= 0 && float.IsFinite(HearingRange) &&
             RepathSeconds >= 0.05f && SightRange >= 0 && MemorySeconds >= 0 && StopDistance >= 0 &&
             float.IsFinite(RepathSeconds + SightRange + MemorySeconds + StopDistance + Destination.LengthSquared())))
@@ -312,6 +329,7 @@ public sealed partial class NavigationAgent : ScriptComponent
         {
             State = AgentState.Idle;
             _path.Clear();
+            ResetCrossing();
             _repath = 0;
             return;
         }
@@ -323,19 +341,25 @@ public sealed partial class NavigationAgent : ScriptComponent
             _repath = 0;
             return;
         }
-        if ((_repath -= time.FixedDeltaSeconds) <= 0 || _revision != _grid.Revision ||
+        if ((_repath -= time.FixedDeltaSeconds) <= 0 || _revision != map.Revision ||
             Vector3.DistanceSquared(_goal, goal) > _grid.CellSize * _grid.CellSize)
         {
             _goal = goal;
-            _revision = _grid.Revision;
+            _revision = map.Revision;
             _repath = RepathSeconds;
-            _found = _grid.FindPath(position, goal, _path);
-            _waypoint = 1;
+            _found = map.FindPath(position, goal, _path, _crossings, motor, dt);
+            _waypoint = _crossings.Count > 0 && _crossings[0].StartIndex == 0 ? 0 : 1;
         }
         if (!_found) { State = AgentState.Blocked; return; }
         float stride = motor.Speed * (float)time.FixedDeltaSeconds;
-        while (_waypoint < _path.Count && Flat(_path[_waypoint] - position).Length() < Math.Max(0.04f, stride))
+        int takeoff = _crossings.Count == 0 ? _path.Count : _crossings[0].StartIndex;
+        while (_waypoint < takeoff && Flat(_path[_waypoint] - position).Length() < Math.Max(0.04f, stride))
             _waypoint++;
+        if (_waypoint == takeoff && _crossings.Count > 0 && Flat(_crossings[0].Start - position).Length() < 0.01f)
+        {
+            BeginCrossing(motor, dt);
+            return;
+        }
         var heading = Flat((_waypoint < _path.Count ? _path[_waypoint] : goal) - position);
         motor.Intent = heading / Math.Max(Math.Max(stride, 0.0001f), heading.Length());
         static Vector2 Flat(Vector3 v) => new(v.X, -v.Z);

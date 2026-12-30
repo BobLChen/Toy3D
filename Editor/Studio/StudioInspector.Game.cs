@@ -223,9 +223,15 @@ internal sealed partial class StudioInspector
                 info.Text += foot.PlantedOn is { IsAlive: true } floor
                     ? $"\nFoot on {floor.Node.Name}    ·    {foot.ContactPoint.Y:F3} m"
                     : "\nFoot free";
-            if (node?.Get<NavigationAgent>() is { } agent) info.Text += $"\n{agent.State}    ·    {agent.Path.Count} path points";
+            if (node?.Get<NavigationAgent>() is { } agent)
+            {
+                info.Text += $"\n{agent.State}    ·    {agent.Path.Count} path points";
+                if (agent.Crossings.Count != 0 || agent.CompletedLinks != 0)
+                    info.Text += $"\n{(agent.Traversing ? "Crossing" : "Routing")}    ·    {agent.CompletedLinks} links completed";
+            }
             if (node?.Get<NavigationGrid>() is { } nav)
             {
+                info.Text += $"\n{scene.Navigation.Surfaces} surfaces    ·    {scene.Navigation.Connections} directed links";
                 info.Text += $"\n{nav.Walkable:N0} walkable cells";
                 if (nav.Mode == NavigationMode.Polygons) info.Text += $"    ·    {nav.PolygonCount:N0} polygons";
             }

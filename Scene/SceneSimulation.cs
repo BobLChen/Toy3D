@@ -95,6 +95,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
             _active.Add(script);
             script.Start();
         }
+        world.Navigation.Sync(_active);
         foreach (var script in _pending)
             if (script is Timeline director && _started.Contains(script) && Enabled(script)) director.SourcesReady();
     }
@@ -108,6 +109,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
         world.Streaming.Stop();
         _crowd.Clear();
         _active.Clear();
+        world.Navigation.Sync(_active);
         _started.Clear();
         _pending.Clear();
         if (_startedPhysics)

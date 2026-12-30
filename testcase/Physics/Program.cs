@@ -35,6 +35,9 @@ static Collider Floor(SceneWorld world)
     return floor;
 }
 
+if (args is [] or ["--links"] or ["--navigation"])
+    Measure("Navigation links, cost, reach and motor traversal", NavigationLinkCases.Run);
+if (args is ["--links"]) return;
 if (args is [] or ["--navigation"])
     Measure("Recast surfaces and Detour path corridors", PolygonNavigationCases.Run);
 if (args is ["--navigation"]) return;

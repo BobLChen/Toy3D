@@ -96,6 +96,23 @@ internal sealed partial class StudioInspector : StudioPanel
                 Camera => "Camera", Transform => "Move", MeshRenderer => "Renderer", MeshFilter => "Scene", _ => "Bolt",
             }, actions);
             Describe(group, parts);
+            if (part is NavigationLink link && parts.Length == 1)
+            {
+                group.Children.Add(Note("Place both markers on the floor. Leave the surfaces empty to detect them automatically."));
+                if (link.Landing == null)
+                    group.Children.Add(ActionButton("Create landing", () => Studio.Edit(world =>
+                    {
+                        var marker = world.Create(link.Node.Name + " · Landing");
+                        marker.Transform.Position = link.Node.World.Translation + System.Numerics.Vector3.UnitX * 2;
+                        link.Landing = marker;
+                    }), "Plus"));
+                else
+                {
+                    group.Children.Add(ActionButton("Select landing", () => Studio.Select(link.Landing.Id)));
+                    group.Children.Add(Note($"{System.Numerics.Vector3.Distance(link.Node.World.Translation, link.Landing.World.Translation):F2} m    ·    " +
+                        (link.Bidirectional ? "Both directions" : "One way")));
+                }
+            }
             if (part is NavigationAgent agent && parts.Length == 1 && !Studio.Document.Playing) BehaviorTree(body, agent);
             if (part is AnimationPlayer player && parts.Length == 1) BlendTree(group, player);
             if (part is TimelineTrack { ClipCount: > 0 } track && parts.Length == 1) ClipFields(group, track);
@@ -131,6 +148,7 @@ internal sealed partial class StudioInspector : StudioPanel
         Offer<VehicleWheel>();
         Offer<StreamingCell>();
         Offer<NavigationGrid>();
+        Offer<NavigationLink>();
         Offer<Blackboard>();
         Offer<NavigationAgent>();
         Offer<AnimationPlayer>();
@@ -335,6 +353,9 @@ internal sealed partial class StudioInspector : StudioPanel
                     ? Studio.World.Nodes.Where(n => n != rig.Node && n.Get<Camera>() != null).ToArray() :
                 type == typeof(GameObject) && targets[0] is TimelineTrack
                     ? Studio.World.Nodes.Where(n => n.Get<Timeline>() != null).ToArray() :
+                type == typeof(GameObject) && targets[0] is NavigationLink
+                    ? Studio.World.Nodes.Where(n => field.Name == nameof(NavigationLink.Landing)
+                        ? targets.All(t => ((NavigationLink)t).Node != n) : n.Get<NavigationGrid>() != null).ToArray() :
                 type == typeof(GameObject) && targets[0] is NavigationAgent && field.Name == nameof(NavigationAgent.BlackboardNode)
                     ? Studio.World.Nodes.Where(n => n.Get<Blackboard>() != null).ToArray() :
                 type == typeof(GameObject) ? Studio.World.Nodes.ToArray() :

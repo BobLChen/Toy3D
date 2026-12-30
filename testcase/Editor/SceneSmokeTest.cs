@@ -317,6 +317,26 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(studio.Frame.ViewCount == 1 && original.SequenceEqual(studio.World.Serialize()), "Undo split screen");
         var region = studio.World.Nodes.Single(n => n.Get<NavigationGrid>() != null).Id;
         studio.Select(region);
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        var navLink = inspector.GetVisualDescendants().OfType<Button>().Where(b => b.ContextMenu != null)
+            .SelectMany(b => b.ContextMenu!.Items.OfType<MenuItem>()).Single(m => m.Header as string == "Navigation Link");
+        navLink.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        var createLanding = inspector.GetVisualDescendants().OfType<Button>().Single(b => b.Content is StackPanel row &&
+            row.Children.OfType<TextBlock>().Any(t => t.Text == "Create landing"));
+        createLanding.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        var link = studio.World.Find<GameObject>(region)!.Get<NavigationLink>()!;
+        Check(link.Landing != null && Vector3.Distance(link.Node.World.Translation, link.Landing.World.Translation) == 2,
+            "Create navigation link markers");
+        var selectLanding = inspector.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Select landing");
+        selectLanding.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(studio.Document.Selected.Single().Id == link.Landing!.Id, "Select landing marker");
+        studio.Undo();
+        studio.Undo();
+        Check(original.SequenceEqual(studio.World.Serialize()), "Undo navigation link");
+        Console.WriteLine("[Navigation] Add jump link, create and select landing point, undo both changes");
+        studio.Select(region);
         studio.Edit(world => world.Find<GameObject>(region)!.Get<NavigationGrid>()!.Mode = NavigationMode.Polygons);
         host.TogglePreview();
         studio.SetGame(false);
@@ -352,8 +372,12 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(original.SequenceEqual(studio.World.Serialize()), "Undo 2D blend tree");
         studio.Select(id);
         await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
-        var orbit = inspector.GetVisualDescendants().OfType<Button>().Where(b => b.ContextMenu != null)
-            .SelectMany(b => b.ContextMenu!.Items.OfType<MenuItem>()).Single(m => m.Header as string == "Orbit Camera");
+        window.UpdateLayout();
+        var menu = inspector.GetVisualDescendants().OfType<Button>().Where(b => b.ContextMenu != null)
+            .SelectMany(b => b.ContextMenu!.Items.OfType<MenuItem>()).ToArray();
+        var orbit = menu.SingleOrDefault(m => m.Header as string == "Orbit Camera")
+            ?? throw new InvalidOperationException("Orbit Camera missing from " + string.Join(", ", menu.Select(m => m.Header)) +
+                ". Inspector ends with " + string.Join(", ", inspector.GetVisualDescendants().OfType<TextBlock>().TakeLast(5).Select(t => t.Text)));
         orbit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         Check(studio.World.Find<GameObject>(id)!.Get<Toy3D.Gameplay.OrbitCamera>() != null, "Gameplay script menu");
         studio.Undo();
