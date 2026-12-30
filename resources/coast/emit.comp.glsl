@@ -12,10 +12,12 @@ void bin(uint id,vec3 head,vec3 tail,float size,float alpha,float frame)
     vec4 a=scene.vp*vec4(head,1);
     vec4 b=scene.vp*vec4(tail,1);
     if (a.w<=0.2 || b.w<=0.2 || alpha<=0.0) return;
+    if (orthographic() && (min(a.z,b.z)<0.0 || max(a.z,b.z)>1.0)) return;
     vec2 start=(0.5+0.5*a.xy/a.w)*scene.size.xy;
     vec2 end=(0.5+0.5*b.xy/b.w)*scene.size.xy;
     if (length(start-end)>scene.size.y*0.3) return;
-    float radius=clamp(size*scene.size.y/a.w,0.62,48.0);
+    float scale=orthographic() ? 0.5*scene.fieldParameters.w : 1.0/a.w;
+    float radius=clamp(size*scene.size.y*scale,0.62,48.0);
     vec2 minCorner=min(start,end)-radius;
     vec2 maxCorner=max(start,end)+radius;
     if (id>=GPU_COUNT && enabled(F_Ribbon) && distance(head,tail)>0.0001)
@@ -27,7 +29,7 @@ void bin(uint id,vec3 head,vec3 tail,float size,float alpha,float frame)
     ivec2 lo=ivec2(max(vec2(0),minCorner))/16;
     ivec2 hi=ivec2(min(scene.size.xy-1.0,maxCorner))/16;
     simulation.values[SPRITE_BASE+2u*id]=vec4(start,end);
-    simulation.values[SPRITE_BASE+2u*id+1u]=vec4(radius,alpha,frame,length(head-scene.eyeTime.xyz));
+    simulation.values[SPRITE_BASE+2u*id+1u]=vec4(radius,alpha,frame,viewDistance(head));
     atomicAdd(draws.values[110],1u);
     uint word=id>>5u;
     for (int j=lo.y;j<=hi.y;j++)

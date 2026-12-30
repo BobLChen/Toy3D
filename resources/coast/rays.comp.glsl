@@ -93,7 +93,7 @@ void main()
     if (z<1.0)
     {
         vec3 x=worldAt(uv,z);
-        float dist=length(x-scene.eyeTime.xyz);
+        float dist=viewDistance(x);
         if (dist<110.0)
         {
             vec3 n=normalize(texelFetch(normalMap,p,0).xyz);

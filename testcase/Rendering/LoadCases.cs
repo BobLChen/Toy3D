@@ -49,6 +49,65 @@ internal static class LoadCases
         Check(recovered.Any(p => p.X>0.5f) && recovered.Any(p => p.Z<0.3f));
     }
 
+    public static void Travel()
+    {
+        using var f = new CoastFixture(null, 640, 360);
+        var device = f.Device;
+        f.Coast.Lighting.Shadows = ShadowFilter.RayTraced;
+        f.Coast.Lighting.Occlusion = AmbientOcclusion.RayTraced;
+        f.Coast.Lighting.RayGI = true;
+        f.Coast.Film.Reconstruction = Reconstruction.TAA;
+        f.Coast.Film.AutoExposure = true;
+        f.Coast.Sky.DayLengthSeconds = 120;
+        f.Coast.Sky.Weather = Weather.Rain;
+        var origin = new Vector3(-255, 36, 17);
+        f.Camera.Position = origin;
+        for (int i = 0; i < 16; i++) f.Render();
+        var baseline = device.Statistics;
+        var renderer = device.Landscape!;
+        var homeTriangles = device.RayTriangles;
+        var startBuilds = renderer.AccelerationBuilds;
+        const int frames = 2048;
+        var gpu = new double[frames];
+        var wall = new double[frames];
+        int changes = 0, pending = 0, pages = 0;
+        ulong maxCapacity = 0, firstReturn = 0;
+        for (int i = 0; i < frames; i++)
+        {
+            long start = Stopwatch.GetTimestamp();
+            f.Tick(1.0/60);
+            int offset = 512 - Math.Abs((i+1)%1024 - 512);
+            f.Camera.Position = origin + new Vector3(offset, 0, 0);
+            if (i%512 == 0) f.Coast.Sky.ChangeWeather(i%1024 == 0 ? Weather.Snow : Weather.Rain, 0.8f, 3, f.World.Elapsed);
+            f.Render();
+            wall[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            var current = device.Statistics;
+            gpu[i] = current.GpuMilliseconds ?? double.NaN;
+            if (device.Streaming) pending++;
+            if (device.PageUpdates > 0) changes++;
+            pages += device.PageUpdates;
+            maxCapacity = Math.Max(maxCapacity, current.BufferCapacity);
+            Check(device.Landscape == renderer && current.InFlight == 0 && current.Triangles > 0);
+            Check(device.ResidentPages == Toy3D.Rendering.CoastTerrain.Capacity && device.PageUpdates <= device.ResidentPages);
+            Check(current.ImageBytes == baseline.ImageBytes && current.Pipelines == baseline.Pipelines);
+            if ((i+1)%1024 != 0) continue;
+            var home = f.Draw();
+            Check(!device.Streaming && device.RayTriangles == homeTriangles && home.Any(p => p.Y > 0.005f));
+            f.Render();
+            ulong capacity = device.Statistics.BufferCapacity;
+            if (firstReturn == 0) firstReturn = capacity;
+            Check(capacity == firstReturn, $"Buffer capacity on return {capacity} vs {firstReturn}");
+        }
+        Array.Sort(gpu);
+        Array.Sort(wall);
+        Console.WriteLine($"[Check] Travel {frames} frames, {changes} terrain commits, {pages} page writes, " +
+            $"{pending} loading frames, {renderer.AccelerationBuilds - startBuilds} AS builds, " +
+            $"buffer peak {maxCapacity} B, return {firstReturn} B");
+        Console.WriteLine($"[Check] GPU p50 {gpu[1023]:F3}, p95 {gpu[1945]:F3}, p99 {gpu[2027]:F3} ms, " +
+            $"serial p50 {wall[1023]:F3}, p95 {wall[1945]:F3}, p99 {wall[2027]:F3}, max {wall[^1]:F3} ms");
+        Check(changes >= 32 && pending > 0 && pages > changes);
+    }
+
     public static void Sequence(string? directory, int width, int height, Reconstruction mode)
     {
         using var f = new CoastFixture(directory, width, height);

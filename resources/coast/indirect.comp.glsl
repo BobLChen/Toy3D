@@ -16,7 +16,7 @@ float connectSurfaces(vec3 from,vec3 to)
         vec3 at=mix(from,to,float(i)*0.25);
         vec2 uv=project(at);
         float z=readZ(uv);
-        if (z<1.0 && length(worldAt(uv,z)-scene.eyeTime.xyz)+0.055<length(at-scene.eyeTime.xyz)) return 0.0;
+        if (z<1.0 && viewDistance(worldAt(uv,z))+0.055<viewDistance(at)) return 0.0;
     }
     vec2 uv=abs(project(to)*2.0-1.0);
     return 1.0-smoothstep(0.9,1.0,max(uv.x,uv.y));
@@ -115,7 +115,7 @@ void main()
     {
         vec3 x=worldAt(uv,depth);
         vec3 n=normalize(texelFetch(normalMap,p,0).xyz);
-        indirectLight(p,uv,x,n,normalize(scene.eyeTime.xyz-x),dist,ao,gi);
+        indirectLight(p,uv,x,n,-viewRay(x),dist,ao,gi);
         if (!screenGI) gi=vec3(0);
         float fade=smoothstep(145.0,185.0,dist);
         ao=mix(ao,1.0,fade);

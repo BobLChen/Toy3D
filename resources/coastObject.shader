@@ -92,10 +92,10 @@ Shader "Toy3D/CoastObject"
             #ifdef TRANSPARENT
                 float alpha=saturate(sampleColor.a);
                 ivec2 pixel=ivec2(gl_FragCoord.xy);
-                float distance=length(point-scene.eyeTime.xyz);
+                float distance=viewDistance(point);
                 if (alpha<=0.0 || distance>=imageLoad(fogColor,pixel).a ||
                     gl_FragCoord.z>=texelFetch(depthMap,pixel,0).r) discard;
-                vec3 ray=normalize(point-scene.eyeTime.xyz);
+                vec3 ray=viewRay(point);
                 vec3 normal=normalize(direction)*(gl_FrontFacing ? 1.0 : -1.0);
                 vec3 light=scene.sun.y<0.0 ? -scene.sun.xyz : scene.sun.xyz;
                 float shadow=sampleShadow(point,normal,light,cascade(point),vec2(pixel));

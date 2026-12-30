@@ -81,7 +81,7 @@ vec3 shade(vec3 x, vec4 a, vec4 n, vec3 light, vec3 ray, float shadow)
 vec3 forwardLight(vec3 point,vec4 albedo,vec4 orientation)
 {
     vec3 light = scene.sun.y<0.0 ? -scene.sun.xyz : scene.sun.xyz;
-    vec3 ray = normalize(point-scene.eyeTime.xyz);
+    vec3 ray = viewRay(point);
     if (scene.counts.y==13.0) return albedo.rgb;
     float shadow = sampleShadow(point,normalize(orientation.xyz),light,cascade(point),floor(gl_FragCoord.xy));
     return shade(point,albedo,orientation,light,ray,shadow);

@@ -461,8 +461,12 @@ internal sealed unsafe partial class CoastRenderer
         _jitter = jitter;
         _delta = dt;
         if (_reset) previous = vp;
-        projection.M31 -= 2 * jitter.X / _size.Width;
-        projection.M32 -= 2 * jitter.Y / _size.Height;
+        // Shift clip XY by the requested subpixel offset times clip W. W is constant for orthographic views.
+        float dx = 2 * jitter.X / _size.Width, dy = 2 * jitter.Y / _size.Height;
+        projection.M31 += dx * projection.M34;
+        projection.M32 += dy * projection.M34;
+        projection.M41 += dx * projection.M44;
+        projection.M42 += dy * projection.M44;
         var current = view * projection;
         if (!Matrix4x4.Invert(current, out var inverse)) throw new InvalidDataException("Invalid landscape camera.");
         var parameters = new Uniforms
@@ -495,7 +499,7 @@ internal sealed unsafe partial class CoastRenderer
             Film = new(Math.Clamp(film.BloomThreshold, 0, 16), Math.Clamp(film.ExposureSpeed, 0.1f, 12),
                 Math.Clamp(film.OutlineWidth, 1, 6), Math.Clamp(film.Contrast, 0.1f, 2)),
             Grading = new(coast.On(RenderFeature.LUT) ? Math.Clamp(film.LutStrength, 0, 1) : 0,
-                lens?.Orthographic == true ? 0 : 0.5f * MathF.Abs(projection.M22), 0, 0),
+                projection.M44 == 1 ? 0 : 0.5f * MathF.Abs(projection.M22), projection.M44, 0),
             Options = new(spatial ? 0 : (int)coast.Reconstruction, film.AutoExposure && coast.On(RenderFeature.AutoExposure) ? 1 : 0,
                 film.Dither && coast.On(RenderFeature.Dithering) ? 1 : 0, film.Grade && coast.On(RenderFeature.ColorGrading) ? 1 : 0),
             Wind = new(fx?.Wind ?? default, coast.On(RenderFeature.Distortion) ? fx?.Distortion ?? 0 : 0,

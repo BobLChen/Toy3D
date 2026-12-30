@@ -16,6 +16,12 @@ if (args is ["--gallery", var directory])
     return;
 }
 
+if (args is ["--travel"])
+{
+    Measure("World streaming under camera motion", LoadCases.Travel);
+    return;
+}
+
 if (args is ["--load"] or ["--load", _])
 {
     string? output = args.Length == 2 ? args[1] : null;

@@ -107,6 +107,28 @@ internal static class OceanCases
             Check(f.Draw().All(p => p.X is >= 0 and <= 1));
         }
 
+        // Oblique parallel rays must use their individual start points when crossing a flat sea.
+        f.Camera.Position = new(32, 4, 32);
+        var lens = f.Coast.Lens!;
+        lens.Height = 2;
+        lens.Orthographic = true;
+        var parallel = f.Draw(F.Underwater);
+        double peak = 0;
+        for (int y = 1; y < f.H; y += 6)
+        {
+            var ray = f.Frame.Camera.Ray(new(0.5f, (y+0.5f)/f.H));
+            float length = (sea.Level-ray.Origin.Y)/ray.Direction.Y + lens.Near;
+            double transmission = Math.Exp(-sea.Absorption.Y * length);
+            foreach (int x in new[] { 1, f.W/2, f.W-2 })
+            {
+                var actual = parallel[y*f.W+x];
+                Check(actual.X == 1 && actual.Z == 0);
+                peak = Math.Max(peak, Math.Abs(actual.Y-transmission));
+            }
+        }
+        Console.WriteLine($"[Ocean] Orthographic attenuation max error {peak:F6}");
+        Check(peak < 0.001);
+
         Vector4[] Read(bool coverage)
         {
             f.Draw(coverage ? F.Foam : F.FFTOcean, capture: cmd =>

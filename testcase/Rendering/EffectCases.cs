@@ -62,6 +62,22 @@ internal static class EffectCases
         for (int i = 0; i < 24; i += 3)
             Check(Math.Abs(Width(wide[i], wide[i+2]) / Width(small[i], small[i+2]) - 2) < 0.002);
 
+        var lens = f.Coast.Lens!;
+        lens.Orthographic = true;
+        lens.Height = 4;
+        var parallel = Corners(0.09f);
+        var head = parallel[0];
+        float width = Vector2.Distance(new(head.X, head.Y), new(head.Z, head.W)) * lens.Height / f.H;
+        Check(Math.Abs(width - 0.09f) < 0.0001f);
+        f.Camera.Position += Vector3.UnitZ * 10;
+        var further = Corners(0.09f);
+        for (int i = 0; i < 24; i += 3)
+        {
+            Check(Vector4.Distance(parallel[i], further[i]) < 0.001f);
+            Check(Math.Abs(1/further[i+2].X - 1/parallel[i+2].X - 10) < 0.0001f);
+        }
+        lens.Orthographic = false;
+
         // Isolate the head sprite. Center the camera on the analytic emitter position.
         var first = new CoastParticles().Animate(f.World.Seconds, fx.Wind, default, fx.Emitter, 1, fx.TrailLifetime)[0];
         var center = new Vector3(first.X, first.Y, first.Z);

@@ -6,6 +6,11 @@ bool barycentric(vec2 p,vec2 a,vec2 b,vec2 c,vec3 invDepth,out vec3 weights,out 
     vec2 bc=vec2(r.x*v.y-r.y*v.x,u.x*r.y-u.y*r.x)/det;
     weights=vec3(1.0-bc.x-bc.y,bc);
     if (any(lessThan(weights,vec3(-0.00001)))) return false;
+    if (orthographic())
+    {
+        depth=dot(weights,1.0/invDepth);
+        return true;
+    }
     weights*=invDepth;
     depth=1.0/max(dot(weights,vec3(1)),1e-9);
     weights*=depth;

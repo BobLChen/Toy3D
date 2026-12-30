@@ -42,8 +42,8 @@ vec2 distortion(vec2 uv,float depth)
 {
     if (scene.wind.z<=0.0) return vec2(0);
     vec4 clip=scene.vp*vec4(scene.distortion.xyz,1);
-    if (clip.w<=0.0) return vec2(0);
-    float distance=length(scene.distortion.xyz-scene.eyeTime.xyz);
+    if (clip.w<=0.0 || (orthographic() && clip.z<0.0)) return vec2(0);
+    float distance=viewDistance(scene.distortion.xyz);
     float radius=scene.distortion.w;
     float coverage=smoothstep(distance-radius,distance,depth);
     vec2 p=(uv-(clip.xy/clip.w*0.5+0.5))*scene.size.xy/scene.size.y;
@@ -125,7 +125,7 @@ void main()
         float z=texelFetch(depthMap,p,0).r;
         if (z<1.0)
         {
-            float opaque=length(worldAt(uv,z)-scene.eyeTime.xyz);
+            float opaque=viewDistance(worldAt(uv,z));
             if (opaque<=stop*1.001) stop=opaque;
         }
     }
@@ -135,8 +135,9 @@ void main()
     {
         vec3 origin=scene.emitter.xyz-scene.origin.xyz;
         vec3 ray=rayAt(uv);
-        float t=abs(ray.z)<1e-6 ? -1.0 : (origin.z-scene.eyeTime.z)/ray.z;
-        vec2 pos=(scene.eyeTime.xy+ray.xy*t-origin.xy)/8.0+vec2(0.25,0.024);
+        vec3 eye=rayOrigin(uv);
+        float t=abs(ray.z)<1e-6 ? -1.0 : (origin.z-eye.z)/ray.z;
+        vec2 pos=(eye.xy+ray.xy*t-origin.xy)/8.0+vec2(0.25,0.024);
         if (t>0.0 && t<stop && all(greaterThanEqual(pos,vec2(0))) && all(lessThan(pos,vec2(1))))
         {
             ivec2 q=ivec2(pos*128.0);
@@ -177,7 +178,8 @@ void main()
                     float clipDepth;
                     if (!ribbonUV(id-GPU_COUNT,pixel,coord,clipDepth)) continue;
                     vec3 forward=vec3(scene.vp[0].w,scene.vp[1].w,scene.vp[2].w);
-                    if (dot(forward,forward)>0.5)
+                    if (orthographic()) depth=clipDepth;
+                    else if (dot(forward,forward)>0.5)
                         depth=clipDepth/max(0.001,dot(forward,rayAt(uv)));
                     if (depth>stop) continue;
                     local=vec2(coord.x*2.0-1.0,0);

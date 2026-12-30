@@ -55,7 +55,7 @@ void main()
     hi=min(hi,mu+1.4*sigma);
     vec2 v=texelFetch(motionMap,nearest,0).xy;
     if (s.a > 4500.0 || readZ(uv)==1.0)
-        v = velocity(scene.eyeTime.xyz+rayAt(uv)*s.a,uv);
+        v = velocity(rayOrigin(uv)+rayAt(uv)*s.a,uv);
     vec2 oldUV = uv+v;
     if (cmd.value.x==0u && scene.jitter.w==0.0 && all(greaterThanEqual(oldUV,vec2(0))) && all(lessThanEqual(oldUV,vec2(1))))
     {

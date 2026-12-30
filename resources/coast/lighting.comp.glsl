@@ -31,7 +31,7 @@ void main()
     else
     {
         vec3 x = worldAt(uv,z);
-        dist = length(x-scene.eyeTime.xyz);
+        dist = viewDistance(x);
         vec4 a = texelFetch(colorMap,p,0);
         vec4 n = texelFetch(normalMap,p,0);
         vec3 normal = normalize(n.xyz);
@@ -75,7 +75,7 @@ void main()
     if (view==6 || inspecting(F_HiZ))
     {
         float block = enabled(F_HiZ) ? pyramid.z[addressOf(scene.diagnostic.y,uv)] : z;
-        result = vec3(pow(block,550.0));
+        result = vec3(orthographic() ? sqrt(block) : pow(block,550.0));
     }
     if (inspecting(F_RenderGraph)) result = graphView(uv);
     if (inspecting(F_GPUDriven)) result = commandView(uv);
@@ -88,7 +88,7 @@ void main()
         vec4 n = textureLod(normalMap,q,0);
         vec2 v = textureLod(motionMap,q,0).xy;
         result = uv.y < 0.5 ? (uv.x < 0.5 ? a.rgb : n.xyz*0.5+0.5) :
-            (uv.x < 0.5 ? vec3(a.a,n.a,0) : vec3(v*15.0+0.5,pow(readZ(q),550.0)));
+            (uv.x < 0.5 ? vec3(a.a,n.a,0) : vec3(v*15.0+0.5,orthographic() ? sqrt(readZ(q)) : pow(readZ(q),550.0)));
     }
     imageStore(directColor,p,vec4(clamp(result,vec3(0),vec3(60000)),dist));
 }

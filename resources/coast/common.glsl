@@ -148,9 +148,33 @@ vec3 worldAt(vec2 uv, float depth)
     return p.xyz / p.w;
 }
 
+// Projection M44 is one for an orthographic camera. Parallel rays start at different points on its plane.
+bool orthographic() { return scene.grading.z==1.0; }
+vec3 parallelRay() { return normalize(scene.inverseVP[2].xyz); }
+
 vec3 rayAt(vec2 uv)
 {
+    if (orthographic()) return parallelRay();
     return normalize(worldAt(uv, 0.75) - worldAt(uv, 0.0));
+}
+
+vec3 rayOrigin(vec2 uv)
+{
+    if (!orthographic()) return scene.eyeTime.xyz;
+    vec3 nearPoint=worldAt(uv,0.0);
+    vec3 axis=parallelRay();
+    return nearPoint-axis*dot(nearPoint-scene.eyeTime.xyz,axis);
+}
+
+vec3 viewRay(vec3 p)
+{
+    return orthographic() ? parallelRay() : normalize(p-scene.eyeTime.xyz);
+}
+
+float viewDistance(vec3 p)
+{
+    vec3 d=p-scene.eyeTime.xyz;
+    return orthographic() ? dot(d,parallelRay()) : length(d);
 }
 
 vec2 project(vec3 p)

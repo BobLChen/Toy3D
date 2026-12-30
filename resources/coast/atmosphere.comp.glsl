@@ -109,7 +109,7 @@ void main()
     if (scene.counts.y!=0.0 && !debug) { imageStore(fogColor,p,s); return; }
     vec2 uv=(vec2(p)+0.5)/scene.size.xy;
     vec3 dir=rayAt(uv);
-    vec3 eye=scene.eyeTime.xyz;
+    vec3 eye=rayOrigin(uv);
     vec3 light=scene.sun.y>=0.0 ? scene.sun.xyz : -scene.sun.xyz;
     if (inspecting(F_AtmosphericScattering)||inspecting(F_Rayleigh)||inspecting(F_Mie))
         s.rgb=skyLookup(dir);

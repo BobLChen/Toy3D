@@ -132,6 +132,58 @@ internal static class SceneRenderingCases
         Check(device.ActiveCoast == null && device.Landscape == null);
         settings.Enabled = true;
         Check(CoastFixture.Difference(Draw(), background) < 0.0001);
+
+        camera.Orthographic = true;
+        camera.Height = 6;
+        settings.View = CoastView.Motion;
+        var card = scene.CreateMesh(Primitive.Cube, scene.CreateMaterial("Motion reference"));
+        card.Transform.Scale = new(3,3,0.25f);
+        lighting.Occlusion = AmbientOcclusion.Off;
+        lighting.RayGI = false;
+        lighting.Shadows = ShadowFilter.Hard;
+        foreach (var mode in new[] { Reconstruction.TAA, Reconstruction.TAAU })
+        {
+            film.Reconstruction = mode;
+            film.Scale = 0.63f;
+            float peak = 0;
+            foreach (int distance in new[] { 2, 32, 128 })
+            {
+                card.Transform.Position = new(0,0,4-distance);
+                Draw();
+                for (int i = 0; i < 16; i++)
+                {
+                    var value = Draw()[center];
+                    float error = Vector2.Distance(new(value.X, value.Y), new(0.5f)) / 25;
+                    peak = Math.Max(peak, error * w);
+                }
+            }
+            Console.WriteLine($"[Check] Orthographic {mode} at 2, 32, 128 m, static velocity error <= {peak:F5} px");
+            Check(peak < 0.02f);
+        }
+
+        // Each parallel ray starts at a different height, with identical distance to the plane.
+        film.Reconstruction = Reconstruction.Native;
+        camera.Height = 20;
+        camera.Node.Transform.Position = new(0,14,4);
+        card.Transform.Scale = new(40,22,0.25f);
+        card.Transform.Position = new(0,14,-124.125f);
+        settings.View = CoastView.Depth;
+        var depth = Draw();
+        settings.DebugFeature = F.HeightFog;
+        var fog = Draw();
+        double maxFog = 0;
+        for (int row = 1; row < h; row += 7)
+        {
+            float y = 14 + camera.Height * (0.5f - (row + 0.5f)/h);
+            double expected = 1 - Math.Exp(-0.00185 * sky.HeightFog * Math.Exp(-0.028*y) * 128);
+            foreach (int col in new[] { 1, w/2, w-2 })
+            {
+                Check(Math.Abs(depth[w*row+col].X - (1-Math.Exp(-128.0/65))) < 0.001);
+                maxFog = Math.Max(maxFog, Math.Abs(fog[w*row+col].Y - expected));
+            }
+        }
+        Console.WriteLine($"[Check] Orthographic height fog max error {maxFog:F6}");
+        Check(maxFog < 0.001);
     }
 
     public static void MeshVisibility(string? directory, string? profile = null)

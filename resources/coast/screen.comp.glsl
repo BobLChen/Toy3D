@@ -37,7 +37,7 @@ void main()
     if (depth<1.0 && (debug==0 || (debug>=8 && debug<=10)))
     {
         vec3 x = worldAt(uv,depth);
-        vec3 ray = normalize(x-scene.eyeTime.xyz);
+        vec3 ray = viewRay(x);
         vec3 n = normalize(texelFetch(normalMap,p,0).xyz);
         vec4 base = texelFetch(colorMap,p,0);
         vec4 incoming=indirectAt(p,n,s.a);

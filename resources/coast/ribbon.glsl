@@ -1,6 +1,6 @@
 vec3 ribbonSide(vec3 point,vec3 tangent)
 {
-    vec3 view=scene.eyeTime.xyz-point;
+    vec3 view=orthographic() ? -parallelRay() : scene.eyeTime.xyz-point;
     vec3 side=cross(view,tangent);
     if (dot(side,side)<1e-10) side=cross(view,vec3(0,1,0));
     return dot(side,side)<1e-10 ? vec3(1,0,0) : normalize(side);
@@ -9,7 +9,7 @@ vec3 ribbonSide(vec3 point,vec3 tangent)
 vec3 projectCorner(vec3 at)
 {
     vec4 clip=scene.vp*vec4(at,1.0);
-    return vec3((0.5+0.5*clip.xy/max(0.001,clip.w))*scene.size.xy,clip.w);
+    return vec3((0.5+0.5*clip.xy/max(0.001,clip.w))*scene.size.xy,orthographic() ? viewDistance(at) : clip.w);
 }
 
 // Adjacent segments share the same widened endpoints, including through a turn.

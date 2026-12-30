@@ -25,7 +25,7 @@ void main()
     vec4 s = imageLoad(surfaceColor,p);
     vec2 uv = (vec2(p)+0.5)/scene.size.xy;
     vec3 ray = rayAt(uv);
-    vec3 eye = scene.eyeTime.xyz;
+    vec3 eye = rayOrigin(uv);
     bool oceanView = scene.counts.y==15.0;
     if (inspecting(F_FFTOcean) || inspecting(F_GerstnerWave))
     {
