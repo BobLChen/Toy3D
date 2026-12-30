@@ -43,6 +43,8 @@ if (args is ["--map"])
     Measure("Material texture graphs and cooked inputs", TextureGraphCases.Run);
     return;
 }
+if (args is [] or ["--rollback"]) Measure("Replacing a spawned prefab on world rollback", RollbackSpawnCases.Run);
+if (args is ["--rollback"]) return;
 if (args is ["--secure"])
 {
     Measure("TLS prefab replication, late join, churn and revision checks", NetworkCases.Secure);

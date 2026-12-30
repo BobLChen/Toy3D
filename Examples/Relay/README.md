@@ -114,4 +114,15 @@ dotnet run --project Tools/AssetBuilder -c Release -- --publish Examples/Relay .
 - `.toyaccount` 含私钥，绑定当前 Windows 用户。不要分享、提交或放入发布目录。名称允许 3 到 24 位英文字母、数字和下划线。首次登录注册，名称忽略大小写，同名只能登录一次。证书有效期三年。密钥遗失或到期需要管理员核实身份，停服并将对应的 `Player-名字.toyprofile` 移出账号目录后才可重新注册。重新开放的名字由下一次成功登录者取得。
 - `--playlist` 可省略，默认 `default`。队列名区分大小写。场景协议、联网对象和预制体版本须匹配。不同玩法或不兼容的游戏脚本应使用不同队列。
 
+### 短局回滚
+
+在发布目录启动 30 秒专服。专服启动即计时，另一个终端沿用普通客户端加入。延迟的移动输入可改变之前的拾取和碰撞结果。回合结束会输出校正次数、重算步数和重新对齐次数。
+
+```powershell
+.\Toy3D.exe --server 127.0.0.1:5072 --invite "$env:LOCALAPPDATA\short1.toyinvite" --rollback --ticks 1800
+.\Toy3D.exe --join 127.0.0.1:5072 --invite "$env:LOCALAPPDATA\short1.toyinvite"
+```
+
+同样适用于 `--server-room`。只在短局、资源常驻且脚本可重放时启用。参见[回滚窗口和脚本要求](../../PC.md#短局专服世界回滚)。
+
 场景、材质、动画和合成提示音均随本例提供。参见[组件说明、测试与边界](../../PC.md)。

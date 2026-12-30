@@ -40,6 +40,7 @@ public sealed partial class Multiplayer : IDisposable
         private bool _pending;
         public int Slot;
         public ulong Command;
+        public long Origin;
         public Vector2 Movement;
         public bool Jump, Sprint;
         public bool Ready;
@@ -130,7 +131,7 @@ public sealed partial class Multiplayer : IDisposable
     public bool Secure => _identity != null || PartnerName != null;
     private double _next;
     private bool _disposed;
-    public bool Server => _listener != null || _room != null || _queueHost;
+    public bool Server => _listener != null || _room != null || _queueHost || _simulation;
     public int LocalSlot { get; private set; }
     public int Connections => _peers.Count(p => p.Ready && !p.Dead);
     public IPEndPoint Endpoint { get; private set; } = null!;
@@ -221,6 +222,7 @@ public sealed partial class Multiplayer : IDisposable
     internal void BeforeStep()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_simulation) return;
         if (Server)
         {
             for (int i = 0; i < 4; i++)
@@ -243,12 +245,6 @@ public sealed partial class Multiplayer : IDisposable
         {
             var peer = _peers[i];
             peer.Pump(_process);
-            // Pending TLS handshakes never consume gameplay slots. Wait for the first valid scene command.
-            if (Server && !peer.Dead && peer.Slot == 0 && peer.Ready)
-            {
-                peer.Slot = FreeSlot();
-                if (peer.Slot == 0) peer.Dead = true;
-            }
             if (peer.Dead)
             {
                 _peers.RemoveAt(i);
@@ -292,37 +288,42 @@ public sealed partial class Multiplayer : IDisposable
             peer.Dead = true;
             return;
         }
+        // Only the first valid command can claim a pending TLS connection's slot.
+        if (peer.Slot == 0 && (peer.Slot = FreeSlot()) == 0) { peer.Dead = true; return; }
         peer.Ready = true;
         peer.Command = command;
+        _record?.Invoke(peer, new(command, input, (packet[^1] & 1) != 0, (packet[^1] & 2) != 0));
         peer.Movement = input;
         peer.Jump |= (packet[^1] & 1) != 0;
         peer.Sprint = (packet[^1] & 2) != 0;
     }
 
-    internal void Synchronize(double seconds)
+    internal void Synchronize(double seconds, Multiplayer? source = null)
     {
+        if (_simulation) return;
         if (Server)
         {
             if ((_next -= seconds) > 1e-9) return;
             _next += 1.0 / 20;
-            Prune();
+            source ??= this;
+            source.Prune();
             foreach (var peer in _peers)
             {
                 if (!peer.Ready || !peer.CanWrite) continue;
                 _schema.CopyTo(peer.Packet);
                 peer.Packet[Header] = (byte)peer.Slot;
-                peer.Packet[Header + 1] = (byte)_spawned.Count;
+                peer.Packet[Header + 1] = (byte)source._spawned.Count;
                 BinaryPrimitives.WriteUInt64LittleEndian(peer.Packet[(Header + 2)..], peer.Command);
-                Write(peer.Packet[(Header + 10)..], _controls[peer.Slot].VerticalSpeed);
+                Write(peer.Packet[(Header + 10)..], source._controls[peer.Slot].VerticalSpeed);
                 var data = peer.Packet[SnapshotHeader..];
-                foreach (var item in _items)
+                foreach (var item in source._items)
                 {
                     if (!item.IsAlive) throw new InvalidOperationException("Fixed network objects must stay in the scene.");
-                    WriteTransform(data, item);
+                    source.WriteTransform(data, item);
                     data = data[Stride..];
                 }
-                WriteSpawns(data);
-                peer.Send(_snapshotSize + _spawned.Count * SpawnStride);
+                source.WriteSpawns(data);
+                peer.Send(_snapshotSize + source._spawned.Count * SpawnStride);
                 Snapshots++;
             }
         }

@@ -70,7 +70,9 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
         {
             token.ThrowIfCancellationRequested();
             if (file.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) ||
-                file.EndsWith(".toyinvite", StringComparison.OrdinalIgnoreCase))
+                file.EndsWith(".toyinvite", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".toyaccount", StringComparison.OrdinalIgnoreCase) ||
+                file.EndsWith(".toylobby", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".toyprofile", StringComparison.OrdinalIgnoreCase) ||
+                file.EndsWith(".toylive", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".rdc", StringComparison.OrdinalIgnoreCase))
                 continue;
             if (file.EndsWith(IndexSuffix, StringComparison.OrdinalIgnoreCase))
             {

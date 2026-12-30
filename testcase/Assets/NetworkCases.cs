@@ -18,8 +18,8 @@ internal static class NetworkCases
         var project = StarterProject.Create(temp.Root);
         var builder = new ProjectBuilder(project);
         string? invite = secure ? Path.Combine(temp.Root, "join.toyinvite") : null;
-        string hiddenFile = Path.Combine(project.Sources, "ignored.toyinvite");
-        File.WriteAllText(hiddenFile, "{}");
+        string[] excludedExtensions = ["toyinvite", "TOYACCOUNT", "toylobby", "toyprofile", "toylive", "rdc"];
+        foreach (var extension in excludedExtensions) File.WriteAllText(Path.Combine(project.Sources, "ignored." + extension), "{}");
         using var prefab = new SceneWorld();
         var root = prefab.CreateMesh(Primitive.Sphere);
         prefab.Add<NetworkTransform>(root).SmoothingSeconds = 0;
@@ -28,7 +28,11 @@ internal static class NetworkCases
         prefab.SavePrefab(root, path);
         var game = Path.Combine(temp.Root, "Game");
         builder.Cook(game);
-        Check(!File.Exists(hiddenFile + ".meta") && !Directory.EnumerateFiles(game, "*.toyinvite", SearchOption.AllDirectories).Any());
+        foreach (var extension in excludedExtensions)
+        {
+            Check(!File.Exists(Path.Combine(project.Sources, "ignored." + extension + ".meta")));
+            Check(!Directory.EnumerateFiles(game, "*." + extension, SearchOption.AllDirectories).Any());
+        }
         using var assets = new AssetManager(new ProjectPaths(game), 0);
         var token = assets.Catalog["Token.prefab"].Id;
         using var server = new SceneWorld();

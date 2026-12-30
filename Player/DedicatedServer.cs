@@ -62,17 +62,23 @@ internal static class DedicatedServer
 
     public static int Run(ProjectPaths project, IPEndPoint endpoint, string[] args, string? invite, bool room)
     {
+        bool rollback = args is ["--rollback", ..];
+        if (rollback) args = args[1..];
         long limit = args switch
         {
             [] => long.MaxValue,
             ["--ticks", var n] when long.TryParse(n, out var count) && count > 0 => count,
             _ => throw new ArgumentException("Use --server IP:port [--invite new.toyinvite] [--ticks N] or --server-room IP:port --invite new.toyinvite [--ticks N]."),
         };
+        if (rollback && limit > Multiplayer.RollbackServer.MaxTicks)
+            throw new ArgumentException($"Specify --rollback --ticks N with 1 to {Multiplayer.RollbackServer.MaxTicks} steps.");
         using var assets = new AssetManager(project);
         using var world = SceneLoading.Startup(project, assets);
         using var network = room ? Multiplayer.HostRoom(world, endpoint, invite!) : Multiplayer.Host(world, endpoint, invite);
         using var host = new EngineHost();
-        host.Add(new SceneSimulation(world, assets, network));
+        var round = rollback ? new Multiplayer.RollbackServer(network, (int)limit, assets) : null;
+        if (round != null) host.Add(round);
+        else host.Add(new SceneSimulation(world, assets, network));
         host.Start();
         Console.WriteLine($"[Server] {project.Settings.Name} · {network.Endpoint} · {(room ? "TLS room" : network.Secure ? "TLS invitation" : "trusted LAN")}");
         using var quit = new CancellationTokenSource();
@@ -89,6 +95,8 @@ internal static class DedicatedServer
                 host.Tick(1.0 / 60);
                 ticks++;
             }
+            if (round != null)
+                Console.WriteLine($"[Rollback] {round.Corrections} corrections · {round.ReplayedTicks} replayed steps · {round.Resyncs} resyncs");
             Console.WriteLine($"[Server] {ticks} steps · snapshots {network.Snapshots}");
             return 0;
         }

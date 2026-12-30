@@ -11,7 +11,7 @@
 | [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | [多声道 WAV](Assets/AudioClip.cs)、48 kHz 立体声和 [5.1 / 7.1 / 7.1.4 环绕声](#环绕声)、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、可选 Opus 压缩、异步流式解码、[独立混音线程](Scene/WaveDevice.cs)、设备选择和重连。支持[耳机 HRTF](#耳机空间音频)和四个顶部声道 |
 | [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 四套本地动作映射、独立手柄轴与按键、[游戏内改键](#游戏内改键)、Game 视图键鼠、[本地分屏](#本地分屏)。手柄仍需实机回归 |
 | [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、[Recast 多边形导航](#多边形导航)、局部避让、视野、听觉、巡逻、追踪、C# 行为树、可视化编排、逐节点执行状态、[共享黑板](Scene/Blackboard.cs)、路径调试、[跨区寻路和跳跃连接](#跨区寻路和跳跃连接)。支持[动态局部重烘焙](#动态局部重烘焙)和[自动寻找跳点](#自动寻找跳点) |
-| [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | TCP 主机、专服、客户端、[TLS 邀请](Scene/Multiplayer.Security.cs)、[私有房间配对与中继](Examples/Relay/README.md#私有房间)、受限输入、变换和激活同步、平滑、重连、动态预制体、角色输入预测和校正、[自托管账号及公开匹配](Examples/Relay/README.md#账号和公开匹配)。完整世界回滚待补 |
+| [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | TCP 主机、专服、客户端、[TLS 邀请](Scene/Multiplayer.Security.cs)、[私有房间配对与中继](Examples/Relay/README.md#私有房间)、受限输入、变换和激活同步、平滑、重连、动态预制体、角色输入预测和校正、[自托管账号及公开匹配](Examples/Relay/README.md#账号和公开匹配)、[短局专服世界回滚](#短局专服世界回滚) |
 | 编辑器 | 场景层级、Inspector、撤销、预制体、运行快照、热重载 | C# Inspector 配置组件、动作映射、动画预览和音频试听、模拟统计、路径显示、发布、[多轨时间轴](Editor/Studio/README.md#多轨时间轴)、[音频与动作片段](Scene/TimelineTrack.Clips.cs)、[镜头切换](Scene/Timeline.Cameras.cs)、[分段贝塞尔曲线](Scene/TimelineTrack.Easing.cs)、[逐通道曲线编辑](Editor/Studio/README.md#逐通道曲线)、[Profiler](Editor/Studio/README.md#性能分析)、[托管调用栈火焰图](Editor/Studio/README.md#托管调用栈火焰图)。时间轴各通道共享关键帧时间点，原生栈和逐对象分配仍使用独立工具 |
 | [构建发布](https://dev.epicgames.com/documentation/en-us/unreal-engine/packaging-your-project) | 需用户单独指定工程 | Windows 自包含发布、依赖裁剪、自动启动、[按名称启动包内场景](#选择发布包内的场景)、校验清单、ZIP、文件级差分更新、MSIX、可选证书签名与签名校验。未实测受信任签名安装与商店分发 |
 
@@ -116,6 +116,15 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 - [双人匹配](Scene/MatchLobby.cs) 通过双向 TLS 验证双方持有证书对应的私钥。客户端固定大厅证书，[账号](Scene/MatchAccount.cs) 使用 [Windows DPAPI](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.protecteddata) 的当前用户范围保护密钥。大厅首次登录时将用户名与证书 SHA-256 指纹绑定，不验证现实身份。上限为 10,000 个本地账号、128 个连接、每方向每秒 2 MB。先按场景协议和队列名分组，再按到达顺序配对。大厅分别建立两条加密连接，可以读取转发内容。未提供跨服身份、自动恢复密钥、技能评分、反作弊或公网防护。运行 `dotnet run --project testcase/Scene -c Release -- --match` 验证[登录、匹配、对局和重启](testcase/Scene/MatchCases.cs)。
 - [角色预测](Scene/Multiplayer.Prediction.cs) 默认用于客户端拥有的角色。客户端用本地胶囊查询立即移动，收到快照后恢复服务器位置和竖直速度，重放未确认的输入，最多保留 120 条。远端角色按 Smoothing Seconds 平滑。可在 Network Transform 中关闭 Predict Movement。预测只覆盖本地移动，不回滚整个 PhysX 世界。
 - [动态预制体](Scene/Multiplayer.Spawning.cs) 由服务器通过 `world.Network.Spawn(prefabId, pose)` 生成，`pose` 使用 `Transform3`。每次会话最多同时存在 128 个动态根对象。它们的 NetworkTransform.SpawnId 可传给 `FindSpawn`。动态对象从打包资源创建，按根节点同步位姿和激活状态，子节点保持预制体内的层级。根对象不分配玩家槽位，保持在场景顶层。服务器调用 `Despawn(root)` 或删除根对象后，下个快照会让所有客户端移除它。晚加入的玩家会收到完整列表。[联网用例](testcase/Assets/NetworkCases.cs) 覆盖批量生成、销毁、晚加入和预制体版本不一致。
+
+### 短局专服世界回滚
+
+[RollbackServer](Scene/Multiplayer.Rollback.cs) 与角色预测可以一起使用。在 [Signal Run](Examples/Relay/README.md#短局回滚) 的专服命令里加 `--rollback --ticks 1800`，客户端启动选项不变。也可在 C# 的 60 Hz EngineHost 中添加 `new Multiplayer.RollbackServer(link, 1800, assets)`。传入未启动的 Host 或 HostRoom，调用方持有连接和初始场景。通过 `round.World` 读取本步模拟结果，回滚后要按 ID 重新获取对象。
+
+- 每个席位从首个有效输入开始按命令序号定位到服务器步数。缺帧延续方向与冲刺，跳跃仅触发一次。迟到不超过 12 步时，将本次收到的所有输入合并，预测有误才重算。超过窗口后从当前步重新对齐，查看 Resyncs 计数。过早的命令合并到当前步。
+- 服务器保留开局场景与输入记录。发生修正时创建新的模拟，重跑脚本生命周期、实体任务、触发器、PhysX、动画和动态预制体，完成后替换旧世界。网络连接、认证与发包节奏在模拟外，重算不会向客户端重发历史快照。重建的动态对象分配新的网络 ID。
+- 每次修正成本随已运行步数增长，需要短暂容纳两个世界。限时 1 至 3,600 步，适合小型短局。当前版本没有 PhysX 求解器检查点，不保证不同 CPU 或不同引擎版本逐位一致。对局期间保持资产与脚本版本固定，关闭异步场景分区。输入仅覆盖已有移动、冲刺和跳跃协议。只使用可重复执行的逻辑，脚本通过 `Node.Scene.Network?.IsResimulating` 判断历史重跑和旧世界释放，需对存盘、发送消息等外部效果单独做延迟确认与去重。
+- [场景用例](testcase/Scene/RollbackCases.cs) 对比逐步送达和每八步集中送达时的状态。[资源用例](testcase/Assets/RollbackSpawnCases.cs) 检查回滚后换用另一种预制体时的网络 ID、客户端清理和资产释放。两个测试项目均支持 `--rollback`。
 
 ### 环绕声
 
