@@ -10,6 +10,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
     private readonly List<ScriptComponent> _pending = [];
     private readonly HashSet<ScriptComponent> _started = [];
 
+    private readonly NavigationCrowd _crowd = new();
     private bool _startedPhysics;
 
     public void Start(EngineHost engine)
@@ -34,6 +35,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
         Synchronize();
         foreach (var script in _active)
             if (Enabled(script)) script.FixedUpdate(time);
+        _crowd.Resolve(_active);
         foreach (var script in _active)
             if (script is CharacterMotor motor && Enabled(motor)) motor.Move((float)time.FixedDeltaSeconds);
         world.Physics.Step(time.FixedDeltaSeconds, world.Settings.Gravity);
@@ -92,6 +94,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
         for (int i = _active.Count - 1; i >= 0; i--)
             try { _active[i].Stop(); }
             catch (Exception error) { (failures ??= []).Add(error); }
+        _crowd.Clear();
         _active.Clear();
         _started.Clear();
         _pending.Clear();

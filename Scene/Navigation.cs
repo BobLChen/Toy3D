@@ -1,15 +1,17 @@
 using System.Numerics;
 using Toy3D.Core;
 using Toy3D.Core.Reflection;
+using Plan = Toy3D.Scenes.Behavior<Toy3D.Scenes.NavigationAgent>;
 
 namespace Toy3D.Scenes;
 
-/// <summary>Single walkable layer over XZ. Samples PhysX colliders and inflates obstacles by agent clearance.</summary>
+/// <summary>Stacked walkable surfaces over XZ. Samples PhysX colliders and inflates obstacles by agent clearance.</summary>
 [EngineType("NavigationGrid")]
 public sealed class NavigationGrid : ScriptComponent
 {
     [EngineProperty(Minimum = 2, Maximum = 256)] public int Columns { get; set; } = 40;
     [EngineProperty(Minimum = 2, Maximum = 256)] public int Rows { get; set; } = 40;
+    [EngineProperty(Minimum = 1, Maximum = 8)] public int Levels { get; set; } = 1;
     [EngineProperty(Minimum = 0.1)] public float CellSize { get; set; } = 0.5f;
     [EngineProperty(Minimum = 0.05)] public float Radius { get; set; } = 0.35f;
     [EngineProperty(Minimum = 0.1)] public float Clearance { get; set; } = 1.8f;
@@ -21,6 +23,7 @@ public sealed class NavigationGrid : ScriptComponent
     public int Revision { get; private set; }
     public int Walkable { get; private set; }
     private Vector3 _first;
+    private int _area, _columns, _levels;
     private float[] _heights = [], _cost = [];
     private int[] _parent = [];
     private readonly PriorityQueue<int, float> _open = new();
@@ -42,10 +45,13 @@ public sealed class NavigationGrid : ScriptComponent
 
     public void Bake()
     {
-        if (Columns is < 2 or > 256 || Rows is < 2 or > 256 || !(CellSize >= 0.1f && Radius >= 0.05f &&
+        if (Levels is < 1 or > 8 || Columns is < 2 or > 256 || Rows is < 2 or > 256 || !(CellSize >= 0.1f && Radius >= 0.05f &&
             Clearance >= 2 * Radius && MaxStep >= 0 && MaxSlope is >= 0 and <= 85 && RebuildSeconds >= 0 &&
             float.IsFinite(CellSize + Clearance + MaxStep + RebuildSeconds))) throw new InvalidDataException("Invalid navigation grid.");
-        int length = Rows * Columns;
+        _area = Rows * Columns;
+        _columns = Columns;
+        _levels = Levels;
+        int length = _area * Levels;
         if (_heights.Length != length)
         {
             _heights = new float[length];
@@ -57,17 +63,28 @@ public sealed class NavigationGrid : ScriptComponent
         var shape = QueryShape.Capsule(Radius, Clearance);
         var physics = Node.Scene.Physics;
         float slope = MathF.Cos(float.DegreesToRadians(MaxSlope));
-        for (int i = 0; i < length; i++)
+        Array.Fill(_heights, float.NaN);
+        for (int i = 0; i < _area; i++)
         {
-            _heights[i] = float.NaN;
             var point = _first + new Vector3(i % Columns * CellSize, 100, i / Columns * CellSize);
-            var hits = physics.RaycastAll(point, -Vector3.UnitY, 200, GroundLayers, false);
-            if (hits.IsEmpty || hits[0].Normal.Y < slope) continue;
-            var floor = hits[0].Point;
-            if (!physics.Overlap(shape, floor + Vector3.UnitY * (Clearance / 2 + 0.01f), ObstacleLayers, false).IsEmpty)
-                continue;
-            _heights[i] = floor.Y;
-            Walkable++;
+            // Recast beneath each deck so a single imported collision mesh can carry multiple floors.
+            for (int layer = 0; layer < Levels; layer++)
+            {
+                float distance = point.Y - _first.Y + 100;
+                if (distance <= 0) break;
+                var hits = physics.RaycastAll(point, -Vector3.UnitY, distance, GroundLayers, false);
+                int index = 0;
+                while (index < hits.Length && hits[index].Distance <= 1e-5f) index++;
+                if (index == hits.Length) break;
+                var hit = hits[index];
+                point = hit.Point - Vector3.UnitY * (Clearance - 0.001f);
+                if (hit.Normal.Y < slope) continue;
+                var center = hit.Point + Vector3.UnitY * (Clearance / 2 + 0.01f);
+                int mask = Levels > 1 ? GroundLayers | ObstacleLayers : ObstacleLayers;
+                if (!physics.Overlap(shape, center, mask, false, hit.Collider).IsEmpty) continue;
+                _heights[i + layer * _area] = hit.Point.Y;
+                Walkable++;
+            }
         }
         Revision++;
     }
@@ -75,7 +92,7 @@ public sealed class NavigationGrid : ScriptComponent
     public bool FindPath(Vector3 start, Vector3 goal, List<Vector3> result)
     {
         result.Clear();
-        if (_heights.Length == 0 || Columns * (long)Rows != _heights.Length ||
+        if (_heights.Length == 0 || Columns != _columns || Levels != _levels || Columns * (long)Rows != _area ||
             !float.IsFinite(start.LengthSquared() + goal.LengthSquared())) return false;
         int from = Cell(start), to = Cell(goal);
         if (from < 0 || to < 0) return false;
@@ -92,32 +109,51 @@ public sealed class NavigationGrid : ScriptComponent
                 result.Reverse();
                 return true;
             }
-            int x = at % Columns, z = at / Columns;
+            int cell = at % _area;
+            int x = cell % Columns, z = cell / Columns;
             for (int dz = -1; dz <= 1; dz++)
             for (int dx = -1; dx <= 1; dx++)
             {
                 if ((dx == 0 && dz == 0) || (uint)(x + dx) >= Columns || (uint)(z + dz) >= Rows) continue;
-                int next = at + dx + dz * Columns;
-                if (!Pass(at, next)) continue;
-                if (dx != 0 && dz != 0 && (!Pass(at, at + dx) || !Pass(at, at + dz * Columns))) continue;
-                float cost = _cost[at] + Vector3.Distance(Point(at), Point(next));
-                if (cost >= _cost[next]) continue;
-                _cost[next] = cost;
-                _parent[next] = at;
-                _open.Enqueue(next, cost + Vector3.Distance(Point(next), Point(to)));
+                for (int next = cell + dx + dz * Columns; next < _heights.Length; next += _area)
+                {
+                    if (!Pass(at, next)) continue;
+                    if (dx != 0 && dz != 0 && (!Corner(at, next, cell + dx) || !Corner(at, next, cell + dz * Columns))) continue;
+                    float cost = _cost[at] + Vector3.Distance(Point(at), Point(next));
+                    if (cost >= _cost[next]) continue;
+                    _cost[next] = cost;
+                    _parent[next] = at;
+                    _open.Enqueue(next, cost + Vector3.Distance(Point(next), Point(to)));
+                }
             }
         }
         return false;
     }
 
+    private bool Corner(int from, int to, int cell)
+    {
+        for (int i = cell; i < _heights.Length; i += _area)
+            if (Pass(from, i) && Pass(to, i)) return true;
+        return false;
+    }
+
     private bool Pass(int a, int b) => Math.Abs(_heights[a] - _heights[b]) <= MaxStep;
-    private Vector3 Point(int i) => new(_first.X + i % Columns * CellSize, _heights[i], _first.Z + i / Columns * CellSize);
+    private Vector3 Point(int i) => new(_first.X + i % Columns * CellSize, _heights[i], _first.Z + i % _area / Columns * CellSize);
     private int Cell(Vector3 position)
     {
         var v = (position - _first) / CellSize;
         int x = (int)MathF.Round(v.X), z = (int)MathF.Round(v.Z);
-        int index = x + z * Columns;
-        return (uint)x < Columns && (uint)z < Rows && float.IsFinite(_heights[index]) ? index : -1;
+        if ((uint)x >= Columns || (uint)z >= Rows) return -1;
+        int best = -1;
+        float distance = float.PositiveInfinity;
+        for (int i = x + z * Columns; i < _heights.Length; i += _area)
+        {
+            float gap = position.Y - _heights[i];
+            if (_levels > 1 && (gap < -MaxStep || gap > Clearance + MaxStep)) continue;
+            float error = Math.Abs(gap - Clearance / 2);
+            if (error < distance) { distance = error; best = i; }
+        }
+        return best;
     }
 }
 
@@ -128,22 +164,58 @@ public sealed class NavigationAgent : ScriptComponent
 {
     [EngineProperty] public GameObject? Target { get; set; }
     [EngineProperty] public Vector3 Destination { get; set; }
+    [EngineProperty] public bool Avoidance { get; set; } = true;
+    [EngineProperty(Minimum = 0.1, Maximum = 3)] public float PredictionSeconds { get; set; } = 0.7f;
     [EngineProperty] public bool Patrol { get; set; }
     [EngineProperty(Minimum = 0)] public float SightRange { get; set; } = 10;
+    [EngineProperty(Minimum = 0, Maximum = 360)] public float SightDegrees { get; set; } = 360;
+    [EngineProperty(Minimum = 0)] public float HearingRange { get; set; } = 12;
     [EngineProperty(Minimum = 0)] public float MemorySeconds { get; set; } = 2;
     [EngineProperty(Minimum = 0)] public float StopDistance { get; set; } = 0.6f;
     [EngineProperty(Minimum = 0.05)] public float RepathSeconds { get; set; } = 0.3f;
     public AgentState State { get; private set; }
+    public bool CanSeeTarget { get; private set; }
+    public Vector3 LastStimulus => _lastSeen;
+    public Plan Planner
+    {
+        get;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            field?.Reset();
+            field = value;
+            _repath = 0;
+        }
+    } = Plan.Selector(
+        Plan.Action(static (agent, _) =>
+        {
+            if (!agent.CanSeeTarget) return BehaviorStatus.Failure;
+            agent.Navigate(agent._lastSeen, AgentState.Chase);
+            return BehaviorStatus.Success;
+        }),
+        Plan.Action(static (agent, _) =>
+        {
+            if (agent._memory <= 0) return BehaviorStatus.Failure;
+            agent.Navigate(agent._lastSeen, AgentState.Search);
+            return BehaviorStatus.Success;
+        }),
+        Plan.Action(static (agent, _) =>
+        {
+            agent.Navigate(agent._returning && agent.Patrol ? agent._home : agent.Destination);
+            return BehaviorStatus.Success;
+        }));
     public IReadOnlyList<Vector3> Path => _path;
     private readonly List<Vector3> _path = [];
-    private Vector3 _home, _lastSeen, _goal;
+    private Vector3 _home, _lastSeen, _goal, _request;
     private double _memory, _repath;
     private int _waypoint, _revision;
-    private bool _returning, _found;
+    private bool _returning, _found, _requested;
     private NavigationGrid? _grid;
 
     public override void Start()
     {
+        Planner.Reset();
+        CanSeeTarget = false;
         _home = Node.World.Translation;
         _returning = false;
         _repath = _memory = 0;
@@ -154,7 +226,28 @@ public sealed class NavigationAgent : ScriptComponent
     {
         if (Node.IsAlive && Node.Get<CharacterMotor>() is { } motor) motor.Intent = default;
         _path.Clear();
+        Planner.Reset();
+        CanSeeTarget = false;
         State = AgentState.Idle;
+    }
+
+    public void Navigate(Vector3 position, AgentState mode = AgentState.Patrol)
+    {
+        if (!float.IsFinite(position.LengthSquared()) || mode is not (AgentState.Patrol or AgentState.Chase or AgentState.Search))
+            throw new ArgumentException("Invalid navigation request.");
+        State = mode;
+        _requested = true;
+        _request = position;
+    }
+
+    public bool Hear(Vector3 position, float range)
+    {
+        if (!(range >= 0 && float.IsFinite(range + position.LengthSquared()))) throw new ArgumentOutOfRangeException(nameof(range));
+        if (CanSeeTarget || !IsAlive || !Enabled || !Node.ActiveInHierarchy ||
+            Vector3.Distance(Node.World.Translation, position) > Math.Min(HearingRange, range)) return false;
+        _lastSeen = position;
+        _memory = MemorySeconds;
+        return true;
     }
 
     public override void FixedUpdate(in FrameTime time)
@@ -167,31 +260,45 @@ public sealed class NavigationAgent : ScriptComponent
             _repath = 0;
         }
         if (_grid == null) { State = AgentState.Blocked; return; }
-        if (!(RepathSeconds >= 0.05f && SightRange >= 0 && MemorySeconds >= 0 && StopDistance >= 0 &&
+        if (!(SightDegrees is >= 0 and <= 360 && HearingRange >= 0 && float.IsFinite(HearingRange) &&
+            RepathSeconds >= 0.05f && SightRange >= 0 && MemorySeconds >= 0 && StopDistance >= 0 &&
             float.IsFinite(RepathSeconds + SightRange + MemorySeconds + StopDistance + Destination.LengthSquared())))
             throw new InvalidDataException("Invalid navigation settings.");
         var position = Node.World.Translation;
-        var goal = _returning && Patrol ? _home : Destination;
-        State = AgentState.Patrol;
+        CanSeeTarget = false;
+        _memory = Math.Max(0, _memory - time.FixedDeltaSeconds);
         if (Target is { IsAlive: true, ActiveInHierarchy: true })
         {
             var target = Target.World.Translation;
             var delta = target - position;
             float distance = delta.Length();
-            if (distance <= SightRange && (distance < 1e-5f ||
-                Node.Scene.Physics.RaycastAll(position, delta, distance, _grid.ObstacleLayers, false, Node.Get<Collider>()).IsEmpty))
+            var front = Vector3.Normalize(Vector3.TransformNormal(-Vector3.UnitZ, Node.World));
+            bool facing = SightDegrees >= 360 || Vector3.Dot(front, delta) >= distance * MathF.Cos(float.DegreesToRadians(SightDegrees / 2));
+            if (distance <= SightRange && facing)
             {
-                _memory = MemorySeconds;
-                goal = _lastSeen = target;
-                State = AgentState.Chase;
-            }
-            else if ((_memory -= time.FixedDeltaSeconds) > 0)
-            {
-                goal = _lastSeen;
-                State = AgentState.Search;
+                CanSeeTarget = true;
+                if (distance > 1e-5f)
+                {
+                    var hits = Node.Scene.Physics.RaycastAll(position, delta, distance, _grid.ObstacleLayers, false, Node.Get<Collider>());
+                    CanSeeTarget = hits.IsEmpty || hits[0].Collider.Node == Target;
+                }
+                if (CanSeeTarget)
+                {
+                    _memory = MemorySeconds;
+                    _lastSeen = target;
+                }
             }
         }
-        if (Flat(goal - position).Length() <= StopDistance)
+        _requested = false;
+        if (Planner.Tick(this, time.FixedDeltaSeconds) == BehaviorStatus.Failure || !_requested)
+        {
+            State = AgentState.Idle;
+            _path.Clear();
+            _repath = 0;
+            return;
+        }
+        var goal = _request;
+        if (Flat(goal - position).Length() <= StopDistance && Math.Abs(goal.Y - position.Y) <= motor.Height * 0.5f + _grid.MaxStep)
         {
             if (State == AgentState.Patrol && Patrol) _returning = !_returning;
             State = AgentState.Arrived;

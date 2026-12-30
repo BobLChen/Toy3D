@@ -485,6 +485,135 @@ Measure("Navigation, occlusion, pursuit and obstacle changes", () =>
     Check(nav.Target == null);
 });
 
+Measure("Stacked navigation, underpasses, stairs and clearance", () =>
+{
+    using var scene = new SceneWorld();
+    Floor(scene);
+    Collider Deck(float x, float y, float width)
+    {
+        var c = Shape(scene, new(x, y - 0.05f, 0), movable: false).Get<Collider>()!;
+        c.Size = new(width, 0.1f, 1.5f);
+        return c;
+    }
+    var bridge = Deck(0, 3, 4.8f);
+    var grid = scene.Add<NavigationGrid>(scene.Create("Grid"));
+    grid.Levels = 3;
+    grid.Columns = 31;
+    grid.Rows = 11;
+    grid.CellSize = 0.5f;
+    grid.Radius = 0.15f;
+    grid.MaxStep = 0.31f;
+    var path = new List<Vector3>();
+    using var host = Play(scene);
+    Check(grid.Walkable > 31 * 11);
+    Check(grid.FindPath(new(-2, 3.9f, 0), new(2, 3.9f, 0), path) && path.All(p => Math.Abs(p.Y - 3) < 0.001f));
+    Check(grid.FindPath(new(0, 0.9f, -2), new(0, 0.9f, 2), path) && path.All(p => Math.Abs(p.Y) < 0.001f));
+    Check(!grid.FindPath(new(0, 0.9f, 0), new(0, 3.9f, 0), path));
+    for (int i = 1; i <= 9; i++) Deck(7.5f - i * 0.5f, i * 0.3f, 0.49f);
+    Deck(2.5f, 3, 0.49f);
+    host.Tick(Step);
+    grid.Bake();
+    Check(grid.FindPath(new(0, 0.9f, 0), new(0, 3.9f, 0), path));
+    Check(path.Count > 25 && path.Any(p => p.X == 7 && Math.Abs(p.Y - 0.3f) < 0.001f),
+        $"Stair traversal: {path.Count} samples up to X={path.Max(p => p.X)}");
+    for (int i = 1; i < path.Count; i++) Check(Math.Abs(path[i - 1].Y - path[i].Y) <= grid.MaxStep);
+    bridge.Node.Transform.Position -= new Vector3(0, 1.5f, 0);
+    host.Tick(Step);
+    grid.Bake();
+    Check(!grid.FindPath(new(0, 0.9f, 0), new(0, 0.9f, 2), path));
+});
+
+Measure("Reciprocal passing with independent paths", () =>
+{
+    using var scene = new SceneWorld();
+    Floor(scene);
+    var grid = scene.Add<NavigationGrid>(scene.Create("Grid"));
+    grid.Columns = grid.Rows = 25;
+    NavigationAgent Walker(float x)
+    {
+        var node = scene.Create("Walker");
+        node.Transform.Position = new(x, 0.9f, 0);
+        var walker = scene.Add<CharacterMotor>(node);
+        walker.PlayerInput = false;
+        walker.Speed = 2.5f;
+        var agent = scene.Add<NavigationAgent>(node);
+        agent.Destination = new(-x, 0.9f, 0);
+        return agent;
+    }
+    var left = Walker(-4);
+    var right = Walker(4);
+    using var host = Play(scene);
+    float nearest = float.MaxValue;
+    for (int i = 0; i < 270; i++)
+    {
+        host.Tick(Step);
+        nearest = Math.Min(nearest, Vector3.Distance(left.Node.World.Translation, right.Node.World.Translation));
+    }
+    Check(nearest >= 0.7f, $"Nearest approach {nearest}");
+    Check(left.State == AgentState.Arrived && right.State == AgentState.Arrived);
+    Check(left.Node.World.Translation.X > 3 && right.Node.World.Translation.X < -3);
+});
+
+Measure("Behavior priority, interruptible wait, hearing and visual memory", () =>
+{
+    using var scene = new SceneWorld();
+    Floor(scene);
+    scene.Add<NavigationGrid>(scene.Create("Navigation"));
+    var npc = scene.Create("Guard");
+    npc.Transform.Position = new(0, 0.9f, 0);
+    var motor = scene.Add<CharacterMotor>(npc);
+    motor.PlayerInput = false;
+    motor.Speed = 0;
+    var guard = scene.Add<NavigationAgent>(npc);
+    guard.Destination = new(4, 0.9f, 0);
+    guard.Target = scene.Create("Intruder");
+    guard.Target.Transform.Position = new(0, 0.9f, 4);
+    guard.SightDegrees = 90;
+    guard.MemorySeconds = 0.5f;
+    using var host = Play(scene);
+    host.Tick(Step);
+    Check(guard.State == AgentState.Patrol && !guard.CanSeeTarget);
+    Check(!guard.Hear(guard.Target.World.Translation, 2) && guard.Hear(guard.Target.World.Translation, 5));
+    host.Tick(Step);
+    Check(guard.State == AgentState.Search && guard.LastStimulus.Z == 4);
+    guard.Target.Transform.Position = new(0, 0.9f, -3);
+    host.Tick(Step);
+    Check(guard.State == AgentState.Chase && guard.CanSeeTarget && !guard.Hear(default, 10));
+    guard.Target.Transform.Position = new(0, 0.9f, 4);
+    host.Tick(Step);
+    Check(guard.State == AgentState.Search && guard.LastStimulus.Z == -3);
+    for (int i = 0; i < 32; i++) host.Tick(Step);
+    Check(guard.State == AgentState.Patrol);
+    bool danger = false;
+    int tasks = 0;
+    guard.Planner = Behavior<NavigationAgent>.Selector(
+        Behavior<NavigationAgent>.Check(_ => danger),
+        Behavior<NavigationAgent>.Sequence(
+            Behavior<NavigationAgent>.Wait(Step * 3),
+            Behavior<NavigationAgent>.Action((n, _) =>
+            {
+                tasks++;
+                n.Navigate(new(3, 0.9f, 0));
+                return BehaviorStatus.Success;
+            })));
+    host.Tick(Step);
+    host.Tick(Step);
+    danger = true;
+    host.Tick(Step);
+    danger = false;
+    host.Tick(Step);
+    host.Tick(Step);
+    Check(tasks == 0 && guard.State == AgentState.Idle);
+    host.Tick(Step);
+    Check(tasks == 1 && guard.State == AgentState.Patrol);
+    var timer = Behavior<int>.Wait(1);
+    var gated = Behavior<int>.While(i => i > 0, timer);
+    Check(gated.Tick(1, 0.6) == BehaviorStatus.Running && gated.Tick(0, 0.5) == BehaviorStatus.Failure);
+    Check(gated.Tick(1, 0.6) == BehaviorStatus.Running && gated.Tick(1, 0.4) == BehaviorStatus.Success);
+    Reject<ArgumentException>(() => Behavior<int>.Sequence(timer, timer));
+    Reject<ArgumentOutOfRangeException>(() => timer.Tick(0, double.NaN));
+});
+
 Measure("Triangle and convex mesh cooking, shared revisions and removal", () =>
 {
     var data = new Dictionary<Guid, byte[]>();

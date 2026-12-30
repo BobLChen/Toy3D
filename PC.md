@@ -10,7 +10,7 @@
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、CPU 蒙皮、渐进形态动画、双骨骼 IK、Editor 拖动。还缺混合树编辑、重定向和 GPU 蒙皮 |
 | [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | WAV、48 kHz 立体声、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、默认设备重连。缺有损编码和手动选择多设备 |
 | [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 动作映射、手柄轴与按键、重绑定、Game 视图键鼠。缺多本地玩家和手柄实机回归 |
-| [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 采样、单层网格 A*、视线、巡逻、追踪和路径调试。缺多层导航网格、群体避让和行为树编辑器 |
+| [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、局部避让、视野、听觉、巡逻、追踪、C# 行为树和路径调试。缺多边形导航网格和行为树可视化编辑器 |
 | [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | 可信局域网 TCP 主机、专服、客户端、受限输入、变换和激活同步、平滑、重连。缺公网安全、匹配、预测回滚与动态对象复制 |
 | 编辑器 | 场景层级、Inspector、撤销、预制体、运行快照、热重载 | C# Inspector 配置组件、动作映射、动画预览和音频试听、模拟统计、路径显示、发布、[Profiler](Editor/Studio/README.md#性能分析)。缺通用时间轴和调用栈火焰图 |
 | [构建发布](https://dev.epicgames.com/documentation/en-us/unreal-engine/packaging-your-project) | 需用户单独指定工程 | Windows 自包含发布、依赖裁剪和自动启动。暂无安装程序、签名和差分补丁 |
@@ -48,10 +48,18 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 
 - [输入](Scene/InputActions.cs) 在项目根目录保存可选的 `Input.json`。Project settings → Input actions 可改绑定和标量。脚本在 Update 和 FixedUpdate 内分别读取 Axis、Held、Pressed、Released。丢失焦点时清空状态，手柄死区按轴配置。
 - [角色](Scene/Physics/CharacterMotor.cs) 的原点是竖直胶囊中心，米制，Y 向上。移动时排除自身和触发器。需要触发或刚体交互时另加同尺寸 Capsule Collider 和运动学 RigidBody。AI 角色关闭 Player Input，通过 Intent 移动。
-- [导航](Scene/Navigation.cs) 以网格节点为中心，向下射线确定地面，用胶囊重叠排除障碍。默认地面第 0 层、障碍第 1 层、角色另用其他层。每格仅保留一个高度。更改环境后调用 Bake 或设置 Rebuild Seconds。Play 后切到 Scene 可看路径，选中网格可重建，选中代理可看状态。
+- [导航](Scene/Navigation.cs) 以网格节点为中心，向下射线确定地面，用胶囊重叠排除障碍。默认地面第 0 层、障碍第 1 层、角色另用其他层。Levels 默认 1，每格最多保存 8 层。桥面和下层道路需在高度上满足 Clearance。更改环境后调用 Bake 或设置 Rebuild Seconds。Play 后切到 Scene 可看路径，选中网格可重建，选中代理可看状态。
 - [动画](Scene/AnimationPlayer.cs) 实例化含动画的 FBX 时自动绑定文档内的元素编号。动画资源在开始播放或切换时持有租约，停止后归还。Play 支持指定过渡秒数，Moving Clip 可按移动状态切换。自定义 [动画文件](Examples/Relay/Assets/Hover.anim) 使用以秒为单位的变换轨道和可选 Events，独立组件的根元素编号为 0。播放中选中节点可拖动时间。蒙皮按控制点拆分权重，矩阵在网格局部空间计算，暂未覆盖所有 FBX 变形器和属性轨道。
 - [音频](Scene/Audio.cs) 支持单声道和双声道 PCM 8/16/24/32 位、32 位浮点 WAV。AudioListener 默认回退到主摄像机，AudioSource 支持指定总线、音量、循环、衰减距离和变调。支持最多 128 个声源。短音效按资源共享整段采样，长音轨打开 Streaming 后按需读取独立校验的 PCM 页，每个声源最多保留两个 128 KB 采样页，另有索引和解压开销。当前为引擎线程同步读取，工程导入阶段仍整段解码。旧工程需重建音频资产才能开启流式播放。Occlusion Layers 指定场景遮挡层，Reverb Send 控制混响。Play 时在 Audio preview 拖动进度，Audio mixer 可调总线或重连默认输出。Windows 设备不可用时继续无声模拟，定时重试。
 - [联网](Scene/Multiplayer.cs) 对场景中固定的 NetworkTransform 集合按 ID 配对。服务器执行游戏逻辑，客户端只发布移动、跳跃和冲刺输入。非零 Player Slot 要求唯一的角色控制器。场景标识和对象布局需要一致。每个方向各保留一个固定长度读写缓冲区。仅在可信网络显式启用，没有账户验证、传输加密或权威回滚。不要将服务端口暴露给公网。
+
+## AI 行为
+
+[导航代理](Scene/Navigation.cs) 按 Sight Degrees 以本地负 Z 轴为朝向检测目标。视线被障碍阻挡后，代理在 Memory Seconds 内搜索最后感知到的位置。Audio Source 的 Noise Radius 大于零时开始播放会通知 Hearing Range 内的代理，脚本也可调用 Hear。默认感知顺序为可见目标、短时记忆、巡逻。
+
+[行为树](Scene/Behavior.cs) 的 Selector 每步重新检查优先级，Sequence 记住正在运行的子节点，While 用条件中断任务，Wait 使用模拟时间。每个角色独立创建一棵树。脚本可以替换 NavigationAgent.Planner，在动作回调中调用 Navigate 设定当前固定步的目标。未发出移动请求时停止转向。
+
+[局部避让](Scene/NavigationCrowd.cs) 在所有代理完成规划后统一取样期望速度，在 Prediction Seconds 内比较多个转向候选，避开预计交会的邻居。拥堵时仍可能等待。动态实体碰撞由角色控制器和 PhysX 负责。测试覆盖桥上下通行、没有楼梯时的断路、加梯后的跨层路径、两人迎面通过、行为中断和听觉。
 
 ## 角色动画
 

@@ -25,6 +25,7 @@ public sealed class AudioSource : ScriptComponent
     [EngineProperty] public bool PlayOnStart { get; set; } = true;
     [EngineProperty] public bool Loop { get; set; }
     [EngineProperty] public bool Streaming { get; set; }
+    [EngineProperty(Minimum = 0)] public float NoiseRadius { get; set; }
     [EngineProperty] public int OcclusionLayers { get; set; }
     [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float ReverbSend { get; set; }
     [EngineProperty] public bool Spatial { get; set; } = true;
@@ -60,6 +61,12 @@ public sealed class AudioSource : ScriptComponent
         Stream = stream;
         Lease = next;
         scene.Audio.Register(this);
+        if (NoiseRadius > 0)
+        {
+            var point = Node.World.Translation;
+            foreach (var node in scene.Nodes)
+                if (node != Node) node.Get<NavigationAgent>()?.Hear(point, NoiseRadius);
+        }
     }
 
     public void Seek(double seconds)
@@ -79,7 +86,7 @@ public sealed class AudioSource : ScriptComponent
     internal void Validate()
     {
         if (!Enum.IsDefined(Bus) || !(MinDistance > 0 && MaxDistance > MinDistance && float.IsFinite(MaxDistance) &&
-            ReverbSend is >= 0 and <= 1 && Volume is >= 0 and <= 2 && Pitch is >= 0.1f and <= 4))
+            NoiseRadius >= 0 && float.IsFinite(NoiseRadius) && ReverbSend is >= 0 and <= 1 && Volume is >= 0 and <= 2 && Pitch is >= 0.1f and <= 4))
             throw new InvalidDataException("Invalid audio source.");
     }
 

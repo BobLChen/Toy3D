@@ -249,7 +249,10 @@ static void StreamedSound()
     Check(samples.All(v => v == 0));
     world.Audio.Mix(samples);
     Check(!world.Audio.ReverbActive);
+    var guard = world.Add<NavigationAgent>(world.Create("Guard"));
+    source.NoiseRadius = 5;
     source.Play();
+    Check(guard.LastStimulus == speaker.World.Translation);
     world.Delete(speaker);
     engine.Tick(0);
     Check(!source.Playing && source.BufferedBytes == 0);
