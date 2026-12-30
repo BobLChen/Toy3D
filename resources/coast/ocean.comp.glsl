@@ -5,42 +5,17 @@
 #include "shadow.glsl"
 layout(local_size_x=8,local_size_y=8) in;
 
-float heightAt(ivec2 p) { ivec2 t = p & 127; return waves.samples[t.y*128+t.x].r; }
+#include "waves.glsl"
 
-vec3 fourier(vec2 p)
+// Exact unpolarized dielectric reflectance including the critical angle.
+float dielectric(float cosI,float eta)
 {
-    vec2 grid = p*(128.0/48.0);
-    ivec2 cell = ivec2(floor(grid));
-    vec2 f = fract(grid);
-    float a=heightAt(cell), b=heightAt(cell+ivec2(1,0)), c=heightAt(cell+ivec2(0,1)), d=heightAt(cell+1);
-    return vec3(mix(mix(a,b,f.x),mix(c,d,f.x),f.y),mix(b-a,d-c,f.y)*128.0/48.0,mix(c-a,d-b,f.x)*128.0/48.0);
-}
-
-void gerstner(inout vec3 wave, inout vec2 pos, vec2 dir, float wavelength, float steepness)
-{
-    float k = 2.0*PI / wavelength;
-    float theta = dot(dir,pos)*k-sqrt(9.81*k)*scene.eyeTime.w;
-    float amplitude = steepness/k;
-    pos -= dir * (cos(theta)*amplitude);
-    wave += vec3(amplitude*sin(theta),steepness*dir*cos(theta));
-}
-
-vec3 seaSurface(vec2 p,float distance)
-{
-    vec3 wave = vec3(0);
-    if ((int(scene.sea.w)&2)!=0)
-    {
-        gerstner(wave,p,vec2(0.6,0.8),11.83,0.092);
-        gerstner(wave,p,vec2(-0.8,0.6),6.3,0.098);
-        gerstner(wave,p,vec2(0.28,0.96),2.92,0.082);
-    }
-    if ((int(scene.sea.w)&1)!=0)
-    {
-        wave += fourier(p)*vec3(0.68,0.74,0.74);
-        wave += fourier(p*3.94+scene.eyeTime.w*0.26)*vec3(0.08,0.33,0.33);
-        wave += fourier(p*18.3-scene.eyeTime.w*0.31)*vec3(0.013,0.26,0.26)*(1.0-smoothstep(30.0,130.0,distance));
-    }
-    return wave*scene.sea.y;
+    float sinT2=eta*eta*(1.0-cosI*cosI);
+    if (sinT2>=1.0) return 1.0;
+    float cosT=sqrt(1.0-sinT2);
+    float rs=(eta*cosI-cosT)/max(1e-6,eta*cosI+cosT);
+    float rp=(cosI-eta*cosT)/max(1e-6,cosI+eta*cosT);
+    return 0.5*(rs*rs+rp*rp);
 }
 
 void main()
@@ -51,20 +26,41 @@ void main()
     vec2 uv = (vec2(p)+0.5)/scene.size.xy;
     vec3 ray = rayAt(uv);
     vec3 eye = scene.eyeTime.xyz;
-    bool below = eye.y<scene.sea.x;
-    float t = (scene.sea.x-eye.y)/(abs(ray.y)<1e-6 ? 1e-6 : ray.y);
+    bool oceanView = scene.counts.y==15.0;
+    if (inspecting(F_FFTOcean) || inspecting(F_GerstnerWave))
+    {
+        vec2 at=(uv-0.5)*tileLength;
+        vec3 value=vec3(0);
+        if (inspecting(F_FFTOcean) && (int(scene.sea.w)&1)!=0) value=0.5+fourier(at)*scene.sea.y;
+        if (inspecting(F_GerstnerWave) && (int(scene.sea.w)&2)!=0) value=0.5+gerstner(at);
+        imageStore(waterColor,p,vec4(value,s.a));
+        return;
+    }
+    float dy=abs(ray.y)<1e-5 ? (ray.y<0.0 ? -1e-5 : 1e-5) : ray.y;
+    float waterline=scene.sea.x;
+    if (abs(eye.y-waterline)<2.0*scene.sea.y)
+        waterline+=seaSurface(eye.xz+scene.origin.xz,0.0).x;
+    bool below=eye.y<waterline;
+    float t=(waterline-eye.y)/dy;
     vec3 light = scene.sun.y>=0.0 ? scene.sun.xyz : -scene.sun.xyz;
     vec3 deep = vec3(0.009,0.107,0.133) * (0.09+smoothstep(-0.05,0.4,scene.sun.y));
-    vec3 absorption = vec3(0.36,0.119,0.082);
-    bool debug = scene.counts.y!=0.0 && scene.counts.y!=10.0;
+    vec3 absorption = scene.absorption.xyz;
+    bool debug = scene.counts.y!=0.0 && scene.counts.y!=10.0 && !oceanView;
+    if (oceanView) s.rgb=vec3(0);
+    if ((below || inspecting(F_Underwater)) && !enabled(F_Underwater)) { imageStore(waterColor,p,s); return; }
+    if (below && inspecting(F_Underwater)) s.rgb=exp(-absorption*s.a);
     if (!debug && t>0.0 && t<min(4000.0,s.a+6.0) && scene.sea.x>-1000.0)
     {
         vec3 wave;
         float actual=t;
         for (int i=0;i<4;i++)
         {
-            wave = seaSurface(eye.xz+scene.origin.xz+ray.xz*actual,t);
-            actual = max(0.0,t+wave.x/ray.y);
+            wave=seaSurface(eye.xz+scene.origin.xz+ray.xz*actual,t);
+            float error=eye.y+dy*actual-scene.sea.x-wave.x;
+            if (abs(error)<0.0005 || i==3) break;
+            float slope=dy-dot(ray.xz,wave.yz);
+            float delta=error/(abs(slope)>0.01 ? slope : dy);
+            actual=max(0.001,actual-clamp(delta,-0.45*t,0.45*t));
         }
         t=actual;
         vec3 x = eye+ray*t;
@@ -81,7 +77,7 @@ void main()
             vec3 transmission = exp(-absorption*max(0.0,bent.a-t));
             vec3 refraction = mix(deep,bent.rgb,transmission);
             vec3 reflected = reflect(ray,n);
-            vec3 reflection = skyLookup(reflected), ssr=vec3(0);
+            vec3 reflection = below ? deep : skyLookup(reflected), ssr=vec3(0);
             if ((int(scene.lighting.w)&1)!=0 && t<160.0)
             {
                 ivec2 hit;
@@ -92,12 +88,11 @@ void main()
                     reflection=mix(reflection,imageLoad(surfaceColor,hit).rgb,fade);
                 }
             }
-            float fresnel = 0.021+0.979*pow(1.0-saturate(dot(n,-ray)),5.0);
+            float fresnel=dielectric(saturate(dot(n,-ray)),below ? 1.333 : 1.0/1.333);
             if (below)
             {
-                refraction = skyLookup(refract(ray,n,1.333));
-                fresnel = max(fresnel,1.0-smoothstep(0.63,0.675,dot(n,-ray)));
-                reflection = deep;
+                vec3 outgoing=refract(ray,n,1.333);
+                refraction=fresnel==1.0 ? vec3(0) : skyLookup(outgoing);
             }
             float sun = max(0.0,dot(reflected,light));
             float visibility = sampleShadow(x,vec3(0,1,0),light,cascade(x),vec2(p));
@@ -105,16 +100,20 @@ void main()
             vec2 flow = x.xz + scene.origin.xz - scene.eyeTime.w*vec2(0.51,0.07);
             float froth = fbm(flow * 1.94 + wave.yz);
             float shore = 1.0-smoothstep(0.06,2.7,path);
-            float crest = smoothstep(0.24,0.45,wave.x)*0.72;
-            float foam = smoothstep(0.55,1.26, (shore+crest)*scene.sea.z*(0.18+froth*1.71));
+            vec2 crest=vec2(0);
+            if ((int(scene.sea.w)&4)!=0) crest=sampleWave(x.xz+scene.origin.xz,foamBank()).xy;
+            float foam = smoothstep(0.55,1.26, (shore+crest.x)*scene.sea.z*(0.18+froth*1.71));
             foam *= 0.54+0.46*noise2(flow*12.0);
             vec3 foamLight = (skyLookup(vec3(0.1,0.99,0.03))+keyLight()*(0.049+visibility*light.y/PI))*0.93;
             s.rgb = mix(mix(refraction,reflection,fresnel)+glint,foamLight,foam);
             s.rgb = max(vec3(0),s.rgb);
             if (scene.counts.y==10.0) s.rgb=inspecting(F_SSR) ? ssr : reflection;
+            if (inspecting(F_Foam)) s.rgb=vec3(crest.y,crest.x,scene.sea.z>0.0 ? shore : 0.0);
+            if (inspecting(F_Underwater) && enabled(F_Underwater))
+                s.rgb=vec3(fresnel,exp(-absorption.y*(below?t:path)),1.0-fresnel);
             s.a = t;
         }
     }
-    if (below && !debug && !inspecting(F_SSR)) s.rgb=mix(deep,s.rgb,exp(-absorption*s.a));
+    if (below && !debug && !oceanView && !inspecting(F_SSR)) s.rgb=mix(deep,s.rgb,exp(-absorption*s.a));
     imageStore(waterColor,p,s);
 }

@@ -18,6 +18,8 @@ internal sealed record CoastFrame(Coast World, Camera? Lens, SunAndSky Sky, Coas
     public bool Ibl => (Lighting.EnvironmentLight || World.DebugFeature == RenderFeature.IBL) && On(RenderFeature.IBL);
     public bool ScreenGI => (Lighting.ScreenGI || World.DebugFeature == RenderFeature.SSGI) && On(RenderFeature.SSGI);
     public bool Reflections => (Lighting.Reflections || World.DebugFeature == RenderFeature.SSR) && On(RenderFeature.SSR);
+    public bool Foam => Ocean?.Foam > 0 && On(RenderFeature.Foam);
+    public bool Gerstner => Ocean?.GerstnerWaves == true && On(RenderFeature.GerstnerWave);
     public bool Rays => On(RenderFeature.RayTracing) && (Shadows == ShadowFilter.RayTraced ||
         Occlusion == AmbientOcclusion.RayTraced || RayGI);
 

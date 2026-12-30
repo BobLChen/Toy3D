@@ -117,6 +117,9 @@ public sealed class Ocean : Component
     [EngineProperty(Minimum = -10, Maximum = 10, Step = 0.1)] public float Level { get; set; }
     [EngineProperty(Minimum = 0, Maximum = 3, Step = 0.05)] public float Swell { get; set; } = 0.75f;
     [EngineProperty(Minimum = 0, Maximum = 3, Step = 0.05)] public float Foam { get; set; } = 1;
+    [EngineProperty(Minimum = 0.1, Maximum = 20, Step = 0.1)] public float FoamHalfLife { get; set; } = 2.4f;
+    [EngineProperty(Minimum = 0, Maximum = 2, Step = 0.01)] public float WaveSteepness { get; set; } = 1;
+    [EngineProperty] public Vector3 Absorption { get; set; } = new(0.36f, 0.119f, 0.082f);
     [EngineProperty] public bool FourierWaves { get; set; } = true;
     [EngineProperty] public bool GerstnerWaves { get; set; } = true;
 }

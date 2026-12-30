@@ -25,6 +25,8 @@ layout(std430, binding = 0) readonly buffer Parameters
     vec4 lightParameters;
     vec4 atmosphere;
     vec4 precipitation;
+    vec4 absorption;
+    vec4 waveParameters;
     uvec4 passes[32];
 } scene;
 

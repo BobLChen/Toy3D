@@ -23,6 +23,8 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
     private readonly Format _output;
     private readonly Extent2D _display, _size;
     private readonly DepthLevel[] _pyramid;
+    internal BufferSlice WaveBuffer => _buffers[6];
+    internal int FoamIndex => WaveSide * WaveSide * (1 + (int)((_frame - 1) & 1));
     internal BufferSlice DepthChain => _buffers[5];
     internal BufferSlice DrawCommands => _buffers[3];
     internal ImageTarget SceneDepth => _targets[12];
@@ -138,7 +140,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
             97UL * 4 * ((_size.Width + 15) / 16) * ((_size.Height + 15) / 16)));
         Buffer(4, (ulong)(_beacon.Length * sizeof(BeaconMesh.Point)));
         Buffer(5, _pyramid[^1].End * 4UL);
-        Buffer(6, WaveSide * WaveSide * 16);
+        Buffer(6, 3 * WaveSide * WaveSide * 16);
         Buffer(7, 16 * (131072UL + 2UL * ((_display.Width + 3) / 4) * ((_display.Height + 3) / 4)));
         Buffer(8, 512 * 1024);
         Buffer(9, 4096);

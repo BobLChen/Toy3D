@@ -57,12 +57,12 @@ vec3 shade(vec3 x, vec4 a, vec4 n, vec3 light, vec3 ray, float shadow)
     if (n.w<0.0) return a.rgb;
     vec3 result = brdf(normal,light,-ray,a.rgb,a.a,n.w)*keyLight()*shadow;
     result += ambient(normal,-ray,a,n.a);
-    if (x.y < scene.sea.x)
+    if (x.y < scene.sea.x && enabled(F_Underwater))
     {
         // Sunlight on the seabed has already crossed the air/water boundary.
         // Keep the specular reflection on the free surface instead of repeating it underwater.
         float lightPath = (scene.sea.x-x.y)/max(0.2,light.y);
-        vec3 attenuation = exp(-vec3(0.29,0.12,0.082)*lightPath);
+        vec3 attenuation = exp(-scene.absorption.rgb*lightPath);
         vec2 caustic = x.xz*2.05+scene.eyeTime.w*0.63;
         float focus = 1.0+1.4*pow(1.0-abs(noise2(caustic)*2.0-1.0),8.0);
         result = a.rgb*attenuation*(vec3(0.08,0.16,0.18)+keyLight()*max(0.0,dot(normal,light))*shadow*focus/PI);

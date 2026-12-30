@@ -16,6 +16,12 @@ if (args is ["--gallery", var directory])
     return;
 }
 
+if (args is ["--ocean"] or ["--ocean", _])
+{
+    Measure("Ocean simulation readback", () => OceanCases.Run(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--atmosphere"] or ["--atmosphere", _])
 {
     Measure("Daylight and weather transitions", AtmosphereCases.Clock);

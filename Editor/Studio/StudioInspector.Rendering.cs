@@ -20,6 +20,7 @@ internal sealed partial class StudioInspector
         ("Ambient occlusion", [SSAO, HBAO, GTAO, RTAO]),
         ("Atmosphere & weather", [AtmosphericScattering, Rayleigh, Mie, VolumetricCloud, VolumetricFog,
             HeightFog, RayMarching, DayNight, RenderFeature.Weather]),
+        ("Ocean", [FFTOcean, GerstnerWave, Foam, Underwater]),
     ];
 
     private void Rendering(StackPanel body, Coast world)
@@ -41,6 +42,8 @@ internal sealed partial class StudioInspector
         var lighting = Studio.World.Nodes.Where(n => n.ActiveInHierarchy).Select(n => n.Get<CoastLighting>())
             .FirstOrDefault(l => l is { Enabled: true });
         var light = lighting ?? new CoastLighting();
+        var ocean = Studio.World.Nodes.Where(n => n.ActiveInHierarchy).Select(n => n.Get<Ocean>())
+            .FirstOrDefault(o => o is { Enabled: true });
         foreach (var feature in FeatureGroups[_renderGroup].Features)
         {
             bool enabled = world.IsEnabled(feature) && (feature switch
@@ -51,6 +54,9 @@ internal sealed partial class StudioInspector
                 OcclusionCulling => world.OcclusionCulling,
                 Foliage => world.Foliage,
                 Grass => world.Grass,
+                FFTOcean => ocean?.FourierWaves == true,
+                GerstnerWave => ocean?.GerstnerWaves == true,
+                Foam or Underwater => ocean != null,
                 GI => light.RayGI,
                 IBL => light.EnvironmentLight,
                 SSGI => light.ScreenGI,
@@ -68,6 +74,13 @@ internal sealed partial class StudioInspector
             var toggle = Flag(Title(feature), enabled, on => Studio.Edit(scene =>
             {
                 world.SetFeature(feature, on);
+                if (feature is >= FFTOcean and <= Underwater)
+                {
+                    ocean ??= world.Node.Get<Ocean>() ?? scene.Add<Ocean>(world.Node);
+                    ocean.Enabled = true;
+                    if (feature == FFTOcean) ocean.FourierWaves = on;
+                    if (feature == GerstnerWave) ocean.GerstnerWaves = on;
+                }
                 if (feature is GI or IBL or SSGI or SSR or >= PCF and <= RTAO)
                 {
                     lighting ??= world.Node.Get<CoastLighting>() ?? scene.Add<CoastLighting>(world.Node);
@@ -179,6 +192,9 @@ internal sealed partial class StudioInspector
         RayMarching => "Red cloud steps, green fog steps relative to 96 samples, blue accumulated opacity.",
         DayNight => "Lower strip shows day and night. White marks the current hour. Gray indicates a fixed hour.",
         RenderFeature.Weather => "Blue rain, red snow, green exposed surfaces. Clear weather has zero contribution.",
+        FFTOcean or GerstnerWave => "48 m field. Red height, green X slope, blue Z slope. Subtract 0.5 to read each value.",
+        Foam => "Red breaking waves, green accumulated foam, blue shore contact.",
+        Underwater => "At the interface, red reflection, green transmission through water, blue refraction weight.",
         _ => "Green marks the selected geometry.",
     };
 }

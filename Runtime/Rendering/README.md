@@ -64,7 +64,8 @@
 - [混合光追](../Vulkan/CoastRenderer.Rays.cs) 按需构建 BLAS/TLAS，计算着色器复用地形和植物顶点生成逻辑。光追包含近两级地形、岩石、近树、灯塔和场景网格。草叶、远树卡片和海面不进入加速结构，透明裁剪使用不透明近似。[rayQuery](../../resources/coast/rays.comp.glsl) 计算近场太阳阴影、半径可调的 RTAO 和 1 至 4 次余弦加权漫反射。70 至 84 米的阴影逐渐回到级联图，90 至 110 米衰减光追间接光和遮蔽。分区或网格改变时会同步并重建，快速飞行可能出现耗时尖峰。
 - [天空](../../resources/coast/sky.comp.glsl) 沿视线和太阳方向分别积分 32 和 12 步，分别计算 Rayleigh 和 Mie 散射。地球遮挡使用射线与球的交点。[大气](../../resources/coast/atmosphere.comp.glsl) 在 640 至 1050 米层内采样云，体积雾逐步计算遮挡及消光。两者独立调整 4 至 96 步并可提前结束。高度雾使用指数分布解析积分。关闭 Ray Marching 保留解析天空近似和高度雾。
 - `SunAndSky.SunAt` 接受经过秒数和循环开关。Day Length Seconds 表示完整一日的模拟用时，零表示固定时刻。方向在午夜连续，Hour 是初始小时。直接设置 Weather 和 Intensity 立即切换天气。脚本调用 `sky.ChangeWeather(Weather.Snow, 0.8f, 5, coast.Elapsed)` 用五秒过渡到八成降雪。降雨和降雪的权重在模拟时钟上插值，暂停时保持不变。中途改变目标时从当前混合值重新过渡。保存的场景包含目标天气和强度，运行中的过渡进度仅在内存中保留。
-- [海洋](../../resources/coast/fft.comp.glsl) 从 Phillips 频谱演化复振幅，使用两趟 128 点逆 FFT 得到周期波场。[海面通道](../../resources/coast/ocean.comp.glsl) 叠加 Gerstner 波，计算水面交点、菲涅耳、屏幕反射、折射、深度吸收、岸边与波峰泡沫。水下使用折射、全反射近似和分通道吸收。水面交点使用固定次数迭代，极端视角或高波幅下精度有限。
+- [海洋](../../resources/coast/fft.comp.glsl) 在 48 米周期域迭代 Phillips 频谱，使用两趟 128 点逆 FFT，每趟归一化。频谱和 Gerstner 波可独立关闭。[Gerstner 波](../../resources/coast/waves.glsl) 用 Newton 法求水平位移的逆映射，从雅可比矩阵计算坡度，总陡度限制在 0.9。[泡沫](../../resources/coast/foam.comp.glsl) 采用 128×128 双缓冲场，依据波峰和坡度注入，沿风和梯度反向追踪并按半衰期衰减。时间倒退或跳过超过 0.5 秒时重新初始化。周期域用平滑重叠处理短波接缝。场数据占 512 KB，另有 256 KB 用于频域和波高。
+- [水面通道](../../resources/coast/ocean.comp.glsl) 用波高与斜率修正水面交点，分通道吸收系数以每米计。非偏振菲涅耳方程处理水下临界角和全反射。调试图的红绿蓝分别表示界面反射、绿通道透射率和界面折射权重。屏外反射回退到天空或深水散射。近水平视角下，有限次数求交可能漏掉多个交点中的最近一点。
 
 ### 特效和时域重建
 

@@ -26,7 +26,8 @@ internal sealed unsafe partial class CoastRenderer
     private (Vector3 Lift, Vector3 Gain)? _grade;
     private readonly Vector4[] _lut = new Vector4[17 * 17 * 17];
     private Vector3 _previousOrigin;
-    private bool _reset, _pending;
+    private bool _reset, _pending, _foamReady;
+    private float _lastWaveTime;
     private Reconstruction _lastMode;
     private CoastView _lastView;
     private Weather _weather;
@@ -52,7 +53,7 @@ internal sealed unsafe partial class CoastRenderer
         public Vector4 EyeTime, Sun, Origin, Size, Jitter, Sky, Lighting, Sea, Lens, Post, Style, Options, Wind, Fx, Counts;
         public uint Low, Mid, High, Reserved;
         public uint Debug, Mip, Paths, Passes;
-        public Vector4 Streaming, LightParameters, Atmosphere, Precipitation;
+        public Vector4 Streaming, LightParameters, Atmosphere, Precipitation, Absorption, WaveParameters;
     }
 
     public static Extent2D InternalSize(CoastFrame frame, Extent2D display)
@@ -140,7 +141,18 @@ internal sealed unsafe partial class CoastRenderer
                     Push(1);
                     Dispatch("fft", WaveSide, 1);
                     break;
-                case "Ocean": Screen("ocean", _size); break;
+                case "Ocean":
+                    if (coast.Foam)
+                    {
+                        float dt = _lastTime - _lastWaveTime;
+                        Push(_foamReady && dt is >= 0 and <= 0.5f ? 0u : 1u, BitConverter.SingleToUInt32Bits(dt));
+                        Screen("foam", new(WaveSide, WaveSide));
+                        ComputeBarrier();
+                    }
+                    _lastWaveTime = _lastTime;
+                    _foamReady = coast.Foam;
+                    Screen("ocean", _size);
+                    break;
                 case "Atmosphere": Screen("atmosphere", _size); break;
                 case "Fluid": Fluid(); break;
                 case "Emit":
@@ -364,10 +376,13 @@ internal sealed unsafe partial class CoastRenderer
             Precipitation = new(rainSnow, 0, 0),
             Atmosphere = new(Math.Clamp(sky.VolumeDensity, 0, 5), Math.Clamp(sky.CloudSteps, 4, 96),
                 Math.Clamp(sky.FogSteps, 4, 96), 0),
+            WaveParameters = new(Math.Clamp(ocean?.WaveSteepness ?? 1, 0, 2), 0, 0, 0),
             Lighting = new((int)ao, (int)shadows, coast.ScreenGI ? 1 : 0,
                 (coast.Reflections ? 1 : 0) + (coast.Ibl ? 2 : 0) + (hardware && coast.RayGI ? 4 : 0)),
-            Sea = new(ocean?.Level ?? -10000, ocean?.Swell ?? 0, ocean?.Foam ?? 0,
-                (_graph.Features.Spectrum ? 1 : 0) + (ocean?.GerstnerWaves == true ? 2 : 0)),
+            Sea = new(ocean?.Level ?? -10000, Math.Clamp(ocean?.Swell ?? 0, 0, 3), coast.Foam ? ocean!.Foam : 0,
+                (_graph.Features.Spectrum ? 1 : 0) + (coast.Gerstner ? 2 : 0) + (coast.Foam ? 4 : 0)),
+            Absorption = new(Vector3.Clamp(ocean?.Absorption ?? default, Vector3.Zero, new Vector3(100)),
+                Math.Clamp(ocean?.FoamHalfLife ?? 2.4f, 0.1f, 20)),
             Lens = new(lens?.ApertureRadius ?? 0, lens?.FocusDistance ?? 10, film.MotionBlur, film.LensFlare),
             Post = new(film.ExposureEV, _graph.Features.Bloom ? film.Bloom : 0, film.ChromaticAberration, film.Vignette),
             Style = new(film.FilmGrain, film.Sharpen, film.Outline, film.Saturation),
@@ -418,6 +433,7 @@ internal sealed unsafe partial class CoastRenderer
             RenderFeature.VSM or RenderFeature.RayTracedShadow => 13,
         >= RenderFeature.AtmosphericScattering and <= RenderFeature.RayMarching or RenderFeature.DayNight or
             RenderFeature.Weather => 14,
+        >= RenderFeature.FFTOcean and <= RenderFeature.Underwater => 15,
         RenderFeature.HiZ => (int)CoastView.HiZ,
         RenderFeature.WorldPartition or RenderFeature.WorldStreaming or RenderFeature.FloatingOrigin or RenderFeature.PVS or
             RenderFeature.Heightmap or RenderFeature.TerrainLOD or RenderFeature.GeometryClipmap or RenderFeature.VirtualTexture or

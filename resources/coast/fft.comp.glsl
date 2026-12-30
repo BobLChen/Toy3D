@@ -19,7 +19,8 @@ vec2 spectrum(ivec2 index)
     if (all(equal(freq,ivec2(0))) || any(equal(freq,ivec2(-64)))) return vec2(0);
     vec2 k = vec2(freq)*(2.0*PI/48.0);
     float k2 = dot(k,k);
-    vec2 wind = scene.wind.xy+vec2(0.01,0.0);
+    vec2 wind = scene.wind.xy;
+    if (dot(wind,wind)<1e-8) return vec2(0);
     float scale = 6.0 + length(wind)*1.7;
     float alignment = dot(k,normalize(wind));
     float phillips = 0.000003 * exp(-1.0/(k2*scale*scale)-0.025*k2)
@@ -37,7 +38,9 @@ void main()
     uint i = gl_LocalInvocationIndex;
     bool first = cmd.value.x==0u;
     uint address = first ? line*128u+i : i*128u+line;
-    vec2 f = first ? spectrum(ivec2(i,line)) : waves.samples[address].xy;
+    // Convert continuous mode coefficients into the unnormalized DFT input.
+    vec2 f = first ? spectrum(ivec2(i,line))*(128.0*128.0) : waves.samples[address].xy;
+    vec2 frequency = first ? f : waves.samples[address].zw;
     row[bitfieldReverse(i)>>25u] = f;
     barrier();
     // Radix-2 inverse butterflies. The continuous spectrum is scaled before inversion.
@@ -55,5 +58,5 @@ void main()
         }
         barrier();
     }
-    waves.samples[address] = vec4(row[i],0,0);
+    waves.samples[address] = vec4(row[i]/128.0,frequency);
 }
