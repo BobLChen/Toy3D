@@ -15,6 +15,8 @@ public sealed unsafe partial class SceneRenderer
         public BufferSlice Slice => slice;
         public ulong IndexOffset => indexOffset;
         public ulong LastUse;
+        public BufferSlice SkinSource;
+        public ulong PoseRevision, SourceRevision;
     }
 
     private sealed class Texture(ImageTarget target)
@@ -24,6 +26,7 @@ public sealed unsafe partial class SceneRenderer
     }
 
     private readonly Dictionary<MeshData, Mesh> _meshes = [];
+    internal BufferSlice Geometry(MeshData mesh) => _meshes[mesh].Slice;
     private readonly Dictionary<TextureData, Texture> _textures = [];
     private readonly Dictionary<Sampling, Sampler> _samplers = [];
     private readonly List<(BufferSlice Source, BufferSlice Target, ulong Relative)> _copies = [];
@@ -85,7 +88,7 @@ public sealed unsafe partial class SceneRenderer
         foreach (var (key, mesh) in _meshes)
         {
             if (mesh.LastUse == _serial) continue;
-            _geometry.Retire(mesh.Slice, mesh.LastUse);
+            RetireMesh(mesh);
             _meshes.Remove(key);
         }
         foreach (var (key, image) in _textures)
@@ -112,16 +115,19 @@ public sealed unsafe partial class SceneRenderer
         }
         foreach (var batch in frame.UploadBatches)
         {
+            frame.Skins.TryGetValue(batch.Mesh, out var skin);
             if (!_meshes.TryGetValue(batch.Mesh, out var mesh))
             {
                 var vertices = MemoryMarshal.AsBytes(batch.Mesh.Vertices.AsSpan());
                 var indices = MemoryMarshal.AsBytes(batch.Mesh.Indices.AsSpan());
-                var allocation = _geometry.Allocate((ulong)vertices.Length + (ulong)indices.Length, 16);
+                var alignment = skin == null ? 16UL : Math.Max(_styleAlignment, 16);
+                var allocation = _geometry.Allocate((ulong)vertices.Length + (ulong)indices.Length, alignment);
                 _meshes.Add(batch.Mesh, mesh = new(allocation, (ulong)vertices.Length));
-                _copies.Add((StageUpload(vertices), allocation, 0));
+                if (skin == null) _copies.Add((StageUpload(vertices), allocation, 0));
                 _copies.Add((StageUpload(indices), allocation, mesh.IndexOffset));
             }
             mesh.LastUse = _serial;
+            if (skin != null && mesh.PoseRevision != skin.PoseRevision) QueueSkin(mesh, skin);
             PrepareTexture(batch.Texture);
         }
     }
@@ -154,9 +160,11 @@ public sealed unsafe partial class SceneRenderer
         return texture.Target;
     }
 
-    private BufferSlice StageUpload(ReadOnlySpan<byte> bytes)
+    private BufferSlice StageUpload(ReadOnlySpan<byte> bytes) => StageUpload(bytes, 16);
+
+    private BufferSlice StageUpload(ReadOnlySpan<byte> bytes, ulong alignment)
     {
-        var slice = _uploads.Allocate((ulong)bytes.Length, 16);
+        var slice = _uploads.Allocate((ulong)bytes.Length, alignment);
         try { _uploads.Write(slice, bytes); }
         finally { _uploads.Retire(slice, _serial); }
         return slice;
@@ -164,6 +172,9 @@ public sealed unsafe partial class SceneRenderer
 
     private void Upload(CommandBuffer command)
     {
+        if (_skins.Count != 0 && LastSkinning.SourceBytes != 0)
+            TraceScene.Barrier(_vk, command, PipelineStageFlags2.ComputeShaderBit, AccessFlags2.ShaderStorageReadBit,
+                PipelineStageFlags2.CopyBit, AccessFlags2.TransferWriteBit);
         foreach (var (source, target, relative) in _copies)
         {
             var copy = new BufferCopy(source.Offset, target.Offset + relative, source.Size);

@@ -1,0 +1,162 @@
+using System.Numerics;
+using RuntimeProfiling;
+using Toy3D;
+using Toy3D.Assets;
+using Toy3D.Assets.Build;
+using Toy3D.Core;
+using Toy3D.Rendering;
+using Toy3D.Scenes;
+using VulkanMemory;
+using static Tests;
+
+internal static class SkinningCases
+{
+    private sealed class Realtime : RenderPipelineAsset
+    {
+        private sealed class Settings : RenderPipeline
+        {
+            public override void ConfigureCamera(SceneWorld scene, ref CameraPipelineSettings settings)
+            {
+                settings.Path = RenderPath.Realtime;
+                settings.SetFeature(RenderFeature.RayTracing, false);
+            }
+        }
+
+        public override RenderPipeline CreatePipeline() => new Settings();
+    }
+
+    public static void Run(string? output)
+    {
+        using var temp = new TestDirectory();
+        string folder = Path.Combine(temp.Root, "source");
+        ModelFixture.Create(folder);
+        var path = ModelFixture.Rig(folder);
+        var file = File.ReadAllText(path);
+        // Eight influences on the top edge, unweighted bottom edge with two morph keys.
+        for (int i = 1; i <= 7; i++)
+        {
+            int id = 700 + 3 * i;
+            file = file.Replace("Objects: {", $$"""
+                Objects: {
+                    Model: {{id}}, "Model::Extra{{i}}", "LimbNode" { Version: 232 }
+                    NodeAttribute: {{id + 1}}, "NodeAttribute::Extra{{i}}", "LimbNode" { TypeFlags: "Skeleton" }
+                    Deformer: {{id + 2}}, "SubDeformer::Extra{{i}}", "Cluster" {
+                        Version: 100
+                        Indexes: *2 { a: 2,3 }
+                        Weights: *2 { a: {{i}},{{8 - i}} }
+                        Transform: *16 { a: 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 }
+                        TransformLink: *16 { a: 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 }
+                    }
+                """)
+                .Replace("Connections: {", $$"""
+                    Connections: {
+                        C: "OO",{{id}},0
+                        C: "OO",{{id + 1}},{{id}}
+                        C: "OO",{{id}},{{id + 2}}
+                        C: "OO",{{id + 2}},600
+                    """);
+        }
+        File.WriteAllText(path, file);
+        var project = ProjectPaths.Create(Path.Combine(temp.Root, "project"), "Skinning");
+        var builder = new ProjectBuilder(project);
+        var rig = builder.Import(path);
+        builder.Build();
+        using var assets = new AssetManager(project, 0);
+        using var model = new SceneWorld();
+        var camera = model.Add<Camera>(model.Create("Camera"));
+        camera.Node.Transform.Position = new(0, 0, 4);
+        camera.Orthographic = true;
+        camera.Height = 2.8f;
+        model.Settings.MainCamera = camera;
+        var instance = model.InstantiateModel(assets, rig.Id);
+        using var engine = new EngineHost();
+        var animation = instance.Get<AnimationPlayer>()!;
+        engine.Add(new SceneSimulation(model, assets));
+        engine.Start();
+        var doc = assets.ReadFields(rig.Id, AssetKind.ModelScene, f => ModelSceneData.Load(f));
+        var bones = model.Nodes.Where(n => n.Transform.ModelElement >= 0 &&
+            doc.Elements[n.Transform.ModelElement].Name.StartsWith("Extra", StringComparison.Ordinal)).ToArray();
+        Check(bones.Length == 7);
+        using var device = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
+        using var target = new FloatRenderTarget(device, 192, 192);
+        using var frame = new SceneFrame(assets);
+        frame.Build(model, 1);
+        Check(frame.Skins.Count == 2);
+        var filter = model.Nodes.Select(n => n.Get<MeshFilter>()).First(f => f?.Skin != null)!;
+        var skin = filter.Skin!;
+        var mesh = skin.RasterStream()!;
+        Check(skin.Palette.Length == 16 && skin.Weights.Length >= 16);
+        using var readback = new RenderReadback(device, (ulong)mesh.Vertices.Length * 32);
+        var random = new Random(8031);
+        float Next() => random.NextSingle() - 0.5f;
+        var channel = animation.Morphs.Values.Single();
+        float maxPosition = 0, maxNormal = 0;
+        var modes = new[] { BufferAlgorithms.FirstFit, BufferAlgorithms.Linear, BufferAlgorithms.Buddy, BufferAlgorithms.Tlsf };
+        for (int i = 0; i < 128; i++)
+        {
+            if (i % 32 == 0) device.SwitchStrategy(modes[i / 32]);
+            if (i % 8 == 0) channel.Override(i / 128f);
+            foreach (var bone in bones)
+            {
+                bone.Transform.Position = new(Next(), Next() * 0.35f, Next() * 0.4f);
+                bone.Transform.Rotation = Quaternion.CreateFromYawPitchRoll(Next(), Next(), Next());
+                bone.Transform.Scale = new(1 + Next(), 1 + Next(), 1 + Next());
+            }
+            animation.ApplySkin();
+            frame.Build(model, 1);
+            Check(frame.Skins.Count == 2 && !skin.HasCpuMesh && skin.RasterStream() == mesh);
+            var image = target.DrawScene(frame, capture: cmd => readback.Copy(cmd, device.Geometry(mesh))).ToArray();
+            var cost = device.LastSkinning;
+            Check(cost.Dispatches == 2 && cost.Vertices == mesh.Vertices.Length * 2 && cost.PaletteBytes == 2 * 8 * 128);
+            Check((cost.SourceBytes > 0) == (i % 8 == 0) && !skin.HasCpuMesh);
+            var gpu = readback.Read<Vertex>();
+            var cpu = filter.Deformed!.Vertices;
+            Check(skin.HasCpuMesh && gpu.Length == cpu.Length);
+            for (int j = 0; j < cpu.Length; j++)
+            {
+                maxPosition = MathF.Max(maxPosition, Vector3.Distance(gpu[j].Position, cpu[j].Position));
+                maxNormal = MathF.Max(maxNormal, Vector3.Distance(gpu[j].Normal, cpu[j].Normal));
+                Check(maxPosition < 1e-5f && maxNormal < 1e-5f && gpu[j].UV == cpu[j].UV);
+                var box = mesh.Bounds[0];
+                Check(Vector3.Clamp(gpu[j].Position, box.Min, box.Max) == gpu[j].Position);
+            }
+            if (i % 32 != 31) continue;
+            var same = target.DrawScene(frame);
+            Check(device.LastSkinning == default && same.SequenceEqual(image));
+            var hit = frame.Pick(new(0.55f, 0.55f));
+            Check(hit != null);
+            frame.GpuSkinning = false;
+            frame.Build(model, 1);
+            Check(frame.Skins.Count == 0 && frame.Pick(new(0.55f, 0.55f)) == hit);
+            var reference = target.DrawScene(frame);
+            int mismatch = 0;
+            for (int k = 0; k < image.Length; k++)
+                if (Vector4.Distance(image[k], reference[k]) > 1e-4f) mismatch++;
+            Check(mismatch < 4 && device.LastSkinning == default);
+            if (output != null && i == 127)
+            {
+                VisibilityCases.Save(output, "gpu", image, 192, 192);
+                VisibilityCases.Save(output, "cpu", reference.ToArray(), 192, 192);
+            }
+            frame.GpuSkinning = true;
+        }
+        Console.WriteLine($"[Skin] {device.DeviceName} · 128 poses, 8 joints, 4 allocators · max position {maxPosition:G4}, normal {maxNormal:G4}");
+        using var realtime = new SceneFrame(assets, new Realtime());
+        device.ProfilePasses = true;
+        realtime.Build(model, 1);
+        target.DrawScene(realtime);
+        Check(device.LastSkinning.Dispatches == 2 && device.ActiveCoast != null);
+        var pass = device.LastPassTimings.ToArray().Single(p => p.Name == "Skinning");
+        Check(pass.CpuMilliseconds >= 0 && (pass.GpuMilliseconds == null || pass.GpuMilliseconds >= 0));
+        Check(device.LastGraph.Single(p => p.Name == "Skinning").Dependencies.Any(i => device.LastGraph[i].Name == "Upload"));
+        device.ProfilePasses = false;
+        model.Settings.PathTracing = true;
+        frame.Build(model, 1);
+        Check(frame.Skins.Count == 0 && frame.TraceObjects.Any(o => o.Mesh == filter.Deformed));
+        model.Settings.PathTracing = false;
+        instance.Active = false;
+        frame.Build(model, 1);
+        target.DrawScene(frame);
+        Check(device.LastSkinning == default && frame.Skins.Count == 0 && device.Statistics.DrawCalls == 0);
+    }
+}

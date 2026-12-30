@@ -7,6 +7,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Toy3D.Runtime" />
+    <InternalsVisibleTo Include="Toy3D.RenderingTests" />
     <Compile Include="../Scripts/Gameplay/**/*.cs" Exclude="../Scripts/Gameplay/**/bin/**;../Scripts/Gameplay/**/obj/**"
              Link="Gameplay/%(RecursiveDir)%(Filename)%(Extension)" />
     <ProjectReference Include="../Assets/Toy3D.Assets.csproj" />

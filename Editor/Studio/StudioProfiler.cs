@@ -128,7 +128,10 @@ internal sealed class StudioProfiler : WorkspaceView
             detail.Text = $"Sim {sample.Tick:F2}  ·  Build {sample.Build:F2}  ·  Submit {sample.Submit:F2} ms";
             ToolTip.SetTip(summary, $"{sample.Graphics / 1048576.0:F2} MB buffers and images   ·   " +
                 $"{sample.Assets / 1048576.0:F2} MB assets\n{sample.Triangles:N0} triangles   ·   " +
-                $"{sample.Bodies} bodies   ·   {sample.Voices} voices");
+                $"{sample.Bodies} bodies   ·   {sample.Voices} voices" +
+                (sample.Skinning.Dispatches == 0 ? "" : $"\nSkinning   {sample.Skinning.Dispatches} dispatches   ·   " +
+                    $"{sample.Skinning.Vertices:N0} vertices\n{sample.Skinning.PaletteBytes / 1024.0:F2} KB pose   ·   " +
+                    $"{sample.Skinning.SourceBytes / 1024.0:F2} KB source"));
             passes.Text = sample.PassCount == 0 ? "No pass timestamps" :
                 string.Join("\n", sample.Passes.Take(sample.PassCount).OrderByDescending(p => p.GpuMilliseconds ?? p.CpuMilliseconds)
                     .Select(p => $"{(p.Name.Length > 17 ? p.Name[..16] + "…" : p.Name),-17}{p.CpuMilliseconds,8:F3}" +

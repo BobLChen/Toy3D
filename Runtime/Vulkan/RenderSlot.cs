@@ -77,7 +77,7 @@ internal sealed unsafe partial class RenderSlot : IDisposable
     private readonly uint _validBits;
     private readonly float _period;
     private DescriptorPool _descriptors;
-    private uint _capacity;
+    private uint _capacity, _storageCapacity;
     private readonly Dictionary<(TextureData, Sampling), DescriptorSet> _sets = [];
     private readonly Dictionary<int, ImageTarget> _targets = [];
     private readonly Dictionary<int, ImageTarget> _colors = [];
@@ -224,7 +224,7 @@ internal sealed unsafe partial class RenderSlot : IDisposable
     private double Elapsed(ulong start, ulong end) =>
         (unchecked(end - start) & (ulong.MaxValue >> (64 - (int)_validBits))) * (double)_period / 1_000_000;
 
-    public void Begin(int batches, bool profile, int canvasDraws = 0)
+    public void Begin(int batches, bool profile, int canvasDraws = 0, int skins = 0)
     {
         _profile = profile;
         _count = 0;
@@ -239,21 +239,22 @@ internal sealed unsafe partial class RenderSlot : IDisposable
             _timings = new RenderPassTiming[PassLimit];
         }
         _sets.Clear();
-        batches = checked(batches + 2 * canvasDraws);
-        if (_capacity < batches || _canvasCapacity < canvasDraws)
+        batches = checked(batches + 2 * canvasDraws + skins);
+        int storage = checked(canvasDraws + 3 * skins);
+        if (_capacity < batches || _storageCapacity < storage)
         {
             if (_descriptors.Handle != 0) _vk.DestroyDescriptorPool(_device, _descriptors, null);
             _descriptors = default;
             _capacity = 0;
             uint capacity = Math.Max(64, System.Numerics.BitOperations.RoundUpToPowerOf2((uint)batches));
-            _canvasCapacity = canvasDraws == 0 ? 0 : capacity / 2;
+            _storageCapacity = System.Numerics.BitOperations.RoundUpToPowerOf2((uint)storage);
             var sizes = stackalloc DescriptorPoolSize[2];
             sizes[0] = new(DescriptorType.CombinedImageSampler, capacity);
-            sizes[1] = new(DescriptorType.StorageBuffer, _canvasCapacity);
+            sizes[1] = new(DescriptorType.StorageBuffer, _storageCapacity);
             var info = new DescriptorPoolCreateInfo
             {
                 SType = StructureType.DescriptorPoolCreateInfo, MaxSets = capacity,
-                PoolSizeCount = _canvasCapacity > 0 ? 2u : 1u, PPoolSizes = sizes,
+                PoolSizeCount = _storageCapacity > 0 ? 2u : 1u, PPoolSizes = sizes,
             };
             Check(_vk.CreateDescriptorPool(_device, &info, null, out _descriptors), "vkCreateDescriptorPool");
             _capacity = capacity;
@@ -293,7 +294,7 @@ internal sealed unsafe partial class RenderSlot : IDisposable
         return set;
     }
 
-    private DescriptorSet AllocateDescriptor(DescriptorSetLayout layout)
+    internal DescriptorSet AllocateDescriptor(DescriptorSetLayout layout)
     {
         var info = new DescriptorSetAllocateInfo
         {

@@ -39,9 +39,16 @@ if (args is ["--ui"] or ["--ui", _])
     return;
 }
 
+if (args is ["--skin"] or ["--skin", _])
+{
+    Measure("Vulkan skinning and CPU reference", () => SkinningCases.Run(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--imports"] or ["--imports", _])
 {
     Measure("Imported FBX and BC1-BC7 readback", () => Imported(args.Length == 2 ? args[1] : null));
+    Measure("Vulkan skinning and CPU reference", () => SkinningCases.Run(args.Length == 2 ? args[1] : null));
     return;
 }
 

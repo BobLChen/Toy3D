@@ -8,7 +8,10 @@ namespace Toy3D.Scenes;
 public sealed class SkinDeformer
 {
     private readonly record struct Influence(int Bone, int Vertex, float Weight);
-    private readonly Influence[] _influences;
+    internal readonly record struct Weight(int Bone, float Value);
+    internal int[] Offsets { get; }
+    internal Weight[] Weights { get; }
+    internal int MaximumWeights { get; }
     private readonly Matrix4x4[] _normals;
 
     public SkinDeformer(uint[] points, SkinCluster[] clusters)
@@ -32,12 +35,18 @@ public sealed class SkinDeformer
                 }
             }
         }
-        _influences = weights.ToArray();
-        for (int i = 0; i < _influences.Length; i++)
+        // One contiguous range per split vertex. Keep the original accumulation order.
+        Offsets = new int[points.Length + 1];
+        foreach (var item in weights) Offsets[item.Vertex + 1]++;
+        for (int i = 1; i < Offsets.Length; i++)
         {
-            var item = _influences[i];
-            _influences[i] = item with { Weight = item.Weight / totals[item.Vertex] };
+            MaximumWeights = Math.Max(MaximumWeights, Offsets[i]);
+            Offsets[i] += Offsets[i - 1];
         }
+        Weights = new Weight[weights.Count];
+        var cursor = (int[])Offsets.Clone();
+        foreach (var item in weights)
+            Weights[cursor[item.Vertex]++] = new(item.Bone, item.Weight / totals[item.Vertex]);
         _normals = new Matrix4x4[clusters.Length];
         VertexCount = points.Length;
     }
@@ -49,28 +58,33 @@ public sealed class SkinDeformer
         if (matrices.Length != _normals.Length || source.Length != VertexCount || output.Length != VertexCount ||
             source.Overlaps(output)) throw new ArgumentException("Invalid skinning buffers.");
         for (int i = 0; i < matrices.Length; i++) _normals[i] = Matrix4x4.Transpose(Transform3.Inverse(matrices[i]));
-        source.CopyTo(output);
-        foreach (var w in _influences)
+        for (int v = 0; v < source.Length; v++)
         {
-            var rest = source[w.Vertex];
-            ref var vertex = ref output[w.Vertex];
-            vertex = new(vertex.Position + w.Weight * (Vector3.Transform(rest.Position, matrices[w.Bone]) - rest.Position),
-                vertex.Normal + w.Weight * (Vector3.TransformNormal(rest.Normal, _normals[w.Bone]) - rest.Normal), rest.UV);
+            var rest = source[v];
+            var position = rest.Position;
+            var normal = rest.Normal;
+            for (int i = Offsets[v]; i < Offsets[v + 1]; i++)
+            {
+                var w = Weights[i];
+                position += w.Value * (Vector3.Transform(rest.Position, matrices[w.Bone]) - rest.Position);
+                normal += w.Value * (Vector3.TransformNormal(rest.Normal, _normals[w.Bone]) - rest.Normal);
+            }
+            if (normal.LengthSquared() > 1e-12f) normal = Vector3.Normalize(normal);
+            output[v] = new(position, normal, rest.UV);
         }
-        for (int i = 0; i < output.Length; i++)
-            if (output[i].Normal.LengthSquared() > 1e-12f)
-                output[i] = output[i] with { Normal = Vector3.Normalize(output[i].Normal) };
     }
 }
 
-internal sealed class SkinInstance : IDisposable
+internal sealed partial class SkinInstance : IDisposable
 {
     private readonly MeshFilter _filter;
     private readonly AssetLease<MeshData> _mesh;
     private readonly GameObject[] _bones;
     private readonly Matrix4x4[] _inverse, _palette;
     private readonly SkinDeformer _deformer;
-    private readonly Vertex[] _vertices, _morphed;
+    private readonly Vertex[] _morphed;
+    private Vertex[]? _vertices;
+    private MeshData? _cpu;
     private readonly MorphBinding[] _morphs;
 
     private SkinInstance(AssetManager assets, MeshFilter filter, SkinCluster[] clusters, Dictionary<int, GameObject> nodes,
@@ -81,8 +95,7 @@ internal sealed class SkinInstance : IDisposable
         var points = assets.ReadFields(filter.Mesh, AssetKind.Model, MeshData.LoadControlPoints);
         _bones = clusters.Select(c => nodes[c.BoneElement]).ToArray();
         _inverse = clusters.Select(c => c.InverseBind).ToArray();
-        _palette = new Matrix4x4[_bones.Length];
-        _vertices = new Vertex[points.Length];
+        _palette = new Matrix4x4[2 * _bones.Length];
         _morphs = new MorphBinding[elements?.Count ?? 0];
         _morphed = _morphs.Length > 0 ? new Vertex[points.Length] : [];
         if (elements != null)
@@ -142,32 +155,46 @@ internal sealed class SkinInstance : IDisposable
     {
         if (!_filter.IsAlive || !_filter.Enabled || !_filter.Node.ActiveInHierarchy) return;
         var local = Transform3.Inverse(_filter.Node.World);
-        bool changed = _filter.Deformed == null;
+        bool sourceChanged = _filter.Skin != this;
+        bool changed = sourceChanged;
         for (int i = 0; i < _bones.Length; i++)
         {
-            if (!_bones[i].IsAlive) { _filter.Deformed = null; return; }
+            if (!_bones[i].IsAlive) { if (_filter.Skin == this) _filter.Skin = null; return; }
             var m = _inverse[i] * _bones[i].World * local;
             changed |= _palette[i] != m;
             _palette[i] = m;
         }
-        foreach (var morph in _morphs) changed |= morph.Changed;
-        if (!changed) return;
-        var source = _mesh.Value;
-        var input = source.Vertices;
-        if (_morphs.Length != 0)
+        foreach (var morph in _morphs) sourceChanged |= morph.Changed;
+        if (!changed && !sourceChanged) return;
+        if (sourceChanged)
         {
-            input.CopyTo(_morphed, 0);
-            foreach (var morph in _morphs) morph.Apply(_morphed);
-            input = _morphed;
+            if (_morphs.Length > 0)
+            {
+                _mesh.Value.Vertices.CopyTo(_morphed, 0);
+                foreach (var morph in _morphs) morph.Apply(_morphed);
+            }
+            SourceRevision++;
         }
-        _deformer.Apply(input, _palette, _vertices);
-        // A new identity invalidates cached GPU geometry. Vertex storage is private to this instance.
-        _filter.Deformed = new(_vertices, source.Indices, source.Parts, source.Images);
+        PoseRevision++;
+        _cpu = null;
+        _filter.Skin = this;
+    }
+
+    internal MeshData CpuMesh
+    {
+        get
+        {
+            if (_cpu != null) return _cpu;
+            var source = _mesh.Value;
+            _vertices ??= new Vertex[_deformer.VertexCount];
+            _deformer.Apply(Input, _palette.AsSpan(0, _bones.Length), _vertices);
+            return _cpu = new(_vertices, source.Indices, source.Parts, source.Images);
+        }
     }
 
     public void Dispose()
     {
-        _filter.Deformed = null;
+        if (_filter.Skin == this) _filter.Skin = null;
         _mesh.Dispose();
     }
 }

@@ -16,6 +16,7 @@ internal sealed class FrameHistory
         public long Allocated, Assets;
         public ulong Graphics;
         public int Draws, Triangles, Bodies, Voices;
+        public SkinningStatistics Skinning;
         public RenderPassTiming[] Passes = [];
         public int PassCount;
     }
@@ -67,6 +68,7 @@ internal sealed class FrameHistory
         frame.Assets = session.Assets.ResidentBytes;
         frame.Graphics = stats.BufferCapacity + stats.ImageBytes;
         frame.Draws = stats.DrawCalls;
+        frame.Skinning = renderer.LastSkinning;
         frame.Triangles = stats.Triangles;
         frame.Bodies = session.World.Physics.ActorCount;
         frame.Voices = session.World.Audio.Voices;
@@ -117,7 +119,7 @@ internal sealed class FrameHistory
                 submission = s.Id, cpuMs = s.Cpu, simulationMs = s.Tick, buildMs = s.Build, submitMs = s.Submit,
                 gpuMs = s.Gpu, threadAllocatedBytes = s.Allocated, cachedAssetBytes = s.Assets,
                 renderResourceBytes = s.Graphics, draws = s.Draws, triangles = s.Triangles,
-                bodies = s.Bodies, voices = s.Voices, passes = s.Passes.Take(s.PassCount),
+                bodies = s.Bodies, voices = s.Voices, skinning = s.Skinning, passes = s.Passes.Take(s.PassCount),
             };
         });
         return JsonSerializer.SerializeToUtf8Bytes(rows);

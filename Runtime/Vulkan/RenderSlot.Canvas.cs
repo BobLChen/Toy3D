@@ -7,7 +7,6 @@ namespace Toy3D.Vulkan;
 
 internal sealed unsafe partial class RenderSlot
 {
-    private uint _canvasCapacity;
     private readonly List<CanvasBuffers> _canvases = [];
     private readonly Dictionary<CanvasTexture, TexturePage> _pages = [];
     public int CanvasTriangles { get; private set; }

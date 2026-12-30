@@ -86,7 +86,13 @@ public sealed class MeshFilter : Component
 {
     [EngineProperty] public Primitive Shape { get; set; }
     [EngineProperty] public Guid Mesh { get; set; }
-    public Toy3D.Assets.MeshData? Deformed { get; internal set; }
+    internal SkinInstance? Skin { get; set; }
+    /// <summary>Request exact CPU geometry only for picking, tracing or a CPU consumer.</summary>
+    public Toy3D.Assets.MeshData? Deformed
+    {
+        get => Skin?.CpuMesh ?? field;
+        internal set { Skin = null; field = value; }
+    }
     [EngineProperty(Minimum = -1)] public int Submesh { get; set; } = -1;
 }
 

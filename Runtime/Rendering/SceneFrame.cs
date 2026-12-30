@@ -83,6 +83,9 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
     public CameraView Camera { get; private set; }
     public SceneData Scene { get; private set; }
     public Vector4 ClearColor { get; private set; }
+    /// <summary>Use compute for eligible raster meshes. Disable for a reference CPU render.</summary>
+    public bool GpuSkinning { get; set; } = true;
+    internal Dictionary<MeshData, SkinInstance> Skins { get; } = [];
     public bool TransparentBackground { get; set; }
     public IReadOnlyList<DrawBatch> Batches => _batches;
     public ReadOnlySpan<InstanceData> Instances => UploadInstances[.._visible.Count];
@@ -124,6 +127,7 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
         LocalShadowCount = 0;
         _visible.Clear();
         _casters.Clear();
+        Skins.Clear();
         _transparent.Clear();
         _transparentBatches.Clear();
         _uploads.Clear();
@@ -186,7 +190,14 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
             var transform = node.World;
             if (Coast != null && renderer.StreamWithWorld &&
                 !_stream.Include(node.Id, transform.Translation, filter, renderer, Coast.Rays)) continue;
-            var mesh = filter.Deformed ?? (filter.Shape == Primitive.Imported
+            MeshData mesh;
+            if (GpuSkinning && Trace == null && Coast?.Rays != true && filter.Skin is { } skin &&
+                skin.RasterStream() is { } stream)
+            {
+                mesh = stream;
+                Skins.Add(mesh, skin);
+            }
+            else mesh = filter.Deformed ?? (filter.Shape == Primitive.Imported
                 ? _models.Get(filter.Mesh, _generation, assets, static (a, id) => a.AcquireMesh(id))
                 : Primitives.Get(filter.Shape));
             if (filter.Submesh >= mesh.Parts.Length || filter.Submesh < -1)
@@ -377,7 +388,7 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
             {
                 if (!ray.Intersect(item.Bounds, out float entry) || entry > closest) continue;
                 var key = _keys[item.Group];
-                var mesh = key.Mesh;
+                var mesh = Skins.TryGetValue(key.Mesh, out var skin) ? skin.CpuMesh : key.Mesh;
                 var part = mesh.Parts[key.Part];
                 for (int i = part.FirstIndex; i < part.FirstIndex + part.IndexCount; i += 3)
                 {
@@ -396,6 +407,7 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
         _transforms.Clear();
         _lastTransforms.Clear();
         _casters.Clear();
+        Skins.Clear();
         _transparent.Clear();
         _transparentBatches.Clear();
         _uploads.Clear();

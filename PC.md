@@ -7,7 +7,7 @@
 | 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | [C# 游戏脚本](Scripts/Gameplay/README.md)、第三人称相机、发布包预制体与材质实例、场景切换、[分区预制体流送](Scene/SceneStreaming.cs)、初始化失败回退、存档槽、指定版本迁移与 PC 偏好设置。还缺多用户分区协作和大规模实体调度 |
 | 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 点光、聚光、[局部光阴影](#局部光与特效)和网格粒子，Inspector 可配置和试发射。尚缺材质图、粒子节点图和渲染调试器 |
 | [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色、五种关节、网格碰撞、四轮车、[风吹布料与冲量破碎](Examples/Physics/README.md#布料和破碎)。对照 [UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)，尚缺布料自碰撞、任意网格切割和破坏层级 |
-| 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、CPU 蒙皮、渐进形态动画、双骨骼 IK、Editor 拖动、[一维混合树](Scene/AnimationPlayer.Blend.cs)、[二维混合空间](Scene/BlendSpace2D.cs)、[骨骼动画重定向](Tools/AssetBuilder/AnimationRetargeter.cs)。还缺 GPU 蒙皮和自动足底锁定 |
+| 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、[GPU 和 CPU 蒙皮](Runtime/SceneRenderer.Skinning.cs)、渐进形态动画、双骨骼 IK、Editor 拖动、[一维混合树](Scene/AnimationPlayer.Blend.cs)、[二维混合空间](Scene/BlendSpace2D.cs)、[骨骼动画重定向](Tools/AssetBuilder/AnimationRetargeter.cs)。还缺自动足底锁定 |
 | [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | WAV、48 kHz 立体声、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、可选 Opus 压缩、异步流式解码、[独立混音线程](Scene/WaveDevice.cs)、设备选择和重连。缺多声道环绕输出 |
 | [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 四套本地动作映射、独立手柄轴与按键、重绑定、Game 视图键鼠。缺手柄实机回归和分屏视口 |
 | [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、局部避让、视野、听觉、巡逻、追踪、C# 行为树、可视化编排、逐节点执行状态、[共享黑板](Scene/Blackboard.cs)和路径调试。缺多边形导航网格 |
@@ -128,6 +128,8 @@ dotnet run --project Tools/AssetBuilder -c Release -- --retarget Game Scout.fbx 
 
 每个混合空间支持 3 至 32 个互异且不全共线的点。点位变化时构建 Delaunay 三角网，采样时使用重心坐标，范围外投影到最近边界。只持有当前参与混合的最多三个片段，同一片段的权重合并。各片段按归一化进度同步，由主导片段触发动画事件。[用例](testcase/Assets/BlendCases.cs) 检查权重、边界、停播释放、切换失败回退和连续采样开销。
 
+- 光栅视图在 [Skinning 计算通道](resources/coast/Skin.comp.glsl) 做线性混合蒙皮，默认开启。首次使用上传权重和网格，骨骼运动只更新变换和法线矩阵，形态变化额外更新源顶点，静止时复用已有结果。剔除使用各骨骼影响范围合并后的保守包围盒。Editor 的 Profiler 可看 Skinning CPU/GPU 耗时，悬停在下方统计行可看派发次数、顶点数和上传量，导出 JSON 保留 `skinning`。运行时可读取 `SceneRenderer.LastSkinning`。
+- `SceneFrame.GpuSkinning = false` 强制 CPU 参考路径。射线场景、纯形态变形、超过单个源缓冲 128 MB、每顶点超过 256 个影响或超过 65,535 个工作组的网格走 CPU。拾取或显式读取 `MeshFilter.Deformed` 时按需生成当前姿态。运行 `dotnet run --project testcase/Rendering -c Debug -- --skin` 直接[比对 GPU 顶点](testcase/Rendering/SkinningCases.cs)，覆盖 4 种分配器、8 骨骼、128 组姿态、非均匀缩放、动画暂停和 CPU 回退。
 - FBX 的 BlendShapeChannel 保留每段形态的权重。播放器按 DeformPercent 曲线在相邻形态之间插值，先叠加稀疏顶点和法线偏移，再做骨骼蒙皮。权重限制在已导入的关键形态范围。手动调用 [MorphChannel.Override](Scene/MorphChannel.cs) 或在 Play 模式的 Blend shapes 面板调整权重，Reset 或 Use clip weight 恢复曲线。导入器版本已更新，旧工程需重新导入原始 FBX 才有形态通道数据。
 - [TwoBoneIK](Scene/TwoBoneIK.cs) 加在手或脚，父节点是肘或膝，祖父节点是肩或髋。指定链外的 Target 作为目标，Pole 指定弯曲方向，Weight 混合姿势，Rotation Weight 控制末端朝向。上级使用均匀缩放。每帧在动画采样后、蒙皮前求解，无法触达时保持骨长。
 - [FBX 测试](testcase/Assets/ModelFixture.cs) 包含两个材质槽、一个移动骨骼和两个中间权重。运行 Rendering 的 `--imports` 检查每个顶点和实际绘制面积，附加输出目录可保存起始、中间、结束和手动控制帧。

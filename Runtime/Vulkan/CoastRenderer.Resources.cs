@@ -337,7 +337,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         }
     }
 
-    private static byte[] Kernel(string name)
+    internal static byte[] Kernel(string name)
     {
         string file = Path.Combine(AppContext.BaseDirectory, "resources", "coast", name + ".spv");
         var code = Assets.ProjectPaths.ReadBytes(file, 8 * 1024 * 1024);
