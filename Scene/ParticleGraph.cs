@@ -76,9 +76,11 @@ public static class ParticleGraph
 /// <summary>Compile only dependencies of connected outputs into separate spawn and simulation passes.</summary>
 internal sealed class ParticleKernel
 {
-    private readonly record struct Instruction(ParticleOp Op, int Destination, int A, int B, int Weight, Vector4 Value);
+    internal readonly record struct Instruction(ParticleOp Op, int Destination, int A, int B, int Weight, Vector4 Value);
     private readonly Instruction[] _spawn, _tick;
     private readonly Vector4[] _registers = new Vector4[ParticleGraph.Limit + 1];
+    internal ReadOnlySpan<Instruction> Spawn => _spawn;
+    internal ReadOnlySpan<Instruction> Tick => _tick;
     public int SpawnInstructions => _spawn.Length;
     public int UpdateInstructions => _tick.Length;
 

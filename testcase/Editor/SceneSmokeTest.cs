@@ -1057,6 +1057,7 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
             world.Add<MeshFilter>(node);
             world.Add<MeshRenderer>(node).Material = world.CreateMaterial("Particles");
             var emitter = world.Add<ParticleEmitter>(node);
+            emitter.Simulation = ParticleSimulation.Gpu;
             emitter.Rate = 460;
             emitter.Burst = 72;
             emitter.Spread = 0.12f;
@@ -1118,9 +1119,17 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         }
         finally { if (dialog.IsVisible) dialog.Close(); }
         host.TogglePreview();
-        await Frame(host.Frames);
+        studio.SetGame(false);
+        studio.Select(id);
+        await Frame(host.Frames, "visible");
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
         var live = studio.World.Find<GameObject>(id)!.Get<ParticleEmitter>()!;
-        Check(live.Live.Length > 0 && live.UpdateInstructions == 7 && live.GraphParticleBytes > 0, "Runtime particle graph");
+        Check(live.UsesGpu && live.Live.IsEmpty && live.UpdateInstructions == 7 && live.GraphParticleBytes == 0, "GPU particle graph");
+        inspector.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Emit particles")
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Frame(host.Frames);
+        Check(inspector.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text?.Contains("particle slots") == true),
+            "GPU capacity in Live simulation");
         host.TogglePreview();
         await Frame(host.Frames);
         studio.Undo();

@@ -34,7 +34,8 @@
 - **Spawn** 输出在出生时生效。SpawnOffset 叠加局部偏移，Impulse 增加局部发射速度。Ring 生成 XZ 单位圆方向，Direction 给出球面方向，Random 是粒子存活期间固定的随机数。
 - **Update** 在每步积分前计算。Force 增加世界空间加速度，Drag 使用指数阻尼，Spin 给自转增加角速度。Position 相对当前发射点，Velocity 和 Speed 取当前速度。Age 使用秒，Phase 为已过寿命比例。
 - **Display** 的 Tint 和 Size 分别乘以基础的颜色和大小。Mix 在 A、B 间插值，用 Phase 连 Weight 可以做渐变。每条连线承载四个数值，标量复制到四个分量，只需一个数值的输入读取 X。未接的运算输入取零，未接的输出不生效。每个输出只可出现一次。
-- 右侧 **Motion preview** 在独立模拟中投影至多 512 个点。Pause 暂停，Restart 重启。要观察场景材质、实际网格和 PhysX 碰撞，应用后进入 Play。**Live simulation** 显示生成和更新的指令数与额外粒子池开销。
+- 右侧 **Motion preview** 在独立模拟中投影至多 512 个点。Pause 暂停，Restart 重启。要观察场景材质、实际网格和 PhysX 碰撞，应用后进入 Play。**Live simulation** 显示模拟后端和生成、更新的指令数。
+- 在 **Simulation** 选择 **Gpu** 可在显卡上运行节点图，窗口会显示槽容量。可在 **Profiler → Graph** 检查 **Particle simulation** 耗时。预览点仍由 CPU 生成。需要读取粒子、碰撞或路径追踪时选择 **Cpu**。详见[两种模拟路径的差异](../../PC.md#gpu-粒子模拟)。
 
 ## 多轨时间轴
 

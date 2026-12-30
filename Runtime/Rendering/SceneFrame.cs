@@ -31,7 +31,10 @@ public readonly record struct InstanceData(Matrix4x4 Model, Vector4 Tint, Vector
 public readonly record struct SceneData(Matrix4x4 ViewProjection, Vector4 LightDirection, Vector4 LightColor);
 
 public readonly record struct DrawBatch(ShaderVariant Shader, TextureData Texture, Sampling Sampler, MeshData Mesh,
-    int Part, int FirstInstance, int Count);
+    int Part, int FirstInstance, int Count)
+{
+    internal int ParticleBatch { get; init; }
+}
 
 internal readonly record struct TraceObject(MeshData Mesh, int Part, InstanceData Instance,
     SurfaceModel Surface, float Roughness, float Ior, Vector3 Emission, TextureData Color,
@@ -49,7 +52,9 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
     private Coast? _fallbackWorld;
 
     private readonly record struct Key(ShaderVariant Shader, TextureData Texture, Sampling Sampler, MeshData Mesh, int Part);
-    private readonly record struct Item(int Group, Guid Node, InstanceData Data, Bounds Bounds);
+    private readonly record struct Item(int Group, Guid Node, InstanceData Data, Bounds Bounds, ParticleStream? Particles);
+    internal readonly record struct ParticleBatch(ParticleStream Stream, InstanceData Material, MeshPart Part);
+    internal List<ParticleBatch> ParticleBatches { get; } = [];
     private readonly Dictionary<Key, int> _groups = [];
     private readonly Dictionary<ShaderVariant, int> _programs = [];
     private readonly Dictionary<TextureData, int> _images = [];
@@ -129,6 +134,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         _visible.Clear();
         _casters.Clear();
         Skins.Clear();
+        ParticleBatches.Clear();
         _transparent.Clear();
         _transparentBatches.Clear();
         _uploads.Clear();
@@ -199,7 +205,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
             if (node.Get<MeshFilter>() is not { Enabled: true } filter ||
                 node.Get<MeshRenderer>() is not { Enabled: true } renderer) continue;
             var emitter = node.Get<ParticleEmitter>();
-            if (emitter != null && (!emitter.Enabled || emitter.Live.IsEmpty)) continue;
+            if (emitter != null && (!emitter.Enabled || emitter.Live.IsEmpty && emitter.Stream == null)) continue;
             var transform = node.World;
             if (Coast != null && renderer.StreamWithWorld &&
                 !_stream.Include(node.Id, transform.Translation, filter, renderer, Coast.Rays)) continue;
@@ -221,6 +227,11 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
                 string shaderKeywords = KeywordNames(renderer.Material);
                 int first = Math.Max(0, filter.Submesh);
                 int end = filter.Submesh < 0 ? mesh.Parts.Length : first + 1;
+                if (emitter.Stream is { } particleStream && Trace == null)
+                {
+                    for (int part = first; part < end; ++part)
+                        Add(node.Id, renderer, transform, mesh, part, shaderKeywords: shaderKeywords, particles: particleStream);
+                }
                 for (int index = 0; index < live.Length; index++)
                 {
                     ref readonly var particle = ref live[index];
@@ -300,9 +311,15 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         foreach (var item in items)
         {
             var key = _keys[item.Group];
-            if (item.Group == previous) batches[^1] = batches[^1] with { Count = batches[^1].Count + 1 };
+            if (item.Particles != null)
+            {
+                ParticleBatches.Add(new(item.Particles, item.Data, key.Mesh.Parts[key.Part]));
+                batches.Add(new(key.Shader, key.Texture, key.Sampler, key.Mesh, key.Part, _instances.Count, 1)
+                    { ParticleBatch = ParticleBatches.Count });
+            }
+            else if (item.Group == previous) batches[^1] = batches[^1] with { Count = batches[^1].Count + 1 };
             else batches.Add(new(key.Shader, key.Texture, key.Sampler, key.Mesh, key.Part, _instances.Count, 1));
-            previous = item.Group;
+            previous = item.Particles != null ? -1 : item.Group;
             _instances.Add(item.Data);
         }
     }
@@ -325,11 +342,14 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
     };
 
     private void Add(Guid node, MeshRenderer renderer, Matrix4x4 model, MeshData mesh, int index,
-        Vector4? particleTint = null, Matrix4x4? previousPose = null, string? shaderKeywords = null)
+        Vector4? particleTint = null, Matrix4x4? previousPose = null, string? shaderKeywords = null,
+        ParticleStream? particles = null)
     {
         var bounds = mesh.Bounds[index].Transform(model);
         bool visible = Coast == null ? Camera.Frustum.Intersects(bounds) :
             !Coast.On(RenderFeature.FrustumCulling) || _relativeFrustum.Intersects(new(bounds.Min - _eye, bounds.Max - _eye));
+        // A single emitter marker stands in for the whole indirect draw. Its bounds do not enclose the particles.
+        if (particles != null) visible = true;
         // The far cascade extends 800 m along the light and 380 m on either side, centred up to 236 m ahead.
         bool caster = !visible && Coast != null &&
             Vector3.DistanceSquared(_eye, Vector3.Clamp(_eye, bounds.Min, bounds.Max)) <= 1210 * 1210;
@@ -365,7 +385,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
             Emission = material?.Emission ?? default,
             Dissolve = Coast?.On(RenderFeature.Dissolve) == true ? Math.Clamp(material?.Dissolve ?? 0, 0, 1) : 0,
         };
-        if (!transparent && (Trace != null || Coast?.Rays == true))
+        if (particles == null && !transparent && (Trace != null || Coast?.Rays == true))
         {
             // Mirrors, secondary rays and shadows all need geometry outside the primary frustum.
             TraceObjects.Add(new(mesh, index, data, material?.Surface ?? SurfaceModel.Diffuse,
@@ -383,7 +403,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
             _programs.TryAdd(shader, _programs.Count);
             _images.TryAdd(texture, _images.Count);
         }
-        (transparent ? _transparent : visible ? _visible : _casters).Add(new(group, node, data, bounds));
+        (transparent ? _transparent : visible ? _visible : _casters).Add(new(group, node, data, bounds, particles));
         if (visible) Triangles += part.IndexCount / 3;
     }
 
@@ -416,7 +436,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         {
             foreach (var item in items)
             {
-                if (!ray.Intersect(item.Bounds, out float entry) || entry > closest) continue;
+                if (item.Particles != null || !ray.Intersect(item.Bounds, out float entry) || entry > closest) continue;
                 var key = _keys[item.Group];
                 var mesh = Skins.TryGetValue(key.Mesh, out var skin) ? skin.CpuMesh : key.Mesh;
                 var part = mesh.Parts[key.Part];
@@ -434,10 +454,12 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
 
     private void Release()
     {
+        _visible.Clear();
         _transforms.Clear();
         _lastTransforms.Clear();
         _casters.Clear();
         Skins.Clear();
+        ParticleBatches.Clear();
         _transparent.Clear();
         _transparentBatches.Clear();
         _uploads.Clear();

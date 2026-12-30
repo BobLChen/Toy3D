@@ -149,6 +149,16 @@ internal static class SkinningCases
         var pass = device.LastPassTimings.ToArray().Single(p => p.Name == "Skinning");
         Check(pass.CpuMilliseconds >= 0 && (pass.GpuMilliseconds == null || pass.GpuMilliseconds >= 0));
         Check(device.LastGraph.Single(p => p.Name == "Skinning").Dependencies.Any(i => device.LastGraph[i].Name == "Upload"));
+        var sparks = model.Add<ParticleEmitter>(model.CreateMesh(Primitive.Cube, model.CreateMaterial("Sparks")));
+        sparks.Simulation = ParticleSimulation.Gpu;
+        sparks.Burst = 100;
+        engine.Tick(0.01);
+        realtime.Build(model, 1);
+        target.DrawScene(realtime);
+        Check(device.LastSkinning.Dispatches == 2 && device.LastParticles.Slots == 100);
+        Check(device.LastGraph.Single(p => p.Name == "Particle simulation").Dependencies.Any(i => device.LastGraph[i].Name == "Skinning"));
+        sparks.Enabled = false;
+        engine.Tick(0);
         device.ProfilePasses = false;
         model.Settings.PathTracing = true;
         frame.Build(model, 1);

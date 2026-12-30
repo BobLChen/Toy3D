@@ -1,0 +1,134 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Silk.NET.Vulkan;
+using Toy3D.Rendering;
+using Toy3D.Scenes;
+using Toy3D.Vulkan;
+using VulkanMemory;
+using Access = Silk.NET.Vulkan.AccessFlags2;
+using Stage = Silk.NET.Vulkan.PipelineStageFlags2;
+
+namespace Toy3D;
+
+public readonly record struct ParticleStatistics(int Dispatches, int Slots, int Steps, long UploadedBytes, ulong DeviceBytes);
+
+public sealed unsafe partial class SceneRenderer
+{
+    // ParticleGraph.comp writes a padded VkDrawIndexedIndirectCommand followed by packed InstanceData.
+    private const ulong ParticleCommandSize = 32;
+    private const ulong ParticleStateSize = 96;
+    private sealed class ParticleBuffers(BufferSlice state)
+    {
+        public readonly BufferSlice State = state;
+        public readonly List<BufferSlice> Outputs = [];
+        public long Sequence;
+        public int Used, Slots;
+        public ulong LastUse;
+    }
+
+    private readonly record struct ParticleJob(BufferSlice Input, BufferSlice State, BufferSlice Output, uint Slots, bool Repeat);
+    private readonly Dictionary<ParticleStream, ParticleBuffers> _emitters = [];
+    private readonly List<ParticleJob> _particleJobs = [];
+    private byte[] _particleUpload = [];
+    private Pipeline _particlePipeline;
+
+    /// <summary>Slots are the high-water mark. Live counts stay on the device.</summary>
+    public ParticleStatistics LastParticles { get; private set; }
+    internal BufferSlice ParticleOutput(int index) => _particleJobs[index].Output;
+    internal BufferSlice ParticleState(int index) => _particleJobs[index].State;
+
+    private void TrimParticles(bool all)
+    {
+        foreach (var (stream, buffers) in _emitters)
+        {
+            if (all || buffers.LastUse != _serial)
+            {
+                _emitters.Remove(stream);
+                _geometry.Retire(buffers.State, buffers.LastUse);
+                buffers.Used = 0;
+            }
+            while (buffers.Outputs.Count > buffers.Used)
+            {
+                _geometry.Retire(buffers.Outputs[^1], buffers.LastUse);
+                buffers.Outputs.RemoveAt(buffers.Outputs.Count - 1);
+            }
+        }
+    }
+
+    private void QueueParticles(SceneFrame.ParticleBatch batch)
+    {
+        var stream = batch.Stream;
+        var emitter = stream.Emitter;
+        ulong alignment = Math.Max(16, _styleAlignment);
+        if (!_emitters.TryGetValue(stream, out var buffers))
+        {
+            buffers = new(_geometry.Allocate((ulong)stream.Capacity * ParticleStateSize, alignment));
+            _emitters.Add(stream, buffers);
+        }
+        bool repeat = buffers.LastUse == _serial;
+        if (!repeat) buffers.Used = 0;
+        buffers.LastUse = _serial;
+        if (buffers.Outputs.Count == buffers.Used)
+            buffers.Outputs.Add(_geometry.Allocate(ParticleCommandSize + (ulong)stream.Capacity * (ulong)sizeof(InstanceData), alignment));
+        var output = buffers.Outputs[buffers.Used++];
+
+        // A new camera or a renderer returning after a long pause can only replay the retained steps.
+        long start = Math.Max(buffers.Sequence, stream.Sequence - ParticleStream.History);
+        int steps = (int)(stream.Sequence - start);
+        int previous = start == buffers.Sequence ? buffers.Slots : 0;
+        var program = MemoryMarshal.AsBytes(stream.Program.AsSpan());
+        int bytes = 128 + program.Length + steps * sizeof(ParticleStream.Step);
+        if (_particleUpload.Length < bytes) Array.Resize(ref _particleUpload, (int)BitOperations.RoundUpToPowerOf2((uint)bytes));
+        var input = _particleUpload.AsSpan(0, bytes);
+        var header = MemoryMarshal.Cast<byte, uint>(input[..32]);
+        header[0] = (uint)stream.Capacity;
+        header[1] = (uint)stream.Slots;
+        header[2] = (uint)previous;
+        header[3] = (uint)steps;
+        header[4] = (uint)stream.SpawnCount;
+        header[5] = (uint)(stream.Program.Length - stream.SpawnCount);
+        header[6] = (uint)batch.Part.FirstIndex;
+        header[7] = (uint)batch.Part.IndexCount;
+        var data = MemoryMarshal.Cast<byte, Vector4>(input[32..128]);
+        data[0] = emitter.StartColor;
+        data[1] = emitter.EndColor;
+        data[2] = new(emitter.StartSize, emitter.EndSize, 0, 0);
+        data[3] = batch.Material.Tint;
+        data[4] = new(batch.Material.Tiling, batch.Material.Surface.X, batch.Material.Surface.Y);
+        data[5] = new(batch.Material.Emission, batch.Material.Dissolve);
+        program.CopyTo(input[128..]);
+        var events = MemoryMarshal.Cast<byte, ParticleStream.Step>(input[(128 + program.Length)..]);
+        for (int i = 0; i < steps; i++) events[i] = stream.At(start + i);
+
+        _particleJobs.Add(new(StageUpload(input, alignment), buffers.State, output, (uint)stream.Slots, repeat));
+        buffers.Sequence = stream.Sequence;
+        buffers.Slots = stream.Slots;
+        LastParticles = new(_particleJobs.Count, LastParticles.Slots + (repeat ? 0 : stream.Slots),
+            LastParticles.Steps + steps, LastParticles.UploadedBytes + bytes,
+            LastParticles.DeviceBytes + (repeat ? 0 : buffers.State.Size) + output.Size);
+    }
+
+    private void DispatchParticles(RenderSlot slot)
+    {
+        if (_meshComputeLayout.Handle == 0) CreateMeshLayout();
+        if (_particlePipeline.Handle == 0)
+            _particlePipeline = VulkanPipeline.Compute(_context, _meshComputeLayout, CoastRenderer.Kernel("ParticleGraph.comp"));
+        var cmd = slot.Command;
+        const Access storage = Access.ShaderStorageReadBit | Access.ShaderStorageWriteBit;
+        TraceScene.Barrier(_vk, cmd, Stage.AllCommandsBit, Access.MemoryReadBit | Access.MemoryWriteBit,
+            Stage.AllTransferBit | Stage.ComputeShaderBit, Access.TransferWriteBit | storage);
+        foreach (var job in _particleJobs)
+            _vk.CmdFillBuffer(cmd, job.Output.Buffer, job.Output.Offset + 4, 4, 0);
+        TraceScene.Barrier(_vk, cmd, Stage.AllTransferBit, Access.TransferWriteBit, Stage.ComputeShaderBit, storage);
+        _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _particlePipeline);
+        foreach (var job in _particleJobs)
+        {
+            // Additional submeshes share the first dispatch's simulation state.
+            if (job.Repeat) TraceScene.Barrier(_vk, cmd, Stage.ComputeShaderBit, storage, Stage.ComputeShaderBit, storage);
+            BindMeshCompute(slot, job.Input, job.State, job.Output, job.Output.Size);
+            _vk.CmdDispatch(cmd, (job.Slots + 63) / 64, 1, 1);
+        }
+        TraceScene.Barrier(_vk, cmd, Stage.ComputeShaderBit, Access.ShaderStorageWriteBit,
+            Stage.DrawIndirectBit | Stage.VertexInputBit, Access.IndirectCommandReadBit | Access.VertexAttributeReadBit);
+    }
+}

@@ -108,7 +108,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
             if (surface != null) _swapchain = new(_context, frames);
             _geometry = _context.CreateBufferPool(4 * 1024 * 1024,
                 BufferUsageFlags.VertexBufferBit | BufferUsageFlags.IndexBufferBit | BufferUsageFlags.TransferDstBit |
-                BufferUsageFlags.TransferSrcBit | BufferUsageFlags.StorageBufferBit,
+                BufferUsageFlags.TransferSrcBit | BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit,
                 BufferAccess.Device, strategy);
             _uploads = _context.CreateBufferPool(1024 * 1024,
                 BufferUsageFlags.TransferSrcBit | BufferUsageFlags.VertexBufferBit | BufferUsageFlags.IndexBufferBit |
@@ -130,6 +130,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         _uploads.SwitchStrategy(strategy);
         foreach (var item in _meshes.Values) RetireMesh(item);
         _meshes.Clear();
+        TrimParticles(all: true);
         foreach (var slot in _slots)
         {
             if (slot.Instances.Size > 0) _uploads.Retire(slot.Instances, slot.Submission);
@@ -241,6 +242,8 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         _serial++;
         _programs.Clear();
         _skins.Clear();
+        _particleJobs.Clear();
+        LastParticles = default;
         LastSkinning = default;
         var plan = _execution.Select(frame, extent, format);
         bool trace = plan.UsesScene && plan.Layout.Path == RenderPath.PathTracing;
@@ -268,7 +271,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         int canvasDraws = 0;
         foreach (var layer in frame.Overlays) canvasDraws = checked(canvasDraws + layer.Mesh.Batches.Length);
         slot.Begin((trace || replay || !plan.UsesScene ? 0 : frame.UploadBatches.Count) + plan.Blits +
-            frame.Overlays.Count + _viewRenderers.Count, ProfilePasses, canvasDraws, replay || !plan.UsesScene ? 0 : frame.Skins.Count);
+            frame.Overlays.Count + _viewRenderers.Count, ProfilePasses, canvasDraws, replay || !plan.UsesScene ? 0 : frame.Skins.Count + frame.ParticleBatches.Count);
         if (!replay) Prepare(slot, frame, trace, extent, format, plan.UsesScene);
         slot.ProfileGraph = ProfilePasses ? plan.Info : null;
         _execution.Run(slot, frame, image, view, extent, readback);
@@ -302,6 +305,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
                 Triangles = Statistics.Triangles + slot.CanvasTriangles,
                 Pipelines = Statistics.Pipelines + _canvasPrograms.Count, Textures = Statistics.Textures + slot.CanvasTextures };
         if (_skinPipeline.Handle != 0) Statistics = Statistics with { Pipelines = Statistics.Pipelines + 1 };
+        if (_particlePipeline.Handle != 0) Statistics = Statistics with { Pipelines = Statistics.Pipelines + 1 };
         if (plan.Layout.Composite) IncludeViewStatistics();
         if (_ownsContext && _frames.Profiler.IsEnabled && _frames.FrameId % 30 == 0) _context.ReportMemoryBudget();
     }
@@ -339,7 +343,8 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
             _vk.DestroyPipeline(_device, program.Pipeline, null);
             program.Layout.Dispose();
         }
-        ReleaseSkinPipeline();
+        TrimParticles(all: true);
+        ReleaseMeshKernels();
         _pipelines?.Dispose();
         foreach (var sampler in _samplers.Values) _vk.DestroySampler(_device, sampler, null);
         foreach (var image in _textures.Values) image.Target.Dispose();

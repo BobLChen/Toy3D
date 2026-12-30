@@ -140,7 +140,13 @@ public sealed unsafe partial class SceneRenderer
         streams.First = mesh.Slice.Buffer;
         offsets.First = mesh.Slice.Offset;
         var gpu = indirect.Slice;
-        if (gpu.Size != 0)
+        if (batch.ParticleBatch != 0)
+        {
+            gpu = _particleJobs[batch.ParticleBatch - 1].Output;
+            streams.Second = gpu.Buffer;
+            offsets.Second = gpu.Offset + ParticleCommandSize;
+        }
+        else if (gpu.Size != 0)
         {
             // Bind the batch range directly so firstInstance remains zero even on the minimum profile.
             streams.Second = gpu.Buffer;
@@ -151,7 +157,8 @@ public sealed unsafe partial class SceneRenderer
         if (gpu.Size != 0)
         {
             uint stride = (uint)sizeof(DrawIndexedIndirectCommand);
-            _vk.CmdDrawIndexedIndirect(command, gpu.Buffer, gpu.Offset + indirect.Commands + 2UL * (uint)batchIndex * stride, 1, stride);
+            ulong offset = batch.ParticleBatch != 0 ? gpu.Offset : gpu.Offset + indirect.Commands + 2UL * (uint)batchIndex * stride;
+            _vk.CmdDrawIndexedIndirect(command, gpu.Buffer, offset, 1, stride);
             return;
         }
         var part = batch.Mesh.Parts[batch.Part];

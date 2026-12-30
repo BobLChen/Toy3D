@@ -85,6 +85,7 @@ public sealed unsafe partial class SceneRenderer
             }
             if (drawScene) PrepareMeshes(slot, frame);
         }
+        TrimParticles(all: false);
         foreach (var (key, mesh) in _meshes)
         {
             if (mesh.LastUse == _serial) continue;
@@ -102,6 +103,7 @@ public sealed unsafe partial class SceneRenderer
 
     private void PrepareMeshes(RenderSlot slot, SceneFrame frame)
     {
+        foreach (var effect in frame.ParticleBatches) QueueParticles(effect);
         if (!frame.UploadInstances.IsEmpty)
         {
             var bytes = MemoryMarshal.AsBytes(frame.UploadInstances);

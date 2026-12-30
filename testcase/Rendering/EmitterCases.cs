@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using RuntimeProfiling;
 using Toy3D;
 using Toy3D.Assets;
@@ -68,5 +69,199 @@ internal static class EmitterCases
         emitter.Enabled = true;
         engine.Tick(0);
         Check(Draw("restart").SequenceEqual(start));
+        emitter.Enabled = false;
+        engine.Tick(0);
+        emitter.Simulation = ParticleSimulation.Gpu;
+        emitter.Enabled = true;
+        engine.Tick(0);
+        device.ProfilePasses = true;
+        using var counts = new RenderReadback(device, 20);
+        Check(emitter.UsesGpu && emitter.Live.IsEmpty && emitter.GraphParticleBytes == 0);
+        Draw("gpu-ring");
+        Check(frame.Instances.Length == 1 && frame.Batches.Count == 1 && device.LastParticles.Slots == 240);
+        for (int i = 0; i < 90; ++i)
+        {
+            engine.Tick(1.0 / 60);
+            if (i == 44) Draw("gpu-half");
+        }
+        var halo = Draw("gpu-halo");
+        Check(halo.Count(p => p.Y > 1 && p.Z > 1 && p.X < 0.6f) > 1000 && halo.Count(p => p.X > 1 && p.Y < 0.75f && p.Z > 1) > 500);
+        Check(device.LastParticles is { Steps: 45, Slots: 4096, Dispatches: 1, DeviceBytes: 1114144 });
+        target.DrawScene(frame, capture: cmd => counts.Copy(cmd, device.ParticleOutput(0)));
+        var args = counts.Read<uint>();
+        Check(device.LastParticles.Steps == 0 && args is [36, > 3200 and <= 4096, 0, 0, 0]);
+        Check(device.LastGraph.Single(p => p.Name == "Particle simulation").Dependencies.Any(i => device.LastGraph[i].Name == "Upload"));
+        Console.WriteLine($"[GPU particles] Halo · {args[1]} drawn, {frame.Instances.Length} CPU marker, {device.LastParticles.DeviceBytes} bytes");
+        emitter.Enabled = false;
+        engine.Tick(0);
+        Draw("gpu-off");
+        Check(device.LastParticles == default && emitter.Stream == null);
+
+        void Restart(ParticleNode[] graph, int slots)
+        {
+            emitter.Enabled = false;
+            engine.Tick(0);
+            emitter.SetGraph(graph);
+            emitter.Capacity = emitter.Burst = slots;
+            emitter.Rate = 0;
+            emitter.Enabled = true;
+            engine.Tick(0);
+        }
+        const int n = 149;
+        using var state = new RenderReadback(device, n * 96);
+        using var instances = new RenderReadback(device, 32 + n * 176);
+        void Capture()
+        {
+            frame.Build(scene, (float)w / h);
+            target.DrawScene(frame, capture: cmd =>
+            {
+                state.Copy(cmd, device.ParticleState(0));
+                instances.Copy(cmd, device.ParticleOutput(0));
+            });
+        }
+
+        ParticleNode[] extra =
+        [
+            new(1, ParticleOp.Random, 0, 0), new(2, ParticleOp.Age, 0, 0), new(3, ParticleOp.Add, 0, 0, 1, 2),
+            new(4, ParticleOp.Sine, 0, 0, 3), new(5, ParticleOp.Smooth, 0, 0, 4), new(6, ParticleOp.Spin, 0, 0, 5),
+            new(7, ParticleOp.Velocity, 0, 0), new(8, ParticleOp.Normalize, 0, 0, 7), new(64, ParticleOp.Force, 0, 0, 8),
+        ];
+        ParticleNode[][] graphs = [ParticleGraph.Halo(), ParticleGraph.Vortex(), extra, []];
+        Check(graphs.SelectMany(g => g).Select(p => p.Operation).Distinct().Count() == Enum.GetValues<ParticleOp>().Length);
+        emitter.Node.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.45f);
+        emitter.Node.Transform.Position = new(0.14f, 0.04f, -0.11f);
+        emitter.Node.Transform.Scale = new(1.1f, 0.8f, 0.9f);
+        material.Tint = new(0.23f, 0.5f, 1, 0.9f);
+        material.Tiling = new(2, 3);
+        material.Emission = new(0.1f, 2, 3);
+        float worst = 0;
+        foreach (var graph in graphs)
+        {
+            Restart(graph, n);
+            Capture();
+            var born = state.Read<Vector4>();
+            var kernel = new ParticleKernel(graph);
+            var pose = emitter.Node.World;
+            const float dt = 0.03125f;
+            engine.Tick(dt);
+            Capture();
+            var updated = state.Read<Vector4>();
+            var packed = instances.Read<byte>();
+            Check(BitConverter.ToUInt32(packed, 4) == n);
+            var models = MemoryMarshal.Cast<byte, InstanceData>(packed.AsSpan(32));
+            for (int i = 0; i < n; ++i)
+            {
+                int at = 6 * i;
+                var seed = born[at + 3];
+                var p = new Particle
+                {
+                    Position = pose.Translation, Lifetime = born[at + 1].W, Angle = born[at + 2].W,
+                    Velocity = Vector3.TransformNormal(emitter.LaunchVelocity, pose) + seed.AsVector3() * (emitter.Spread * seed.W),
+                };
+                Check(p.Lifetime >= 0.8f * emitter.Lifetime && p.Lifetime <= emitter.Lifetime && seed.W is >= 0 and < 1);
+                var spawn = kernel.Evaluate(true, p, pose.Translation, seed);
+                p.Position += Vector3.TransformNormal(spawn.Offset, pose);
+                p.Velocity += Vector3.TransformNormal(spawn.Impulse, pose);
+                Check(Vector3.Distance(born[at].AsVector3(), p.Position) < 1e-5f);
+                Check(Vector3.Distance(born[at + 1].AsVector3(), p.Velocity) < 1e-5f);
+                p.Age = dt;
+                var tick = kernel.Evaluate(false, p, pose.Translation, seed);
+                var acceleration = emitter.Acceleration + tick.Force;
+                p.Velocity *= MathF.Exp(-tick.Drag * dt);
+                p.Previous = p.Position;
+                p.Position += (p.Velocity + acceleration * (dt * 0.5f)) * dt;
+                p.Velocity += acceleration * dt;
+                p.Angle += (seed.Y * 6 + tick.Spin) * dt;
+                worst = Math.Max(worst, Vector4.Distance(updated[at], new(p.Position, dt)));
+                worst = Math.Max(worst, Vector4.Distance(updated[at + 1], new(p.Velocity, p.Lifetime)));
+                worst = Math.Max(worst, Vector4.Distance(updated[at + 2], new(p.Previous, p.Angle)));
+                worst = Math.Max(worst, Vector4.Distance(updated[at + 4], tick.Tint));
+                worst = Math.Max(worst, MathF.Abs(updated[at + 5].X - tick.Size));
+                bool found = false;
+                foreach (ref readonly var m in models)
+                {
+                    if (Vector3.Distance(m.Model.Translation, p.Position) > 1e-5f ||
+                        Vector3.Distance(m.Previous.Translation, p.Previous) > 1e-5f) continue;
+                    if (MathF.Abs(m.Model.M22 - float.Lerp(emitter.StartSize, emitter.EndSize, dt / p.Lifetime) * tick.Size) > 1e-5f)
+                        continue;
+                    Check(Vector4.Distance(m.Tint, emitter.StartColor * tick.Tint * material.Tint) < 1e-5f &&
+                        m.Tiling == material.Tiling && m.Emission == material.Emission);
+                    found = true;
+                    break;
+                }
+                Check(found);
+            }
+            Check(worst < 1e-5f);
+            foreach (var mode in new[] { BufferAlgorithms.FirstFit, BufferAlgorithms.Linear, BufferAlgorithms.Buddy, BufferAlgorithms.Tlsf })
+            {
+                device.SwitchStrategy(mode);
+                Capture();
+                Check(updated.SequenceEqual(state.Read<Vector4>()) && device.LastParticles.Steps == 2);
+            }
+        }
+        Console.WriteLine($"[GPU particles] 24 operations, 4 allocators, max CPU/GPU deviation {worst:G5}");
+        emitter.Emit(17);
+        Capture();
+        Check(state.Read<Vector4>().Where((p, i) => i % 6 == 0 && p.W == 0).Count() == 17);
+        for (int i = 0; i < 65; i++) engine.Tick(0.001);
+        emitter.Emit(3);
+        Capture();
+        Check(device.LastParticles.Steps == 64 && BitConverter.ToUInt32(instances.Read<byte>(), 4) == 3);
+        for (int i = 0; i < 18; ++i) engine.Tick(0.1);
+        Draw("gpu-expired");
+        Check(emitter.Stream == null && device.LastParticles == default);
+        emitter.CollisionLayers = 1;
+        Restart([], n);
+        Check(!emitter.UsesGpu && emitter.Live.Length == n);
+        emitter.CollisionLayers = 0;
+        scene.Settings.PathTracing = true;
+        Restart([], n);
+        Check(!emitter.UsesGpu && emitter.Live.Length == n);
+        scene.Settings.PathTracing = false;
+        Restart(ParticleGraph.Vortex(), 65536);
+        double time = 0;
+        int samples = 0;
+        using var small = new FloatRenderTarget(device, 192, 128);
+        for (int i = 0; i < 26; ++i)
+        {
+            engine.Tick(1.0 / 60);
+            frame.Build(scene, 1.5f);
+            small.DrawScene(frame, capture: cmd => counts.Copy(cmd, device.ParticleOutput(0)));
+            var pass = device.LastPassTimings.ToArray().Single(p => p.Name == "Particle simulation");
+            if (i > 1 && pass.GpuMilliseconds is { } ms) { time += ms; samples++; }
+        }
+        var stats = device.LastParticles;
+        Check(counts.Read<uint>()[1] == 65536 && stats.Slots == 65536 && stats.UploadedBytes < 1024 &&
+            stats.DeviceBytes == 65536UL * 272 + 32 && stats.Steps == 1 && emitter.Live.IsEmpty);
+        Console.WriteLine($"[GPU particles] Vortex · {stats.Slots} slots, {stats.DeviceBytes} B device, {stats.UploadedBytes} B/step, " +
+            $"{time / Math.Max(1, samples):F4} ms GPU ({samples} samples)");
+
+        // Two materials on one mesh must consume each step once. Check both indirect command ranges.
+        Restart(ParticleGraph.Halo(), 1024);
+        var filter = emitter.Node.Get<MeshFilter>()!;
+        var cube = Primitives.Get(Primitive.Cube);
+        filter.Deformed = new(cube.Vertices, cube.Indices, [new(0, 18, Vector4.One), new(18, 18, new(1, 0, 0, 1))]);
+        var coast = scene.Add<Coast>(scene.Create("Realtime"));
+        coast.Animate = false;
+        engine.Tick(0.1);
+        using var second = new RenderReadback(device, 20);
+        frame.Build(scene, (float)w / h);
+        var realtime = target.DrawScene(frame, capture: cmd =>
+        {
+            state.Copy(cmd, device.ParticleState(1));
+            counts.Copy(cmd, device.ParticleOutput(0));
+            second.Copy(cmd, device.ParticleOutput(1));
+        }).ToArray();
+        Check(device.LastParticles is { Dispatches: 2, Steps: 2, Slots: 1024 } && device.ActiveCoast != null);
+        Check(counts.Read<uint>() is [18, 1024, 0, 0, 0] && second.Read<uint>() is [18, 1024, 18, 0, 0]);
+        Check(Math.Abs(state.Read<Vector4>()[0].W - 0.1f) < 1e-5f);
+        if (output != null) VisibilityCases.Save(output, "gpu-realtime", realtime, w, h);
+        filter.Submesh = 1;
+        material.Transparent = true;
+        engine.Tick(0.1);
+        frame.Build(scene, (float)w / h);
+        target.DrawScene(frame, capture: cmd => counts.Copy(cmd, device.ParticleOutput(0)));
+        Check(device.LastParticles is { Dispatches: 1, Steps: 1, Slots: 1024 } && frame.TransparentBatches.Count == 1);
+        Check(counts.Read<uint>() is [18, 1024, 18, 0, 0]);
     }
 }

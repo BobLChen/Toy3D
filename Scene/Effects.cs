@@ -39,10 +39,15 @@ public struct Particle
     public float Age, Lifetime, Angle, Spin;
 }
 
+public enum ParticleSimulation { Cpu, Gpu }
+
 /// <summary>World-space mesh instances with a bounded dense pool. No entity allocation per particle.</summary>
 [EngineType("ParticleEmitter")]
 public sealed partial class ParticleEmitter : ScriptComponent
 {
+    [EngineProperty] public ParticleSimulation Simulation { get; set; }
+    public bool UsesGpu { get; private set; }
+    internal ParticleStream? Stream { get; private set; }
     [EngineProperty(Minimum = 1, Maximum = 65536)] public int Capacity { get; set; } = 256;
     [EngineProperty(Minimum = 0, Maximum = 65536)] public int Burst { get; set; }
     [EngineProperty(Minimum = 0, Maximum = 10000)] public float Rate { get; set; } = 32;
@@ -57,6 +62,7 @@ public sealed partial class ParticleEmitter : ScriptComponent
     [EngineProperty] public int CollisionLayers { get; set; }
     [EngineProperty(Minimum = 0, Maximum = 1)] public float Bounce { get; set; } = 0.4f;
     [EngineProperty] public int Seed { get; set; } = 1;
+    /// <summary>CPU simulation only. Device-local particles are never read back for gameplay.</summary>
     public ReadOnlySpan<Particle> Live => _particles.AsSpan(0, _count);
     private Particle[] _particles = [];
     private Random? _random;
@@ -65,12 +71,13 @@ public sealed partial class ParticleEmitter : ScriptComponent
 
     public override void Start()
     {
-        if (Capacity is < 1 or > 65536 || Burst is < 0 or > 65536 || !(Rate is >= 0 and <= 10000 &&
+        if (!Enum.IsDefined(Simulation) || Capacity is < 1 or > 65536 || Burst is < 0 or > 65536 || !(Rate is >= 0 and <= 10000 &&
             Lifetime is >= 0.01f and <= 120 && Spread >= 0 && StartSize >= 0 && EndSize >= 0 && Bounce is >= 0 and <= 1 &&
             float.IsFinite(StartSize + EndSize + Spread + Acceleration.LengthSquared() + LaunchVelocity.LengthSquared() +
                 StartColor.LengthSquared() + EndColor.LengthSquared())))
             throw new InvalidDataException("Invalid emitter parameters.");
         _kernel = NodeCount == 0 ? null : new ParticleKernel(GetGraph());
+        UsesGpu = Simulation == ParticleSimulation.Gpu && CollisionLayers == 0 && !Node.Scene.Settings.PathTracing;
         _random = new Random(Seed);
         Emit(Burst);
     }
@@ -79,6 +86,7 @@ public sealed partial class ParticleEmitter : ScriptComponent
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
         if (_random == null || count == 0) return;
+        if (UsesGpu) { Record(0, count); return; }
         if (_particles.Length == 0) _particles = new Particle[Capacity];
         count = Math.Min(count, _particles.Length - _count);
         var pose = Node.World;
@@ -102,6 +110,12 @@ public sealed partial class ParticleEmitter : ScriptComponent
     public override void Update(in FrameTime time)
     {
         float dt = (float)time.DeltaSeconds;
+        if (UsesGpu)
+        {
+            int births = Births(time.DeltaSeconds);
+            if (dt > 0 || births > 0) Record(dt, births);
+            return;
+        }
         var own = Node.Get<Collider>();
         var origin = _samples.Length != 0 ? Node.World.Translation : default;
         for (int i = _count - 1; i >= 0; i--)
@@ -142,16 +156,29 @@ public sealed partial class ParticleEmitter : ScriptComponent
             }
             p.Position += delta;
         }
-        _fraction += time.DeltaSeconds * Rate;
-        if (_fraction >= 1)
-        {
-            Emit((int)Math.Min(_fraction, Capacity));
-            _fraction -= Math.Floor(_fraction);
-        }
+        Emit(Births(time.DeltaSeconds));
+    }
+
+    private int Births(double dt)
+    {
+        _fraction += dt * Rate;
+        if (_fraction < 1) return 0;
+        int count = (int)Math.Min(_fraction, Capacity);
+        _fraction -= Math.Floor(_fraction);
+        return count;
+    }
+
+    private void Record(float dt, int births)
+    {
+        if (Stream == null && births == 0) return;
+        Stream ??= new(this, _kernel);
+        if (!Stream.Push(dt, births)) Stream = null;
     }
 
     public override void Stop()
     {
+        Stream = null;
+        UsesGpu = false;
         _kernel = null;
         _samples = [];
         _particles = [];

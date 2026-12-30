@@ -16,8 +16,8 @@ public sealed unsafe partial class SceneRenderer
     private readonly record struct SkinJob(BufferSlice Input, BufferSlice Pose, BufferSlice Output, uint Vertices, uint Bones);
     private readonly List<SkinJob> _skins = [];
     private Pipeline _skinPipeline;
-    private PipelineLayout _skinLayout;
-    private DescriptorSetLayout _skinSet;
+    private PipelineLayout _meshComputeLayout;
+    private DescriptorSetLayout _meshComputeSet;
 
     /// <summary>Compute work and upload bytes for the last submitted scene. Unchanged poses reuse prior output.</summary>
     public SkinningStatistics LastSkinning { get; private set; }
@@ -56,7 +56,7 @@ public sealed unsafe partial class SceneRenderer
             LastSkinning.PaletteBytes + pose.Length, LastSkinning.SourceBytes + sourceBytes);
     }
 
-    private void CreateSkinPipeline()
+    private void CreateMeshLayout()
     {
         var bindings = stackalloc DescriptorSetLayoutBinding[3];
         for (uint i = 0; i < 3; i++) bindings[i] = new(i, DescriptorType.StorageBuffer, 1, ShaderStageFlags.ComputeBit);
@@ -64,57 +64,65 @@ public sealed unsafe partial class SceneRenderer
         {
             SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 3, PBindings = bindings,
         };
-        Check(_vk.CreateDescriptorSetLayout(_device, &layout, null, out _skinSet), "vkCreateDescriptorSetLayout");
-        var set = _skinSet;
+        Check(_vk.CreateDescriptorSetLayout(_device, &layout, null, out _meshComputeSet), "vkCreateDescriptorSetLayout");
+        var set = _meshComputeSet;
         var range = new PushConstantRange(ShaderStageFlags.ComputeBit, 0, 8);
         var info = new PipelineLayoutCreateInfo
         {
             SType = StructureType.PipelineLayoutCreateInfo, SetLayoutCount = 1, PSetLayouts = &set,
             PushConstantRangeCount = 1, PPushConstantRanges = &range,
         };
-        Check(_vk.CreatePipelineLayout(_device, &info, null, out _skinLayout), "vkCreatePipelineLayout");
-        _skinPipeline = VulkanPipeline.Compute(_context, _skinLayout, CoastRenderer.Kernel("Skin.comp"));
+        Check(_vk.CreatePipelineLayout(_device, &info, null, out _meshComputeLayout), "vkCreatePipelineLayout");
+    }
+
+    private void BindMeshCompute(RenderSlot slot, BufferSlice first, BufferSlice second, BufferSlice output, ulong outputBytes)
+    {
+        var cmd = slot.Command;
+        var buffers = stackalloc DescriptorBufferInfo[3];
+        var writes = stackalloc WriteDescriptorSet[3];
+        var set = slot.AllocateDescriptor(_meshComputeSet);
+        buffers[0] = new(first.Buffer, first.Offset, first.Size);
+        buffers[1] = new(second.Buffer, second.Offset, second.Size);
+        buffers[2] = new(output.Buffer, output.Offset, outputBytes);
+        for (uint i = 0; i < 3; i++)
+            writes[i] = new()
+            {
+                SType = StructureType.WriteDescriptorSet, DstSet = set, DstBinding = i, DescriptorCount = 1,
+                DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &buffers[i],
+            };
+        _vk.UpdateDescriptorSets(_device, 3, writes, 0, null);
+        _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _meshComputeLayout, 0, 1, &set, 0, null);
     }
 
     private void DispatchSkins(RenderSlot slot)
     {
-        if (_skinPipeline.Handle == 0) CreateSkinPipeline();
+        if (_meshComputeLayout.Handle == 0) CreateMeshLayout();
+        if (_skinPipeline.Handle == 0)
+            _skinPipeline = VulkanPipeline.Compute(_context, _meshComputeLayout, CoastRenderer.Kernel("Skin.comp"));
         var cmd = slot.Command;
         // The previous draw and compute pass may still be in flight on the graphics queue.
         TraceScene.Barrier(_vk, cmd, Stage.CopyBit | Stage.VertexInputBit | Stage.ComputeShaderBit,
             Access.TransferWriteBit | Access.VertexAttributeReadBit | Access.ShaderStorageWriteBit,
             Stage.ComputeShaderBit, Access.ShaderStorageReadBit | Access.ShaderStorageWriteBit);
         _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _skinPipeline);
-        var buffers = stackalloc DescriptorBufferInfo[3];
-        var writes = stackalloc WriteDescriptorSet[3];
         var constants = stackalloc uint[2];
         foreach (var job in _skins)
         {
-            var set = slot.AllocateDescriptor(_skinSet);
-            buffers[0] = new(job.Input.Buffer, job.Input.Offset, job.Input.Size);
-            buffers[1] = new(job.Pose.Buffer, job.Pose.Offset, job.Pose.Size);
-            buffers[2] = new(job.Output.Buffer, job.Output.Offset, job.Vertices * 32UL);
-            for (uint i = 0; i < 3; i++)
-                writes[i] = new()
-                {
-                    SType = StructureType.WriteDescriptorSet, DstSet = set, DstBinding = i, DescriptorCount = 1,
-                    DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &buffers[i],
-                };
-            _vk.UpdateDescriptorSets(_device, 3, writes, 0, null);
-            _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _skinLayout, 0, 1, &set, 0, null);
+            BindMeshCompute(slot, job.Input, job.Pose, job.Output, job.Vertices * 32UL);
             constants[0] = job.Vertices;
             constants[1] = job.Bones;
-            _vk.CmdPushConstants(cmd, _skinLayout, ShaderStageFlags.ComputeBit, 0, 8, constants);
+            _vk.CmdPushConstants(cmd, _meshComputeLayout, ShaderStageFlags.ComputeBit, 0, 8, constants);
             _vk.CmdDispatch(cmd, (job.Vertices + 63) / 64, 1, 1);
         }
         TraceScene.Barrier(_vk, cmd, Stage.ComputeShaderBit, Access.ShaderStorageWriteBit,
             Stage.VertexInputBit, Access.VertexAttributeReadBit);
     }
 
-    private void ReleaseSkinPipeline()
+    private void ReleaseMeshKernels()
     {
         if (_skinPipeline.Handle != 0) _vk.DestroyPipeline(_device, _skinPipeline, null);
-        if (_skinLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, _skinLayout, null);
-        if (_skinSet.Handle != 0) _vk.DestroyDescriptorSetLayout(_device, _skinSet, null);
+        if (_particlePipeline.Handle != 0) _vk.DestroyPipeline(_device, _particlePipeline, null);
+        if (_meshComputeLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, _meshComputeLayout, null);
+        if (_meshComputeSet.Handle != 0) _vk.DestroyDescriptorSetLayout(_device, _meshComputeSet, null);
     }
 }

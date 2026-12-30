@@ -35,7 +35,8 @@ public sealed unsafe partial class SceneRenderer
                 frame.TraceObjects.Count > 0 && owner.SupportsPathTracing ? RenderPath.PathTracing : RenderPath.Forward;
             var features = frame.Coast != null ? CoastFeatures.From(frame, owner.SupportsPathTracing) : default;
             var layout = new CameraLayout(path, features, (int)size.Width, (int)size.Height, format, output, false,
-                frame.Pipeline.Revision, frame.Overlays.Count != 0, frame.Skins.Count != 0, frame.ViewCount > 1);
+                frame.Pipeline.Revision, frame.Overlays.Count != 0, frame.Skins.Count != 0, frame.ViewCount > 1,
+                frame.ParticleBatches.Count != 0);
             if (_pipeline != frame.Pipeline || _normal?.Layout != layout)
             {
                 _normal = layout.Record(frame.Pipeline);
@@ -100,6 +101,7 @@ public sealed unsafe partial class SceneRenderer
         {
             if (owner._skins.Count > 0) owner.DispatchSkins(Slot);
         }
+        public void ParticleSimulation() => owner.DispatchParticles(Slot);
         public void Forward() => owner.Forward(Slot, Frame, Target, _depth!.View, _extent);
         public void Trace() => owner._tracer!.Draw(Slot.Command, Frame, Target, _extent, owner._serial);
         public void Canvas() => owner.CompositeCanvases(Slot, Frame, Target, _extent, Graph.Layout.Format, _depth);

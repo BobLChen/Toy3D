@@ -66,12 +66,18 @@ public sealed partial class CameraGraph
         _graph.Import("geometry");
         _graph.Import("textures");
         bool skin = _layout.Skinning && !IsHistoryPresentation;
+        bool particles = _layout.ParticleSimulation && !IsHistoryPresentation;
+        string meshes = particles ? "mesh geometry" : "geometry";
+        if (particles) _graph.Import(meshes);
         if (skin) _graph.Import("bind geometry");
         Add("Upload", new(Stage.AllTransferBit, static c => c.Upload(), UsesScene: true),
-            new(skin ? "bind geometry" : "geometry", State.TransferDestination), new("textures", State.TransferDestination));
+            new(skin ? "bind geometry" : meshes, State.TransferDestination), new("textures", State.TransferDestination));
         if (skin)
             Add("Skinning", new(Stage.ComputeShaderBit, static c => c.Skinning()),
-                new("bind geometry", State.StorageRead), new("geometry", State.StorageWrite));
+                new("bind geometry", State.StorageRead), new(meshes, State.StorageWrite));
+        if (particles)
+            Add("Particle simulation", new(Stage.ComputeShaderBit, static c => c.ParticleSimulation()),
+                new(meshes, State.StorageRead), new("geometry", State.StorageWrite));
         if (Path == RenderPath.Realtime && !IsHistoryPresentation)
         {
             RecordRealtime(_layout.Features, color.Name);

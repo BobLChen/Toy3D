@@ -7,7 +7,7 @@ namespace Toy3D.Rendering;
 
 internal readonly record struct CameraLayout(RenderPath Path, CoastFeatures Features, int Width, int Height,
     Format Format, ResourceState Output, bool History, ulong Revision, bool Canvas = false, bool Skinning = false,
-    bool Composite = false)
+    bool Composite = false, bool ParticleSimulation = false)
 {
     public CompiledCameraGraph Record(RenderPipeline pipeline)
     {

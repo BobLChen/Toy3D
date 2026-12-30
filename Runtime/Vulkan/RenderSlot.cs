@@ -225,7 +225,7 @@ internal sealed unsafe partial class RenderSlot : IDisposable
     private double Elapsed(ulong start, ulong end) =>
         (unchecked(end - start) & (ulong.MaxValue >> (64 - (int)_validBits))) * (double)_period / 1_000_000;
 
-    public void Begin(int batches, bool profile, int canvasDraws = 0, int skins = 0)
+    public void Begin(int batches, bool profile, int canvasDraws = 0, int computeSets = 0)
     {
         _profile = profile;
         _count = 0;
@@ -240,8 +240,8 @@ internal sealed unsafe partial class RenderSlot : IDisposable
             _timings = new RenderPassTiming[PassLimit];
         }
         _sets.Clear();
-        batches = checked(batches + 2 * canvasDraws + skins);
-        int storage = checked(canvasDraws + 3 * skins);
+        batches = checked(batches + 2 * canvasDraws + computeSets);
+        int storage = checked(canvasDraws + 3 * computeSets);
         if (_capacity < batches || _storageCapacity < storage)
         {
             if (_descriptors.Handle != 0) _vk.DestroyDescriptorPool(_device, _descriptors, null);
