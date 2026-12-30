@@ -44,8 +44,8 @@ void main()
         return;
     }
     bool spray=id<SPRAY_COUNT;
-    bool rain=scene.counts.w==1.0;
-    float intensity=scene.sky.w/max(1.0,scene.counts.w);
+    float intensity=scene.sky.w;
+    bool rain=float(id-SPRAY_COUNT)<float(GPU_COUNT-SPRAY_COUNT)*scene.precipitation.x;
     if (spray ? scene.fx.x==0.0 || scene.sea.x<-1000.0 :
         scene.counts.w==0.0 || float(id-SPRAY_COUNT)>=float(GPU_COUNT-SPRAY_COUNT)*intensity) return;
     uint idx=PARTICLE_BASE+id*2u;
@@ -55,6 +55,7 @@ void main()
     float dt=scene.origin.w;
     vec3 eye=scene.eyeTime.xyz;
     bool spawn=scene.jitter.w>0.0 || particle.w>=1.0 || velocity.w<=0.0;
+    if (!spray && (rain!=(velocity.w<4.0))) spawn=true;
     if (!spray && (particle.y<eye.y-12.0 || length(particle.xz-eye.xz)>30.0)) spawn=true;
     if (spawn)
     {

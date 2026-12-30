@@ -45,8 +45,55 @@ public sealed class SunAndSky : Component
     [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float CloudCover { get; set; } = 0.46f;
     [EngineProperty(Minimum = 0, Maximum = 5, Step = 0.01)] public float Haze { get; set; } = 0.6f;
     [EngineProperty(Minimum = 0, Maximum = 5, Step = 0.01)] public float HeightFog { get; set; } = 0.65f;
-    [EngineProperty] public Weather Weather { get; set; }
+    [EngineProperty(Minimum = 0, Maximum = 5, Step = 0.01)] public float VolumeDensity { get; set; } = 0.7f;
+    [EngineProperty(Minimum = 4, Maximum = 96)] public int CloudSteps { get; set; } = 24;
+    [EngineProperty(Minimum = 4, Maximum = 96)] public int FogSteps { get; set; } = 16;
+    [EngineProperty] public Weather Weather { get => field; set { field = value; _duration = 0; } }
     [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float Intensity { get; set; } = 0.8f;
+
+    private double _start, _duration;
+    private Vector2 _from;
+
+    /// <summary>Start a rain/snow crossfade on the simulation clock. Retargeting preserves current precipitation.</summary>
+    public void ChangeWeather(Weather target, float intensity, double seconds, double now)
+    {
+        if (!Enum.IsDefined(target)) throw new ArgumentOutOfRangeException(nameof(target));
+        if (!float.IsFinite(intensity) || intensity is < 0 or > 1) throw new ArgumentOutOfRangeException(nameof(intensity));
+        if (!double.IsFinite(seconds) || seconds < 0) throw new ArgumentOutOfRangeException(nameof(seconds));
+        _from = PrecipitationAt(now);
+        Weather = target;
+        Intensity = intensity;
+        _start = now;
+        _duration = seconds;
+    }
+
+    /// <summary>Rain and snow fractions at Coast.Elapsed, independent of frame rate and viewport rebuilds.</summary>
+    public Vector2 PrecipitationAt(double elapsed)
+    {
+        if (!double.IsFinite(elapsed) || elapsed < 0) throw new ArgumentOutOfRangeException(nameof(elapsed));
+        float amount = float.IsFinite(Intensity) ? Math.Clamp(Intensity, 0, 1) : 0;
+        var target = Weather switch
+        {
+            Weather.Rain => new Vector2(amount, 0),
+            Weather.Snow => new Vector2(0, amount),
+            _ => Vector2.Zero,
+        };
+        if (_duration <= 0) return target;
+        float t = (float)Math.Clamp((elapsed - _start) / _duration, 0, 1);
+        return Vector2.Lerp(_from, target, t * t * (3 - 2 * t));
+    }
+
+    public Vector4 SunAt(double elapsed, bool cycle)
+    {
+        if (!double.IsFinite(elapsed) || elapsed < 0) throw new ArgumentOutOfRangeException(nameof(elapsed));
+        double hour = Hour;
+        if (cycle && DayLengthSeconds > 0) hour += elapsed % DayLengthSeconds / DayLengthSeconds * 24;
+        hour = (hour % 24 + 24) % 24;
+        double altitude = 1.12 * Math.Sin((hour - 6) * Math.PI / 12);
+        double azimuth = Azimuth * Math.PI / 180 + (hour - 17.2) * Math.PI / 12;
+        return new((float)(Math.Sin(azimuth) * Math.Cos(altitude)), (float)Math.Sin(altitude),
+            (float)(-Math.Cos(azimuth) * Math.Cos(altitude)), (float)hour);
+    }
 }
 
 [EngineType("CoastLighting")]

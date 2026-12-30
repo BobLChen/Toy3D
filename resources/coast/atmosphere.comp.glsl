@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
 #include "shadow.glsl"
+#include "scattering.glsl"
 layout(local_size_x=8,local_size_y=8) in;
 
 float noise3(vec3 p)
@@ -24,23 +25,29 @@ float density(vec3 p)
     return saturate((n-threshold)*6.0)*smoothstep(0.0,0.22,h)*(1.0-smoothstep(0.36,1.0,h));
 }
 
-vec3 clouds(vec3 eye,vec3 ray,vec3 light,vec3 background,float dither,float limit)
+vec3 clouds(vec3 eye,vec3 ray,vec3 light,vec3 background,float dither,float limit,out float opacityTotal,out float samples)
 {
-    if (abs(ray.y)<0.04 || scene.sky.x==0.0) return background;
-    float t0 = (640.0-eye.y)/ray.y;
-    float t1 = (1050.0-eye.y)/ray.y;
+    opacityTotal=0.0;
+    samples=0.0;
+    if (!enabled(F_RayMarching) || !enabled(F_VolumetricCloud) || scene.sky.x==0.0) return background;
+    if (abs(ray.y)<1e-5 && (eye.y<640.0 || eye.y>1050.0)) return background;
+    float dy=abs(ray.y)<1e-5 ? 1e-5 : ray.y;
+    float t0 = (640.0-eye.y)/dy;
+    float t1 = (1050.0-eye.y)/dy;
     float start = max(0.0,min(t0,t1));
     float end = min(max(t0,t1),limit);
     if (start>=end) return background;
-    float stepLength = (end-start)/24.0;
+    int steps=int(scene.atmosphere.y);
+    float stepLength = (end-start)/float(steps);
     float transmission = 1.0;
     vec3 sum = vec3(0);
     float cosine = max(0.0,dot(ray,light));
     float scattering = 0.175 + 0.31*pow(cosine,7.0) + 0.53*pow(cosine,63.0);
     vec3 ambient = skyLookup(vec3(0.15,0.96,0.19))*0.61;
-    for (int i=0;i<24;i++)
+    for (int i=0;i<steps;i++)
     {
         vec3 p = eye+ray*(start+stepLength*(dither+i));
+        samples+=1.0;
         float d = density(p);
         if (d<0.004) continue;
         float opacity = 1.0-exp(-0.024*d*stepLength);
@@ -52,7 +59,9 @@ vec3 clouds(vec3 eye,vec3 ray,vec3 light,vec3 background,float dither,float limi
         transmission *= 1.0-opacity;
         if (transmission<0.01) break;
     }
-    return mix(background,sum+background*transmission,smoothstep(0.05,0.28,abs(ray.y)));
+    float fade=eye.y>=640.0 && eye.y<=1050.0 ? 1.0 : smoothstep(0.05,0.28,abs(ray.y));
+    opacityTotal=fade*(1.0-transmission);
+    return mix(background,sum+background*transmission,fade);
 }
 
 // Integrate a narrow rotating cone at the closest approach of the eye ray and the beam.
@@ -81,38 +90,81 @@ void main()
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(p,ivec2(scene.size.xy)))) return;
     vec4 s = imageLoad(waterColor,p);
-    if (scene.counts.y==0.0 && scene.eyeTime.y>scene.sea.x)
+    bool debug=scene.counts.y==14.0;
+    if (scene.counts.y!=0.0 && !debug) { imageStore(fogColor,p,s); return; }
+    vec2 uv=(vec2(p)+0.5)/scene.size.xy;
+    vec3 dir=rayAt(uv);
+    vec3 eye=scene.eyeTime.xyz;
+    vec3 light=scene.sun.y>=0.0 ? scene.sun.xyz : -scene.sun.xyz;
+    if (inspecting(F_AtmosphericScattering)||inspecting(F_Rayleigh)||inspecting(F_Mie))
+        s.rgb=skyLookup(dir);
+    else if (inspecting(F_DayNight))
     {
-        vec2 uv = (vec2(p)+0.5)/scene.size.xy;
-        vec3 dir = rayAt(uv);
-        vec3 eye = scene.eyeTime.xyz;
-        vec3 light = scene.sun.y>=0.0 ? scene.sun.xyz : -scene.sun.xyz;
-        float dither = hash(vec2(p)+(scene.options.x==0.0 ? 0.0 : scene.jitter.z));
-        s.rgb = clouds(eye+scene.origin.xyz,dir,light,s.rgb,dither,s.a);
-        float lengthInFog = min(1400.0,s.a);
-        float stepLength = lengthInFog/12.0;
-        float transmittance=1.0, sunlight=0.0;
-        for (int i=0;i<12;i++)
+        vec3 color=skyLookup(dir);
+        float sun=pow(saturate(dot(dir,scene.sun.xyz)),128.0);
+        float moon=pow(saturate(dot(dir,-scene.sun.xyz)),128.0);
+        s.rgb=color*0.32+vec3(1,0.56,0.14)*sun+vec3(0.15,0.33,1)*moon;
+        // The lower strip shows the entire day and a live time marker.
+        if (uv.y>0.86)
         {
-            vec3 q = eye + dir*(i+dither)*stepLength;
-            float mist = exp(-max(0.0,q.y)*0.028) * (0.0027*scene.sky.z+0.0035*min(1.0,scene.sky.w));
-            mist *= 0.73 + noise3((q+scene.origin.xyz)*0.032)*0.57;
-            float opacity = 1.0-exp(-stepLength*mist);
-            int layer = cascade(q);
-            float vis = 1.0;
+            float altitude=sin(1.12*sin((uv.x-0.25)*2.0*PI));
+            s.rgb=mix(vec3(0.045,0.102,0.26),vec3(1,0.61,0.16),smoothstep(-0.09,0.22,altitude));
+            if (abs(uv.x-scene.sun.w/24.0)*scene.size.x<1.5) s.rgb=vec3(1);
+            if (!enabled(F_DayNight)) s.rgb=vec3(dot(s.rgb,LUMA));
+        }
+    }
+    else if (inspecting(F_Weather))
+    {
+        float slope=readZ(uv)==1.0 ? 0.0 : saturate(texelFetch(normalMap,p,0).y);
+        s.rgb=vec3(scene.precipitation.y,slope*(scene.precipitation.x+scene.precipitation.y),scene.precipitation.x);
+    }
+    else if (eye.y>scene.sea.x)
+    {
+        float dither=debug ? 0.5 : hash(vec2(p)+(scene.options.x==0.0 ? 0.0 : scene.jitter.z));
+        float cloudOpacity, cloudSteps;
+        s.rgb=clouds(eye+scene.origin.xyz,dir,light,s.rgb,dither,s.a,cloudOpacity,cloudSteps);
+        float distance=min(1400.0,s.a);
+        float mist=enabled(F_HeightFog) ? 0.00185*scene.sky.z+0.0018*scene.sky.w : 0.0;
+        float heightDepth=mist*columnDensity(eye.y,dir.y,distance,1.0/0.028);
+        float densityScale=enabled(F_RayMarching) && enabled(F_VolumetricFog) ?
+            0.00082*scene.atmosphere.x+0.0017*scene.sky.w : 0.0;
+        float transmittance=1.0, sunlight=0.0, samples=0.0;
+        int steps=int(scene.atmosphere.z);
+        float stepLength=distance/float(steps);
+        if (densityScale>0.0)
+        for (int i=0;i<steps;i++)
+        {
+            vec3 q=eye+dir*(i+dither)*stepLength;
+            samples+=1.0;
+            float extinction=densityScale*exp(-max(0.0,q.y)*0.028);
+            if (extinction*stepLength<0.000001) continue;
+            extinction*=0.48+noise3((q+scene.origin.xyz)*0.032)*1.04;
+            float opacity=1.0-exp(-stepLength*extinction);
+            int layer=cascade(q);
+            float vis=1.0;
             if (layer>=0)
             {
-                vec3 l = (scene.lightVP[layer]*vec4(q,1)).xyz;
-                float z = texelFetch(shadows,ivec2((l.xy*0.5+0.5+vec2(layer,0))*1024.0),0).r;
-                vis = step(l.z-0.00007,z);
+                vec3 l=(scene.lightVP[layer]*vec4(q,1)).xyz;
+                float z=texelFetch(shadows,ivec2((l.xy*0.5+0.5+vec2(layer,0))*1024.0),0).r;
+                vis=step(l.z-0.00007,z);
             }
-            sunlight += transmittance*vis*opacity;
-            transmittance *= 1.0-opacity;
+            sunlight+=transmittance*vis*opacity;
+            transmittance*=1.0-opacity;
+            if (transmittance<0.005) break;
         }
-        float phase = pow(saturate(dot(dir,light)),8.0);
-        vec3 haze = skyLookup(normalize(vec3(dir.x,0.085,dir.z)))*0.61;
-        s.rgb = s.rgb*transmittance + haze*(1.0-transmittance) + keyLight()*(0.022+0.06*phase)*sunlight;
-        s.rgb += beaconLight(eye,dir,s.a);
+        float mu=dot(dir,light);
+        float phase=pow(saturate(mu),8.0);
+        vec3 haze=skyLookup(normalize(vec3(dir.x,0.085,dir.z)))*0.61;
+        float heightT=exp(-heightDepth);
+        float totalT=heightT*transmittance;
+        s.rgb=s.rgb*totalT+haze*(1.0-totalT)+keyLight()*(0.022+0.06*phase)*
+            (sunlight*heightT+0.55*(1.0-heightT));
+        if (densityScale>0.0) s.rgb+=beaconLight(eye,dir,s.a);
+        if (inspecting(F_VolumetricCloud)) s.rgb=vec3(cloudOpacity);
+        if (inspecting(F_HeightFog)) s.rgb=vec3(1.0-heightT);
+        if (inspecting(F_VolumetricFog)) s.rgb=vec3(1.0-transmittance,sunlight,1.0-transmittance-sunlight);
+        if (inspecting(F_RayMarching)) s.rgb=vec3(cloudSteps/96.0,samples/96.0,(cloudOpacity+1.0-transmittance)*0.5);
     }
-    imageStore(fogColor,p,s);
+    else if (debug) s.rgb=vec3(0);
+    imageStore(fogColor,p,vec4(max(s.rgb,vec3(0)),s.a));
 }

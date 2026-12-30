@@ -62,7 +62,8 @@
 - [屏幕空间采样](../../resources/coast/indirect.comp.glsl) 按米计算半径。SSAO 计算近邻遮挡，HBAO 积分双向地平线上升角，GTAO 积分法线投影切片的可见弧。SSGI 根据两端法线、屏幕边界和连线深度拒绝贡献，和光追间接光在远处交接。[双边滤波](../../resources/coast/screen.comp.glsl) 复用稍后存放雾的 RGBA16F 图像。SSR 检查深度、厚度及命中法线，向边界与粗糙表面衰减。屏外信息仍依赖环境光。
 - 在 Materials & light、Shadows 和 Ambient occlusion 分组选择 Debug 可临时预览一种方法。SSGI 视图用 log₂(1 + 32 × 辐亮度) 显示暗部。SSR 的水面青色表示命中置信度。光追视图红、绿、蓝分别表示太阳遮挡、环境遮挡与间接光。
 - [混合光追](../Vulkan/CoastRenderer.Rays.cs) 按需构建 BLAS/TLAS，计算着色器复用地形和植物顶点生成逻辑。光追包含近两级地形、岩石、近树、灯塔和场景网格。草叶、远树卡片和海面不进入加速结构，透明裁剪使用不透明近似。[rayQuery](../../resources/coast/rays.comp.glsl) 计算近场太阳阴影、半径可调的 RTAO 和 1 至 4 次余弦加权漫反射。70 至 84 米的阴影逐渐回到级联图，90 至 110 米衰减光追间接光和遮蔽。分区或网格改变时会同步并重建，快速飞行可能出现耗时尖峰。
-- [天空](../../resources/coast/sky.comp.glsl) 积分 Rayleigh 和 Mie 散射，生成 256×128 的环境图。[大气](../../resources/coast/atmosphere.comp.glsl) 对云层和高度雾做光线步进，包含沿光源方向的云密度采样、级联遮挡和夜间旋转灯束。
+- [天空](../../resources/coast/sky.comp.glsl) 沿视线和太阳方向分别积分 32 和 12 步，分别计算 Rayleigh 和 Mie 散射。地球遮挡使用射线与球的交点。[大气](../../resources/coast/atmosphere.comp.glsl) 在 640 至 1050 米层内采样云，体积雾逐步计算遮挡及消光。两者独立调整 4 至 96 步并可提前结束。高度雾使用指数分布解析积分。关闭 Ray Marching 保留解析天空近似和高度雾。
+- `SunAndSky.SunAt` 接受经过秒数和循环开关。Day Length Seconds 表示完整一日的模拟用时，零表示固定时刻。方向在午夜连续，Hour 是初始小时。直接设置 Weather 和 Intensity 立即切换天气。脚本调用 `sky.ChangeWeather(Weather.Snow, 0.8f, 5, coast.Elapsed)` 用五秒过渡到八成降雪。降雨和降雪的权重在模拟时钟上插值，暂停时保持不变。中途改变目标时从当前混合值重新过渡。保存的场景包含目标天气和强度，运行中的过渡进度仅在内存中保留。
 - [海洋](../../resources/coast/fft.comp.glsl) 从 Phillips 频谱演化复振幅，使用两趟 128 点逆 FFT 得到周期波场。[海面通道](../../resources/coast/ocean.comp.glsl) 叠加 Gerstner 波，计算水面交点、菲涅耳、屏幕反射、折射、深度吸收、岸边与波峰泡沫。水下使用折射、全反射近似和分通道吸收。水面交点使用固定次数迭代，极端视角或高波幅下精度有限。
 
 ### 特效和时域重建

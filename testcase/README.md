@@ -10,6 +10,8 @@
 
 [VisibilityCases](Rendering/VisibilityCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --visibility` 检查图调度、开关序列化、实际深度和间接命令。可在参数末尾附加一个新的空目录，导出诊断图。用 `dotnet run --project Editor -c Release -- --project (Resolve-Path Examples/Headland).Path --smoke-test` 验证 Inspector、撤销、缩放与播放。
 
+[AtmosphereCases](Rendering/AtmosphereCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --atmosphere` 验证昼夜周期、暂停、天气交叉过渡、散射分量、水平高度雾和云雾采样误差。可追加空目录导出画面。
+
 [LightingCases](Rendering/LightingCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --lighting` 核对 GPU 材质参数、网格运动、GGX 响应、天空预积分、滤波半径、光追反弹及镜头外遮挡物。可追加空目录导出调试图。没有硬件支持时跳过光追读回。
 
 [TerrainCases](Rendering/TerrainCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --terrain` 检查分区覆盖、粗细接缝、流送取消、导入高度页与损坏回退、植被密度、PVS 和 GPU 调试视图。可追加空目录导出画面。

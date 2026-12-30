@@ -52,7 +52,7 @@ internal sealed unsafe partial class CoastRenderer
         public Vector4 EyeTime, Sun, Origin, Size, Jitter, Sky, Lighting, Sea, Lens, Post, Style, Options, Wind, Fx, Counts;
         public uint Low, Mid, High, Reserved;
         public uint Debug, Mip, Paths, Passes;
-        public Vector4 Streaming, LightParameters;
+        public Vector4 Streaming, LightParameters, Atmosphere, Precipitation;
     }
 
     public static Extent2D InternalSize(CoastFrame frame, Extent2D display)
@@ -308,18 +308,17 @@ internal sealed unsafe partial class CoastRenderer
         var localEye = eye - origin;
         float time = world.Seconds;
         float dt = _initialized ? Math.Clamp(time - _lastTime, 0, 0.1f) : 0;
-        float hour = sky.Hour + (coast.On(RenderFeature.DayNight) && sky.DayLengthSeconds > 0 ? (float)world.Elapsed * 24 / sky.DayLengthSeconds : 0);
-        float altitude = 1.12f * MathF.Sin((hour - 6) * MathF.PI / 12);
-        float azimuth = float.DegreesToRadians(sky.Azimuth) + (hour - 17.2f) * 0.11f;
-        var sun = new Vector3(MathF.Sin(azimuth) * MathF.Cos(altitude), MathF.Sin(altitude),
-            -MathF.Cos(azimuth) * MathF.Cos(altitude));
+        var solar = sky.SunAt(world.Elapsed, coast.On(RenderFeature.DayNight));
+        var sun = new Vector3(solar.X, solar.Y, solar.Z);
+        var rainSnow = coast.On(RenderFeature.Weather) ? sky.PrecipitationAt(world.Elapsed) : default;
+        var weather = rainSnow == default ? Weather.Clear : rainSnow.X >= rainSnow.Y ? Weather.Rain : Weather.Snow;
         var lighting = coast.Lighting;
         bool hardware = _context.SupportsPathTracing && coast.Rays;
         var ao = coast.SelectOcclusion(hardware);
         var shadows = coast.SelectShadow(hardware);
         var ocean = coast.Ocean;
         var fx = coast.Effects;
-        if (fx != null || sky.Weather != Weather.Clear)
+        if (fx != null || weather != Weather.Clear)
         {
             if (_atlasSeed != world.Seed)
             {
@@ -339,12 +338,12 @@ internal sealed unsafe partial class CoastRenderer
         var lightKey = (ao, shadows, hardware && coast.RayGI, coast.ScreenGI, coast.Ibl, coast.Reflections,
             lighting.OcclusionRadius, lighting.SunRadius, lighting.FilterRadius, lighting.DiffuseBounces);
         _reset = lightKey != _lastLight || !_initialized || _worldChanged || time < _lastTime || coast.Reconstruction != _lastMode ||
-            world.View != _lastView || sky.Weather != _weather || world.DebugFeature != _debug || world.DisabledMask != _disabled;
+            world.View != _lastView || weather != _weather || world.DebugFeature != _debug || world.DisabledMask != _disabled;
         _lastLight = lightKey;
         _debug = world.DebugFeature;
         _disabled = world.DisabledMask;
         _settleFrames = _reset || vp != _previous ? 1 : Math.Min(_settleFrames + 1, 16);
-        _weather = sky.Weather;
+        _weather = weather;
         _lastMode = coast.Reconstruction;
         _lastView = world.View;
         _jitter = jitter;
@@ -358,10 +357,13 @@ internal sealed unsafe partial class CoastRenderer
         {
             VP = current, Inverse = inverse, Previous = previous,
             Light0 = Light(24), Light1 = Light(90), Light2 = Light(380),
-            EyeTime = new(localEye, time), Sun = new(sun, hour),
+            EyeTime = new(localEye, time), Sun = solar,
             Origin = new(origin, dt), Size = new(_size.Width, _size.Height, _display.Width, _display.Height),
             Jitter = new(jitter, _frame % 65536, _reset ? 1 : 0),
-            Sky = new(sky.CloudCover, sky.Haze, sky.HeightFog, (int)sky.Weather * sky.Intensity),
+            Sky = new(sky.CloudCover, sky.Haze, sky.HeightFog, rainSnow.X + rainSnow.Y),
+            Precipitation = new(rainSnow, 0, 0),
+            Atmosphere = new(Math.Clamp(sky.VolumeDensity, 0, 5), Math.Clamp(sky.CloudSteps, 4, 96),
+                Math.Clamp(sky.FogSteps, 4, 96), 0),
             Lighting = new((int)ao, (int)shadows, coast.ScreenGI ? 1 : 0,
                 (coast.Reflections ? 1 : 0) + (coast.Ibl ? 2 : 0) + (hardware && coast.RayGI ? 4 : 0)),
             Sea = new(ocean?.Level ?? -10000, ocean?.Swell ?? 0, ocean?.Foam ?? 0,
@@ -372,7 +374,7 @@ internal sealed unsafe partial class CoastRenderer
             Options = new((int)coast.Reconstruction, film.AutoExposure ? 1 : 0, film.Dither ? 1 : 0, film.Grade ? 1 : 0),
             Wind = new(fx?.Wind ?? default, fx?.Distortion ?? 0, fx?.Dissolve ?? 0),
             Fx = new(fx?.Spray == true ? 1 : 0, fx?.Embers == true ? 1 : 0, _graph.Features.Smoke ? 1 : 0, fx?.Trails == true ? 1 : 0),
-            Counts = new(_world.Items.Count, DiagnosticView(world), coast.Cull ? 1 : 0, (int)sky.Weather),
+            Counts = new(_world.Items.Count, DiagnosticView(world), coast.Cull ? 1 : 0, (int)weather),
             Low = (uint)_disabled, Mid = (uint)(_disabled >> 32), High = (uint)(_disabled >> 64),
             Debug = (uint)_debug, Mip = (uint)Math.Clamp(world.DepthMip, 0, _pyramid.Length - 1),
             Paths = (MeshActive ? 1u : 0u) | (RateActive ? 2u : 0u) | (hardware ? 4u : 0u),
@@ -414,6 +416,8 @@ internal sealed unsafe partial class CoastRenderer
         RenderFeature.CSM => (int)CoastView.Cascades,
         RenderFeature.RayTracing or RenderFeature.PBR or RenderFeature.IBL or RenderFeature.PCF or RenderFeature.PCSS or
             RenderFeature.VSM or RenderFeature.RayTracedShadow => 13,
+        >= RenderFeature.AtmosphericScattering and <= RenderFeature.RayMarching or RenderFeature.DayNight or
+            RenderFeature.Weather => 14,
         RenderFeature.HiZ => (int)CoastView.HiZ,
         RenderFeature.WorldPartition or RenderFeature.WorldStreaming or RenderFeature.FloatingOrigin or RenderFeature.PVS or
             RenderFeature.Heightmap or RenderFeature.TerrainLOD or RenderFeature.GeometryClipmap or RenderFeature.VirtualTexture or

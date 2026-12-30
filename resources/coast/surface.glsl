@@ -87,15 +87,15 @@ void main()
         }
         roughness = tint.a > 0.4 || albedo.g > albedo.r ? 0.18 : 0.59;
     }
-    if (scene.counts.w == 2.0)
+    if (scene.precipitation.y > 0.0)
     {
-        float snow = smoothstep(0.45,0.91,n.y + noise2(world.xz * 2.7) * 0.23) * saturate(scene.sky.w * 0.5);
+        float snow = smoothstep(0.45,0.91,n.y + noise2(world.xz * 2.7) * 0.23) * scene.precipitation.y;
         albedo = mix(albedo,vec3(0.86,0.9,0.95),snow);
     }
-    if (scene.counts.w == 1.0)
+    if (scene.precipitation.x > 0.0)
     {
-        roughness = mix(roughness,0.115,scene.sky.w * saturate(n.y));
-        albedo *= 1.0 - 0.35 * scene.sky.w;
+        roughness = mix(roughness,0.115,scene.precipitation.x * saturate(n.y));
+        albedo *= 1.0 - 0.35 * scene.precipitation.x;
     }
     albedoRoughness = vec4(albedo,roughness);
     normalMetal = vec4(n,metal);

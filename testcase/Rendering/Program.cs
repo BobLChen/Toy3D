@@ -16,6 +16,13 @@ if (args is ["--gallery", var directory])
     return;
 }
 
+if (args is ["--atmosphere"] or ["--atmosphere", _])
+{
+    Measure("Daylight and weather transitions", AtmosphereCases.Clock);
+    Measure("Atmosphere readback", () => AtmosphereCases.Gpu(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--lighting"] or ["--lighting", _])
 {
     Measure("Material and light readback", () => LightingCases.Run(args.Length == 2 ? args[1] : null));

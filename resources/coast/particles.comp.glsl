@@ -69,7 +69,7 @@ void main()
                 color=sprite.rgb*(0.12+keyLight()*0.3);
             }
             else if (id<GPU_COUNT)
-                color=scene.counts.w==1.0 ? vec3(0.42,0.54,0.66) : vec3(1.42,1.53,1.87);
+                color=float(id-SPRAY_COUNT)<float(GPU_COUNT-SPRAY_COUNT)*scene.precipitation.x ? vec3(0.42,0.54,0.66) : vec3(1.42,1.53,1.87);
             else color=vec3(6,1.5,0.32);
             blend(sum,transmittance,color,alpha,shape.w);
         }

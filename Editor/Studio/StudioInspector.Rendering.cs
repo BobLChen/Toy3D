@@ -18,6 +18,8 @@ internal sealed partial class StudioInspector
         ("Materials & light", [PBR, IBL, RayTracing, GI, SSGI, SSR]),
         ("Shadows", [CSM, PCF, PCSS, VSM, RayTracedShadow]),
         ("Ambient occlusion", [SSAO, HBAO, GTAO, RTAO]),
+        ("Atmosphere & weather", [AtmosphericScattering, Rayleigh, Mie, VolumetricCloud, VolumetricFog,
+            HeightFog, RayMarching, DayNight, RenderFeature.Weather]),
     ];
 
     private void Rendering(StackPanel body, Coast world)
@@ -114,6 +116,10 @@ internal sealed partial class StudioInspector
             group.Children.Add(Note("Select one method. Debug previews a method without changing the selection."));
         if (_renderGroup is 3 or 4 or 5 && !world.IsEnabled(RayTracing))
             group.Children.Add(Note("Hardware rays disabled. Ray GI is off. Shadows and AO fall back to raster methods."));
+        if (_renderGroup == 6 && !world.IsEnabled(RayMarching))
+            group.Children.Add(Note("Clouds and volumetric fog require ray marching. Sky and height fog use analytic integration."));
+        if (_renderGroup == 6 && !world.IsEnabled(AtmosphericScattering))
+            group.Children.Add(Note("Enable atmospheric scattering to show the Rayleigh and Mie contributions."));
         if (!world.IsEnabled(GPUDriven))
             group.Children.Add(Note("CPU draws active. Occlusion culling requires GPU driven draws."));
 
@@ -164,6 +170,15 @@ internal sealed partial class StudioInspector
         RayTracedShadow => "White lit, black blocked. Blends to shadow maps at 70 to 84 m.",
         SSAO or HBAO or GTAO or RTAO => "White open, black occluded. Occlusion Radius is in metres.",
         SSR => "Reflected scene radiance on solids. Cyan indicates ocean hit confidence. Black means no hit.",
+        AtmosphericScattering => "Combined sky scattering. Rayleigh and Mie views isolate each contribution.",
+        Rayleigh => "Radiance scattered by molecules along the viewing direction.",
+        Mie => "Aerosol scattering. Adjust Haze to control its density.",
+        VolumetricCloud => "Cloud opacity from the camera to the first surface.",
+        HeightFog => "Opacity of the exponential height layer.",
+        VolumetricFog => "Red total opacity, green sunlit fog, blue shadowed fog.",
+        RayMarching => "Red cloud steps, green fog steps relative to 96 samples, blue accumulated opacity.",
+        DayNight => "Lower strip shows day and night. White marks the current hour. Gray indicates a fixed hour.",
+        RenderFeature.Weather => "Blue rain, red snow, green exposed surfaces. Clear weather has zero contribution.",
         _ => "Green marks the selected geometry.",
     };
 }

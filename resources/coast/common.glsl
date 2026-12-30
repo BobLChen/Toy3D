@@ -23,6 +23,8 @@ layout(std430, binding = 0) readonly buffer Parameters
     uvec4 diagnostic;
     vec4 streaming;
     vec4 lightParameters;
+    vec4 atmosphere;
+    vec4 precipitation;
     uvec4 passes[32];
 } scene;
 
