@@ -11,6 +11,8 @@ Toy3D 使用 C#、.NET 11 CoreCLR 和 Silk.NET 2.23.0 渲染 Vulkan 1.4 三维�
 | [Toy3D](Toy3D.csproj) | `dotnet run -c Release` | Player 独立运行 Runtime，通过 Silk.NET 窗口和 Vulkan 交换链呈现 |
 | [Toy3D.Editor](Editor/Toy3D.Editor.csproj) | `dotnet run --project Editor/Toy3D.Editor.csproj -c Release` | Avalonia 桌面窗口，Scene 显示 Runtime 的离屏渲染结果 |
 
+构建 Editor 和 AssetBuilder 还需要 C11 编译器来编译随仓库提供的 ufbx。Windows 可安装 Visual Studio 的 C++ 桌面开发工具或 clang。详见[资源导入要求](Assets/README.md)。
+
 Runtime 类库不依赖窗口框架。Player 可以独立构建和运行，无需安装或启动 Editor。两条路径都需要支持 `dynamicRendering`、`synchronization2`、`maintenance5`、`maintenance6` 和 `shaderDemoteToHelperInvocation`。Player 还需要 `VK_KHR_swapchain`。
 
 ### 光追场景
@@ -35,6 +37,8 @@ dotnet run --project Tools/AssetBuilder -c Release -- --new ../Toy3D-Sample
 dotnet run --project Editor -c Release -- --project ../Toy3D-Sample
 dotnet run -c Release -- --project ../Toy3D-Sample
 ```
+
+用 **File → Import assets…** 导入 FBX 或贴图，双击 FBX 加入场景。命令行可用 `dotnet run --project Tools/AssetBuilder -c Release -- --import ../Toy3D-Sample D:\Art\ship.fbx`。保留 `Assets/` 里的 `.toyimport` 索引和工程根目录下的 `Imported/`，移走外部原件后仍可重建。
 
 [编辑工作流与快捷键](Editor/Studio/README.md) · [资源导入与依赖](Assets/README.md) · [三维绘制与指标](Runtime/Rendering/README.md) · [开发阶段与验收](ROADMAP.md)
 

@@ -33,16 +33,21 @@ public sealed partial class MeshData
         Images = images ?? [];
         if (Vertices.Length == 0 || Parts.Length is 0 or > 65536 || Images.Length > 4096 || Size > ProjectPaths.MaxFile)
             throw new InvalidDataException("Invalid mesh size.");
+        Bounds = new Bounds[Parts.Length];
+        Validate(vertices, indices, Parts, Images.Length, Bounds);
+    }
+
+    private static void Validate(ReadOnlySpan<Vertex> vertices, uint[] indices, MeshPart[] parts, int imageCount, Bounds[]? bounds)
+    {
         foreach (var v in vertices)
             if (!float.IsFinite(v.Position.LengthSquared() + v.Normal.LengthSquared() + v.UV.LengthSquared()))
                 throw new InvalidDataException("Invalid vertex.");
-        Bounds = new Bounds[Parts.Length];
         int cursor = 0;
-        for (int i = 0; i < Parts.Length; i++)
+        for (int i = 0; i < parts.Length; i++)
         {
-            var p = Parts[i];
+            var p = parts[i];
             if (p.FirstIndex != cursor || p.IndexCount <= 0 || p.IndexCount % 3 != 0 ||
-                p.IndexCount > indices.Length - cursor || p.Embedded < -1 || p.Embedded >= Images.Length ||
+                p.IndexCount > indices.Length - cursor || p.Embedded < -1 || p.Embedded >= imageCount ||
                 !Enum.IsDefined(p.Sampler.U) || !Enum.IsDefined(p.Sampler.V) || !float.IsFinite(p.Tint.LengthSquared()))
                 throw new InvalidDataException("Invalid mesh part.");
             var min = new Vector3(float.MaxValue);
@@ -51,11 +56,12 @@ public sealed partial class MeshData
             {
                 uint index = indices[cursor];
                 if (index >= vertices.Length) throw new InvalidDataException("Index outside mesh.");
-                var position = vertices[index].Position;
+                if (bounds == null) continue;
+                var position = vertices[(int)index].Position;
                 min = Vector3.Min(min, position);
                 max = Vector3.Max(max, position);
             }
-            Bounds[i] = new(min, max);
+            if (bounds != null) bounds[i] = new(min, max);
         }
         if (cursor != indices.Length) throw new InvalidDataException("Unassigned indices.");
     }

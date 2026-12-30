@@ -17,4 +17,26 @@
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="3.119.4" />
   </ItemGroup>
 
+  <PropertyGroup>
+    <NativeDir>$(BaseIntermediateOutputPath)$(Configuration)/$(TargetFramework)/fbx/</NativeDir>
+    <FbxLibrary Condition="$([MSBuild]::IsOSPlatform('Windows'))">Toy3D.Fbx.dll</FbxLibrary>
+    <FbxLibrary Condition="$([MSBuild]::IsOSPlatform('Linux'))">libToy3D.Fbx.so</FbxLibrary>
+    <FbxLibrary Condition="$([MSBuild]::IsOSPlatform('OSX'))">libToy3D.Fbx.dylib</FbxLibrary>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(NativeDir)$(FbxLibrary)" Link="$(FbxLibrary)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Native/ufbx/LICENSE" Link="ThirdParty/ufbx-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="BuildFbxImporter" BeforeTargets="PrepareForBuild"
+          Inputs="Native/Bridge.c;Native/ufbx/ufbx.h;Native/ufbx/ufbx.c;Native/Build.cmd;$(MSBuildProjectFullPath)"
+          Outputs="$(NativeDir)$(FbxLibrary)" Condition="'$(DesignTimeBuild)' != 'true'">
+    <MakeDir Directories="$(NativeDir)" />
+    <Exec Condition="$([MSBuild]::IsOSPlatform('Windows'))" WorkingDirectory="$(NativeDir)"
+          Command="&quot;$(MSBuildProjectDirectory)\Native\Build.cmd&quot;" />
+    <Exec Condition="!$([MSBuild]::IsOSPlatform('Windows'))"
+          Command="cc -std=c11 -O2 -fPIC -fvisibility=hidden -DNDEBUG -shared Native/Bridge.c Native/ufbx/ufbx.c -lm -o &quot;$(NativeDir)$(FbxLibrary)&quot;" />
+  </Target>
+
 </Project>

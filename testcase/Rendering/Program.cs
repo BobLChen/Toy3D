@@ -10,6 +10,12 @@ using Toy3D.Scenes;
 using VulkanMemory;
 using static Tests;
 
+if (args is ["--imports"] or ["--imports", _])
+{
+    Measure("Imported FBX and BC1-BC7 readback", () => Imported(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--gallery", var directory])
 {
     Measure("Headland · GPU gallery", () => CoastCases.Gallery(directory));
@@ -131,6 +137,7 @@ Measure("Queue, culling and picking", Queue);
 if (args is not ["--cpu"])
 {
     Measure("Vulkan 1.4 readback", Gpu);
+    Measure("Imported FBX and BC1-BC7 readback", () => Imported(null));
     Measure("Path tracing", () => PathTracingCases.Run(World()));
 }
 
@@ -356,5 +363,85 @@ static void Gpu()
         bmp.Erase(color);
         using var encoded = bmp.Encode(SKEncodedImageFormat.Png, 100);
         File.WriteAllBytes(path, encoded.ToArray());
+    }
+}
+
+static void Imported(string? output)
+{
+    using var temp = new TestDirectory();
+    string folder = Path.Combine(temp.Root, "source");
+    string file = ModelFixture.Create(folder);
+    var project = ProjectPaths.Create(Path.Combine(temp.Root, "project"), "Imported");
+    var builder = new ProjectBuilder(project);
+    var root = builder.Import(file);
+    var textures = new Dictionary<TextureFormat, Guid>();
+    foreach (var format in new[] { TextureFormat.BC1, TextureFormat.BC2, TextureFormat.BC3, TextureFormat.BC4,
+        TextureFormat.BC5, TextureFormat.BC6H, TextureFormat.BC7 })
+    {
+        if (format == TextureFormat.BC6H)
+        {
+            string hdr = Path.Combine(folder, "sun.hdr");
+            using (var stream = File.Create(hdr))
+            {
+                stream.Write("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 2\n"u8);
+                for (int i = 0; i < 4; i++) stream.Write([128, 64, 32, 130]);
+            }
+            textures[format] = builder.Import(hdr).Id;
+        }
+        else textures[format] = builder.Import(Path.Combine(folder, "paint.png"), $"{format}.png",
+            new ImportSettings(Guid.NewGuid(), Format: format)).Id;
+    }
+    foreach (string source in Directory.GetFiles(folder)) File.Delete(source);
+    File.Delete(project.Manifest);
+    builder.Build();
+    using var assets = new AssetManager(project, 0);
+    string sceneFile = Path.Combine(project.Sources, "test.toy3d");
+    using (var original = World())
+    {
+        original.InstantiateModel(assets, root.Id);
+        Check(assets.ResidentBytes == 0);
+        Check(original.Nodes.Count(n => n.Get<MeshFilter>() != null) == 4);
+        foreach (var n in original.Nodes)
+            if (n.Get<MeshRenderer>()?.Material is { } material) material.Keywords = ["UNLIT"];
+        original.Save(sceneFile);
+    }
+    builder.Build();
+    assets.Reload();
+    using var scene = SceneWorld.Load(sceneFile);
+    using var frame = new SceneFrame(assets);
+    using var device = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
+    Console.WriteLine($"[GPU] {device.DeviceName}");
+    using var target = new FloatRenderTarget(device, 256, 256);
+    frame.Build(scene, 1);
+    var image = target.DrawScene(frame).ToArray();
+    if (output != null) VisibilityCases.Save(output, "FBX", image, 256, 256);
+    Check(device.Statistics is { Triangles: 2, DrawCalls: 2 });
+    int red = image.Count(v => v.X > 0.98f && v.Y < 0.02f && v.Z < 0.02f);
+    int blue = image.Count(v => v.Z > 0.98f && v.Y < 0.02f && v.X < 0.02f);
+    Console.WriteLine($"[Import] {red} red pixels · {blue} blue pixels");
+    Check(red > 19000 && blue > 19000);
+    int sample = Array.FindIndex(image, v => v.X > 0.98f && v.Y < 0.02f);
+    var paint = scene.Nodes.Select(n => n.Get<MeshRenderer>()?.Material).First(m => m != null && m.Texture != Guid.Empty)!;
+    Check(assets.DescribeTexture(paint.NormalMap).Format == TextureFormat.BC5);
+    foreach (var (format, id) in textures)
+    {
+        Check(assets.DescribeTexture(id).Format == format);
+        paint.Texture = id;
+        frame.Build(scene, 1);
+        var v = target.DrawScene(frame)[sample];
+        Vector3 expected = format switch
+        {
+            TextureFormat.BC6H => new(2, 1, 0.5f),
+            TextureFormat.BC4 => Vector3.One,
+            _ => Vector3.UnitX,
+        };
+        using var lease = assets.AcquireTexture(id);
+        var cpu = BlockCompression.Expand(lease.Value);
+        Vector3 decoded = format == TextureFormat.BC6H
+            ? new((float)BitConverter.ToHalf(cpu.Pixels, 0), (float)BitConverter.ToHalf(cpu.Pixels, 2), (float)BitConverter.ToHalf(cpu.Pixels, 4))
+            : new Vector3(cpu.Pixels[0], cpu.Pixels[1], cpu.Pixels[2]) / 255;
+        Check(Vector3.Distance(new(v.X, v.Y, v.Z), decoded) < 0.08f);
+        Console.WriteLine($"[Import] {format} {v}");
+        Check(Vector3.Distance(new(v.X, v.Y, v.Z), expected) < 0.08f, $"{format} returned {v}");
     }
 }

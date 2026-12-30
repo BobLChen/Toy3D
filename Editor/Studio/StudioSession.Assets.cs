@@ -90,6 +90,10 @@ internal sealed partial class StudioSession
         {
             switch (asset.Kind)
             {
+                case AssetKind.ModelScene:
+                    var root = world.InstantiateModel(Assets, asset.Id);
+                    Document.Select([root.Id]);
+                    break;
                 case AssetKind.Model:
                     var node = world.CreateMesh(Primitive.Imported);
                     node.Name = Path.GetFileNameWithoutExtension(asset.Path);
@@ -100,17 +104,32 @@ internal sealed partial class StudioSession
                     var copy = world.Instantiate(Source(asset.Path));
                     Document.Select([copy.Id]);
                     break;
+                case AssetKind.ModelMaterial:
                 case AssetKind.Material:
                 case AssetKind.Texture:
                 case AssetKind.Shader:
                     var targets = Document.Selected.Select(n => n.Get<MeshRenderer>()).OfType<MeshRenderer>().ToArray();
                     if (targets.Length == 0) throw new InvalidOperationException("Select a mesh first.");
-                    var preset = asset.Kind == AssetKind.Material ? world.LoadMaterial(Source(asset.Path)) : null;
+                    var preset = asset.Kind switch
+                    {
+                        AssetKind.Material => world.LoadMaterial(Source(asset.Path)),
+                        AssetKind.ModelMaterial => world.LoadModelMaterial(Assets, asset.Id),
+                        _ => null,
+                    };
                     foreach (var target in targets)
                     {
                         target.Material ??= preset ?? world.CreateMaterial("Material");
                         if (preset != null) target.Material = preset;
-                        if (asset.Kind == AssetKind.Texture) target.Material.Texture = asset.Id;
+                        if (asset.Kind == AssetKind.Texture)
+                        {
+                            switch (Assets.DescribeTexture(asset.Id).Usage)
+                            {
+                                case TextureUsage.Normal: target.Material.NormalMap = asset.Id; break;
+                                case TextureUsage.Height: target.Material.HeightMap = asset.Id; break;
+                                case TextureUsage.Opacity: target.Material.OpacityMap = asset.Id; break;
+                                default: target.Material.Texture = asset.Id; break;
+                            }
+                        }
                         if (asset.Kind == AssetKind.Shader)
                         {
                             target.Material.Shader = asset.Id;
@@ -127,6 +146,14 @@ internal sealed partial class StudioSession
     public void Import(string file)
     {
         string full = Path.GetFullPath(file);
+        if (ProjectBuilder.KindOf(full) is AssetKind.ModelScene or AssetKind.Texture)
+        {
+            var imported = _builder!.Import(full);
+            Assets.Reload();
+            Inspect(Assets.Catalog[imported.Id]);
+            _host.Log($"Imported {imported.Path}  ·  {imported.Dependencies.Length} dependencies", LogLevel.Ready);
+            return;
+        }
         var sources = Paths.Sources;
         var relative = Path.GetRelativePath(sources, full);
         if (!Path.IsPathRooted(relative) && !relative.StartsWith("..", StringComparison.Ordinal))
@@ -149,9 +176,11 @@ internal sealed partial class StudioSession
             (File: ProjectPaths.Resolve(folder, path), Destination: Source(prefix + path))).ToArray();
         foreach (var pair in transfers)
             if (!File.Exists(pair.File) || new FileInfo(pair.File).Length > ProjectPaths.MaxFile ||
-                File.Exists(pair.Destination) || File.Exists(pair.Destination + ".meta"))
+                File.Exists(pair.Destination) || File.Exists(pair.Destination + ".meta") || File.Exists(pair.Destination + ".toyimport"))
                 throw new IOException($"Missing, oversized or duplicate file: {Path.GetFileName(pair.File)}.");
-        foreach (var pair in transfers)
+        foreach (var pair in transfers.Where(t => ProjectBuilder.KindOf(t.File) == AssetKind.Texture))
+            _builder!.Import(pair.File, Relative(pair.Destination));
+        foreach (var pair in transfers.Where(t => ProjectBuilder.KindOf(t.File) != AssetKind.Texture))
         {
             Directory.CreateDirectory(Path.GetDirectoryName(pair.Destination)!);
             File.Copy(pair.File, pair.Destination, overwrite: false);
@@ -160,9 +189,13 @@ internal sealed partial class StudioSession
         Inspect(Assets.Catalog[prefix + name]);
     }
 
+    public bool IsChild(AssetRecord record) =>
+        record.Storage == AssetStorage.Imported && !File.Exists(Source(record.Path + ".toyimport"));
+
     public void Move(AssetRecord record, string destination)
     {
         var next = ProjectPaths.Normalize(destination);
+        if (IsChild(record)) throw new InvalidOperationException("Move the parent import instead.");
         if (Assets.Catalog.Dependents(record.Id).Any(r => r.Kind is AssetKind.Model or AssetKind.Shader) ||
             record.Dependencies.Length != 0 && record.Kind is AssetKind.Model or AssetKind.Shader)
             throw new InvalidOperationException("A relative glTF or include link depends on this path.");
@@ -174,15 +207,35 @@ internal sealed partial class StudioSession
 
     public void MoveToTrash(AssetRecord record)
     {
+        if (IsChild(record)) throw new InvalidOperationException("Remove the parent import instead.");
+        if (record.Kind == AssetKind.ModelScene)
+        {
+            var group = record.Dependencies.Append(record.Id).ToHashSet();
+            if (record.Dependencies.Any(id => Assets.Catalog.Dependents(id).Any(a => !group.Contains(a.Id))))
+                throw new InvalidOperationException("Remove references to the model's parts first.");
+        }
         if (Dirty || Paths.Settings.StartupScene == record.Path || FileName != null && Relative(FileName) == record.Path ||
             Assets.Catalog.Dependents(record.Id).Any())
             throw new InvalidOperationException("Save pending edits and remove all references before removing this asset.");
         string source = Source(record.Path);
         string trash = ProjectPaths.Resolve(Paths.Root, $"Trash/{record.Id:N}/{record.Path}");
         Directory.CreateDirectory(Path.GetDirectoryName(trash)!);
-        File.Move(source, trash);
-        try { File.Move(source + ".meta", trash + ".meta"); }
-        catch { File.Move(trash, source); throw; }
+        var moved = new Stack<string>();
+        try
+        {
+            foreach (var suffix in new[] { "", ".meta", ".toyimport" })
+            {
+                string file = Source(record.Path + suffix);
+                if (!File.Exists(file)) continue;
+                File.Move(file, ProjectPaths.Resolve(Paths.Root, $"Trash/{record.Id:N}/{record.Path}{suffix}"));
+                moved.Push(suffix);
+            }
+        }
+        catch
+        {
+            while (moved.TryPop(out string? suffix)) File.Move(trash + suffix, source + suffix);
+            throw;
+        }
         _asset = null;
         Rebuild();
         _host.Log($"Moved {record.Path} and its metadata to Trash/{record.Id:N}.");

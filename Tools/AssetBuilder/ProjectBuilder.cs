@@ -37,6 +37,7 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
         ".glsl" or ".inc" => AssetKind.Include,
         ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp" or ".webp" or ".hdr" => AssetKind.Texture,
         ".gltf" or ".glb" => AssetKind.Model,
+        ".fbx" => AssetKind.ModelScene,
         ".material" => AssetKind.Material,
         ".prefab" => AssetKind.Prefab,
         ".toy3d" => AssetKind.Scene,
@@ -50,7 +51,7 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
         lock (_buildLock) return Compile(token);
     }
 
-    private BuildResult Compile(CancellationToken token)
+    private BuildResult Compile(CancellationToken token, ImportRequest? request = null)
     {
         Directory.CreateDirectory(paths.Library);
         var previous = File.Exists(paths.Manifest) ? AssetCatalog.Open(paths).Entries.ToDictionary(e => e.Id) : [];
@@ -58,7 +59,7 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
         var built = new Dictionary<Guid, AssetRecord>();
         var ids = new HashSet<Guid>();
         var pending = new HashSet<Guid>();
-        int changed = 0;
+        var indexes = new List<string>();
         var options = new EnumerationOptions
         {
             RecurseSubdirectories = true, IgnoreInaccessible = false, AttributesToSkip = FileAttributes.ReparsePoint,
@@ -68,6 +69,11 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
             token.ThrowIfCancellationRequested();
             if (file.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
                 continue;
+            if (file.EndsWith(IndexSuffix, StringComparison.OrdinalIgnoreCase))
+            {
+                indexes.Add(file);
+                continue;
+            }
             var path = Relative(file);
             var meta = ProjectPaths.Resolve(paths.Sources, path + ".meta");
             if (!File.Exists(meta))
@@ -84,13 +90,26 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
                 throw new InvalidDataException($"Duplicate path or asset id at '{path}'.");
         }
 
+        var receipts = CollectImports(sources, indexes, built, request, token);
+        int changed = built.Values.Count(r => !previous.TryGetValue(r.Id, out var prior) || prior.Revision != r.Revision);
+        foreach (var source in sources.Values)
+            if (built.TryGetValue(source.Settings.Id, out var imported) &&
+                !imported.Path.Equals(source.Path, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Imported and source IDs conflict.");
         var byId = sources.Values.ToDictionary(s => s.Settings.Id);
+        var textures = built.Values.Where(a => a.Kind == AssetKind.Texture)
+            .ToDictionary(a => a.Path, StringComparer.OrdinalIgnoreCase);
         foreach (var source in sources.Values) BuildOne(source);
         var manifest = new AssetManifest(1, built.Values.OrderBy(r => r.Path, StringComparer.Ordinal).ToArray());
         var catalog = new AssetCatalog(manifest);
         token.ThrowIfCancellationRequested();
         byte[] index = JsonSerializer.SerializeToUtf8Bytes(manifest, ProjectPaths.Json);
         if (index.Length > 16 * 1024 * 1024) throw new InvalidDataException("Asset index exceeds 16 MB.");
+        foreach (var receipt in receipts)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(receipt.Path)!);
+            ProjectPaths.WriteAtomic(receipt.Path, receipt.Contents);
+        }
         if (!File.Exists(paths.Manifest) || !ProjectPaths.ReadBytes(paths.Manifest).AsSpan().SequenceEqual(index))
             ProjectPaths.WriteAtomic(paths.Manifest, index);
         return new(catalog, changed, built.Count - changed);
@@ -98,6 +117,9 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
         string Relative(string file) => ProjectPaths.Normalize(Path.GetRelativePath(paths.Sources, file));
         Source Lookup(string file) => sources.TryGetValue(Relative(file), out var value)
             ? value : throw new InvalidDataException($"Dependency outside project or missing: {Path.GetFileName(file)}.");
+
+        AssetRecord ResolveDependency(string file) =>
+            textures.TryGetValue(Relative(file), out var image) ? image : BuildOne(Lookup(file));
 
         AssetRecord BuildOne(Source source)
         {
@@ -108,12 +130,13 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
             var importer = _importers.GetValueOrDefault(source.Kind);
             var inputs = source.Kind == AssetKind.Shader ? ShaderCompiler.Dependencies(source.File)
                 : importer?.Dependencies(source.File) ?? [];
-            IEnumerable<Source> linked = inputs.Select(Lookup);
+            IEnumerable<AssetRecord> linked = inputs.Select(ResolveDependency);
             if (source.Kind is AssetKind.Scene or AssetKind.Prefab or AssetKind.Material)
                 linked = linked.Concat(SceneReferences(source.File).Select(reference =>
-                    byId.TryGetValue(reference.Id, out var asset) && asset.Kind == reference.Kind ? asset :
+                    built.TryGetValue(reference.Id, out var done) && done.Kind == reference.Kind ? done :
+                    byId.TryGetValue(reference.Id, out var asset) && asset.Kind == reference.Kind ? BuildOne(asset) :
                         throw new InvalidDataException($"Missing {reference.Kind} {reference.Id} in '{source.Path}'.")));
-            var dependencies = linked.DistinctBy(d => d.Settings.Id).Select(BuildOne).OrderBy(d => d.Id).ToArray();
+            var dependencies = linked.DistinctBy(d => d.Id).OrderBy(d => d.Id).ToArray();
             var revision = Digest(JsonSerializer.SerializeToUtf8Bytes(new
             {
                 Importer = importer?.Version ?? "1", source.Kind, source.Hash, source.Settings.Srgb, source.Settings.GenerateMips,
@@ -134,14 +157,9 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
                     blob = revision;
                     length = CompileShader(source.File, blob);
                 }
-                else if (importer is TextureImporter)
-                {
-                    var texture = TextureImporter.Load(source.File, source.Settings);
-                    (blob, length) = ArtifactWriter.Save(paths.Library, texture.Save);
-                }
                 else if (importer is GltfImporter gltf)
                 {
-                    var mesh = gltf.Load(source.File, source.Settings, file => Lookup(file).Settings.Id);
+                    var mesh = gltf.Load(source.File, source.Settings, file => ResolveDependency(file).Id);
                     (blob, length) = ArtifactWriter.Save(paths.Library, mesh.Save);
                 }
                 else
@@ -162,7 +180,7 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
                 }
                 changed++;
                 record = new(id, source.Path, source.Kind, revision, blob, length, dependencies.Select(d => d.Id).ToArray(),
-                    importer is TextureImporter or GltfImporter ? AssetStorage.Library : AssetStorage.Legacy);
+                    importer is GltfImporter ? AssetStorage.Library : AssetStorage.Legacy);
             }
             pending.Remove(id);
             built.Add(id, record);
@@ -239,12 +257,25 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
     {
         var source = ProjectPaths.Resolve(paths.Sources, from);
         var target = ProjectPaths.Resolve(paths.Sources, to);
-        if (KindOf(from) != KindOf(to) || File.Exists(target) || File.Exists(target + ".meta") ||
+        string receipt = ProjectPaths.Resolve(paths.Sources, from + IndexSuffix);
+        string destination = ProjectPaths.Resolve(paths.Sources, to + IndexSuffix);
+        if (File.Exists(destination) || KindOf(from) != KindOf(to) || File.Exists(target) || File.Exists(target + ".meta") ||
             from.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) || to.EndsWith(".meta", StringComparison.OrdinalIgnoreCase))
             throw new IOException("Invalid destination for asset move.");
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        File.Move(source, target);
-        try { File.Move(source + ".meta", target + ".meta"); }
-        catch { File.Move(target, source); throw; }
+        bool imported = File.Exists(receipt);
+        if (imported) File.Move(receipt, destination);
+        try
+        {
+            if (imported && !File.Exists(source)) return;
+            File.Move(source, target);
+            try { File.Move(source + ".meta", target + ".meta"); }
+            catch { File.Move(target, source); throw; }
+        }
+        catch
+        {
+            if (imported) File.Move(destination, receipt);
+            throw;
+        }
     }
 }

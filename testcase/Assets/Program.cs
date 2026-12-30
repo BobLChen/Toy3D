@@ -5,6 +5,13 @@ using Toy3D.Assets.Build;
 using Toy3D.Scenes;
 using static Tests;
 
+if (args is ["--verify-imports", var root])
+{
+    Measure("Read all imported assets", () => ImportCases.Validate(new ProjectPaths(root)));
+    return;
+}
+Measure("FBX and source-independent imports", ImportCases.RoundTrip);
+if (args is ["--imports"]) return;
 Measure("Tagged assets and legacy readers", ArchiveCases.Format);
 Measure("Block compression and channel mapping", ArchiveCases.Textures);
 Measure("VFS range reads and lease budget", ArchiveCases.Vfs);
@@ -122,6 +129,8 @@ static void Starter()
     ProjectPaths.WriteAtomic(path, JsonSerializer.SerializeToUtf8Bytes(new ImportSettings(map.Id, true, false), ProjectPaths.Json));
     Check(builder.Build().Built == 4);
     File.Delete(ProjectPaths.Resolve(project.Sources, "Textures/Pattern.png"));
+    Check(builder.Build().Catalog[map.Id].Storage == AssetStorage.Imported);
+    File.Delete(ProjectPaths.Resolve(project.Sources, "Textures/Pattern.png.toyimport"));
     Reject<InvalidDataException>(() => builder.Build());
 }
 

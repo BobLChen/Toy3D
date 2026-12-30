@@ -1,0 +1,3 @@
+ufbx.c -text -whitespace linguist-vendored
+ufbx.h -text -whitespace linguist-vendored
+LICENSE -text -whitespace

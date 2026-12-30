@@ -98,7 +98,13 @@ public sealed class AssetWriter
     internal int Count => _ids.Count;
     internal AssetWriter(BinaryWriter writer, long start) => (_writer, _start) = (writer, start);
 
-    public void Field(ushort id, Action<BinaryWriter> write, bool required = true, bool compress = true)
+    public void Field(ushort id, Action<BinaryWriter> write, bool required = true, bool compress = true) =>
+        WriteField(id, write, default, required, compress);
+
+    public void Bytes(ushort id, ReadOnlySpan<byte> data, bool required = true, bool compress = true) =>
+        WriteField(id, null, data, required, compress);
+
+    private void WriteField(ushort id, Action<BinaryWriter>? write, ReadOnlySpan<byte> data, bool required, bool compress)
     {
         AssetFile.Check(id > 0 && Count < AssetFile.MaxFields && _ids.Add(id));
         Stream output = _writer.BaseStream;
@@ -108,7 +114,8 @@ public sealed class AssetWriter
         _writer.Write(0L);
         _writer.Write(0u);
         using var block = new AssetBlocks(output, compress, null);
-        using (var payload = new BinaryWriter(block, AssetFile.Utf8, true)) write(payload);
+        if (write == null) block.Write(data);
+        else using (var payload = new BinaryWriter(block, AssetFile.Utf8, true)) write(payload);
         block.Finish();
         long end = output.Position;
         _total += block.Position;
@@ -217,7 +224,17 @@ internal sealed class AssetBlocks(Stream file, bool compress, AssetReader.Entry?
     public override void SetLength(long value) => throw new NotSupportedException();
     public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
     public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
-    private static byte[] Rent() => ArrayPool<byte>.Shared.Rent(AssetFile.BlockSize);
+    private static byte[] Buffer(ref byte[]? buffer, int bytes, int preserve = 0)
+    {
+        if (buffer != null && buffer.Length >= bytes) return buffer;
+        var next = ArrayPool<byte>.Shared.Rent(Math.Max(64, bytes));
+        if (buffer != null)
+        {
+            buffer.AsSpan(0, preserve).CopyTo(next);
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+        return buffer = next;
+    }
 
     public override void WriteByte(byte value) => Write(new ReadOnlySpan<byte>(in value));
     public override int ReadByte()
@@ -240,7 +257,7 @@ internal sealed class AssetBlocks(Stream file, bool compress, AssetReader.Entry?
                 continue;
             }
             int n = Math.Min(source.Length, AssetFile.BlockSize - _index);
-            source[..n].CopyTo((_plain ??= Rent()).AsSpan(_index));
+            source[..n].CopyTo(Buffer(ref _plain, _index + n, _index).AsSpan(_index));
             source = source[n..];
             _index += n;
             if (_index == AssetFile.BlockSize) FlushBlock();
@@ -258,7 +275,7 @@ internal sealed class AssetBlocks(Stream file, bool compress, AssetReader.Entry?
         _crc.Append(source);
         ReadOnlySpan<byte> data = source;
         if (compress && source.Length > 32 &&
-            BrotliEncoder.TryCompress(source, (_packed ??= Rent()).AsSpan(0, source.Length - 1), out int n, 4, 17))
+            BrotliEncoder.TryCompress(source, Buffer(ref _packed, source.Length).AsSpan(0, source.Length - 1), out int n, 4, 17))
             data = _packed.AsSpan(0, n);
         Span<byte> header = stackalloc byte[4];
         BinaryPrimitives.WriteInt32LittleEndian(header, data.Length);
@@ -284,7 +301,7 @@ internal sealed class AssetBlocks(Stream file, bool compress, AssetReader.Entry?
                 }
                 _available = size;
                 _index = 0;
-                Load((_plain ??= Rent()).AsSpan(0, size));
+                Load(Buffer(ref _plain, size).AsSpan(0, size));
             }
             int n = Math.Min(target.Length, _available - _index);
             _plain.AsSpan(_index, n).CopyTo(target);
@@ -307,7 +324,7 @@ internal sealed class AssetBlocks(Stream file, bool compress, AssetReader.Entry?
         if (n == target.Length) file.ReadExactly(target);
         else
         {
-            var bytes = (_packed ??= Rent()).AsSpan(0, n);
+            var bytes = Buffer(ref _packed, n).AsSpan(0, n);
             file.ReadExactly(bytes);
             using var decoder = new BrotliDecoder();
             var result = decoder.Decompress(bytes, target, out int consumed, out int written);

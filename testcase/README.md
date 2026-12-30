@@ -67,6 +67,16 @@ dotnet run --project testcase/Core -c Debug -- objects reflection serialization
 
 `dotnet run --project testcase/Assets -c Release` 测试 128 次并发请求的单次加载、取消、引用释放和预算回收。临时工程覆盖同内容去重、路径越界拒绝、重命名、增量构建、损坏文件、依赖图校验、真实 Shader 包含文件变化、失败保留上一版以及文件监视。需要 PATH 中的 `glslc`。输出的分配量只统计调用线程。
 
+[ImportCases](Assets/ImportCases.cs) 和 [ArchiveCases](Assets/ArchiveCases.cs) 覆盖 FBX 实例与材质槽、动画轨道、扩展属性与压缩数组、外部文件边界、删除源文件后重建、旧版兼容、分块校验、BC 格式与 VFS 局部读取。可按需运行以下检查。
+
+```powershell
+dotnet run --project testcase/Assets -c Release -- --imports
+dotnet run --project testcase/Rendering -c Debug -- --imports
+dotnet run --project testcase/Assets -c Release -- --verify-imports D:\ToyProject
+```
+
+最后一条命令遍历已导入 FBX 的工程，检查每个字段的校验和、层级、资源引用、动画轨道、蒙皮及变形数据，贴图按默认 BC 格式验收。渲染测试在源文件移除后重建目录、保存并重新加载场景，对两个材质区及 BC1 至 BC7 做 Vulkan 回读。Editor 的 `--demo --smoke-test --test-output 空目录` 可追加 `--test-import 外部模型.fbx`，使用含三角网格的模型检查导入、添加到场景、保存与重新打开。
+
 ## 运行着色器测试
 
 [着色器测试](Shaders/Program.cs) 使用 .NET 11 SDK 和 PATH 中的 `glslc`、`spirv-val`。第一条命令无需 GPU。第二条包含全部 CPU 测试，还需要支持 Vulkan 1.4 和 RGBA32F 颜色附件的设备。Debug 构建会尝试启用 Vulkan 校验层。指定 `--gpu` 时设备不可用会导致测试失败。

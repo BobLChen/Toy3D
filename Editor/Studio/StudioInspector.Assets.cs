@@ -59,9 +59,14 @@ internal sealed partial class StudioInspector
     {
         var group = Group(body, asset.Kind.ToString(), "Project",
             IconButton("Close", "Back to selection", () => Studio.Inspect(null)));
-        var path = Input(asset.Path, value => Studio.Guard(() => Studio.Move(asset, value)));
-        ToolTip.SetTip(path, "Rename or move relative to Assets, then press Enter");
-        group.Children.Add(Field("Path", path));
+        bool child = Studio.IsChild(asset);
+        if (child) group.Children.Add(Note(asset.Path));
+        else
+        {
+            var path = Input(asset.Path, value => Studio.Guard(() => Studio.Move(asset, value)));
+            ToolTip.SetTip(path, "Rename or move relative to Assets, then press Enter");
+            group.Children.Add(Field("Path", path));
+        }
         var identity = new SelectableTextBlock
         {
             Text = asset.Id.ToString(), FontFamily = CodeFont, TextWrapping = TextWrapping.Wrap,
@@ -78,9 +83,10 @@ internal sealed partial class StudioInspector
                 Studio.Configure(settings.Name, asset.Path, settings.CacheMB);
             }), "Ready"));
         }
-        if (asset.Kind is AssetKind.Texture or AssetKind.Shader or AssetKind.Material or AssetKind.Prefab or AssetKind.Model)
+        if (asset.Kind is AssetKind.Texture or AssetKind.Shader or AssetKind.Material or AssetKind.Prefab or
+            AssetKind.Model or AssetKind.ModelScene or AssetKind.ModelMaterial)
         {
-            var use = ActionButton(asset.Kind is AssetKind.Model or AssetKind.Prefab ? "Add to scene" : "Apply to selection",
+            var use = ActionButton(asset.Kind is AssetKind.Model or AssetKind.ModelScene or AssetKind.Prefab ? "Add to scene" : "Apply to selection",
                 () => Studio.Use(asset), "Plus", true);
             use.HorizontalAlignment = HorizontalAlignment.Stretch;
             group.Children.Add(use);
@@ -88,23 +94,32 @@ internal sealed partial class StudioInspector
 
         if (asset.Kind is AssetKind.Texture or AssetKind.Model)
         {
-            var import = Group(body, "Import settings", "Tiles");
-            var settings = ProjectPaths.ReadJson<ImportSettings>(Studio.Source(asset.Path + ".meta"));
-            import.Children.Add(Flag("sRGB color", settings.Srgb, value =>
-                Studio.Guard(() => Studio.SetImport(asset, value, settings.GenerateMips))));
-            import.Children.Add(Flag("Generate mipmaps", settings.GenerateMips, value =>
-                Studio.Guard(() => Studio.SetImport(asset, settings.Srgb, value))));
+            bool linked = !child && File.Exists(Studio.Source(asset.Path)) && File.Exists(Studio.Source(asset.Path + ".meta"));
+            var import = Group(body, linked ? "Import settings" : "Imported data", "Tiles");
+            if (linked)
+            {
+                var settings = ProjectPaths.ReadJson<ImportSettings>(Studio.Source(asset.Path + ".meta"));
+                import.Children.Add(Flag("sRGB color", settings.Srgb, value =>
+                    Studio.Guard(() => Studio.SetImport(asset, value, settings.GenerateMips))));
+                import.Children.Add(Flag("Generate mipmaps", settings.GenerateMips, value =>
+                    Studio.Guard(() => Studio.SetImport(asset, settings.Srgb, value))));
+            }
             if (asset.Kind == AssetKind.Model)
             {
-                using var model = Studio.Assets.Acquire(asset.Id, MeshData.Decode);
+                using var model = Studio.Assets.AcquireMesh(asset.Id);
                 import.Children.Add(Note($"{model.Value.Parts.Length} parts  ·  {model.Value.Vertices.Length:N0} vertices  ·  " +
                     $"{model.Value.Indices.Length / 3:N0} triangles"));
             }
             else
             {
-                using var texture = Studio.Assets.Acquire(asset.Id, TextureData.Decode);
-                import.Children.Add(Note($"{texture.Value.Width} × {texture.Value.Height}  ·  {texture.Value.Levels} levels"));
+                var info = Studio.Assets.DescribeTexture(asset.Id);
+                import.Children.Add(Note($"{info.Width} × {info.Height}  ·  {info.Levels} levels  ·  {info.Format}  ·  {info.Usage}"));
             }
+        }
+        if (asset.Kind == AssetKind.ModelScene)
+        {
+            var data = Studio.Assets.ReadFields(asset.Id, asset.Kind, f => ModelSceneData.Load(f, includeConnections: false));
+            group.Children.Add(Note($"FBX {data.SourceVersion}  ·  {data.Nodes.Length} nodes  ·  {data.FramesPerSecond:G4} fps"));
         }
         if (asset.Kind == AssetKind.Shader)
         {
@@ -118,6 +133,7 @@ internal sealed partial class StudioInspector
         var catalog = Studio.Assets.Catalog;
         Links("Dependencies", asset.Dependencies.Select(id => catalog[id]));
         Links("Used by", catalog.Dependents(asset.Id));
+        if (child) return;
         var trash = ActionButton("Move to project trash", () => Studio.Guard(() => Studio.MoveToTrash(asset)), "Clear");
         trash.Margin = new Thickness(12);
         body.Children.Add(trash);

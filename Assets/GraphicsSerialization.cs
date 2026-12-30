@@ -153,29 +153,29 @@ public sealed partial class MeshData
     public byte[] Encode() => AssetFile.Encode(AssetKind.Model, Write);
     public void Save(Stream output) => AssetFile.Write(output, AssetKind.Model, Write);
 
-    private void Write(AssetWriter fields)
+    private static void WriteMesh(AssetWriter fields, ReadOnlySpan<Vertex> vertices, uint[] indices, MeshPart[] parts)
     {
-        fields.Field(1, w => w.Write(MemoryMarshal.AsBytes(Vertices.AsSpan())));
+        fields.Bytes(1, MemoryMarshal.AsBytes(vertices));
+        bool small = vertices.Length <= 65536;
         fields.Field(2, writer =>
         {
-            bool small = Vertices.Length <= 65536;
             writer.Write(small);
             if (small)
             {
                 Span<ushort> block = stackalloc ushort[1024];
-                for (int i = 0; i < Indices.Length; i += block.Length)
+                for (int i = 0; i < indices.Length; i += block.Length)
                 {
-                    var span = block[..Math.Min(block.Length, Indices.Length - i)];
-                    for (int j = 0; j < span.Length; j++) span[j] = checked((ushort)Indices[i + j]);
+                    var span = block[..Math.Min(block.Length, indices.Length - i)];
+                    for (int j = 0; j < span.Length; j++) span[j] = checked((ushort)indices[i + j]);
                     writer.Write(MemoryMarshal.AsBytes(span));
                 }
             }
-            else writer.Write(MemoryMarshal.AsBytes(Indices.AsSpan()));
+            else writer.Write(MemoryMarshal.AsBytes(indices.AsSpan()));
         });
         fields.Field(3, w =>
         {
-            w.Write7BitEncodedInt(Parts.Length);
-            foreach (var part in Parts)
+            w.Write7BitEncodedInt(parts.Length);
+            foreach (var part in parts)
             {
                 w.Write7BitEncodedInt(part.IndexCount);
                 w.Write(part.Tint.X);
@@ -189,6 +189,11 @@ public sealed partial class MeshData
                     (s.NearestMin ? 32 : 0) | (s.NearestMip ? 64 : 0) | (s.DisableMips ? 128 : 0)));
             }
         });
+    }
+
+    private void Write(AssetWriter fields)
+    {
+        WriteMesh(fields, Vertices, Indices, Parts);
         if (Images.Length == 0) return;
         fields.Field(4, w =>
         {

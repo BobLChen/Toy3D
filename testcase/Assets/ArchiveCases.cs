@@ -126,7 +126,21 @@ internal static class ArchiveCases
         var sky = TextureImporter.Compile(hdr, "sky.hdr", new(Guid.NewGuid()));
         Check(sky.Format == TextureFormat.BC6H && sky.Levels == 2 && !sky.Srgb);
         var fp = BlockCompression.Expand(sky);
-        Check(Math.Abs((float)BitConverter.ToHalf(fp.Pixels, 0) - 2f) < 0.1f);
+        for (int i = 0; i < fp.Pixels.Length; i += 8)
+            Check(Math.Abs((float)BitConverter.ToHalf(fp.Pixels, i) - 2f) < 0.1f);
+        using var rle = new MemoryStream();
+        rle.Write("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 8 +X 8\n"u8);
+        for (int i = 0; i < 8; i++)
+        {
+            rle.Write([2, 2, 0, 8, 136, 128, 136, 64, 136, 32, 136, (byte)(i < 4 ? 129 : 130)]);
+        }
+        rle.Position = 0;
+        var rows = BlockCompression.Expand(TextureImporter.Compile(rle, "rows.hdr", new(Guid.NewGuid())));
+        for (int i = 0; i < 64; ++i)
+            Check(Math.Abs((float)BitConverter.ToHalf(rows.Pixels, 8 * i) - (i < 32 ? 1f : 2f)) < 0.1f);
+        rle.SetLength(rle.Length - 1);
+        rle.Position = 0;
+        Reject<InvalidDataException>(() => TextureImporter.Compile(rle, "short.hdr", new(Guid.NewGuid())));
     }
 
     private sealed class Store(byte[] bytes) : IAssetStore

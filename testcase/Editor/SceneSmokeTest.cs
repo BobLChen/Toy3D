@@ -137,12 +137,32 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
             string path = studio.FileName!;
             var texture = studio.Assets.Catalog["Textures/Weave.png"];
             studio.Use(texture);
+            var args = Environment.GetCommandLineArgs();
+            int option = Array.IndexOf(args, "--test-import");
+            if (option >= 0)
+            {
+                string source = args[option + 1];
+                studio.Import(source);
+                var asset = studio.Inspected!;
+                Check(asset.Kind == AssetKind.ModelScene && !File.Exists(studio.Source(asset.Path)), "FBX import");
+                Button? AddToScene() => inspector.GetVisualDescendants().OfType<Button>().FirstOrDefault(b =>
+                    b.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Add to scene"));
+                for (int i = 0; i < 100 && AddToScene() == null; ++i) await Task.Delay(30);
+                var add = AddToScene() ?? throw new InvalidOperationException("Missing FBX action in Inspector.");
+                long previous = host.Frames;
+                add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Frame(previous);
+                Check(studio.World.Nodes.Any(n => n.Get<MeshFilter>()?.Shape == Primitive.Imported), "FBX hierarchy");
+                Console.WriteLine($"[Import] Editor loaded {asset.Path} with {asset.Dependencies.Length} parts");
+            }
             studio.Save(path);
             var saved = studio.World.Serialize();
             using var assets = new AssetManager(studio.Project);
             using var startup = SceneLoading.Startup(studio.Project!, assets);
             Check(startup.Serialize().SequenceEqual(saved) && startup.Nodes.Any(n => n.Name == "Pearl"), "Compiled startup");
-            Check(assets.Catalog["Scenes/Main.toy3d"].Dependencies.Length == 2, "Scene dependencies");
+            var linked = assets.Catalog["Scenes/Main.toy3d"].Dependencies;
+            Check(option < 0 ? linked.Length == 2 : linked.Any(id => assets.Catalog[id].Kind == AssetKind.Model),
+                "Scene dependencies");
             long frame = host.Frames;
             await window.ChangeScene(studio.Project, path);
             await Frame(frame);

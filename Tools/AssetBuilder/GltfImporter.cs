@@ -8,7 +8,7 @@ namespace Toy3D.Assets.Build;
 public sealed class GltfImporter : IAssetImporter
 {
     public AssetKind Kind => AssetKind.Model;
-    public string Version => "gltf-static-bc-2";
+    public string Version => "gltf-static-2-" + TextureImporter.CodecVersion;
 
     public IEnumerable<string> Dependencies(string file) =>
         Parse(file, doc => doc.Dependencies().Distinct(StringComparer.Ordinal).ToArray());

@@ -197,7 +197,8 @@ public sealed partial class MainWindow
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = "Import into Assets", AllowMultiple = true,
-            FileTypeFilter = [new FilePickerFileType("Assets") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.glb", "*.gltf",
+            FileTypeFilter = [new FilePickerFileType("Assets") { Patterns = ["*.fbx", "*.glb", "*.gltf",
+                "*.png", "*.jpg", "*.jpeg", "*.tga", "*.bmp", "*.webp", "*.hdr",
                 "*.shader", "*.glsl", "*.inc", "*.prefab", "*.material"] }],
         });
         foreach (var file in files)

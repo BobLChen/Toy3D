@@ -4,7 +4,7 @@
 
 ## 从空目录到独立运行
 
-1. **File → New project…** 选择空目录。Editor 建立 `Project.toyproject`、`Assets` 和 `Library`，打开 `Scenes/Main.toy3d`。启动场景包含相机、平行光、立方体、球体和地面。也可用 **New 3D scene** 新建只有相机与光源的场景。
+1. **File → New project…** 选择空目录。Editor 建立 `Project.toyproject`、`Assets`、`Imported` 和 `Library`，打开 `Scenes/Main.toy3d`。启动场景包含相机、平行光、立方体、球体和地面。也可用 **New 3D scene** 新建只有相机与光源的场景。
 2. 在 Hierarchy 点 **+** 添加物体，选择物体后在 Inspector 设置变换和组件。Position 单位为米，Rotation 用度数显示，存档使用四元数。多选时带星号的属性表示各对象当前值不同。修改向量中的一个数保留其他各轴的值。
 3. 选择网格，在 Material 部分指定颜色、曝光、纹理、UV 平铺和 Shader 组合。色彩分量按线性 RGBA 输入。同一场景内可共享材质，编辑共享材质会更新所有引用它的对象。使用 Mesh Renderer 的 Map override 和 Tint Override 单独覆盖一个实例。Map override 中 Inherit 继承材质，None 使用白色纹理。
 4. 从 Project 双击模型或预制体将其实例化。双击材质或贴图应用到当前选择。也可以把资源条目拖入 Scene。材质预设在应用时创建独立的场景内材质。**File → Save selection as prefab…** 保存当前物体和子层级，实例化时分配新 ID，内部共享关系会保留。
@@ -29,6 +29,8 @@
 
 ## 资源
 
-用 Project 面板的 **+** 导入 PNG、JPEG、GLB、glTF 或 Shader。外部 glTF 的关联文件需要在模型旁或其子目录中，也可以直接把含有相对路径的完整目录树放进工程的 Assets。Shader 包含文件需保留相对目录。选择资源可查看编译大小、GUID、依赖和引用方，也能修改相对路径及导入设置。移动依赖相对路径的 glTF 或 Shader 文件时，应一起调整源码中的链接。删除入口会把允许移除的源文件与对应的 meta 一同放在工程的 Trash 目录。
+用 Project 面板的 **+** 导入 FBX、贴图、GLB、glTF 或 Shader。外部 FBX 和贴图导入后只保留索引和编译数据。双击 FBX 添加层级与实例，选择拆出的材质可应用到当前物体。Inspector 显示贴图格式、用途和 Mip 数。要更改外部导入的压缩结果，用修改后的源文件重新导入。子项的移动和移除由父导入统一管理。
+
+外部 glTF 的关联文件需要在模型旁或其子目录中，也可以直接把含有相对路径的完整目录树放进工程的 Assets。Shader 包含文件需保留相对目录。选择资源可查看编译大小、GUID、依赖和引用方，也能修改相对路径及导入设置。移动依赖相对路径的 glTF 或 Shader 文件时，应一起调整源码中的链接。删除入口会把允许移除的源文件、对应的 meta 和导入索引 一同放在工程的 Trash 目录。
 
 资源监视器在后台合并变动。构建失败保留上一次发布的目录。修改已打开场景的源文件后手动重新打开，避免覆盖未保存的编辑。自定义网格 Shader 需要满足 [网格接口](../../Runtime/Rendering/README.md)。模型导入范围见 [资源说明](../../Assets/README.md)。

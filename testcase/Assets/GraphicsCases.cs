@@ -95,6 +95,10 @@ internal static class GraphicsCases
             Check(model.Parts[0].Sampler is { Nearest: true, U: WrapMode.Clamp, V: WrapMode.Mirror });
             Check(model.Parts[0].Texture == catalog["test image.png"].Id && model.Images.Length == 0);
             Check(second.Value.Parts[0].Embedded == 0 && second.Value.Images[0].Levels == 3);
+            string originalImage = Path.Combine(paths.Sources, "test image.png");
+            File.Delete(originalImage);
+            Check(builder.Build().Catalog["test image.png"].Id == model.Parts[0].Texture);
+            File.WriteAllBytes(originalImage, image);
             Check(model.Parts[1].FirstIndex == 3 && model.Parts[1].IndexCount == 3);
             var encoded = model.Encode();
             Reject<InvalidDataException>(() => MeshData.Decode([.. encoded, 1]));

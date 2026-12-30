@@ -10,7 +10,8 @@ namespace Toy3D.Assets.Build;
 public sealed class TextureImporter : IAssetImporter
 {
     public AssetKind Kind => AssetKind.Texture;
-    public string Version => "bc-1";
+    internal const string CodecVersion = "bc-2";
+    public string Version => CodecVersion;
     public IEnumerable<string> Dependencies(string file) => [];
 
     public byte[] Import(string file, ImportSettings settings, Func<string, Guid> resolve) => Load(file, settings).Encode();
@@ -60,23 +61,24 @@ public sealed class TextureImporter : IAssetImporter
             throw new InvalidDataException("Invalid texture source or settings.");
         var usage = settings.Usage == TextureUsage.Auto ? InferUsage(name) : settings.Usage;
         Span<byte> magic = stackalloc byte[10];
-        int read = input.Read(magic);
+        int read = (int)Math.Min(input.Length, magic.Length);
+        input.Position = 0;
+        input.ReadExactly(magic[..read]);
         input.Position = 0;
         bool hdr = magic[..read].StartsWith("#?RADIANCE"u8) || magic[..read].StartsWith("#?RGBE"u8);
-        if (hdr || Path.GetExtension(name).Equals(".tga", StringComparison.OrdinalIgnoreCase))
+        if (hdr)
+        {
+            if (settings.Format is not (TextureFormat.Auto or TextureFormat.BC6H))
+                throw new InvalidDataException("Expected BC6H for HDR input.");
+            var image = RadianceImage.Read(input);
+            return EncodeHdr(image.Pixels, image.Width, image.Height, settings.GenerateMips);
+        }
+        if (Path.GetExtension(name).Equals(".tga", StringComparison.OrdinalIgnoreCase))
         {
             var info = ImageInfo.FromStream(input) ?? throw new InvalidDataException("Invalid HDR/TGA header.");
             input.Position = 0;
             int width = info.Width, height = info.Height;
             _ = TextureData.ByteCount(width, height, 1);
-            if (hdr)
-            {
-                if ((long)width * height * 12 > ProjectPaths.MaxFile ||
-                    settings.Format is not (TextureFormat.Auto or TextureFormat.BC6H))
-                    throw new InvalidDataException("Expected a bounded BC6H HDR texture.");
-                var floats = ImageResultFloat.FromStream(input, ColorComponents.RedGreenBlue);
-                return EncodeHdr(floats.Data, width, height, settings.GenerateMips);
-            }
             var tga = ImageResult.FromStream(input, ColorComponents.RedGreenBlueAlpha);
             return Encode(tga.Data, width, height, settings, usage);
         }

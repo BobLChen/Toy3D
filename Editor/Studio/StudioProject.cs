@@ -89,8 +89,8 @@ internal sealed class StudioProject : StudioPanel
         var (kind, color) = asset.Kind switch
         {
             AssetKind.Shader or AssetKind.Include => ("Code", Purple),
-            AssetKind.Model or AssetKind.Prefab => ("Scene", Green),
-            AssetKind.Material => ("Renderer", Purple),
+            AssetKind.Model or AssetKind.ModelScene or AssetKind.Prefab => ("Scene", Green),
+            AssetKind.Material or AssetKind.ModelMaterial => ("Renderer", Purple),
             AssetKind.Texture => ("Tiles", Amber),
             AssetKind.Scene => ("Hierarchy", Highlight),
             _ => ("Json", Muted),
@@ -124,7 +124,9 @@ internal sealed class StudioProject : StudioPanel
             if (e.ClickCount == 2)
             {
                 if (asset.Kind == AssetKind.Scene) Window(this).OpenStudioScene(Studio.Source(asset.Path));
-                else Studio.Use(asset);
+                else if (asset.Kind is AssetKind.Model or AssetKind.ModelScene or AssetKind.ModelMaterial or
+                    AssetKind.Material or AssetKind.Prefab or AssetKind.Shader or AssetKind.Texture) Studio.Use(asset);
+                else Studio.Inspect(asset);
                 return;
             }
             start = e.GetPosition(this);

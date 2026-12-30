@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../Assets/ModelFixture.cs" Link="ModelFixture.cs" />
     <Compile Include="../TestSupport.cs" Link="TestSupport.cs" />
     <Compile Include="../Shaders/FloatRenderTarget.cs" Link="FloatRenderTarget.cs" />
     <ProjectReference Include="../../Runtime/Toy3D.Runtime.csproj" />
