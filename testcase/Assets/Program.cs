@@ -63,6 +63,12 @@ if (args is ["--streaming"])
     Measure("Streaming cells", StreamingCases.Run);
     return;
 }
+if (args is ["--hrtf"] or ["--hrtf", _])
+{
+    Measure("Headphone response, rotation, streaming and timing", HeadphoneCases.Run);
+    if (args.Length == 2) HeadphoneCases.Preview(args[1]);
+    return;
+}
 if (args is ["--surround"])
 {
     Measure("Surround panning, bass sends and format changes", SurroundCases.Run);
@@ -119,6 +125,7 @@ Measure("Scene switching, scoped saves and rollback", Saves);
 Measure("Versioned saves, checksums, opt-in transfer and incompatible parents", SaveCases.Upgrade);
 Measure("Packaged startup selection and profiles", SaveCases.Launch);
 Measure("Spatial audio, resampling, buses and release", Sound);
+Measure("Headphone response, rotation, streaming and timing", HeadphoneCases.Run);
 Measure("Surround panning, bass sends and format changes", SurroundCases.Run);
 Measure("Multichannel WAV, Opus, page boundaries and downmix", SurroundImportCases.Run);
 Measure("Streamed PCM, page boundaries, occlusion and reverb", StreamedSound);
@@ -462,6 +469,7 @@ static void Saves()
     Check(game.Settings.Speakers == SpeakerLayout.Stereo);
     game.Configure(new(1920, 1080, 144, false, 0.4f, "zh", "Preferred endpoint", SpeakerLayout.Surround71));
     Reject<InvalidDataException>(() => game.Configure(new(Speakers: (SpeakerLayout)7)));
+    Reject<InvalidDataException>(() => game.Configure(new(Speakers: SpeakerLayout.Surround71, Headphones: true)));
     Check(game.World.Audio.PreferredOutput == "Preferred endpoint" && game.World.Audio.PreferredLayout == SpeakerLayout.Surround71);
     Reject<InvalidDataException>(() => game.Configure(new(AudioOutput: "\t")));
     Reject<InvalidDataException>(() => game.Configure(new(1)));
@@ -499,6 +507,10 @@ static void Saves()
     var reopened = new GameSession(initial, assets, project, temp.Root);
     Check(reopened.Settings.Language == "zh" && reopened.Settings.Volume == 0.4f &&
         reopened.Settings.AudioOutput == "Preferred endpoint" && reopened.Settings.Speakers == SpeakerLayout.Surround71);
+    game.Configure(game.Settings with { Speakers = SpeakerLayout.Stereo, Headphones = true });
+    game.Restart();
+    engine.Tick(0);
+    Check(game.World.Audio.Headphones && new GameSession(initial, assets, project, temp.Root).Settings.Headphones);
 }
 
 static void Cook()

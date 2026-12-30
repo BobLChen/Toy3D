@@ -8,7 +8,7 @@
 | 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 点光、聚光、[局部光阴影](#局部光与特效)、网格粒子、[粒子节点图](Editor/Studio/README.md#粒子节点图)、[材质贴图节点图](Editor/Studio/README.md#材质贴图节点图)、[逐帧渲染图检查](Editor/Studio/README.md#渲染图检查)。尚缺通用着色器图、粒子图的 GPU 模拟和逐绘制回放 |
 | [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色、五种关节、网格碰撞、四轮车、[布料自碰撞](Scene/Physics/Cloth.SelfCollision.cs)、[布料撕裂](Scene/Physics/Cloth.Tearing.cs)、[导入网格布料](Examples/Physics/README.md#导入网格布料)、[风吹布料与分级破碎](Examples/Physics/README.md#布料和破碎)。对照 [UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)，实体破碎仍以盒子为主，尚缺任意实体网格切割 |
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、[GPU 和 CPU 蒙皮](Runtime/SceneRenderer.Skinning.cs)、渐进形态动画、双骨骼 IK、Editor 拖动、[一维混合树](Scene/AnimationPlayer.Blend.cs)、[二维混合空间](Scene/BlendSpace2D.cs)、[骨骼动画重定向](Tools/AssetBuilder/AnimationRetargeter.cs)。支持[足底贴地和锁定](Scene/TwoBoneIK.Foot.cs)、[全身 IK](#全身-ik)、[动作匹配和姿态搜索](#动作匹配)。目前每个播放器在首次播放时构建索引 |
-| [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | [多声道 WAV](Assets/AudioClip.cs)、48 kHz 立体声和 [5.1 / 7.1 环绕声](#环绕声)、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、可选 Opus 压缩、异步流式解码、[独立混音线程](Scene/WaveDevice.cs)、设备选择和重连。尚缺耳机 HRTF 和高度声道 |
+| [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | [多声道 WAV](Assets/AudioClip.cs)、48 kHz 立体声和 [5.1 / 7.1 环绕声](#环绕声)、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、可选 Opus 压缩、异步流式解码、[独立混音线程](Scene/WaveDevice.cs)、设备选择和重连。支持[耳机 HRTF](#耳机空间音频)，尚缺高度扬声器声道 |
 | [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 四套本地动作映射、独立手柄轴与按键、[游戏内改键](#游戏内改键)、Game 视图键鼠、[本地分屏](#本地分屏)。手柄仍需实机回归 |
 | [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、[Recast 多边形导航](#多边形导航)、局部避让、视野、听觉、巡逻、追踪、C# 行为树、可视化编排、逐节点执行状态、[共享黑板](Scene/Blackboard.cs)、路径调试、[跨区寻路和跳跃连接](#跨区寻路和跳跃连接)。支持[动态局部重烘焙](#动态局部重烘焙)，还缺自动寻找跳点 |
 | [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | TCP 主机、专服、客户端、[TLS 邀请](Scene/Multiplayer.Security.cs)、[私有房间配对与中继](Examples/Relay/README.md#私有房间)、受限输入、变换和激活同步、平滑、重连、动态预制体、角色输入预测和校正。缺个人账户、公共排队匹配和完整世界回滚 |
@@ -112,6 +112,14 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 - `AudioMixer.Mix(samples, SpeakerLayout.Surround51)` 输出前左、前右、中置、LFE、环绕左、环绕右。`Surround71` 输出前左、前右、中置、LFE、后左、后右、侧左、侧右。MixRealtime 使用相同的布局。单参数接口始终返回立体声。活动设备格式看 ActiveLayout，首选格式看 PreferredLayout。
 - [导入用例](testcase/Assets/SurroundImportCases.cs) 使用逐通道脉冲和不同频率的正弦波校验布局、下混、采样率转换、异步跨页、循环与错误输入。运行 `dotnet run --project testcase/Assets -c Release -- --surround`。用 `--realtime-audio` 测量流式播放与变调期间的读页线程。
 - [声道用例](testcase/Assets/SurroundCases.cs) 扫描 361 个角度，检查声像、功率、听者旋转、低频发送、混响、静音和稳态托管分配。Windows 静音设备测试另行检查三种格式、暂停、重连、时钟与线程退出。
+
+### 耳机空间音频
+
+在 Player 的暂停菜单选 **播放模式 → 耳机** 并应用，或在 Editor 播放时选 **Audio mixer → Speakers → Headphones (HRTF)**。脚本用 `AudioMixer.SelectOutput("", SpeakerLayout.Stereo, headphones: true)`。开启 Spatial 的声源按听者的前后、左右和上下方向应用双耳滤波。关闭 Spatial 的音乐与界面提示音沿用原有混音。建议用立体声耳机试听，避免同时开启另一层虚拟环绕。
+
+- [响应库](Scene/Audio/Kemar.cs) 使用 Bill Gardner 和 Keith Martin 在 MIT Media Lab 测量的 [KEMAR 耳机空间响应](https://sound.media.mit.edu/resources/KEMAR.html)。启用时读取内嵌的 diffuse.zip 中 368 组双耳响应，重采样至 48 kHz，按方位和仰角插值，低于 −40° 使用最低一层。通用人头测量数据无法匹配每个人的耳形。发布包带有[作者署名](Scene/Audio/KEMAR.txt)。
+- [每个声源](Scene/Audio/BinauralFilter.cs) 使用 144 点 FIR，改变方向时用 128 个采样过渡。纯系数约 414 KB，每个活动空间声源的历史和系数数组约 3.38 KB，不含对象头。音频线程不读压缩包。切回扬声器模式后释放响应库引用。
+- [方向与性能测试](testcase/Assets/HeadphoneCases.cs) 可用 `dotnet run --project testcase/Assets -c Release -- --hrtf` 运行。追加一个不存在的 WAV 路径可导出八秒试听，使用 Signal Run 的提示音，从正前方开始，每半秒顺时针移动 22.5°，依次经过右侧、后方和左侧。用 `--audio-output` 验证 Windows 设备和音频线程。
 
 ### 游戏内改键
 
@@ -251,6 +259,7 @@ dotnet run --project testcase/Assets -c Release
 dotnet run --project testcase/Assets -c Release -- --realtime-audio
 dotnet run --project testcase/Assets -c Release -- --surround
 dotnet run --project testcase/Assets -c Release -- --audio-output
+dotnet run --project testcase/Assets -c Release -- --hrtf
 dotnet run --project testcase/Assets -c Release -- --blend
 dotnet run --project testcase/Assets -c Release -- --retarget
 dotnet run --project testcase/Assets -c Release -- --timeline

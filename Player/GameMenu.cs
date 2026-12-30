@@ -147,9 +147,10 @@ internal sealed partial class GameMenu : IDisposable
         int output = _draft.AudioOutput.Length == 0 ? 0 : Math.Max(0, Array.IndexOf(_outputs, _draft.AudioOutput, 1));
         c.DropDown("output", Row(355).End(238), _outputs, output, i =>
             _draft = _draft with { AudioOutput = i == 0 ? "" : _outputs[i] });
-        c.Label(Row(396), Text("Speakers", "扬声器"), 13, t.Muted);
-        c.Tabs("layout", Row(396).End(238), [Text("Stereo", "立体声"), "5.1", "7.1"], Array.IndexOf(Layouts, _draft.Speakers),
-            i => _draft = _draft with { Speakers = Layouts[i] });
+        c.Label(Row(396), Text("Playback", "播放模式"), 13, t.Muted);
+        c.Tabs("layout", Row(396).End(238), [Text("Stereo", "立体声"), "5.1", "7.1", Text("HRTF", "耳机")],
+            _draft.Headphones ? Layouts.Length : Array.IndexOf(Layouts, _draft.Speakers),
+            i => _draft = _draft with { Speakers = i == Layouts.Length ? SpeakerLayout.Stereo : Layouts[i], Headphones = i == Layouts.Length });
         c.Label(Row(437), Text("Language", "语言"), 13, t.Muted);
         c.Tabs("language", Row(437).End(238), ["English", "中文"], _draft.Language == "zh" ? 1 : 0,
             i => { _draft = _draft with { Language = i == 1 ? "zh" : "en" }; _status = ""; });

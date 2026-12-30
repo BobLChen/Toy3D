@@ -1,0 +1,16 @@
+Toy3D headphone rendering uses the diffuse-field equalized impulse responses from
+
+Bill Gardner and Keith Martin
+HRTF Measurements of a KEMAR Dummy-Head Microphone
+MIT Media Lab Machine Listening Group, 1994
+Copyright 1994 MIT Media Laboratory
+
+https://sound.media.mit.edu/resources/KEMAR.html
+https://sound.media.mit.edu/resources/KEMAR/diffuse.zip
+SHA-256 A48E73137390626EF1E45D1DE6A4D98530C6AA570E71B40F7C4442241ED5FA22
+
+MIT Media Laboratory makes these data available free of charge and requires
+credit to the authors for research and commercial use. Keep this attribution
+with applications using these measurements.
+
+The engine resamples the 44.1 kHz archive at runtime for 48 kHz playback.

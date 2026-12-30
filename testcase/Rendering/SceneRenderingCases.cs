@@ -276,6 +276,10 @@ internal static class SceneRenderingCases
         Click("device/1");
         Draw("pad-zh");
         Click("back");
+        Click("layout/3");
+        Click("apply");
+        Check(applied is { Headphones: true, Speakers: SpeakerLayout.Stereo } && world.Audio.Headphones);
+        Draw("headphones");
         Click("layout/2");
         Click("output");
         Check(menu.Canvas.MenuOpen);
@@ -284,7 +288,7 @@ internal static class SceneRenderingCases
         menu.Canvas.Key(Toy3D.UI.UiKey.Down);
         menu.Canvas.Key(Toy3D.UI.UiKey.Enter);
         Click("apply");
-        Check(applied is { Language: "zh", FrameLimit: 90, Speakers: SpeakerLayout.Surround71 });
+        Check(applied is { Language: "zh", FrameLimit: 90, Speakers: SpeakerLayout.Surround71, Headphones: false });
         Draw("preferences");
         player.Transform.Position = Vector3.One;
         Click("load");

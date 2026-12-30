@@ -220,8 +220,10 @@ internal sealed partial class StudioInspector
         output.Tag = "Audio output";
         buses.Children.Add(Field("Output", output));
         var layouts = Enum.GetValues<SpeakerLayout>();
-        var speakers = Choice(["Stereo", "5.1 surround", "7.1 surround"], Array.IndexOf(layouts, scene.Audio.PreferredLayout),
-            i => scene.Audio.SelectOutput(scene.Audio.PreferredOutput, layouts[i]));
+        var speakers = Choice(["Stereo", "5.1 surround", "7.1 surround", "Headphones (HRTF)"],
+            scene.Audio.Headphones ? layouts.Length : Array.IndexOf(layouts, scene.Audio.PreferredLayout),
+            i => scene.Audio.SelectOutput(scene.Audio.PreferredOutput,
+                i == layouts.Length ? SpeakerLayout.Stereo : layouts[i], i == layouts.Length));
         speakers.Tag = "Speaker layout";
         buses.Children.Add(Field("Speakers", speakers));
         buses.Children.Add(ActionButton("Reconnect output", scene.Audio.ResetOutput));
@@ -234,6 +236,7 @@ internal sealed partial class StudioInspector
             if (scene.Audio.MixerThreadId != 0)
                 info.Text += $"\nAudio thread {scene.Audio.MixerThreadId}    ·    {scene.Audio.MixedFrames / (double)AudioMixer.SampleRate:F1} s mixed";
             if (scene.Audio.ActiveLayout is { } format) info.Text += $"    ·    {(int)format} ch";
+            if (scene.Audio.Headphones) info.Text += "    ·    HRTF";
             if (scene.Streaming.Count > 0)
                 info.Text += $"\n{scene.Streaming.Loaded} / {scene.Streaming.Count} cells    ·    {scene.Streaming.Pending} pending";
             if (cell != null) info.Text += $"\n{cell.State}    ·    {cell.Error ?? cell.Instance?.Name ?? "Streaming cell"}";

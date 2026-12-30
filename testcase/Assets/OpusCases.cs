@@ -98,10 +98,17 @@ internal static class OpusCases
             Check(SpinWait.SpinUntil(() => mixer.MixedFrames >= before + 4096, 3000));
             Console.WriteLine($"[Audio] Requested {(int)layout} channels, opened {(int)mixer.ActiveLayout!.Value}");
         }
+        mixer.SelectOutput("", SpeakerLayout.Stereo, true);
+        long headphoneStart = mixer.MixedFrames;
+        engine.Tick(0.02);
+        Check(mixer.DeviceOpen && mixer.Headphones && mixer.ActiveLayout == SpeakerLayout.Stereo);
+        Check(SpinWait.SpinUntil(() => mixer.MixedFrames >= headphoneStart + 8192, 3000));
+        Console.WriteLine($"[Audio] Headphones · {mixer.MixedFrames - headphoneStart} frames on the worker");
         mixer.SelectOutput("Unavailable test endpoint");
         engine.Tick(0.02);
-        Check(mixer.DeviceOpen && mixer.ActiveOutput == "" && voice.Playing);
-        mixer.SelectOutput("");
+        Check(mixer.DeviceOpen && mixer.ActiveOutput == "" && voice.Playing && mixer.Headphones);
+        mixer.SelectOutput("", SpeakerLayout.Stereo);
+        Check(!mixer.Headphones);
         engine.Tick(0.02);
         Check(mixer.DeviceOpen && mixer.ActiveOutput == "");
         voice.Stop();

@@ -436,8 +436,10 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         var speakers = inspector.GetVisualDescendants().OfType<ComboBox>().Single(b => b.Tag as string == "Speaker layout");
         speakers.SelectedIndex = 1;
         Check(studio.World.Audio.PreferredLayout == SpeakerLayout.Surround51, "Preview surround output");
+        speakers.SelectedIndex = 3;
+        Check(studio.World.Audio.Headphones && studio.World.Audio.PreferredLayout == SpeakerLayout.Stereo, "Preview headphones");
         speakers.SelectedIndex = 0;
-        Check(studio.World.Audio.PreferredLayout == SpeakerLayout.Stereo, "Restore stereo");
+        Check(!studio.World.Audio.Headphones && studio.World.Audio.PreferredLayout == SpeakerLayout.Stereo, "Restore stereo");
         var slider = inspector.GetVisualDescendants().OfType<Slider>().Single(s => s.Tag as string == "Animation time");
         slider.Value = 0.9;
         var play = studio.World;
