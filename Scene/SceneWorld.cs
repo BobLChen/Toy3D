@@ -1,4 +1,5 @@
 using System.Numerics;
+using Toy3D.Assets;
 using Toy3D.Core.Geometry;
 using Toy3D.Core.Objects;
 using Toy3D.Core.Reflection;
@@ -8,6 +9,7 @@ namespace Toy3D.Scenes;
 
 public sealed class SceneSchema
 {
+    public IReadOnlyList<ScriptEntry> Scripts { get; } = ScriptEntry.Discover();
     public TypeRegistry Types { get; } = new();
     public ObjectSerializer Serializer { get; }
 
@@ -22,28 +24,16 @@ public sealed class SceneSchema
         Types.Register<Camera>();
         Types.Register<DirectionalLight>();
         Types.Register<LocalLight>();
-        Types.Register<ParticleEmitter>();
-        Types.Register<Spin>();
         Types.Register<Collider>();
         Types.Register<RigidBody>();
         Types.Register<Joint>();
-        Types.Register<CharacterMotor>();
-        Types.Register<Vehicle>();
-        Types.Register<VehicleWheel>();
-        Types.Register<NavigationGrid>();
-        Types.Register<NavigationAgent>();
-        Types.Register<AnimationPlayer>();
-        Types.Register<TwoBoneIK>();
-        Types.Register<AudioSource>();
-        Types.Register<AudioListener>();
         Types.Register<NetworkTransform>();
-        Types.Register<Collectible>();
-        Types.Register<Coast>();
         Types.Register<SunAndSky>();
         Types.Register<CoastLighting>();
         Types.Register<Ocean>();
         Types.Register<CoastFilm>();
         Types.Register<CoastEffects>();
+        foreach (var script in Scripts) script.Register(Types);
         Serializer = new(Types);
         // Existing scenes implicitly included the headland and its emitters. New scenes opt in.
         Serializer.AddMigration<Coast>(1, fields =>
@@ -83,6 +73,7 @@ public sealed class SceneWorld : IDisposable
 {
     private const int MaxDepth = 128;
     private readonly ObjectStore _store;
+    private readonly HashSet<Material> _prefabMaterials = [];
     private readonly List<GameObject> _nodes = [];
     public SceneSchema Schema { get; }
     public SceneSettings Settings { get; }
@@ -169,6 +160,7 @@ public sealed class SceneWorld : IDisposable
         if (component is Transform) throw new InvalidOperationException("Every GameObject needs a transform.");
         component.Node.Unbind(component);
         Destroy(component);
+        if (component is MeshRenderer) ReleaseUnusedPrefabMaterials();
     }
 
     public void Delete(GameObject root)
@@ -177,12 +169,12 @@ public sealed class SceneWorld : IDisposable
         var removed = Subtree(root);
         foreach (var owner in _nodes)
         {
-            if (owner.Get<NavigationAgent>() is { Target: { } tracked } agent && IsDescendant(tracked, root))
-                agent.Target = null;
-            if (owner.Get<TwoBoneIK>() is { } ik)
+            foreach (var script in owner.Components)
             {
-                if (IsDescendant(ik.Target, root)) ik.Target = null;
-                if (IsDescendant(ik.Pole, root)) ik.Pole = null;
+                if (script is not ScriptComponent) continue;
+                foreach (var field in Schema.Types.Get(script.GetType()).Properties)
+                    if (field.ValueType == typeof(GameObject) && field.AllowsNull && !field.ReadOnly &&
+                        field.GetValue(script) is GameObject linked && IsDescendant(linked, root)) field.SetValue(script, null);
             }
             if (owner.Get<Joint>() is { Connected: { } target } joint && IsDescendant(target, root))
             {
@@ -196,6 +188,21 @@ public sealed class SceneWorld : IDisposable
             _store.Destroy(node);
         }
         _nodes.RemoveAll(node => !node.IsAlive);
+        ReleaseUnusedPrefabMaterials();
+    }
+
+    private void ReleaseUnusedPrefabMaterials()
+    {
+        if (_prefabMaterials.Count == 0) return;
+        var used = new HashSet<Material>();
+        foreach (var node in _nodes)
+            if (node.Get<MeshRenderer>()?.Material is { } material) used.Add(material);
+        _prefabMaterials.RemoveWhere(material =>
+        {
+            if (used.Contains(material)) return false;
+            _store.Destroy(material);
+            return true;
+        });
     }
 
     public void DeleteMaterial(Material material)
@@ -203,6 +210,7 @@ public sealed class SceneWorld : IDisposable
         Require(material);
         if (_nodes.Exists(n => n.Get<MeshRenderer>()?.Material == material))
             throw new InvalidOperationException("Material still in use.");
+        _prefabMaterials.Remove(material);
         _store.Destroy(material);
     }
 
@@ -246,6 +254,26 @@ public sealed class SceneWorld : IDisposable
     public Material LoadMaterial(string path)
     {
         using var preset = Load(path, Schema);
+        return ImportMaterial(preset);
+    }
+
+    public Material LoadMaterial(Guid asset)
+    {
+        using var preset = LoadAsset(asset, AssetKind.Material);
+        return ImportMaterial(preset);
+    }
+
+    private SceneWorld LoadAsset(Guid asset, AssetKind kind)
+    {
+        var assets = Assets ?? throw new InvalidOperationException("Scene simulation requires an asset manager.");
+        if (!assets.Catalog.TryGet(asset, out var record) || record.Kind != kind)
+            throw new InvalidDataException($"Expected a {kind} asset.");
+        using var lease = assets.Acquire(asset);
+        return Deserialize(lease.Value, Schema);
+    }
+
+    private Material ImportMaterial(SceneWorld preset)
+    {
         if (preset.Nodes.Count != 0 || preset.Materials.Take(2).ToArray() is not [var source])
             throw new InvalidDataException("Expected a single material.");
         return (Material)Schema.Serializer.CopyTo([source], _store)[source.Id];
@@ -262,17 +290,28 @@ public sealed class SceneWorld : IDisposable
     public GameObject Instantiate(string path, GameObject? parent = null)
     {
         using var prefab = Load(path, Schema);
+        return Instantiate(prefab, parent, false);
+    }
+
+    public GameObject Instantiate(Guid asset, GameObject? parent = null)
+    {
+        using var prefab = LoadAsset(asset, AssetKind.Prefab);
+        return Instantiate(prefab, parent, true);
+    }
+
+    private GameObject Instantiate(SceneWorld prefab, GameObject? parent, bool transientMaterials)
+    {
         if (prefab.Nodes.Where(n => n.Parent == null).Take(2).ToArray() is not [var root])
             throw new InvalidDataException("Expected one prefab root.");
         int depth = CheckParent(parent);
         if (prefab.Nodes.Any(node => depth + Depth(node, root) > MaxDepth))
             throw new InvalidOperationException("Hierarchy is too deep.");
-        var copy = Copy(prefab, root, true);
+        var copy = Copy(prefab, root, true, transientMaterials);
         copy.Parent = parent;
         return copy;
     }
 
-    private GameObject Copy(SceneWorld source, GameObject root, bool includeMaterials)
+    private GameObject Copy(SceneWorld source, GameObject root, bool includeMaterials, bool transientMaterials = false)
     {
         var nodes = source.Subtree(root);
         List<EngineObject> group = [];
@@ -285,6 +324,7 @@ public sealed class SceneWorld : IDisposable
             group.AddRange(nodes.Select(n => n.Get<MeshRenderer>()?.Material).OfType<Material>().Distinct());
         var copies = Schema.Serializer.CopyTo(group, _store);
         Bind(copies.Values);
+        if (transientMaterials) _prefabMaterials.UnionWith(copies.Values.OfType<Material>());
         return (GameObject)copies[root.Id];
     }
 

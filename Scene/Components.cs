@@ -151,6 +151,7 @@ public abstract class ScriptComponent : Component
     public virtual void Start() { }
     public virtual void FixedUpdate(in FrameTime time) { }
     public virtual void Update(in FrameTime time) { }
+    public virtual void LateUpdate(in FrameTime time) { }
     public virtual void Stop() { }
 }
 

@@ -7,6 +7,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../Scripts/Gameplay/**/*.cs" Exclude="../Scripts/Gameplay/**/bin/**;../Scripts/Gameplay/**/obj/**"
+             Link="Gameplay/%(RecursiveDir)%(Filename)%(Extension)" />
     <ProjectReference Include="../Assets/Toy3D.Assets.csproj" />
     <ProjectReference Include="../Core/Toy3D.Core.csproj" />
   </ItemGroup>

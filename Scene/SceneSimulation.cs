@@ -54,12 +54,14 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
             if (script is TwoBoneIK constraint && Enabled(constraint)) constraint.Solve();
         foreach (var script in _active)
             if (script is AnimationPlayer player && Enabled(player)) player.ApplySkin();
+        foreach (var script in _active)
+            if (Enabled(script)) script.LateUpdate(time);
         world.Audio.Pump(time.DeltaSeconds);
         world.Input.Finish();
     }
 
     private bool Enabled(ScriptComponent script) =>
-        (network is not { Server: false } || script is AudioSource or AudioListener or AnimationPlayer or TwoBoneIK or Spin or ParticleEmitter) &&
+        (network is not { Server: false } || script is PresentationScript or AudioSource or AudioListener or AnimationPlayer or TwoBoneIK or Spin or ParticleEmitter) &&
         script.IsAlive && script.Enabled && script.Node.ActiveInHierarchy;
 
     private void Synchronize()

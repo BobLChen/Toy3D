@@ -3,6 +3,7 @@ using Toy3D.Assets;
 using Toy3D.Core;
 using Toy3D.Core.Reflection;
 using Toy3D.Scenes;
+using Toy3D.Gameplay;
 using static Tests;
 
 const double Step = 1.0 / 60;
@@ -760,6 +761,41 @@ Measure("Deterministic bounded particles, collision layers and restart", () =>
     Check(sparks.Live.Length == 0);
     sparks.Capacity = 65537;
     Reject<InvalidDataException>(() => Play(scene));
+});
+
+Measure("Auto-discovered gameplay scripts, collision camera and late update", () =>
+{
+    using var scene = new SceneWorld();
+    var target = Shape(scene, default, movable: false);
+    var wall = Shape(scene, new(0, 0, 2), movable: false);
+    wall.Get<Collider>()!.Size = new(3, 3, 0.2f);
+    var camera = scene.Create("View");
+    scene.Settings.MainCamera = scene.Add<Camera>(camera);
+    var entry = scene.Schema.Scripts.Single(x => x.Type == typeof(OrbitCamera));
+    Check(!entry.AttachedTo(camera));
+    var rig = (OrbitCamera)entry.Attach(camera);
+    rig.Elevation = 0;
+    rig.Offset = default;
+    rig.Target = target;
+    Check(entry.AttachedTo(camera));
+    Reject<InvalidOperationException>(() => entry.Attach(camera));
+    using var copy = SceneWorld.Deserialize(scene.Serialize());
+    Check(copy.Settings.MainCamera!.Node.Get<OrbitCamera>()!.Target == copy.Find<GameObject>(target.Id));
+    using var host = Play(scene);
+    host.Tick(Step);
+    Check(rig.ActualDistance is > 1.69f and < 1.71f && camera.World.Translation.Z == rig.ActualDistance);
+    scene.Delete(wall);
+    host.Tick(Step);
+    Check(rig.ActualDistance is > 1.71f and < 5 && rig.Target == target);
+    rig.FollowSeconds = 0;
+    target.Transform.Position = new(3, 4, 5);
+    scene.Input.Set("Pad.RightX", 1);
+    host.Tick(Step);
+    Check(rig.Azimuth < 0 && Math.Abs(Vector3.Distance(camera.World.Translation, target.World.Translation) - 5) < 0.001);
+    scene.Delete(target);
+    Check(rig.Target == null);
+    host.Tick(Step);
+    _ = scene.Serialize();
 });
 
 internal sealed class MeshStore(Dictionary<Guid, byte[]> data) : IAssetStore

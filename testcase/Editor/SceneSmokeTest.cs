@@ -195,6 +195,14 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(inspector.GetVisualDescendants().OfType<TextBlock>().Any(b => b.Text == "Dead zone"), "Input action editor");
         var id = studio.World.Nodes.First(n => n.Get<AnimationPlayer>() != null).Id;
         studio.Select(id);
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        var orbit = inspector.GetVisualDescendants().OfType<Button>().Where(b => b.ContextMenu != null)
+            .SelectMany(b => b.ContextMenu!.Items.OfType<MenuItem>()).Single(m => m.Header as string == "Orbit Camera");
+        orbit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Check(studio.World.Find<GameObject>(id)!.Get<Toy3D.Gameplay.OrbitCamera>() != null, "Gameplay script menu");
+        studio.Undo();
+        Check(original.SequenceEqual(studio.World.Serialize()), "Undo script attachment");
+        studio.Select(id);
         host.DockFactory.SetActiveDockable(host.DockFactory.Profiler!);
         host.TogglePreview();
         host.TogglePause();

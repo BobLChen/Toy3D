@@ -104,6 +104,7 @@ internal sealed partial class StudioInspector : StudioPanel
 
         var add = ActionButton("Add component", () => { }, "Plus");
         var items = new List<MenuItem>();
+        var offered = new HashSet<Type> { typeof(Coast) };
         Offer<MeshFilter>();
         Offer<MeshRenderer>();
         Offer<Camera>();
@@ -134,6 +135,14 @@ internal sealed partial class StudioInspector : StudioPanel
             Offer<Ocean>();
             Offer<SunAndSky>();
         }
+        foreach (var script in Studio.World.Schema.Scripts)
+        {
+            if (offered.Contains(script.Type) || nodes.All(script.AttachedTo)) continue;
+            items.Add(Item(Words(script.Type.Name), () => Studio.Edit(_ =>
+            {
+                foreach (var node in nodes) if (!script.AttachedTo(node)) script.Attach(node);
+            })));
+        }
         Menu(add, items);
         add.IsEnabled = items.Count != 0;
         add.Margin = new Thickness(12, 0, 12, 12);
@@ -162,6 +171,7 @@ internal sealed partial class StudioInspector : StudioPanel
 
         void Offer<T>() where T : Component, new()
         {
+            offered.Add(typeof(T));
             if (nodes.All(n => n.Get<T>() != null)) return;
             items.Add(Item(Words(typeof(T).Name), () => Studio.Edit(world =>
             {

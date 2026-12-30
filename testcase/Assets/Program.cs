@@ -412,6 +412,39 @@ static void Cook()
     var material = scene.Materials.First(m => m.Texture != Guid.Empty);
     using var map = assets.AcquireTexture(material.Texture);
     Check(map.Value != null && scene.Settings.MainCamera != null);
+    using (var gameAssets = new AssetManager(paths, 0))
+    using (var engine = new Toy3D.Core.EngineHost())
+    {
+        var parent = scene.Create("Parent");
+        var cube = gameAssets.Catalog["Cube.prefab"].Id;
+        var coral = gameAssets.Catalog["Coral.material"].Id;
+        Reject<InvalidOperationException>(() => scene.Instantiate(cube));
+        engine.Add(new SceneSimulation(scene, gameAssets));
+        engine.Start();
+        Reject<InvalidDataException>(() => scene.Instantiate(coral));
+        Reject<InvalidDataException>(() => scene.LoadMaterial(cube));
+        Reject<InvalidDataException>(() => scene.Instantiate(Guid.Empty));
+        int before = scene.Materials.Count();
+        var tint = scene.LoadMaterial(coral);
+        Check(tint.Texture == material.Texture);
+        for (int i = 0; i < 40; i++)
+        {
+            var first = scene.Instantiate(cube, parent);
+            var second = scene.Instantiate(cube);
+            var firstMaterial = first.Get<MeshRenderer>()!.Material!;
+            Check(first.Parent == parent && second.Parent == null && first.Id != second.Id);
+            Check(firstMaterial.Texture == tint.Texture && firstMaterial != second.Get<MeshRenderer>()!.Material);
+            var shared = scene.Duplicate(first);
+            scene.Delete(first);
+            Check(firstMaterial.IsAlive && shared.Get<MeshRenderer>()!.Material == firstMaterial);
+            scene.Delete(shared);
+            scene.Delete(second);
+            Check(!firstMaterial.IsAlive && scene.Materials.Count() == before + 1);
+            Check(gameAssets.ResidentCount == 0 && gameAssets.ResidentBytes == 0);
+        }
+        scene.DeleteMaterial(tint);
+        Check(scene.Materials.Count() == before);
+    }
     project.Configure(project.Settings with { StartupScene = null });
     Reject<InvalidDataException>(() => builder.Cook(Path.Combine(temp.Root, "NoScene")));
     if (OperatingSystem.IsWindows()) Reject<IOException>(() => builder.PublishWindowsAsync(Path.Combine(project.Sources, "Game")).GetAwaiter().GetResult());
