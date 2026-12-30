@@ -9,6 +9,7 @@ namespace Toy3D.Scenes;
 public sealed class Vehicle : ScriptComponent
 {
     [EngineProperty] public bool PlayerInput { get; set; } = true;
+    [EngineProperty(Minimum = 1, Maximum = InputActions.MaxPlayers)] public int InputPlayer { get; set; } = 1;
     [EngineProperty(Minimum = 0.1)] public float Track { get; set; } = 1.55f;
     [EngineProperty(Minimum = 0.1)] public float Wheelbase { get; set; } = 2.5f;
     [EngineProperty(Minimum = 0.01)] public float Radius { get; set; } = 0.33f;
@@ -36,9 +37,9 @@ public sealed class Vehicle : ScriptComponent
             throw new InvalidOperationException("A vehicle needs a solid dynamic chassis.");
         if (PlayerInput)
         {
-            Steering = Node.Scene.Input.Axis("Horizontal");
-            Throttle = Node.Scene.Input.Axis("Vertical");
-            Brake = Node.Scene.Input.Held("Jump") ? 1 : 0;
+            Steering = Node.Scene.Input.Axis("Horizontal", InputPlayer);
+            Throttle = Node.Scene.Input.Axis("Vertical", InputPlayer);
+            Brake = Node.Scene.Input.Held("Jump", InputPlayer) ? 1 : 0;
         }
         if (!(Track >= 0.1f && Wheelbase >= 0.1f && Radius >= 0.01f && RestLength >= 0.01f && Spring >= 0 &&
             Damper >= 0 && Grip >= 0 && DriveForce >= 0 && BrakingForce >= 0 && MaxSteer is >= 0 and <= 75 &&

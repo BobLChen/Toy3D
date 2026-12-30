@@ -9,7 +9,7 @@
 | [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色、五种关节、网格碰撞和四轮车。[UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)中的布料、破碎等仍需实现 |
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、CPU 蒙皮、渐进形态动画、双骨骼 IK、Editor 拖动。还缺混合树编辑、重定向和 GPU 蒙皮 |
 | [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | WAV、48 kHz 立体声、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、默认设备重连。缺有损编码和手动选择多设备 |
-| [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 动作映射、手柄轴与按键、重绑定、Game 视图键鼠。缺多本地玩家和手柄实机回归 |
+| [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 四套本地动作映射、独立手柄轴与按键、重绑定、Game 视图键鼠。缺手柄实机回归和分屏视口 |
 | [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、局部避让、视野、听觉、巡逻、追踪、C# 行为树和路径调试。缺多边形导航网格和行为树可视化编辑器 |
 | [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | 可信局域网 TCP 主机、专服、客户端、受限输入、变换和激活同步、平滑、重连。缺公网安全、匹配、预测回滚与动态对象复制 |
 | 编辑器 | 场景层级、Inspector、撤销、预制体、运行快照、热重载 | C# Inspector 配置组件、动作映射、动画预览和音频试听、模拟统计、路径显示、发布、[Profiler](Editor/Studio/README.md#性能分析)。缺通用时间轴和调用栈火焰图 |
@@ -46,7 +46,7 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 
 [Signal Run](Examples/Relay/README.md) 把独立运行、预览、物理、音频、输入、导航和多人模式连在一起。示例使用真实的运行时 UI 和引擎资产，不改动单文件三角形。Editor 使用 Avalonia，Play 通过 SceneDocument 运行编辑世界的副本。
 
-- [输入](Scene/InputActions.cs) 在项目根目录保存可选的 `Input.json`。Project settings → Input actions 可改绑定和标量。脚本在 Update 和 FixedUpdate 内分别读取 Axis、Held、Pressed、Released。丢失焦点时清空状态，手柄死区按轴配置。
+- [输入](Scene/InputActions.cs) 在项目根目录保存可选的 `Input.json`。Project settings → Input actions 可改本地玩家编号、绑定和标量。Character Motor 和 Vehicle 的 Input Player 使用 1 到 4。脚本可通过 MovementFor、Axis 等指定玩家。键盘默认分配 WASD 和方向键，独立 Player 按连接顺序分配 Pad、Pad2、Pad3 和 Pad4，设备移除时只清空其对应控件。脚本在 Update 和 FixedUpdate 内分别读取 Axis、Held、Pressed、Released。丢失焦点时清空状态，手柄死区按轴配置。
 - [角色](Scene/Physics/CharacterMotor.cs) 的原点是竖直胶囊中心，米制，Y 向上。移动时排除自身和触发器。需要触发或刚体交互时另加同尺寸 Capsule Collider 和运动学 RigidBody。AI 角色关闭 Player Input，通过 Intent 移动。
 - [导航](Scene/Navigation.cs) 以网格节点为中心，向下射线确定地面，用胶囊重叠排除障碍。默认地面第 0 层、障碍第 1 层、角色另用其他层。Levels 默认 1，每格最多保存 8 层。桥面和下层道路需在高度上满足 Clearance。更改环境后调用 Bake 或设置 Rebuild Seconds。Play 后切到 Scene 可看路径，选中网格可重建，选中代理可看状态。
 - [动画](Scene/AnimationPlayer.cs) 实例化含动画的 FBX 时自动绑定文档内的元素编号。动画资源在开始播放或切换时持有租约，停止后归还。Play 支持指定过渡秒数，Moving Clip 可按移动状态切换。自定义 [动画文件](Examples/Relay/Assets/Hover.anim) 使用以秒为单位的变换轨道和可选 Events，独立组件的根元素编号为 0。播放中选中节点可拖动时间。蒙皮按控制点拆分权重，矩阵在网格局部空间计算，暂未覆盖所有 FBX 变形器和属性轨道。

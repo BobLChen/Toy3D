@@ -21,17 +21,20 @@ internal sealed partial class StudioInspector
         var rows = Group(body, "Input actions", "Bolt");
         _bindingIndex = Math.Clamp(_bindingIndex, 0, all.Length - 1);
         var current = all[_bindingIndex];
+        int player = current.Player;
         var action = Input(current.Action, _ => { });
         var control = Input(current.Control, _ => { });
         var scale = Input(current.Scale.ToString("G", CultureInfo.InvariantCulture), _ => { });
         var dead = Input(current.DeadZone.ToString("G", CultureInfo.InvariantCulture), _ => { });
-        rows.Children.Add(Field("Binding", Choice(all.Select(b => $"{b.Action}  ·  {b.Control}").ToArray(), _bindingIndex,
+        rows.Children.Add(Field("Binding", Choice(all.Select(b => $"P{b.Player}  ·  {b.Action}  ·  {b.Control}").ToArray(), _bindingIndex,
             i => { _bindingIndex = i; Studio.Refresh(); })));
+        rows.Children.Add(Field("Local player", Choice(Enumerable.Range(1, InputActions.MaxPlayers)
+            .Select(i => $"Player {i}").ToArray(), player - 1, i => player = i + 1)));
         rows.Children.Add(Field("Action", action));
         rows.Children.Add(Field("Control", control));
         rows.Children.Add(Field("Scale", scale));
         rows.Children.Add(Field("Dead zone", dead));
-        rows.Children.Add(Note("Control names include Key.W, Mouse.Left and Pad.A. Changes apply on the next Play."));
+        rows.Children.Add(Note("Use Key.W, Mouse.Left, Pad.A or Pad2.A through Pad4.A. Changes apply on the next Play."));
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
         buttons.Children.Add(ActionButton("Apply", () => Save(0), primary: true));
         buttons.Children.Add(ActionButton("Add", () => Save(1)));
@@ -49,7 +52,7 @@ internal sealed partial class StudioInspector
             else
             {
                 var value = new InputBinding(action.Text!.Trim(), control.Text!.Trim(),
-                    float.Parse(scale.Text!, CultureInfo.InvariantCulture), float.Parse(dead.Text!, CultureInfo.InvariantCulture));
+                    float.Parse(scale.Text!, CultureInfo.InvariantCulture), float.Parse(dead.Text!, CultureInfo.InvariantCulture), player);
                 if (mode == 0) items[_bindingIndex] = value;
                 else items.Add(value);
                 input.Configure(items.ToArray());

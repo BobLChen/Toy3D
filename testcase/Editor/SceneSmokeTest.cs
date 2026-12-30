@@ -203,14 +203,20 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         slider.Value = 0.9;
         var play = studio.World;
         Check(Math.Abs(play.Find<GameObject>(id)!.Transform.Position.Y - 0.04) < 0.001, "Scrub clip in preview");
-        var hero = play.Nodes.Single(n => n.Get<CharacterMotor>() is { PlayerInput: true });
+        var hero = play.Nodes.Single(n => n.Get<CharacterMotor>() is { PlayerInput: true, InputPlayer: 1 });
+        var partner = play.Nodes.Single(n => n.Get<CharacterMotor>() is { PlayerInput: true, InputPlayer: 2 });
         studio.Select(hero.Id);
         host.TogglePause();
         window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.S });
-        for (int i = 0; i < 200 && play.Nodes.Count(n => n.Active && n.Get<Collectible>() != null) == 4; i++) await Task.Delay(16);
+        window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Up });
+        Check(play.Input.Axis("Vertical") == -1 && play.Input.Axis("Vertical", 2) == 1,
+            $"Simultaneous keyboard controls {play.Input.Axis("Vertical")} and {play.Input.Axis("Vertical", 2)}");
+        for (int i = 0; i < 200 && play.Nodes.Count(n => n.Active && n.Get<Collectible>() != null) > 2; i++) await Task.Delay(16);
+        window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyUpEvent, Key = Key.Up });
         window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyUpEvent, Key = Key.S });
         Check(!play.Input.Held("Vertical") && hero.World.Translation.Z > 2.5f, "Game keyboard");
-        Check(play.Nodes.Count(n => n.Active && n.Get<Collectible>() != null) == 3, "Trigger pickup");
+        Check(!play.Input.Held("Vertical", 2) && partner.World.Translation.Z < -2.5f, $"Second keyboard player at {partner.World.Translation}");
+        Check(play.Nodes.Count(n => n.Active && n.Get<Collectible>() != null) == 2, "Two local pickups");
         await Frame(host.Frames);
         await VerifyProfile(studio);
         Console.WriteLine($"[Game smoke] Input, animation, PhysX, navigation · audio device {play.Audio.DeviceOpen}");

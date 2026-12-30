@@ -48,16 +48,36 @@ internal sealed class ObjectiveHud(SceneWorld world, Multiplayer? session, GameS
         for (int i = 0; i < bars; i++)
             c.Panel(new(40 + 216f * i / bars, 68, 216f / bars - 4, 6),
                 (i + 1) * _goals.Length <= count * bars ? t.Accent : t.Edge, 3);
+        var current = _scene ?? world;
+        bool coop = session == null && current.Nodes.Any(n => n.Get<CharacterMotor>() is { PlayerInput: true, InputPlayer: 2 });
         c.Panel(new(x - 177, 22, 153, 38), t.Panel, 10);
         c.Circle(x - 158, 41, 5, _slot == 0 ? new(255, 175, 44) : new(60, 239, 224));
-        c.Label(new(x - 142, 29, 111, 24), session == null ? (_chinese ? "本地" : "LOCAL") : session.Server ? "HOST" : $"PLAYER {_slot}",
+        c.Label(new(x - 142, 29, 111, 24), coop ? (_chinese ? "本地双人" : "LOCAL  2P") :
+            session == null ? (_chinese ? "本地" : "LOCAL") : session.Server ? "HOST" : $"PLAYER {_slot}",
             13, t.Text, Face.Mono);
-        c.Panel(new(x * 0.5f - 183, y - 62, 366, 38), t.Panel, 10);
-        var map = world.Input;
+        float width = coop ? 664 : 366;
+        float left = (x - width) / 2;
+        c.Panel(new(left, y - 62, width, 38), t.Panel, 10);
+        var map = current.Input;
         string keys = map.KeyName("Vertical") + map.KeyName("Horizontal", -1) + map.KeyName("Vertical", -1) + map.KeyName("Horizontal");
         string hint = $"{keys}  Move     {map.KeyName("Sprint")}  Run     {map.KeyName("Jump")}  Jump";
         if (_chinese) hint = $"{keys}  移动     {map.KeyName("Sprint")}  加速     {map.KeyName("Jump")}  跳跃";
-        c.Label(new(x * 0.5f - 175, y - 56, 350, 26), hint, 13, t.Text, Face.Mono, TextAlign.Center);
+        if (coop)
+        {
+            c.Circle(left + 20, y - 43, 5, new(255, 185, 48));
+            c.Label(new(left + 34, y - 56, 294, 26), hint, 12, t.Text, Face.Mono);
+            c.Line(left + 329, y - 53, left + 329, y - 33, t.Edge);
+            c.Circle(left + 348, y - 43, 5, new(60, 239, 224));
+            string second = map.KeyName("Vertical", player: 2) == "Up" ? (_chinese ? "方向键" : "Arrows") :
+                map.KeyName("Vertical", player: 2) + map.KeyName("Horizontal", -1, 2) + map.KeyName("Vertical", -1, 2) + map.KeyName("Horizontal", player: 2);
+            var jump = map.KeyName("Jump", player: 2);
+            if (jump == "ControlRight") jump = "R Ctrl";
+            var sprint = map.KeyName("Sprint", player: 2);
+            string partner = _chinese ? $"{second}  移动    {sprint}  加速    {jump}  跳跃" :
+                $"{second}  Move    {sprint}  Run    {jump}  Jump";
+            c.Label(new(left + 362, y - 56, 296, 26), partner, 12, t.Text, Face.Mono);
+        }
+        else c.Label(new(left + 8, y - 56, 350, 26), hint, 13, t.Text, Face.Mono, TextAlign.Center);
     }
 
     public void Dispose() => _canvas.Dispose();

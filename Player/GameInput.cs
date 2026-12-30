@@ -33,10 +33,15 @@ internal static class GameInput
         void Clear() { map.Reset(); previous = null; }
         window.FocusChanged += value => { active = value; Clear(); };
         var connected = new HashSet<IInputDevice>();
+        var pads = new Dictionary<IGamepad, int>();
         foreach (var device in context.Keyboards.Cast<IInputDevice>().Concat(context.Mice).Concat(context.Gamepads)) Attach(device);
         context.ConnectionChanged += (device, online) =>
         {
             if (online) Attach(device);
+            else if (device is IGamepad pad)
+            {
+                if (pads.Remove(pad, out int player)) map.DisconnectPad(player);
+            }
             else Clear();
         };
 
@@ -47,6 +52,12 @@ internal static class GameInput
 
         void Attach(IInputDevice device)
         {
+            if (device is IGamepad controller && !pads.ContainsKey(controller))
+            {
+                int free = Enumerable.Range(1, InputActions.MaxPlayers).FirstOrDefault(i => !pads.ContainsValue(i));
+                if (free == 0) return;
+                pads.Add(controller, free);
+            }
             if (!connected.Add(device)) return;
             switch (device)
             {
@@ -69,13 +80,17 @@ internal static class GameInput
                     };
                     break;
                 case IGamepad pad:
-                    pad.ButtonDown += (_, button) => Set($"Pad.{button.Name}", 1);
-                    pad.ButtonUp += (_, button) => Set($"Pad.{button.Name}", 0);
-                    pad.TriggerMoved += (_, axis) => Set(axis.Index == 0 ? "Pad.LeftTrigger" : "Pad.RightTrigger", axis.Position);
+                    void Axis(string name, float value)
+                    {
+                        if (pads.TryGetValue(pad, out int player)) Set(player == 1 ? $"Pad.{name}" : $"Pad{player}.{name}", value);
+                    }
+                    pad.ButtonDown += (_, button) => Axis(button.Name.ToString(), 1);
+                    pad.ButtonUp += (_, button) => Axis(button.Name.ToString(), 0);
+                    pad.TriggerMoved += (_, axis) => Axis(axis.Index == 0 ? "LeftTrigger" : "RightTrigger", axis.Position);
                     pad.ThumbstickMoved += (_, stick) =>
                     {
-                        Set(stick.Index == 0 ? "Pad.LeftX" : "Pad.RightX", stick.X);
-                        Set(stick.Index == 0 ? "Pad.LeftY" : "Pad.RightY", stick.Y);
+                        Axis(stick.Index == 0 ? "LeftX" : "RightX", stick.X);
+                        Axis(stick.Index == 0 ? "LeftY" : "RightY", stick.Y);
                     };
                     break;
             }

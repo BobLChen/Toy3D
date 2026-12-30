@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -35,20 +36,23 @@ public sealed partial class MainWindow
             _ => $"Key.{key}",
         };
         Deactivated += (_, _) => _workspace.Studio?.World.Input.Reset();
-        KeyUp += (_, e) =>
+        // Arrow keys must reach the game before Avalonia converts them to focus navigation.
+        AddHandler(InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (_workspace.Studio is not { Game: true, Document.Playing: true, Document.Paused: false } studio ||
+                (e.Source as Visual)?.GetSelfAndVisualAncestors().Any(v => v is TextBox or ComboBox or Slider) == true) return;
+            studio.World.Input.Set(ControlName(e.Key), 1);
+            e.Handled = true;
+        }, RoutingStrategies.Tunnel);
+        AddHandler(InputElement.KeyUpEvent, (_, e) =>
         {
             if (_workspace.Studio is { Document.Playing: true } studio) studio.World.Input.Set(ControlName(e.Key), 0);
-        };
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
         KeyDown += (_, e) =>
         {
             if (_workspace.Studio is not { } studio || e.Handled ||
                 (e.Source as Visual)?.GetSelfAndVisualAncestors().Any(v => v is TextBox or ComboBox) == true) return;
-            if (studio.Game && studio.Document.Playing && !studio.Document.Paused)
-            {
-                studio.World.Input.Set(ControlName(e.Key), 1);
-                e.Handled = true;
-                return;
-            }
+            if (studio.Game && studio.Document.Playing && !studio.Document.Paused) return;
             if (e.KeyModifiers == KeyModifiers.Control)
             {
                 switch (e.Key)

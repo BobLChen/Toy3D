@@ -30,7 +30,9 @@ internal static class SceneRenderingCases
         DesktopSettings? applied = null;
         using var menu = new GameMenu(gameSession, engine, v => applied = v, () => { });
         engine.Start();
-        var player = world.Nodes.Single(n => n.Get<CharacterMotor>() is { PlayerInput: true });
+        var player = world.Nodes.Single(n => n.Get<CharacterMotor>() is { PlayerInput: true, InputPlayer: 1 });
+        var partner = world.Nodes.Single(n => n.Get<CharacterMotor>() is { PlayerInput: true, InputPlayer: 2 });
+        var partnerStart = partner.World.Translation;
         var patrol = world.Nodes.Single(n => n.Get<NavigationAgent>() != null);
         var start = patrol.World.Translation;
         var pulse = world.Nodes.First(n => n.Get<AnimationPlayer>() != null);
@@ -108,6 +110,12 @@ internal static class SceneRenderingCases
         Check(gameSession.World.Find<GameObject>(player.Id)!.World.Translation.Z > 3.5f);
         Check(gameSession.World.Nodes.Count(n => n.Get<Collectible>() != null && n.Active) == 3);
         Draw("restored");
+        gameSession.World.Input.Set("Key.Up", 1);
+        for (int i = 0; i < 56; i++) engine.Tick(1.0 / 60);
+        gameSession.World.Input.Reset();
+        Check(gameSession.World.Find<GameObject>(partner.Id)!.World.Translation.Z < partnerStart.Z - 3.5f);
+        Check(gameSession.World.Nodes.Count(n => n.Get<Collectible>() != null && n.Active) == 2);
+        Draw("coop");
         gameSession.Restart();
         engine.Tick(0);
         Check(gameSession.World.Nodes.Count(n => n.Get<Collectible>() != null && n.Active) == 4);

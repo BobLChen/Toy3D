@@ -4,7 +4,7 @@ using Toy3D.Assets;
 
 namespace Toy3D.Scenes;
 
-public sealed record InputBinding(string Action, string Control, float Scale = 1, float DeadZone = 0);
+public sealed record InputBinding(string Action, string Control, float Scale = 1, float DeadZone = 0, int Player = 1);
 
 /// <summary>Per-scene action map. Edges are observed once by Update and once by FixedUpdate, even on zero-step frames.</summary>
 public sealed class InputActions
@@ -17,60 +17,78 @@ public sealed class InputActions
     }
 
     public const string FileName = "Input.json";
-    private readonly Dictionary<string, State> _actions = new(StringComparer.OrdinalIgnoreCase);
+    public const int MaxPlayers = 4;
+    private readonly Dictionary<string, State>[] _players = Enumerable.Range(0, MaxPlayers)
+        .Select(_ => new Dictionary<string, State>(StringComparer.OrdinalIgnoreCase)).ToArray();
+    private readonly List<State> _states = [];
     private readonly Dictionary<string, float> _values = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _impulses = [];
     private int _phase = 1;
     public Vector2 Pointer { get; set; }
-    public float Axis(string action) => _actions.GetValueOrDefault(action)?.Value ?? 0;
-    public bool Held(string action) => Math.Abs(Axis(action)) >= 0.5f;
-    public bool Pressed(string action) => (_actions.GetValueOrDefault(action)?.Down & _phase) is > 0;
-    public bool Released(string action) => (_actions.GetValueOrDefault(action)?.Up & _phase) is > 0;
-    public string KeyName(string action, float sign = 1)
+    private Dictionary<string, State> Actions(int player) => player is >= 1 and <= MaxPlayers
+        ? _players[player - 1] : throw new ArgumentOutOfRangeException(nameof(player));
+
+    public float Axis(string action, int player = 1) => Actions(player).GetValueOrDefault(action)?.Value ?? 0;
+    public bool Held(string action, int player = 1) => Math.Abs(Axis(action, player)) >= 0.5f;
+    public bool Pressed(string action, int player = 1) => (Actions(player).GetValueOrDefault(action)?.Down & _phase) is > 0;
+    public bool Released(string action, int player = 1) => (Actions(player).GetValueOrDefault(action)?.Up & _phase) is > 0;
+    public string KeyName(string action, float sign = 1, int player = 1)
     {
-        if (_actions.TryGetValue(action, out var state))
+        if (Actions(player).TryGetValue(action, out var state))
             foreach (var b in state.Bindings)
                 if (b.Control.StartsWith("Key.", StringComparison.OrdinalIgnoreCase) && b.Scale * sign > 0)
-                    return b.Control[4..] switch { "ShiftLeft" or "ShiftRight" => "Shift", var key => key };
+                    return b.Control[4..] switch { "ShiftLeft" => "L Shift", "ShiftRight" => "R Shift", var key => key };
         return "–";
     }
 
-    public Vector2 Movement
+    public Vector2 Movement => MovementFor(1);
+
+    public Vector2 MovementFor(int player)
     {
-        get
-        {
-            var v = new Vector2(Axis("Horizontal"), Axis("Vertical"));
-            return v.LengthSquared() > 1 ? Vector2.Normalize(v) : v;
-        }
+        var v = new Vector2(Axis("Horizontal", player), Axis("Vertical", player));
+        return v.LengthSquared() > 1 ? Vector2.Normalize(v) : v;
     }
 
     public InputActions()
     {
-        Configure([
+        List<InputBinding> bindings = [
             new("Horizontal", "Key.A", -1), new("Horizontal", "Key.D"), new("Horizontal", "Pad.LeftX", 1, 0.16f),
             new("Vertical", "Key.W"), new("Vertical", "Key.S", -1), new("Vertical", "Pad.LeftY", -1, 0.16f),
             new("Jump", "Key.Space"), new("Jump", "Pad.A"), new("Sprint", "Key.ShiftLeft"), new("Sprint", "Pad.LeftBumper"),
             new("Fire", "Mouse.Left"), new("Fire", "Pad.RightTrigger"), new("Use", "Key.E"), new("Use", "Pad.X"),
             new("LookX", "Mouse.X", 0.05f), new("LookY", "Mouse.Y", 0.05f),
             new("LookX", "Pad.RightX", 1, 0.16f), new("LookY", "Pad.RightY", 1, 0.16f), new("Zoom", "Mouse.Wheel"),
-        ]);
+            new("Horizontal", "Key.Left", -1, Player: 2), new("Horizontal", "Key.Right", Player: 2),
+            new("Vertical", "Key.Up", Player: 2), new("Vertical", "Key.Down", -1, Player: 2),
+            new("Jump", "Key.ControlRight", Player: 2), new("Sprint", "Key.ShiftRight", Player: 2),
+        ];
+        var pad = bindings.Where(b => b.Control.StartsWith("Pad.", StringComparison.Ordinal)).ToArray();
+        for (int player = 2; player <= MaxPlayers; player++)
+            foreach (var key in pad) bindings.Add(key with { Control = $"Pad{player}.{key.Control[4..]}", Player = player });
+        Configure(bindings.ToArray());
     }
 
-    public InputBinding[] Bindings => _actions.Values.SelectMany(s => s.Bindings).ToArray();
+    public InputBinding[] Bindings => _states.SelectMany(s => s.Bindings).ToArray();
 
     public void Configure(InputBinding[] bindings)
     {
         if (bindings.Length is 0 or > 1024) throw new InvalidDataException("Invalid binding count.");
         foreach (var b in bindings)
-            if (b == null || !Name(b.Action) || !Name(b.Control) || !(b.DeadZone is >= 0 and < 1) ||
+            if (b == null || b.Player is < 1 or > MaxPlayers || !Name(b.Action) || !Name(b.Control) || !(b.DeadZone is >= 0 and < 1) ||
                 !float.IsFinite(b.Scale) || MathF.Abs(b.Scale) > 1000)
                 throw new InvalidDataException("Invalid action binding.");
         Reset();
-        _actions.Clear();
+        _states.Clear();
+        foreach (var actions in _players) actions.Clear();
         _values.Clear();
         foreach (var b in bindings)
         {
-            if (!_actions.TryGetValue(b.Action, out var state)) _actions[b.Action] = state = new();
+            var actions = Actions(b.Player);
+            if (!actions.TryGetValue(b.Action, out var state))
+            {
+                actions[b.Action] = state = new();
+                _states.Add(state);
+            }
             state.Bindings.Add(b);
             _values.TryAdd(b.Control, 0);
         }
@@ -98,7 +116,7 @@ public sealed class InputActions
         if (!float.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));
         if (!_values.TryGetValue(control, out float old) || old == value) return;
         _values[control] = Math.Clamp(value, -10000, 10000);
-        foreach (var state in _actions.Values)
+        foreach (var state in _states)
         {
             float total = 0;
             foreach (var binding in state.Bindings)
@@ -121,10 +139,18 @@ public sealed class InputActions
         if (!_impulses.Contains(control, StringComparer.OrdinalIgnoreCase)) _impulses.Add(control);
     }
 
+    public void DisconnectPad(int player)
+    {
+        if (player is < 1 or > MaxPlayers) throw new ArgumentOutOfRangeException(nameof(player));
+        var prefix = player == 1 ? "Pad." : $"Pad{player}.";
+        foreach (var key in _values.Keys)
+            if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) Set(key, 0);
+    }
+
     public void Reset()
     {
         foreach (var key in _values.Keys) _values[key] = 0;
-        foreach (var state in _actions.Values) { state.Value = 0; state.Down = state.Up = 0; }
+        foreach (var state in _states) { state.Value = 0; state.Down = state.Up = 0; }
         _impulses.Clear();
         _phase = 1;
     }
@@ -132,7 +158,7 @@ public sealed class InputActions
     internal void BeginFixed() => _phase = 2;
     internal void Finish()
     {
-        foreach (var state in _actions.Values)
+        foreach (var state in _states)
         {
             state.Down &= ~_phase;
             state.Up &= ~_phase;

@@ -454,7 +454,7 @@
     {"id":"19c6d340-3d48-4402-82a1-000000000450","type":"Transform","version":1,"name":"Transform","data":{"Node":"19c6d340-3d48-4402-82a1-000000000449","Position":[6,0.9,0]}},
     {"id":"19c6d340-3d48-4402-82a1-000000000451","type":"Collider","version":1,"name":"Collider","data":{"Node":"19c6d340-3d48-4402-82a1-000000000449","Shape":"Capsule","Radius":0.35,"Height":1.8,"Layer":2}},
     {"id":"19c6d340-3d48-4402-82a1-000000000452","type":"RigidBody","version":1,"name":"RigidBody","data":{"Node":"19c6d340-3d48-4402-82a1-000000000449","IsKinematic":true}},
-    {"id":"19c6d340-3d48-4402-82a1-000000000453","type":"CharacterMotor","version":1,"name":"CharacterMotor","data":{"Node":"19c6d340-3d48-4402-82a1-000000000449","PlayerInput":false,"FaceMovement":true,"Speed":4.25}},
+    {"id":"19c6d340-3d48-4402-82a1-000000000453","type":"CharacterMotor","version":1,"name":"CharacterMotor","data":{"Node":"19c6d340-3d48-4402-82a1-000000000449","PlayerInput":true,"InputPlayer":2,"FaceMovement":true,"Speed":4.25}},
     {"id":"19c6d340-3d48-4402-82a1-000000000454","type":"NetworkTransform","version":1,"name":"NetworkTransform","data":{"Node":"19c6d340-3d48-4402-82a1-000000000449","PlayerSlot":1}},
     {"id":"19c6d340-3d48-4402-82a1-000000000455","type":"GameObject","version":1,"name":"Chassis","data":{"Parent":"19c6d340-3d48-4402-82a1-000000000449"}},
     {"id":"19c6d340-3d48-4402-82a1-000000000456","type":"Transform","version":1,"name":"Transform","data":{"Node":"19c6d340-3d48-4402-82a1-000000000455","Position":[0,-0.28,0],"Scale":[0.72,0.64,0.62]}},

@@ -8,6 +8,7 @@ namespace Toy3D.Scenes;
 public sealed class CharacterMotor : ScriptComponent
 {
     [EngineProperty] public bool PlayerInput { get; set; } = true;
+    [EngineProperty(Minimum = 1, Maximum = InputActions.MaxPlayers)] public int InputPlayer { get; set; } = 1;
     [EngineProperty(Minimum = 0.05)] public float Radius { get; set; } = 0.35f;
     [EngineProperty(Minimum = 0.1)] public float Height { get; set; } = 1.8f;
     [EngineProperty(Minimum = 0)] public float Speed { get; set; } = 4;
@@ -25,7 +26,7 @@ public sealed class CharacterMotor : ScriptComponent
 
     internal void Validate()
     {
-        if (!(Radius >= 0.05f && Height >= Radius * 2 && Speed >= 0 && JumpHeight >= 0 && StepHeight >= 0 &&
+        if (InputPlayer is < 1 or > InputActions.MaxPlayers || !(Radius >= 0.05f && Height >= Radius * 2 && Speed >= 0 && JumpHeight >= 0 && StepHeight >= 0 &&
             SlopeLimit is >= 0 and <= 85 && float.IsFinite(Height + Radius + Speed + JumpHeight + StepHeight)))
             throw new InvalidDataException("Invalid character dimensions or movement limits.");
     }
@@ -53,13 +54,13 @@ public sealed class CharacterMotor : ScriptComponent
         var up = Vector3.UnitY;
         float slope = MathF.Cos(float.DegreesToRadians(SlopeLimit));
         float gravity = Math.Max(0, -world.Settings.Gravity.Y);
-        var axis = RemoteInput?.Axis ?? (PlayerInput ? world.Input.Movement : Intent);
+        var axis = RemoteInput?.Axis ?? (PlayerInput ? world.Input.MovementFor(InputPlayer) : Intent);
         if (!float.IsFinite(axis.LengthSquared())) throw new InvalidDataException("Non-finite movement.");
         if (axis.LengthSquared() > 1) axis = Vector2.Normalize(axis);
-        float speed = (RemoteInput?.Sprint ?? (PlayerInput && world.Input.Held("Sprint"))) ? Speed * 1.6f : Speed;
+        float speed = (RemoteInput?.Sprint ?? (PlayerInput && world.Input.Held("Sprint", InputPlayer))) ? Speed * 1.6f : Speed;
         var horizontal = new Vector3(axis.X, 0, -axis.Y) * (speed * dt);
         Grounded = _vertical <= 0 && Ground(center, skin * 4, out _);
-        if (Grounded) _vertical = JumpRequested || (RemoteInput?.Jump ?? (PlayerInput && world.Input.Pressed("Jump"))) ?
+        if (Grounded) _vertical = JumpRequested || (RemoteInput?.Jump ?? (PlayerInput && world.Input.Pressed("Jump", InputPlayer))) ?
             MathF.Sqrt(2 * gravity * JumpHeight) : 0;
         JumpRequested = false;
         _vertical -= gravity * dt;
