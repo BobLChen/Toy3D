@@ -5,10 +5,13 @@ using Plan = Toy3D.Scenes.Behavior<Toy3D.Scenes.NavigationAgent>;
 
 namespace Toy3D.Scenes;
 
+public enum NavigationMode { Grid, Polygons }
+
 /// <summary>Stacked walkable surfaces over XZ. Samples PhysX colliders and inflates obstacles by agent clearance.</summary>
 [EngineType("NavigationGrid")]
 public sealed class NavigationGrid : ScriptComponent
 {
+    [EngineProperty] public NavigationMode Mode { get; set; }
     [EngineProperty(Minimum = 2, Maximum = 256)] public int Columns { get; set; } = 40;
     [EngineProperty(Minimum = 2, Maximum = 256)] public int Rows { get; set; } = 40;
     [EngineProperty(Minimum = 1, Maximum = 8)] public int Levels { get; set; } = 1;
@@ -22,6 +25,11 @@ public sealed class NavigationGrid : ScriptComponent
     [EngineProperty(Minimum = 0)] public float RebuildSeconds { get; set; }
     public int Revision { get; private set; }
     public int Walkable { get; private set; }
+    public int PolygonCount => _mesh?.Count ?? 0;
+    public ReadOnlySpan<NavigationEdge> Edges => _mesh == null ? [] : _mesh.Edges;
+    private PolygonNavigation? _mesh;
+    private NavigationMode _bakedMode;
+    private float _bakedSize;
     private Vector3 _first;
     private int _area, _columns, _levels;
     private float[] _heights = [], _cost = [];
@@ -32,6 +40,7 @@ public sealed class NavigationGrid : ScriptComponent
     public override void Start() => Bake();
     public override void Stop()
     {
+        _mesh = null;
         _heights = _cost = [];
         _parent = [];
         _open.Clear();
@@ -45,22 +54,30 @@ public sealed class NavigationGrid : ScriptComponent
 
     public void Bake()
     {
-        if (Levels is < 1 or > 8 || Columns is < 2 or > 256 || Rows is < 2 or > 256 || !(CellSize >= 0.1f && Radius >= 0.05f &&
+        if (!Enum.IsDefined(Mode) || Levels is < 1 or > 8 || Columns is < 2 or > 256 || Rows is < 2 or > 256 || !(CellSize >= 0.1f && Radius >= 0.05f &&
             Clearance >= 2 * Radius && MaxStep >= 0 && MaxSlope is >= 0 and <= 85 && RebuildSeconds >= 0 &&
             float.IsFinite(CellSize + Clearance + MaxStep + RebuildSeconds))) throw new InvalidDataException("Invalid navigation grid.");
         _area = Rows * Columns;
         _columns = Columns;
         _levels = Levels;
         int length = _area * Levels;
-        if (_heights.Length != length)
+        _mesh = null;
+        _bakedSize = 0;
+        if (_heights.Length != length) _heights = new float[length];
+        int searchSize = Mode == NavigationMode.Grid ? length : 0;
+        if (_cost.Length != searchSize)
         {
-            _heights = new float[length];
-            _cost = new float[length];
-            _parent = new int[length];
+            _cost = new float[searchSize];
+            _parent = new int[searchSize];
+            _open.Clear();
+            _open.TrimExcess();
         }
         _elapsed = Walkable = 0;
         _first = Node.World.Translation - new Vector3(Columns - 1, 0, Rows - 1) * (CellSize / 2);
         var shape = QueryShape.Capsule(Radius, Clearance);
+        // A polygon path can turn right on a voxel corner. Reserve the full footprint around obstacle layers.
+        int paddingLayers = Mode == NavigationMode.Polygons ? ObstacleLayers & ~GroundLayers : 0;
+        var footprint = paddingLayers == 0 ? default : QueryShape.Box(new(Radius * 2 + CellSize, Clearance, Radius * 2 + CellSize));
         var physics = Node.Scene.Physics;
         float slope = MathF.Cos(float.DegreesToRadians(MaxSlope));
         Array.Fill(_heights, float.NaN);
@@ -82,20 +99,33 @@ public sealed class NavigationGrid : ScriptComponent
                 var center = hit.Point + Vector3.UnitY * (Clearance / 2 + 0.01f);
                 int mask = Levels > 1 ? GroundLayers | ObstacleLayers : ObstacleLayers;
                 if (!physics.Overlap(shape, center, mask, false, hit.Collider).IsEmpty) continue;
+                if (paddingLayers != 0 && !physics.Overlap(footprint, center, paddingLayers, false, hit.Collider).IsEmpty) continue;
                 _heights[i + layer * _area] = hit.Point.Y;
                 Walkable++;
             }
         }
+        if (Mode == NavigationMode.Polygons && Walkable > 0)
+            _mesh = PolygonNavigation.Bake(this, _first, _heights);
+        _bakedMode = Mode;
+        _bakedSize = CellSize;
         Revision++;
     }
 
     public bool FindPath(Vector3 start, Vector3 goal, List<Vector3> result)
     {
         result.Clear();
-        if (_heights.Length == 0 || Columns != _columns || Levels != _levels || Columns * (long)Rows != _area ||
+        if (_heights.Length == 0 || _bakedSize != CellSize || Mode != _bakedMode ||
+            Columns != _columns || Levels != _levels || Columns * (long)Rows != _area ||
             !float.IsFinite(start.LengthSquared() + goal.LengthSquared())) return false;
         int from = Cell(start), to = Cell(goal);
-        if (from < 0 || to < 0) return false;
+        if (to < 0) return false;
+        if (Mode == NavigationMode.Polygons)
+        {
+            // A motor can round a waypoint one stride early and step into the conservative obstacle margin.
+            float floor = from < 0 ? start.Y - Clearance * 0.5f : _heights[from];
+            return _mesh != null && _mesh.Route(start with { Y = floor }, goal with { Y = _heights[to] }, result);
+        }
+        if (from < 0) return false;
         Array.Fill(_cost, float.PositiveInfinity);
         _open.Clear();
         _open.Enqueue(from, 0);

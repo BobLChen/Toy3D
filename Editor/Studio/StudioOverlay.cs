@@ -21,6 +21,8 @@ internal sealed class StudioOverlay(Workspace host, StudioSession studio, bool g
     private static readonly Vector3[] Directions = [Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ];
     private static readonly Pen Minor = new(Brush.Parse("#302F394E"), 1);
     private static readonly Pen Major = new(Brush.Parse("#66556078"), 1);
+    private static readonly Pen WalkableEdge = new(Brush.Parse("#F7BA61"), 1.5);
+    private static readonly Pen Portal = new(Brush.Parse("#809CCDFE"), 1);
     private static readonly Pen Route = new(Brush.Parse("#55EFBB"), 2);
     private static readonly Pen Outline = new(Brush.Parse("#BECCBCFF"), 1.2);
     private readonly List<Handle> _handles = [];
@@ -77,6 +79,12 @@ internal sealed class StudioOverlay(Workspace host, StudioSession studio, bool g
         drawing.DrawRectangle(Brushes.Transparent, null, new Rect(Bounds.Size));
         if (studio.Document.Playing)
         {
+            foreach (var node in studio.Document.Selected)
+            {
+                if (node.Get<NavigationGrid>() is not { Enabled: true } surface || !node.ActiveInHierarchy) continue;
+                foreach (ref readonly var edge in surface.Edges)
+                    Line(edge.Start + Vector3.UnitY * 0.03f, edge.End + Vector3.UnitY * 0.03f, edge.Boundary ? WalkableEdge : Portal);
+            }
             foreach (var actor in studio.World.Nodes)
             {
                 if (actor.Get<NavigationAgent>() is not { Enabled: true } agent) continue;

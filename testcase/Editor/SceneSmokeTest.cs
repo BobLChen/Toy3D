@@ -223,6 +223,24 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         await Frame(host.Frames, "visible");
         studio.Undo();
         Check(studio.Frame.ViewCount == 1 && original.SequenceEqual(studio.World.Serialize()), "Undo split screen");
+        var region = studio.World.Nodes.Single(n => n.Get<NavigationGrid>() != null).Id;
+        studio.Select(region);
+        studio.Edit(world => world.Find<GameObject>(region)!.Get<NavigationGrid>()!.Mode = NavigationMode.Polygons);
+        host.TogglePreview();
+        studio.SetGame(false);
+        await Frame(host.Frames, "visible");
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        var surface = studio.World.Find<GameObject>(region)!.Get<NavigationGrid>()!;
+        int bake = surface.Revision;
+        var rebuild = inspector.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Rebuild navigation");
+        rebuild.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Frame(host.Frames);
+        Check(surface.Mode == NavigationMode.Polygons && surface.PolygonCount > 0 && surface.Revision > bake &&
+            surface.Edges.Length > surface.PolygonCount, "Rebuild and inspect polygon navigation");
+        Console.WriteLine($"[Navigation] {surface.Walkable} cells, {surface.PolygonCount} polygons, {surface.Edges.Length} edges");
+        host.TogglePreview();
+        studio.Undo();
+        Check(original.SequenceEqual(studio.World.Serialize()), "Undo navigation mode");
         studio.SetGame(initialGame);
         await VerifyBehavior(studio, inspector);
         Check(original.SequenceEqual(studio.World.Serialize()), "Undo behavior changes");

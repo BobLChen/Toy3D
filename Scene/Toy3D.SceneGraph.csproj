@@ -11,6 +11,8 @@
     <InternalsVisibleTo Include="Toy3D.RenderingTests" />
     <Compile Include="../Scripts/Gameplay/**/*.cs" Exclude="../Scripts/Gameplay/**/bin/**;../Scripts/Gameplay/**/obj/**"
              Link="Gameplay/%(RecursiveDir)%(Filename)%(Extension)" />
+    <PackageReference Include="DotRecast.Recast" Version="2026.3.1" />
+    <PackageReference Include="DotRecast.Detour" Version="2026.3.1" />
     <ProjectReference Include="../Assets/Toy3D.Assets.csproj" />
     <ProjectReference Include="../Core/Toy3D.Core.csproj" />
   </ItemGroup>

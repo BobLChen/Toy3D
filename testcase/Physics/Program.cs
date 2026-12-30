@@ -35,6 +35,9 @@ static Collider Floor(SceneWorld world)
     return floor;
 }
 
+if (args is [] or ["--navigation"])
+    Measure("Recast surfaces and Detour path corridors", PolygonNavigationCases.Run);
+if (args is ["--navigation"]) return;
 if (args is [] or ["--fracture"]) Measure("Multi-level fracture, impulses and nested recovery", FractureCases.Run);
 if (args is ["--fracture"]) return;
 Measure("Cloth folded layers, spatial queries and stability", FabricContactCases.Run);
@@ -460,7 +463,8 @@ Measure("Action transitions and capsule movement", () =>
     Check(input.Bindings.SequenceEqual(restored.Bindings));
 });
 
-Measure("Navigation, occlusion, pursuit and obstacle changes", () =>
+foreach (var mode in Enum.GetValues<NavigationMode>())
+Measure($"Navigation, occlusion, pursuit and obstacle changes ({mode})", () =>
 {
     using var scene = new SceneWorld();
     Floor(scene);
@@ -469,6 +473,7 @@ Measure("Navigation, occlusion, pursuit and obstacle changes", () =>
     obstacle.Layer = 1;
     obstacle.Size = new(1, 2, 4);
     var grid = scene.Add<NavigationGrid>(scene.Create("Navigation"));
+    grid.Mode = mode;
     grid.Columns = grid.Rows = 25;
     var agent = scene.Create("Scout");
     agent.Transform.Position = new(-4, 0.9f, 0);
@@ -504,7 +509,8 @@ Measure("Navigation, occlusion, pursuit and obstacle changes", () =>
     Check(nav.Target == null);
 });
 
-Measure("Stacked navigation, underpasses, stairs and clearance", () =>
+foreach (var mode in Enum.GetValues<NavigationMode>())
+Measure($"Stacked navigation, underpasses, stairs and clearance ({mode})", () =>
 {
     using var scene = new SceneWorld();
     Floor(scene);
@@ -516,6 +522,7 @@ Measure("Stacked navigation, underpasses, stairs and clearance", () =>
     }
     var bridge = Deck(0, 3, 4.8f);
     var grid = scene.Add<NavigationGrid>(scene.Create("Grid"));
+    grid.Mode = mode;
     grid.Levels = 3;
     grid.Columns = 31;
     grid.Rows = 11;
@@ -533,9 +540,13 @@ Measure("Stacked navigation, underpasses, stairs and clearance", () =>
     host.Tick(Step);
     grid.Bake();
     Check(grid.FindPath(new(0, 0.9f, 0), new(0, 3.9f, 0), path));
-    Check(path.Count > 25 && path.Any(p => p.X == 7 && Math.Abs(p.Y - 0.3f) < 0.001f),
-        $"Stair traversal: {path.Count} samples up to X={path.Max(p => p.X)}");
-    for (int i = 1; i < path.Count; i++) Check(Math.Abs(path[i - 1].Y - path[i].Y) <= grid.MaxStep);
+    if (mode == NavigationMode.Grid)
+    {
+        Check(path.Count > 25 && path.Any(p => p.X == 7 && Math.Abs(p.Y - 0.3f) < 0.001f),
+            $"Stair traversal: {path.Count} samples up to X={path.Max(p => p.X)}");
+        for (int i = 1; i < path.Count; i++) Check(Math.Abs(path[i - 1].Y - path[i].Y) <= grid.MaxStep);
+    }
+    else Check(path.Count >= 3 && path.Any(p => p.X >= 6.5f) && path[^1].Y > 2.99f);
     bridge.Node.Transform.Position -= new Vector3(0, 1.5f, 0);
     host.Tick(Step);
     grid.Bake();

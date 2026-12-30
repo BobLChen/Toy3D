@@ -10,7 +10,7 @@
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、[GPU 和 CPU 蒙皮](Runtime/SceneRenderer.Skinning.cs)、渐进形态动画、双骨骼 IK、Editor 拖动、[一维混合树](Scene/AnimationPlayer.Blend.cs)、[二维混合空间](Scene/BlendSpace2D.cs)、[骨骼动画重定向](Tools/AssetBuilder/AnimationRetargeter.cs)。已支持[足底贴地和锁定](Scene/TwoBoneIK.Foot.cs)，还缺全身 IK |
 | [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | WAV、48 kHz 立体声、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、可选 Opus 压缩、异步流式解码、[独立混音线程](Scene/WaveDevice.cs)、设备选择和重连。缺多声道环绕输出 |
 | [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 四套本地动作映射、独立手柄轴与按键、重绑定、Game 视图键鼠、[本地分屏](#本地分屏)。手柄仍需实机回归 |
-| [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、局部避让、视野、听觉、巡逻、追踪、C# 行为树、可视化编排、逐节点执行状态、[共享黑板](Scene/Blackboard.cs)和路径调试。缺多边形导航网格 |
+| [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、[Recast 多边形导航](#多边形导航)、局部避让、视野、听觉、巡逻、追踪、C# 行为树、可视化编排、逐节点执行状态、[共享黑板](Scene/Blackboard.cs)和路径调试。尚缺跨区导航和跳跃连接 |
 | [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | TCP 主机、专服、客户端、[TLS 邀请](Scene/Multiplayer.Security.cs)、受限输入、变换和激活同步、平滑、重连、动态预制体、角色输入预测和校正。缺个人账户、匹配、中继和完整世界回滚 |
 | 编辑器 | 场景层级、Inspector、撤销、预制体、运行快照、热重载 | C# Inspector 配置组件、动作映射、动画预览和音频试听、模拟统计、路径显示、发布、[多轨时间轴](Editor/Studio/README.md#多轨时间轴)、[音频与动作片段](Scene/TimelineTrack.Clips.cs)、[镜头切换](Scene/Timeline.Cameras.cs)、[分段贝塞尔曲线](Scene/TimelineTrack.Easing.cs)、[Profiler](Editor/Studio/README.md#性能分析)。缺逐通道曲线编辑和调用栈火焰图 |
 | [构建发布](https://dev.epicgames.com/documentation/en-us/unreal-engine/packaging-your-project) | 需用户单独指定工程 | Windows 自包含发布、依赖裁剪、自动启动、校验清单、ZIP、文件级差分更新、MSIX、可选证书签名与签名校验。未实测受信任签名安装与商店分发 |
@@ -96,6 +96,16 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 
 [子视角](Runtime/SceneRenderer.Views.cs) 共用 Vulkan 设备和图形队列，各自维护裁剪、帧历史、深度和绘制资源。视角越多，渲染和显存开销越高。Profiler 分列各视角和合成开销，汇总 GPU 时间取各次提交时间之和。收起视角时等待关联提交完成再归还资源。[分屏回读测试](testcase/Rendering/SplitCases.cs) 覆盖奇偶尺寸、缩放、布局切换、拾取、分配器切换和暂停菜单。
 
+### 多边形导航
+
+在 Navigation Grid 把 Mode 从 Grid 改为 Polygons。旧场景默认保留网格 A*。两种方式使用相同的 [PhysX 地表采样](Scene/Navigation.cs)，可设置半径、净空、坡度、跨步高度和桥面层数。给墙体和立柱指定与地面分离的 Obstacle Layers。多边形模式额外检查角色覆盖的单元格边缘，窄道会更保守，必要时减小 Cell Size 并相应增加行列数。
+
+[DotRecast](https://github.com/ikpil/DotRecast) 的 [Recast](https://www.nuget.org/packages/DotRecast.Recast/2026.3.1) 将采样转为高度场、区域、轮廓和凸多边形。[Detour](https://www.nuget.org/packages/DotRecast.Detour/2026.3.1) 在多边形之间寻路，并为相连的通道生成拐点。不可达或截断的路径返回失败。角色转弯时允许从边缘外最多 10 厘米处投影回网格，终点必须落在可行走区。查询复用每个网格的缓冲区，在模拟线程执行。起伏地面的实际移动和贴地由 Character Motor 处理。
+
+Play 后切到 Scene 并选中网格，可以查看橙色边界、蓝色多边形连接边和绿色代理路径。Inspector 显示可用采样点与多边形数，Rebuild navigation 可以重建。切换模式或更改尺寸后需要重建。当前[实现](Scene/PolygonNavigation.cs)同步重建单块区域，上下各采样 100 米，垂直量化步长 5 毫米，最多 32,767 个多边形，尚无跨区寻路。
+
+[导航测试](testcase/Physics/PolygonNavigationCases.cs) 在七面交错墙体间随机选择 512 组起终点，逐段用胶囊扫掠检查碰撞。另有固定路线预热后各查询 1,024 次，输出两种模式的点数、耗时和托管分配。计时不含烘焙，结果受地图、半径和采样间距影响。
+
 ## AI 行为
 
 [导航代理](Scene/Navigation.cs) 按 Sight Degrees 以本地负 Z 轴为朝向检测目标。视线被障碍阻挡后，代理在 Memory Seconds 内搜索最后感知到的位置。Audio Source 的 Noise Radius 大于零时开始播放会通知 Hearing Range 内的代理，脚本也可调用 Hear。默认感知顺序为可见目标、短时记忆、巡逻。
@@ -173,6 +183,7 @@ dotnet run --project testcase/Assets -c Release -- --retarget
 dotnet run --project testcase/Assets -c Release -- --timeline
 dotnet run --project testcase/Scene -c Release
 dotnet run --project testcase/Physics -c Release
+dotnet run --project testcase/Physics -c Release -- --navigation
 dotnet run --project testcase/Rendering -c Debug -- --imports
 dotnet run --project testcase/Rendering -c Debug -- --relay
 dotnet run --project testcase/Rendering -c Debug -- --split

@@ -169,7 +169,11 @@ internal sealed partial class StudioInspector
             })));
         }
         if (node?.Get<NavigationGrid>() is { } grid)
-            rows.Children.Add(ActionButton("Rebuild navigation", () => session.Guard(grid.Bake)));
+            rows.Children.Add(ActionButton("Rebuild navigation", () => session.Guard(() =>
+            {
+                grid.Bake();
+                session.Redraw();
+            })));
         var cell = node?.Get<StreamingCell>();
         if (cell != null)
             rows.Children.Add(ActionButton("Retry streaming cell", () => session.Guard(cell.Retry)));
@@ -214,7 +218,11 @@ internal sealed partial class StudioInspector
                     ? $"\nFoot on {floor.Node.Name}    ·    {foot.ContactPoint.Y:F3} m"
                     : "\nFoot free";
             if (node?.Get<NavigationAgent>() is { } agent) info.Text += $"\n{agent.State}    ·    {agent.Path.Count} path points";
-            if (node?.Get<NavigationGrid>() is { } nav) info.Text += $"\n{nav.Walkable} walkable cells";
+            if (node?.Get<NavigationGrid>() is { } nav)
+            {
+                info.Text += $"\n{nav.Walkable:N0} walkable cells";
+                if (nav.Mode == NavigationMode.Polygons) info.Text += $"    ·    {nav.PolygonCount:N0} polygons";
+            }
             if (particles != null) info.Text += $"\n{particles.Live.Length:N0} / {particles.Capacity:N0} particles";
             if (node?.Get<Vehicle>() is { } car) info.Text += $"\n{car.Speed * 3.6f:F1} km/h    ·    {car.GroundedWheels} wheels grounded";
             updating = true;
