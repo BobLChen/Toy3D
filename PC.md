@@ -13,7 +13,7 @@
 | [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、局部避让、视野、听觉、巡逻、追踪、C# 行为树和路径调试。缺多边形导航网格和行为树可视化编辑器 |
 | [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | 可信局域网 TCP 主机、专服、客户端、受限输入、变换和激活同步、平滑、重连。缺公网安全、匹配、预测回滚与动态对象复制 |
 | 编辑器 | 场景层级、Inspector、撤销、预制体、运行快照、热重载 | C# Inspector 配置组件、动作映射、动画预览和音频试听、模拟统计、路径显示、发布、[Profiler](Editor/Studio/README.md#性能分析)。缺通用时间轴和调用栈火焰图 |
-| [构建发布](https://dev.epicgames.com/documentation/en-us/unreal-engine/packaging-your-project) | 需用户单独指定工程 | Windows 自包含发布、依赖裁剪和自动启动。暂无安装程序、签名和差分补丁 |
+| [构建发布](https://dev.epicgames.com/documentation/en-us/unreal-engine/packaging-your-project) | 需用户单独指定工程 | Windows 自包含发布、依赖裁剪、自动启动、校验清单、ZIP 和文件级差分更新。暂无安装程序和发布者签名 |
 
 ## 导出 Windows 游戏
 
@@ -25,6 +25,19 @@ dotnet run --project Tools/AssetBuilder -c Release -- --publish Examples/Physics
 ```
 
 发布机需要本工程的构建工具链。分发整个输出目录，玩家需要兼容 Vulkan 的驱动。导出收集所有场景、预制体、材质和它们的依赖，排除未引用文件和已编译的 shader include。运行时通过路径动态查找且未被这些入口引用的资源不会自动打包。工具在独立目录完成构建和校验后才将结果移至目标目录。测试见 [资源用例](testcase/Assets/Program.cs)。
+
+### 校验与差分发布
+
+Windows 游戏根目录包含 [发布清单](Tools/AssetBuilder/GameRelease.cs) `Toy3D.release.json`。以下示例假设已经导出了 GameV1 和 GameV2 两个独立版本。工具使用新目标路径，保留原安装。可先运行 verify，再用 zip 生成完整分发包，或从两个目录生成差分更新。
+
+```powershell
+dotnet run --project Tools/AssetBuilder -c Release -- --verify .\bin\GameV2
+dotnet run --project Tools/AssetBuilder -c Release -- --zip .\bin\GameV2 .\bin\GameV2.zip
+dotnet run --project Tools/AssetBuilder -c Release -- --patch .\bin\GameV1 .\bin\GameV2 .\bin\V1-to-V2
+dotnet run --project Tools/AssetBuilder -c Release -- --apply .\bin\GameV1 .\bin\V1-to-V2 .\bin\Updated
+```
+
+校验扫描清单中的路径、文件大小和 SHA-256，并检查额外文件。截图、日志和用户数据应放在安装目录之外。补丁包含基线版本标识、目标清单和不同内容的文件，每份内容最多携带一次。相同文件和改名文件从基线复用，目标版本中已删除的文件不会复制。应用补丁在临时目录重建并检查整个目录，然后移到指定的新路径。该过程需要一个完整版本的磁盘空间。清单只检查内容是否一致，没有发布者认证，仅使用可信来源的游戏与补丁。
 
 ## 物理查询与约束
 

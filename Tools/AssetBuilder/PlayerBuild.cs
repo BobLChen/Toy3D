@@ -46,6 +46,7 @@ public sealed partial class ProjectBuilder
             if (process.ExitCode != 0) throw new IOException($"Player build failed. {log[..Math.Min(2048, log.Length)]}");
             foreach (var file in new[] { "Toy3D.exe", "coreclr.dll", "Toy3D.PhysX.dll", "resources/mesh.variants" })
                 if (!File.Exists(ProjectPaths.Resolve(staging.FullName, file))) throw new IOException($"Missing {file}.");
+            GameRelease.Create(staging.FullName);
             Directory.Move(staging.FullName, target.FullName);
             return Path.Combine(target.FullName, "Toy3D.exe");
         }

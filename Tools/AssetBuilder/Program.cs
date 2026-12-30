@@ -1,6 +1,32 @@
 using Toy3D.Assets;
 using Toy3D.Assets.Build;
 
+try
+{
+    switch (args)
+    {
+        case ["--verify", var folder]:
+            Console.WriteLine($"Verified {GameRelease.Verify(folder)}");
+            return;
+        case ["--zip", var source, var archive]:
+            GameRelease.Archive(source, archive);
+            Console.WriteLine($"Created {archive}");
+            return;
+        case ["--patch", var previous, var next, var patch]:
+            Console.WriteLine($"Wrote {GameRelease.CreatePatch(previous, next, patch)} changed files to {patch}");
+            return;
+        case ["--apply", var current, var update, var destination]:
+            Console.WriteLine($"Updated {GameRelease.ApplyPatch(current, update, destination)}");
+            return;
+    }
+}
+catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+{
+    Console.Error.WriteLine(error.Message);
+    Environment.ExitCode = 1;
+    return;
+}
+
 if (args is ["--publish", var game, var output])
 {
     Console.WriteLine(await new ProjectBuilder(new ProjectPaths(game)).PublishWindowsAsync(output));
@@ -22,6 +48,6 @@ if (args is ["--import", var target, _, ..])
     }
     return;
 }
-if (args is not [var root]) throw new ArgumentException("Usage: Toy3D.AssetBuilder [--new] <project> | --import <project> <file> ... | --publish <project> <new directory>");
+if (args is not [var root]) throw new ArgumentException("Usage: Toy3D.AssetBuilder [--new] <project> | --import <project> <file> ... | --publish <project> <new directory> | --verify <build> | --zip <build> <new archive.zip> | --patch <old> <new> <changes> | --apply <old> <changes> <new directory>");
 var result = new ProjectBuilder(new ProjectPaths(root)).Build();
 Console.WriteLine($"Assets · {result.Built} built · {result.Reused} reused");
