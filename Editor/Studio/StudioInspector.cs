@@ -108,11 +108,15 @@ internal sealed partial class StudioInspector : StudioPanel
         Offer<MeshRenderer>();
         Offer<Camera>();
         Offer<DirectionalLight>();
+        Offer<LocalLight>();
+        Offer<ParticleEmitter>();
         Offer<Spin>();
         Offer<Collider>();
         Offer<RigidBody>();
         Offer<Joint>();
         Offer<CharacterMotor>();
+        Offer<Vehicle>();
+        Offer<VehicleWheel>();
         Offer<NavigationGrid>();
         Offer<NavigationAgent>();
         Offer<AnimationPlayer>();
@@ -173,6 +177,16 @@ internal sealed partial class StudioInspector : StudioPanel
                             collider.Center = new(0, -0.05f, 0);
                         }
                     }
+                    if (typeof(T) == typeof(ParticleEmitter))
+                    {
+                        if (node.Get<MeshFilter>() == null) world.Add<MeshFilter>(node);
+                        if (node.Get<MeshRenderer>() == null) world.Add<MeshRenderer>(node).Material = world.CreateMaterial("Particles");
+                    }
+                    if (typeof(T) == typeof(Vehicle))
+                    {
+                        if (node.Get<RigidBody>() == null) world.Add<RigidBody>(node).Mass = 1200;
+                        if (node.Get<Collider>() == null) world.Add<Collider>(node).Size = new(1.8f, 0.55f, 3.6f);
+                    }
                     if (typeof(T) == typeof(Collectible))
                         (node.Get<Collider>() ?? world.Add<Collider>(node)).IsTrigger = true;
                     if (typeof(T) != typeof(Collider)) world.Add<T>(node);
@@ -192,7 +206,8 @@ internal sealed partial class StudioInspector : StudioPanel
             if (instance is Collider c && targets.Length == 1 && property.Name switch
             {
                 nameof(Collider.Size) => c.Shape != ColliderShape.Box,
-                nameof(Collider.Radius) => c.Shape == ColliderShape.Box,
+                nameof(Collider.Radius) => c.Shape is not (ColliderShape.Sphere or ColliderShape.Capsule),
+                nameof(Collider.Mesh) => c.Shape is not (ColliderShape.TriangleMesh or ColliderShape.ConvexHull),
                 nameof(Collider.Height) => c.Shape != ColliderShape.Capsule,
                 _ => false,
             }) continue;
@@ -274,7 +289,8 @@ internal sealed partial class StudioInspector : StudioPanel
             var ids = new List<Guid?>();
             var titles = new List<string>();
             if (field.AllowsNull) { ids.Add(null); titles.Add("Inherit"); }
-            if (kind != AssetKind.Model) { ids.Add(Guid.Empty); titles.Add(kind == AssetKind.Shader ? "Toy3D / Mesh" : "None"); }
+            if (targets[0] is Collider) { ids.Add(Guid.Empty); titles.Add("From Mesh Filter"); }
+            else if (kind != AssetKind.Model) { ids.Add(Guid.Empty); titles.Add(kind == AssetKind.Shader ? "Toy3D / Mesh" : "None"); }
             foreach (var a in assets) { ids.Add(a.Id); titles.Add(a.Path); }
             return Choice([.. titles], ids.IndexOf((Guid?)value), i => Set(ids[i]));
         }

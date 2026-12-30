@@ -57,7 +57,11 @@ internal static class PhysX
     [DllImport(Library)] internal static extern World pxCreate(in Vector3 gravity);
     [DllImport(Library)] private static extern void pxDestroy(nint world);
     [DllImport(Library)] internal static extern void pxGravity(World world, in Vector3 gravity);
-    [DllImport(Library)] internal static extern nint pxAdd(World world, uint id, in Definition definition, in State state);
+    [DllImport(Library)] internal static extern nint pxCook(World world, ColliderShape shape, [In] Assets.Vertex[] vertices,
+        int count, int stride, [In] uint[] indices, int indexCount);
+    [DllImport(Library)] internal static extern void pxForgetMesh(World world, nint mesh);
+    [DllImport(Library)] internal static extern nint pxAdd(World world, uint id, in Definition definition, in State state, nint mesh,
+        out Vector3 localMassCenter);
     [DllImport(Library)] internal static extern void pxRemove(nint actor);
     [DllImport(Library)] internal static extern void pxMove(nint actor, in Pose pose, Motion motion);
     [DllImport(Library)] internal static extern void pxWake(nint actor);

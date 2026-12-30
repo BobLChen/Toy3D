@@ -5,8 +5,8 @@
 | 模块与参照 | 起点 | 已补能力与边界 |
 | --- | --- | --- |
 | 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | 场景切换、初始化失败回退、存档槽与 PC 偏好设置。还缺跨版本存档迁移、分区协作和大规模实体调度 |
-| 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 需区分特定场景效果和通用创作工具。材质图、通用粒子编辑和渲染调试器仍有差距 |
-| [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色和五种关节见下文。[UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)中的布料、破碎、车辆等仍需实现 |
+| 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 点光、聚光和网格粒子，Inspector 可配置和试发射。尚缺材质图、粒子节点图、局部光阴影和渲染调试器 |
+| [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色、五种关节、网格碰撞和四轮车。[UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)中的布料、破碎等仍需实现 |
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、CPU 蒙皮、Editor 拖动。还缺混合树编辑、IK、重定向、形态动画和 GPU 蒙皮 |
 | [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | WAV、48 kHz 立体声、四总线、声像、衰减、变调、Windows 输出。缺长音频流、混响、遮挡和设备切换 |
 | [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 动作映射、手柄轴与按键、重绑定、Game 视图键鼠。缺多本地玩家和手柄实机回归 |
@@ -31,6 +31,16 @@ dotnet run --project Tools/AssetBuilder -c Release -- --publish Examples/Physics
 在脚本通过 `Node.Scene.Physics` 使用 [RaycastAll、Overlap、Sweep](Scene/Physics/Queries.cs)。射线指定方向和距离，扫掠传位移向量。可排除自身、触发器或指定层。多命中结果按距离排序，借用缓冲区在该场景下次多命中查询前有效。重叠只返回碰撞体。盒子传完整尺寸，胶囊沿 Y 轴，高度含两端球冠。
 
 在动态刚体节点加 [Joint](Scene/Physics/Joints.cs)，可连接另一碰撞体或固定到世界。锚点在对应刚体的局部坐标系内，以米为单位。Hinge 绕约束坐标系 X 轴转动，限制用度，马达速度用度每秒。Slider 沿 X 轴移动。Distance 使用最小与最大距离，刚度大于零时启用弹簧。Ball 保留旋转自由度，Fixed 锁定相对姿态。断裂阈值为零时无限制。删除连接对象会禁用关节。参考 [PhysX 场景查询](https://nvidia-omniverse.github.io/PhysX/physx/5.8.0/docs/SceneQueries.html) 和 [关节](https://nvidia-omniverse.github.io/PhysX/physx/5.8.0/docs/Joints.html)，桥接编译使用工程锁定的 SDK。运行 `dotnet run --project testcase/Physics -c Release`。
+
+[网格碰撞体](Scene/Physics/MeshColliders.cs) 使用 Collider 的 Mesh，留空时使用同一节点的导入网格。Triangle Mesh 仅支持静态实体，Convex Hull 可运动。两者使用模型完整几何，要求正缩放。每个场景按资源、修订和形状共享原生几何，移除最后一个实例时释放。AddForceAt 和 AddImpulseAt 使用世界坐标和求解器计算出的质心。
+
+[Vehicle](Scene/Physics/Vehicle.cs) 使用动态车身和四条悬挂射线。新建空节点，放在地面上方 1.2 米，添加 Vehicle，保持车身变换为单位缩放。车头为本地负 Z，W/S 前进和倒车，A/D 转向，空格刹车。四个子节点可分别加 Vehicle Wheel，指定轮位，在子节点下放置轮胎模型。可关闭 Player Input，从脚本传入 Throttle、Steering 和 Brake。轮胎侧向力和驱动力共享摩擦上限，未模拟差速器、换挡和轮胎形变。
+
+## 局部光与特效
+
+[LocalLight 和 ParticleEmitter](Scene/Effects.cs) 可以直接添加到节点。Coast 实时前向和延迟管线按相机距离选取视锥内最多 64 盏局部灯。点光使用距离衰减，聚光沿本地负 Z 轴发射，内外角以度为单位。简单管线和路径追踪暂不支持这些灯。
+
+Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子模板。采用有上限的世界空间实例池，支持初始爆发、连续发射、脚本 Emit、加速度、随机种子、颜色大小渐变和可选的 PhysX 射线反弹。颜色的透明度需要透明材质。停止或停用会释放实例池。播放时可在 Inspector 试发射并查看粒子数。Signal Run 的拾取物会关闭自身的光源，并在拾取者身上触发粒子和声音。联机时由服务器指定拾取者，重连不重播旧特效。
 
 ## 运行与编辑
 

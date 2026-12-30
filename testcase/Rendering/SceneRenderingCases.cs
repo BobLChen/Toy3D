@@ -37,7 +37,7 @@ internal static class SceneRenderingCases
         var offset = pulse.Transform.Position;
         Check(assets.Catalog.Entries.Count() == 3 && !Directory.Exists(project.Sources));
         Check(world.Nodes.Count(n => n.Get<Collectible>() != null) == 4);
-        void Draw(string name)
+        Vector4[] Draw(string name)
         {
             frame.Build(gameSession.World, (float)w / h);
             if (menu.Visible) menu.AddTo(frame, w, h);
@@ -45,8 +45,27 @@ internal static class SceneRenderingCases
             var pixels = target.DrawScene(frame, 4).ToArray();
             Check(pixels.All(p => float.IsFinite(p.LengthSquared()) && p.W == 1));
             if (directory != null) VisibilityCases.Save(directory, name, pixels, w, h);
+            return pixels;
         }
-        Draw("start");
+        var lamps = world.Nodes.Select(n => n.Get<LocalLight>()).OfType<LocalLight>().ToArray();
+        foreach (var lamp in lamps) lamp.Enabled = false;
+        var dark = Draw("unlit");
+        Check(frame.LocalLightCount == 0);
+        foreach (var lamp in lamps) lamp.Enabled = true;
+        var lit = Draw("start");
+        Check(frame.LocalLightCount == 4 && lit.Zip(dark, (a, b) => a.X - b.X > 0.08f).Count(x => x) > 200);
+        foreach (var lamp in lamps) lamp.Type = LocalLightType.Spot;
+        var aimed = Draw("spots");
+        Check(lit.Zip(aimed, (a, b) => a.X - b.X > 0.08f).Count(x => x) > 200);
+        foreach (var lamp in lamps) lamp.Type = LocalLightType.Point;
+        var pipeline = world.Nodes.Select(n => n.Get<Coast>()).OfType<Coast>().Single();
+        pipeline.SetFeature(F.Deferred, false);
+        var forward = Draw("forward");
+        foreach (var lamp in lamps) lamp.Enabled = false;
+        var unlitForward = Draw("forward-off");
+        Check(forward.Zip(unlitForward, (a, b) => a.X - b.X > 0.08f).Count(x => x) > 200);
+        foreach (var lamp in lamps) lamp.Enabled = true;
+        pipeline.SetFeature(F.Deferred, true);
         world.Input.Set("Key.S", 1);
         for (int i = 0; i < 56; i++) engine.Tick(1.0 / 60);
         world.Input.Reset();
@@ -60,6 +79,7 @@ internal static class SceneRenderingCases
         world.Audio.Mix(samples);
         Check(samples.Any(x => Math.Abs(x) > 0.05) && !sound.Playing);
         Draw("pickup");
+        Check(frame.LocalLightCount == 3 && player.Get<ParticleEmitter>()!.Live.Length == 32);
         menu.Toggle();
         Check(menu.Visible && engine.Paused);
         Draw("pause");
@@ -91,7 +111,7 @@ internal static class SceneRenderingCases
         gameSession.Restart();
         engine.Tick(0);
         Check(gameSession.World.Nodes.Count(n => n.Get<Collectible>() != null && n.Active) == 4);
-        Console.WriteLine($"[Relay] {gpu.DeviceName} · {world.Physics.Steps} steps · {world.Physics.ActorCount} actors");
+        Console.WriteLine($"[Relay] {gpu.DeviceName} · {engine.Time.FixedStep} steps · {gameSession.World.Physics.ActorCount} actors");
     }
 
     public static void Physics(string? directory)

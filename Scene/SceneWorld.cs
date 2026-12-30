@@ -21,11 +21,15 @@ public sealed class SceneSchema
         Types.Register<Material>();
         Types.Register<Camera>();
         Types.Register<DirectionalLight>();
+        Types.Register<LocalLight>();
+        Types.Register<ParticleEmitter>();
         Types.Register<Spin>();
         Types.Register<Collider>();
         Types.Register<RigidBody>();
         Types.Register<Joint>();
         Types.Register<CharacterMotor>();
+        Types.Register<Vehicle>();
+        Types.Register<VehicleWheel>();
         Types.Register<NavigationGrid>();
         Types.Register<NavigationAgent>();
         Types.Register<AnimationPlayer>();
@@ -341,6 +345,7 @@ public sealed class SceneWorld : IDisposable
             node.Get<Joint>()?.Describe();
             node.Get<CharacterMotor>()?.Validate();
             node.Get<AudioSource>()?.Validate();
+            node.Get<LocalLight>()?.Validate();
             if (node.Get<Camera>() is { } camera && camera.Near >= camera.Far)
                 throw new InvalidDataException("Expected camera near < far.");
             if (node.Get<MeshRenderer>()?.Material is { } material) Require(material);

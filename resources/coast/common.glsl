@@ -1,3 +1,4 @@
+struct LocalLamp { vec4 positionRange; vec4 radianceOuter; vec4 directionInner; };
 layout(std430, binding = 0) readonly buffer Parameters
 {
     mat4 vp;
@@ -35,6 +36,8 @@ layout(std430, binding = 0) readonly buffer Parameters
     vec4 distortion;
     vec4 fieldParameters;
     vec4 raySettings;
+    vec4 lightCount;
+    LocalLamp lamps[64];
     uvec4 passes[64];
 } scene;
 

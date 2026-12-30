@@ -14,7 +14,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
 
     public void Start(EngineHost engine)
     {
-        world.Physics.Start(engine, world.Settings.Gravity);
+        world.Physics.Start(engine, world.Settings.Gravity, assets);
         _startedPhysics = true;
         world.Assets = assets;
         world.Audio.Start(world, engine);
@@ -53,7 +53,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
     }
 
     private bool Enabled(ScriptComponent script) =>
-        (network is not { Server: false } || script is AudioSource or AudioListener or AnimationPlayer or Spin) &&
+        (network is not { Server: false } || script is AudioSource or AudioListener or AnimationPlayer or Spin or ParticleEmitter) &&
         script.IsAlive && script.Enabled && script.Node.ActiveInHierarchy;
 
     private void Synchronize()

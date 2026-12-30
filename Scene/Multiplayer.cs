@@ -17,6 +17,7 @@ public sealed class NetworkTransform : Component
     [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float SmoothingSeconds { get; set; } = 0.08f;
     internal Transform3 Target;
     internal bool TargetActive;
+    internal ushort Collector;
 }
 
 /// <summary>Explicitly started trusted-LAN session. Server simulates, clients submit bounded controls only.</summary>
@@ -88,9 +89,10 @@ public sealed class Multiplayer : IDisposable
         public void Dispose() => socket.Dispose();
     }
 
-    private const int Header = 32, CommandSize = Header + 9, Stride = 41;
+    private const int Header = 32, CommandSize = Header + 9, Stride = 43;
     private readonly SceneWorld _world;
     private readonly NetworkTransform[] _items;
+    private readonly Dictionary<GameObject, ushort> _ids = [];
     private readonly byte[] _schema;
     private readonly List<Peer> _peers = [];
     private readonly Dictionary<int, CharacterMotor> _controls = [];
@@ -116,7 +118,7 @@ public sealed class Multiplayer : IDisposable
         if (_items.Length is 0 or > 1024) throw new InvalidDataException("Expected 1–1024 network transforms.");
         _snapshotSize = Header + 1 + Stride * _items.Length;
         using var layout = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        layout.AppendData("Toy3D/1"u8);
+        layout.AppendData("Toy3D/2"u8);
         layout.AppendData(world.Settings.Id.ToByteArray());
         foreach (var item in _items)
         {
@@ -125,7 +127,8 @@ public sealed class Multiplayer : IDisposable
             if (item.PlayerSlot > 0 && (item.Node.Get<CharacterMotor>() is not { } motor || !_controls.TryAdd(item.PlayerSlot, motor)))
                 throw new InvalidDataException("Player slots must have distinct character motors.");
             layout.AppendData(item.Id.ToByteArray());
-            layout.AppendData([(byte)item.PlayerSlot]);
+            layout.AppendData([(byte)item.PlayerSlot, (byte)(item.Node.Get<Collectible>() != null ? 1 : 0)]);
+            _ids.Add(item.Node, (ushort)(_ids.Count + 1));
         }
         if (_controls.Count == 0) throw new InvalidDataException("Assign at least one remote player slot.");
         _schema = layout.GetHashAndReset();
@@ -161,7 +164,7 @@ public sealed class Multiplayer : IDisposable
             for (int i = 0; i < 4 && _listener.Poll(0, SelectMode.SelectRead); i++)
             {
                 var socket = _listener.Accept();
-                int slot = _controls.Keys.FirstOrDefault(id => !_peers.Exists(p => p.Slot == id));
+                int slot = _controls.Keys.Order().FirstOrDefault(id => !_peers.Exists(p => p.Slot == id));
                 if (slot == 0) { socket.Dispose(); continue; }
                 socket.NoDelay = true;
                 socket.Blocking = false;
@@ -235,6 +238,10 @@ public sealed class Multiplayer : IDisposable
                     Write(data[20..], pose.Rotation.Z); Write(data[24..], pose.Rotation.W);
                     Write(data[28..], pose.Scale.X); Write(data[32..], pose.Scale.Y); Write(data[36..], pose.Scale.Z);
                     data[40] = item.Node.Active ? (byte)1 : (byte)0;
+                    ushort collector = 0;
+                    if (!item.Node.Active && item.Node.Get<Collectible>()?.Collector is { } player)
+                        _ids.TryGetValue(player, out collector);
+                    BinaryPrimitives.WriteUInt16LittleEndian(data[41..], collector);
                     data = data[Stride..];
                 }
                 peer.Send();
@@ -267,7 +274,8 @@ public sealed class Multiplayer : IDisposable
             var position = new Vector3(Read(data), Read(data[4..]), Read(data[8..]));
             var rotation = new Quaternion(Read(data[12..]), Read(data[16..]), Read(data[20..]), Read(data[24..]));
             var scale = new Vector3(Read(data[28..]), Read(data[32..]), Read(data[36..]));
-            if (data[40] > 1 || !(position.LengthSquared() <= 1e14f && rotation.LengthSquared() is > 0.9f and < 1.1f &&
+            item.Collector = BinaryPrimitives.ReadUInt16LittleEndian(data[41..]);
+            if (item.Collector > _items.Length || data[40] > 1 || !(position.LengthSquared() <= 1e14f && rotation.LengthSquared() is > 0.9f and < 1.1f &&
                 scale.LengthSquared() <= 1e12f && Math.Abs(scale.X * scale.Y * scale.Z) >= 1e-12f))
             {
                 peer.Dead = true;
@@ -280,9 +288,9 @@ public sealed class Multiplayer : IDisposable
         foreach (var item in _items)
         {
             if (peer.First) item.Node.Transform.Local = item.Target;
-            if (!peer.First && item.Node.Active && !item.TargetActive && item.Node.Get<Collectible>() != null &&
-                _world.Audio.OutputEnabled && _controls[packet[Header]].Node.Get<AudioSource>() is { Enabled: true } source &&
-                source.Sound != Guid.Empty) source.Play();
+            if (!peer.First && item.Node.Active && !item.TargetActive && item.Collector != 0 &&
+                item.Node.Get<Collectible>() != null && _items[item.Collector - 1].Node is { } collector &&
+                collector.Get<CharacterMotor>() != null) Collectible.Feedback(collector);
             item.Node.Active = item.TargetActive;
         }
         LocalSlot = packet[Header];

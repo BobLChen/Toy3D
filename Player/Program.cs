@@ -120,7 +120,7 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         _ => null,
     };
     if (network != null) Console.WriteLine($"[Network] {mode} {network.Endpoint}");
-    bool controlled = world?.Nodes.Any(n => n.Get<CharacterMotor>() != null) == true;
+    bool controlled = world?.Nodes.Any(n => n.Get<CharacterMotor>() != null || n.Get<Vehicle>() != null) == true;
     var game = network == null && project != null && documentPath == null && world!.Settings.GameMenu
         ? new GameSession(world, assets!, project) : null;
     var coast = controlled || game != null ? null : CoastControls.Create(world);

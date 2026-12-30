@@ -93,6 +93,9 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
     internal IReadOnlyList<DrawBatch> TransparentBatches => _transparentBatches;
     internal IReadOnlyList<DrawBatch> UploadBatches => _transparent.Count == 0 ? ShadowBatches : _uploads;
     internal IReadOnlyList<DrawBatch> ShadowBatches => _casters.Count == 0 ? _batches : _shadowBatches;
+    internal const int MaxLights = 64;
+    internal readonly List<(LocalLight Source, Matrix4x4 World, float Distance)> Lights = new(MaxLights);
+    public int LocalLightCount => Lights.Count;
     public int Culled { get; private set; }
     public int Triangles { get; private set; }
 
@@ -115,6 +118,7 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
             _catalog = assets.Catalog;
         }
         _generation++;
+        Lights.Clear();
         _visible.Clear();
         _casters.Clear();
         _transparent.Clear();
@@ -171,8 +175,27 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
                 radiance = light.Color * light.Intensity;
                 hasLight = true;
             }
+            if (Coast != null && node.Get<LocalLight>() is { Enabled: true, Intensity: > 0 } local)
+            {
+                var pose = node.World;
+                var relative = pose.Translation - _eye;
+                var radius = new Vector3(local.Range);
+                if (_relativeFrustum.Intersects(new(relative - radius, relative + radius)))
+                {
+                    float distance = relative.LengthSquared();
+                    int at = Lights.Count;
+                    while (at > 0 && Lights[at - 1].Distance > distance) at--;
+                    if (at < MaxLights)
+                    {
+                        if (Lights.Count == MaxLights) Lights.RemoveAt(MaxLights - 1);
+                        Lights.Insert(at, (local, pose, distance));
+                    }
+                }
+            }
             if (node.Get<MeshFilter>() is not { Enabled: true } filter ||
                 node.Get<MeshRenderer>() is not { Enabled: true } renderer) continue;
+            var emitter = node.Get<ParticleEmitter>();
+            if (emitter != null && (!emitter.Enabled || emitter.Live.IsEmpty)) continue;
             var transform = node.World;
             if (Coast != null && renderer.StreamWithWorld &&
                 !_stream.Include(node.Id, transform.Translation, filter, renderer, Coast.Rays)) continue;
@@ -181,6 +204,24 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
                 : Primitives.Get(filter.Shape);
             if (filter.Submesh >= mesh.Parts.Length || filter.Submesh < -1)
                 throw new InvalidDataException("Submesh outside model.");
+            if (emitter != null)
+            {
+                foreach (ref readonly var particle in emitter.Live)
+                {
+                    float phase = particle.Age / particle.Lifetime;
+                    float size = float.Lerp(emitter.StartSize, emitter.EndSize, phase);
+                    if (size < 1e-5f) continue;
+                    var tint = Vector4.Lerp(emitter.StartColor, emitter.EndColor, phase);
+                    var model = Matrix4x4.CreateScale(size) * Matrix4x4.CreateRotationY(particle.Angle);
+                    model.Translation = particle.Position;
+                    var prior = model;
+                    prior.Translation = particle.Previous;
+                    int first = Math.Max(0, filter.Submesh);
+                    int end = filter.Submesh < 0 ? mesh.Parts.Length : first + 1;
+                    for (int part = first; part < end; part++) Add(node.Id, renderer, model, mesh, part, tint, prior);
+                }
+                continue;
+            }
             if (Coast != null) _transforms[node.Id] = transform;
             if (filter.Submesh >= 0) Add(node.Id, renderer, transform, mesh, filter.Submesh);
             else for (int part = 0; part < mesh.Parts.Length; part++) Add(node.Id, renderer, transform, mesh, part);
@@ -229,7 +270,8 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
         return order == 0 ? a.Group.CompareTo(b.Group) : order;
     }
 
-    private void Add(Guid node, MeshRenderer renderer, Matrix4x4 model, MeshData mesh, int index)
+    private void Add(Guid node, MeshRenderer renderer, Matrix4x4 model, MeshData mesh, int index,
+        Vector4? particleTint = null, Matrix4x4? previousPose = null)
     {
         var bounds = mesh.Bounds[index].Transform(model);
         bool visible = Coast == null ? Camera.Frustum.Intersects(bounds) :
@@ -260,6 +302,7 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
         var key = new Key(shader, texture, useModelTexture ? part.Sampler : default, mesh, index);
         var color = renderer.TintOverride ?? material?.Tint ?? Vector4.One;
         if (imported) color *= part.Tint;
+        if (particleTint != null) color *= particleTint.Value;
         float exposure = material?.Exposure ?? 1;
         color *= new Vector4(exposure, exposure, exposure, 1);
         var data = new InstanceData(model, color, material?.Tiling ?? Vector2.One)
@@ -277,7 +320,7 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
                 Map(material?.HeightMap), material?.BumpScale ?? 0, Map(material?.OpacityMap), Map(material?.NormalMap)));
             if (!visible && !caster) return;
         }
-        if (Coast != null) data = data with { Previous = _lastTransforms.GetValueOrDefault(node, model) };
+        if (Coast != null) data = data with { Previous = previousPose ?? _lastTransforms.GetValueOrDefault(node, model) };
         if (Coast?.World.DebugFeature is RenderFeature.WorldStreaming or RenderFeature.WorldPartition)
             data = data with { Tint = new(_stream.Diagnostic(model.Translation, renderer.StreamWithWorld), data.Tint.W) };
         if (!_groups.TryGetValue(key, out var group))

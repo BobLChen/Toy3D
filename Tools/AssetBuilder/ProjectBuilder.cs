@@ -220,6 +220,7 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
                 case "MeshRenderer":
                     if (Read("TextureOverride", out var value)) yield return (value, AssetKind.Texture);
                     break;
+                case "Collider":
                 case "MeshFilter":
                     if (Read("Mesh", out var mesh)) yield return (mesh, AssetKind.Model);
                     break;

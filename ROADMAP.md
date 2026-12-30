@@ -14,7 +14,7 @@
 | 8. 渲染优化 | 队列排序、剔除批处理、管线缓存与异步预热、Render Graph、资源状态与复用、多帧并行、GPU 时间戳和内存分析 |
 | 9. 刚体物理 | [NVIDIA PhysX](Examples/Physics/README.md)、固定步长、碰撞体、动力学与运动学、触发器、射线查询、编辑和播放隔离 |
 
-渲染、地形、粒子和光线追踪的后续工作见[渲染功能实施与验收](Runtime/Rendering/PLAN.md)。骨骼动画、音频和大规模 ECS 属于后续计划。每个阶段的可复现检查统一收录在 [testcase](testcase/README.md)。
+渲染、地形、粒子和光线追踪的后续工作见[渲染功能实施与验收](Runtime/Rendering/PLAN.md)。[PC 3D 引擎功能对照](PC.md)记录了骨骼动画、音频、物理、输入、导航、联网和发布能力。大规模 ECS 属于后续计划。每个阶段的可复现检查统一收录在 [testcase](testcase/README.md)。
 
 ## 验收入口
 

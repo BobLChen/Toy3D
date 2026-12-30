@@ -74,6 +74,7 @@ namespace
         PxScene* scene = nullptr;
         std::vector<Contact> events;
         std::vector<PxJoint*> joints;
+        std::vector<PxBase*> meshes;
         bool failed = false;
 
         ~World() override
@@ -84,6 +85,7 @@ namespace
                 PxActor* actor;
                 while (scene->getActors(PxActorTypeFlag::eRIGID_STATIC | PxActorTypeFlag::eRIGID_DYNAMIC, &actor, 1))
                     actor->release();
+                for (auto* mesh : meshes) mesh->release();
                 scene->release();
             }
             if (dispatcher) dispatcher->release();
@@ -175,7 +177,51 @@ API void pxDestroy(World* world) noexcept
 
 API void pxGravity(World* world, const PxVec3& gravity) noexcept { world->scene->setGravity(gravity); }
 
-API PxRigidActor* pxAdd(World* world, uint32_t key, const Definition& d, const State& state) noexcept
+// The managed mesh lease lives through cooking only. PhysX copies the geometry into its own acceleration structure.
+API PxBase* pxCook(World* world, uint32_t shape, const void* vertices, uint32_t count, uint32_t stride,
+                   const uint32_t* indices, uint32_t indexCount) noexcept
+{
+    if (!vertices || !indices || count < 3 || stride != 32 || indexCount < 3 || indexCount % 3) return nullptr;
+    for (uint32_t i = 0; i < indexCount; i++) if (indices[i] >= count) return nullptr;
+    const PxCookingParams params(physics->getTolerancesScale());
+    auto& insert = physics->getPhysicsInsertionCallback();
+    PxBase* mesh = nullptr;
+    if (shape == 3)
+    {
+        PxTriangleMeshDesc desc;
+        desc.points.data = vertices;
+        desc.points.count = count;
+        desc.points.stride = stride;
+        desc.triangles.data = indices;
+        desc.triangles.count = indexCount / 3;
+        desc.triangles.stride = sizeof(uint32_t) * 3;
+        if (desc.isValid()) mesh = PxCreateTriangleMesh(params, desc, insert);
+    }
+    else if (shape == 4 && count >= 4)
+    {
+        PxConvexMeshDesc desc;
+        desc.points.data = vertices;
+        desc.points.count = count;
+        desc.points.stride = stride;
+        desc.flags = PxConvexFlag::eCOMPUTE_CONVEX | PxConvexFlag::eCHECK_ZERO_AREA_TRIANGLES;
+        if (desc.isValid()) mesh = PxCreateConvexMesh(params, desc, insert);
+    }
+    if (!mesh) return nullptr;
+    try { world->meshes.push_back(mesh); }
+    catch (...) { mesh->release(); return nullptr; }
+    return mesh;
+}
+
+API void pxForgetMesh(World* world, PxBase* mesh) noexcept
+{
+    auto it = std::find(world->meshes.begin(), world->meshes.end(), mesh);
+    if (it == world->meshes.end()) return;
+    mesh->release();
+    *it = world->meshes.back();
+    world->meshes.pop_back();
+}
+
+API PxRigidActor* pxAdd(World* world, uint32_t key, const Definition& d, const State& state, PxBase* mesh, PxVec3& localMassCenter) noexcept
 {
     const PxTransform pose(state.pose.position, state.pose.rotation);
     if (!pose.isValid() || !key) return nullptr;
@@ -192,6 +238,16 @@ API PxRigidActor* pxAdd(World* world, uint32_t key, const Definition& d, const S
         case 2:
             local.q = PxQuat(PxHalfPi, PxVec3(0, 0, 1)); // Toy3D capsules run along local Y.
             shape = physics->createShape(PxCapsuleGeometry(d.dimensions.x, d.dimensions.y), *material, true, flags);
+            break;
+        case 3:
+            if (mesh && !d.motion && !(d.flags & Trigger) && mesh->is<PxTriangleMesh>())
+                shape = physics->createShape(PxTriangleMeshGeometry(static_cast<PxTriangleMesh*>(mesh),
+                    PxMeshScale(d.dimensions), PxMeshGeometryFlag::eDOUBLE_SIDED), *material, true, flags);
+            break;
+        case 4:
+            if (mesh && mesh->is<PxConvexMesh>())
+                shape = physics->createShape(PxConvexMeshGeometry(static_cast<PxConvexMesh*>(mesh),
+                    PxMeshScale(d.dimensions)), *material, true, flags);
             break;
     }
     material->release();
@@ -213,6 +269,7 @@ API PxRigidActor* pxAdd(World* world, uint32_t key, const Definition& d, const S
             body->release();
             return nullptr;
         }
+        localMassCenter = body->getCMassLocalPose().p;
         body->setLinearDamping(d.linearDamping);
         body->setAngularDamping(d.angularDamping);
         body->setActorFlag(PxActorFlag::eDISABLE_GRAVITY, (d.flags & DisableGravity) != 0);

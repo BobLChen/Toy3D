@@ -70,6 +70,21 @@ vec3 shade(vec3 x, vec4 a, vec4 n, vec3 light, vec3 ray, float shadow)
         float focus = 1.0+1.4*pow(1.0-abs(noise2(caustic)*2.0-1.0),8.0);
         result = a.rgb*attenuation*(vec3(0.08,0.16,0.18)+keyLight()*max(0.0,dot(normal,light))*shadow*focus/PI);
     }
+    for (int i = 0; i < int(scene.lightCount.x); ++i)
+    {
+        LocalLamp lamp = scene.lamps[i];
+        vec3 delta = lamp.positionRange.xyz - x;
+        float d2 = dot(delta, delta);
+        float fraction = d2 / (lamp.positionRange.w * lamp.positionRange.w);
+        if (fraction >= 1.0 || d2 <= 1e-8) continue;
+        vec3 l = delta * inversesqrt(d2);
+        float edge = 1.0 - fraction * fraction;
+        float falloff = edge * edge / max(0.04, d2);
+        if (lamp.radianceOuter.w > -1.0)
+            falloff *= smoothstep(lamp.radianceOuter.w, max(lamp.radianceOuter.w+1e-5, lamp.directionInner.w),
+                dot(-l, lamp.directionInner.xyz));
+        result += brdf(normal, l, -ray, a.rgb, a.a, n.w) * lamp.radianceOuter.rgb * falloff;
+    }
     if (a.r>1.2) result = a.rgb * 3.0;
     if (beaconEnabled())
     {

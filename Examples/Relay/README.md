@@ -13,7 +13,7 @@ dotnet run --project Tools/AssetBuilder -c Release -- Examples/Relay
 dotnet run -c Release -- --project Examples/Relay
 ```
 
-编辑时运行 `dotnet run --project Editor -c Release -- --project Examples/Relay`，按 Play 后在 Game 视图操作。选中 Pulse 可预览关键帧，选中 Scout 可试听拾取音效，选中 Patrol 可查看导航状态。Project settings 里可重绑定按键。Player 的目标进度由 Toy3D.UI 绘制。
+编辑时运行 `dotnet run --project Editor -c Release -- --project Examples/Relay`，按 Play 后在 Game 视图操作。选中 Pulse 可预览关键帧，选中 Scout 可试听拾取音效、发射粒子，选中 Patrol 可查看导航状态。Project settings 里可重绑定按键。Player 的目标进度由 Toy3D.UI 绘制。
 
 ## 单机暂停菜单
 

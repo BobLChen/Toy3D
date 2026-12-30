@@ -54,6 +54,6 @@ shape.Entered += hit => Console.WriteLine(hit.Other.Node.Name);
 
 [构建目标](../../Scene/Physics/Native/PhysX.targets) 在构建 SceneGraph 时调用 CMake 和 Ninja。[CMake 配置](../../Scene/Physics/Native/CMakeLists.txt) 固定 [NVIDIA PhysX SDK 5.9.1](https://github.com/NVIDIA-Omniverse/PhysX/releases/tag/110.3-omni-and-physx-5.9.1) 的提交和 SHA-256。首次构建需要访问 GitHub，之后 Debug 和 Release 共用 `Scene/obj/physx` 下的原生 Release 构建。Windows x64 需要 Visual Studio 的 MSVC、Windows SDK、CMake 3.24 或更新版本和 Ninja。另有 Linux 原生构建入口，本次实机验证使用 Windows x64。
 
-[原生接口](../../Scene/Physics/Native/Bridge.cpp) 将 SDK 静态链接进 `Toy3D.PhysX.dll`，通过 [C# 绑定](../../Scene/Physics/PhysX.cs) 按需加载。发布时带上该动态库和 `ThirdParty` 下的授权文件。没有活动碰撞体时无需创建原生场景。各播放实例共享进程级 SDK，独立管理物理场景和对象，最后一个实例退出时释放 SDK。本次接入 CPU 刚体，未启用 CUDA、布料、流体、关节或网格碰撞。
+[原生接口](../../Scene/Physics/Native/Bridge.cpp) 将 SDK 静态链接进 `Toy3D.PhysX.dll`，通过 [C# 绑定](../../Scene/Physics/PhysX.cs) 按需加载。发布时带上该动态库和 `ThirdParty` 下的授权文件。没有活动碰撞体时无需创建原生场景。各播放实例共享进程级 SDK，独立管理物理场景和对象，最后一个实例退出时释放 SDK。使用 CPU 刚体。另见[网格碰撞、关节、车辆和多命中查询](../../PC.md#物理查询与约束)。
 
 两张配图由 [GPU 读回测试](../../testcase/Rendering/SceneRenderingCases.cs) 在 RTX 4080 上生成。复现命令见[物理测试说明](../../testcase/README.md)。

@@ -101,6 +101,13 @@ internal sealed partial class StudioInspector
         }
         if (node?.Get<NavigationGrid>() is { } grid)
             rows.Children.Add(ActionButton("Rebuild navigation", () => session.Guard(grid.Bake)));
+        var particles = node?.Get<ParticleEmitter>();
+        if (particles != null)
+            rows.Children.Add(ActionButton("Emit particles", () => session.Guard(() =>
+            {
+                particles.Emit(particles.Burst > 0 ? particles.Burst : 32);
+                session.Redraw();
+            })));
         var volume = new Slider { Minimum = 0, Maximum = 1, Value = scene.Audio.Master };
         volume.ValueChanged += (_, _) => scene.Audio.Master = (float)volume.Value;
         rows.Children.Add(Field("Master", volume));
@@ -112,6 +119,8 @@ internal sealed partial class StudioInspector
                 $"{scene.Audio.Voices} voices    ·    {session.Assets.ResidentBytes / 1048576.0:F2} MB assets";
             if (node?.Get<NavigationAgent>() is { } agent) info.Text += $"\n{agent.State}    ·    {agent.Path.Count} path points";
             if (node?.Get<NavigationGrid>() is { } nav) info.Text += $"\n{nav.Walkable} walkable cells";
+            if (particles != null) info.Text += $"\n{particles.Live.Length:N0} / {particles.Capacity:N0} particles";
+            if (node?.Get<Vehicle>() is { } car) info.Text += $"\n{car.Speed * 3.6f:F1} km/h    ·    {car.GroundedWheels} wheels grounded";
             if (seek == null || animator == null || seek.IsPointerOver) return;
             updating = true;
             seek.Value = animator.Time;

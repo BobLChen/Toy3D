@@ -60,6 +60,17 @@ internal sealed unsafe partial class CoastRenderer
     public int GeneratedCount { get; private set; }
     public bool Accumulating => Streaming || _pending || (_settleFrames < 16 && Status.Active is Reconstruction.TAA or Reconstruction.TAAU or Reconstruction.DLSS);
 
+    private struct LocalLamp
+    {
+        public Vector4 PositionRange, RadianceOuter, DirectionInner;
+    }
+
+    [System.Runtime.CompilerServices.InlineArray(SceneFrame.MaxLights)]
+    private struct LampTable
+    {
+        private LocalLamp _first;
+    }
+
     private struct Uniforms
     {
         public Matrix4x4 VP, Inverse, Previous, Light0, Light1, Light2;
@@ -68,6 +79,8 @@ internal sealed unsafe partial class CoastRenderer
         public uint Debug, Mip, Paths, Passes;
         public Vector4 Streaming, LightParameters, Atmosphere, Precipitation, Absorption, WaveParameters;
         public Vector4 Emitter, Particles, Simulation, Film, Grading, Distortion, FieldParameters, RaySettings;
+        public Vector4 LightCount;
+        public LampTable Lamps;
     }
 
     public static Extent2D InternalSize(CoastFrame frame, Extent2D display)
@@ -354,6 +367,19 @@ internal sealed unsafe partial class CoastRenderer
                 Math.Clamp(lighting.DiffuseBounces, 1, 4), Math.Clamp(lighting.FilterRadius, 0.25f, 9)),
             Streaming = new(_world.Resident, _world.Changes.Count, _world.Loading ? 1 : 0, _world.HiddenCells),
         };
+        parameters.LightCount.X = frame.Lights.Count;
+        for (int i = 0; i < frame.Lights.Count; i++)
+        {
+            var (source, lampPose, _) = frame.Lights[i];
+            var direction = Vector3.Normalize(Vector3.TransformNormal(-Vector3.UnitZ, lampPose));
+            float outer = source.Type == LocalLightType.Point ? -2 : MathF.Cos(float.DegreesToRadians(source.OuterDegrees / 2));
+            parameters.Lamps[i] = new()
+            {
+                PositionRange = new(lampPose.Translation - origin, source.Range),
+                RadianceOuter = new(source.Color * source.Intensity, outer),
+                DirectionInner = new(direction, MathF.Cos(float.DegreesToRadians(source.InnerDegrees / 2))),
+            };
+        }
         // Only the atmospheric model and its three component diagnostics alter the sky or IBL maps.
         uint scatterMask = (uint)(_disabled >> ((int)RenderFeature.AtmosphericScattering - 1)) & 0x47u;
         var skyView = _debug is RenderFeature.AtmosphericScattering or RenderFeature.Rayleigh or RenderFeature.Mie

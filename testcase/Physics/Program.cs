@@ -1,4 +1,5 @@
 using System.Numerics;
+using Toy3D.Assets;
 using Toy3D.Core;
 using Toy3D.Core.Reflection;
 using Toy3D.Scenes;
@@ -483,6 +484,147 @@ Measure("Navigation, occlusion, pursuit and obstacle changes", () =>
     scene.Delete(target);
     Check(nav.Target == null);
 });
+
+Measure("Triangle and convex mesh cooking, shared revisions and removal", () =>
+{
+    var data = new Dictionary<Guid, byte[]>();
+    Guid Mesh(Vector3[] points, uint[] indices)
+    {
+        Guid id = Guid.NewGuid();
+        data[id] = new MeshData(points.Select(p => new Vertex(p, Vector3.UnitY, default)).ToArray(), indices).Encode();
+        return id;
+    }
+    var floor = Mesh([new(-2,0,-2), new(-2,0,2), new(2,0,-2), new(2,0,2)], [0,1,2,1,3,2]);
+    var hull = Mesh([new(-0.5f,-0.5f,-0.5f), new(0,0.5f,0), new(0.5f,-0.5f,-0.5f), new(0,-0.5f,0.5f)],
+        [0,1,2,2,1,3,3,1,0,0,2,3]);
+    var records = data.Select(pair => new AssetRecord(pair.Key, $"{pair.Key}.mesh", AssetKind.Model, new('0',64),
+        new('1',64), pair.Value.Length, [], AssetStorage.Imported)).ToArray();
+    var store = new MeshStore(data);
+    using var assets = new AssetManager(new AssetCatalog(new(1, records)), store);
+    using var world = new SceneWorld();
+    var a = Shape(world, default, ColliderShape.TriangleMesh, false);
+    var filter = world.Add<MeshFilter>(a);
+    filter.Shape = Primitive.Imported;
+    filter.Mesh = floor;
+    a.Transform.Scale = new(2,1,1);
+    var b = Shape(world, new(0,0,-5), ColliderShape.TriangleMesh, false);
+    b.Get<Collider>()!.Mesh = floor;
+    var actor = Shape(world, new(0,2,0), ColliderShape.ConvexHull);
+    actor.Get<Collider>()!.Mesh = hull;
+    using var host = new EngineHost();
+    host.Add(new SceneSimulation(world, assets));
+    host.Start();
+    Check(world.Physics.CollisionMeshCount == 2 && store.Opened == 2 && assets.ResidentBytes == 0);
+    var dynamicHull = actor.Get<RigidBody>()!;
+    Check(Vector3.Distance(dynamicHull.CenterOfMass, new(0, 1.75f, -0.125f)) < 0.005f);
+    dynamicHull.AddImpulseAt(-Vector3.UnitY, dynamicHull.CenterOfMass);
+    host.Tick(Step);
+    Check(dynamicHull.AngularVelocity.Length() < 0.0001f);
+    Check(world.Physics.Raycast(new(3,1,0), -Vector3.UnitY, 3, out var hit) && hit.Collider.Node == a);
+    Check(!world.Physics.Raycast(new(4.1f,1,0), -Vector3.UnitY, 3, out _));
+    for (int i = 0; i < 240; i++) host.Tick(Step);
+    Check(actor.Transform.Position.Y is > 0.1f and < 0.6f);
+    Check(world.Physics.Overlap(QueryShape.Sphere(0.5f), actor.World.Translation).ToArray().Any(h => h.Collider.Node == actor));
+    world.Delete(b);
+    host.Tick(Step);
+    Check(world.Physics.CollisionMeshCount == 2 && store.Opened == 2);
+    world.Delete(actor);
+    host.Tick(Step);
+    Check(world.Physics.CollisionMeshCount == 1);
+    world.Delete(a);
+    host.Tick(Step);
+    Check(world.Physics.CollisionMeshCount == 0 && !world.Physics.Loaded);
+    using var invalid = new SceneWorld();
+    Shape(invalid, default, ColliderShape.TriangleMesh).Get<Collider>()!.Mesh = floor;
+    Reject<InvalidDataException>(() => Play(invalid));
+    Check(!invalid.Physics.Loaded);
+});
+
+Measure("Vehicle suspension, steering, braking and airborne wheels", () =>
+{
+    using var scene = new SceneWorld();
+    var floor = Floor(scene);
+    floor.Size = new(200, 1, 200);
+    var car = Shape(scene, new(0, 1.2f, 0));
+    car.Get<Collider>()!.Size = new(1.8f, 0.55f, 3.6f);
+    var rigid = car.Get<RigidBody>()!;
+    rigid.Mass = 1200;
+    var driver = scene.Add<Vehicle>(car);
+    var front = scene.Create("Front left", car);
+    scene.Add<VehicleWheel>(front);
+    using var host = Play(scene);
+    host.Tick(Step);
+    Check(driver.GroundedWheels == 0);
+    for (int i = 0; i < 180; i++) host.Tick(Step);
+    Check(driver.GroundedWheels == 4);
+    Check(Math.Abs(car.Transform.Position.Y - (driver.RestLength + driver.Radius - rigid.Mass * 9.81f / (4 * driver.Spring))) < 0.02f);
+    Check(front.World.Translation.X < 0 && front.World.Translation.Z < 0);
+    scene.Input.Set("Key.W", 1);
+    for (int i = 0; i < 80; i++) host.Tick(Step);
+    Check(driver.Speed > 5 && car.Transform.Position.Z < -3);
+    scene.Input.Set("Key.D", 0.45f);
+    for (int i = 0; i < 45; i++) host.Tick(Step);
+    Check(car.Transform.Position.X > 0.3f && rigid.AngularVelocity.Y < -0.1f);
+    scene.Input.Reset();
+    scene.Input.Set("Key.Space", 1);
+    for (int i = 0; i < 140; i++) host.Tick(Step);
+    Check(Math.Abs(driver.Speed) < 0.1f && driver.GroundedWheels == 4);
+    Reject<ArgumentOutOfRangeException>(() => rigid.AddForceAt(Vector3.UnitX, new(float.NaN)));
+    rigid.AddImpulseAt(Vector3.UnitY * 1000, car.World.Translation + Vector3.UnitX);
+    host.Tick(Step);
+    Check(Math.Abs(rigid.AngularVelocity.Z) > 0.1f);
+});
+
+Measure("Deterministic bounded particles, collision layers and restart", () =>
+{
+    using var scene = new SceneWorld();
+    Floor(scene).Layer = 3;
+    var effects = scene.Create("Sparks");
+    effects.Transform.Position = new(0, 0.1f, 0);
+    var sparks = scene.Add<ParticleEmitter>(effects);
+    sparks.Capacity = 11;
+    sparks.Burst = 4;
+    sparks.Rate = 0;
+    sparks.Lifetime = 0.3f;
+    sparks.LaunchVelocity = new(0, -4, 0);
+    sparks.Spread = 0;
+    sparks.Acceleration = new(0, -3, 0);
+    sparks.CollisionLayers = 1 << 3;
+    using var host = Play(scene);
+    Check(sparks.Live.Length == 4);
+    var first = sparks.Live[0];
+    sparks.Emit(int.MaxValue);
+    Check(sparks.Live.Length == 11 && sparks.Live[0].Angle == first.Angle);
+    Reject<ArgumentOutOfRangeException>(() => sparks.Emit(-1));
+    host.Tick(Step);
+    Check(sparks.Live[0].Velocity.Y < -4 && sparks.Live[0].Position.Y > 0);
+    host.Tick(Step);
+    Check(sparks.Live[0].Velocity.Y > 1 && sparks.Live[0].Position.Y > 0);
+    for (int i = 0; i < 20; i++) host.Tick(Step);
+    Check(sparks.Live.Length == 0);
+    effects.Active = false;
+    host.Tick(0);
+    sparks.Emit(1);
+    Check(sparks.Live.Length == 0);
+    sparks.CollisionLayers = 1;
+    effects.Active = true;
+    host.Tick(0);
+    Check(sparks.Live.Length == 4 && sparks.Live[0].Angle == first.Angle && sparks.Live[0].Lifetime == first.Lifetime);
+    sparks.Rate = 30;
+    host.Tick(Step);
+    host.Tick(Step);
+    Check(sparks.Live.Length == 5 && sparks.Live[0].Position.Y < 0);
+    host.Dispose();
+    Check(sparks.Live.Length == 0);
+    sparks.Capacity = 65537;
+    Reject<InvalidDataException>(() => Play(scene));
+});
+
+internal sealed class MeshStore(Dictionary<Guid, byte[]> data) : IAssetStore
+{
+    public int Opened;
+    public Stream OpenRead(AssetRecord record) { Opened++; return new MemoryStream(data[record.Id], writable: false); }
+}
 
 [EngineType("Kick")]
 public sealed class Kick : ScriptComponent

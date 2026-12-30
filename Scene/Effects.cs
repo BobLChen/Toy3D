@@ -1,0 +1,134 @@
+using System.Numerics;
+using Toy3D.Core;
+using Toy3D.Core.Reflection;
+
+namespace Toy3D.Scenes;
+
+public enum LocalLightType { Point, Spot }
+
+[EngineType("LocalLight")]
+public sealed class LocalLight : Component
+{
+    [EngineProperty] public LocalLightType Type { get; set; }
+    [EngineProperty] public Vector3 Color { get; set; } = Vector3.One;
+    [EngineProperty(Minimum = 0, Maximum = 100000, Step = 1)] public float Intensity { get; set; } = 12;
+    [EngineProperty(Minimum = 0.01, Maximum = 10000)] public float Range { get; set; } = 6;
+    [EngineProperty(Minimum = 0, Maximum = 178)] public float InnerDegrees { get; set; } = 32;
+    [EngineProperty(Minimum = 1, Maximum = 179)] public float OuterDegrees { get; set; } = 56;
+
+    internal void Validate()
+    {
+        if (!Enum.IsDefined(Type) || !float.IsFinite(Color.LengthSquared()) || Color.X < 0 || Color.Y < 0 || Color.Z < 0 ||
+            !(Intensity is >= 0 and <= 100000 && Range is >= 0.01f and <= 10000 && OuterDegrees is >= 1 and <= 179 &&
+                InnerDegrees >= 0 && InnerDegrees < OuterDegrees))
+            throw new InvalidDataException("Invalid light range, radiance or cone.");
+    }
+}
+
+public struct Particle
+{
+    public Vector3 Previous, Position, Velocity;
+    public float Age, Lifetime, Angle, Spin;
+}
+
+/// <summary>World-space mesh instances with a bounded dense pool. No entity allocation per particle.</summary>
+[EngineType("ParticleEmitter")]
+public sealed class ParticleEmitter : ScriptComponent
+{
+    [EngineProperty(Minimum = 1, Maximum = 65536)] public int Capacity { get; set; } = 256;
+    [EngineProperty(Minimum = 0, Maximum = 65536)] public int Burst { get; set; }
+    [EngineProperty(Minimum = 0, Maximum = 10000)] public float Rate { get; set; } = 32;
+    [EngineProperty(Minimum = 0.01, Maximum = 120)] public float Lifetime { get; set; } = 1;
+    [EngineProperty] public Vector3 LaunchVelocity { get; set; } = new(0, 3, 0);
+    [EngineProperty(Minimum = 0)] public float Spread { get; set; } = 1.4f;
+    [EngineProperty] public Vector3 Acceleration { get; set; } = new(0, -4, 0);
+    [EngineProperty(Minimum = 0)] public float StartSize { get; set; } = 0.12f;
+    [EngineProperty(Minimum = 0)] public float EndSize { get; set; } = 0.02f;
+    [EngineProperty] public Vector4 StartColor { get; set; } = Vector4.One;
+    [EngineProperty] public Vector4 EndColor { get; set; } = new(1, 0.3f, 0.02f, 0);
+    [EngineProperty] public int CollisionLayers { get; set; }
+    [EngineProperty(Minimum = 0, Maximum = 1)] public float Bounce { get; set; } = 0.4f;
+    [EngineProperty] public int Seed { get; set; } = 1;
+    public ReadOnlySpan<Particle> Live => _particles.AsSpan(0, _count);
+    private Particle[] _particles = [];
+    private Random? _random;
+    private int _count;
+    private double _fraction;
+
+    public override void Start()
+    {
+        if (Capacity is < 1 or > 65536 || Burst is < 0 or > 65536 || !(Rate is >= 0 and <= 10000 &&
+            Lifetime is >= 0.01f and <= 120 && Spread >= 0 && StartSize >= 0 && EndSize >= 0 && Bounce is >= 0 and <= 1 &&
+            float.IsFinite(StartSize + EndSize + Spread + Acceleration.LengthSquared() + LaunchVelocity.LengthSquared() +
+                StartColor.LengthSquared() + EndColor.LengthSquared())))
+            throw new InvalidDataException("Invalid emitter parameters.");
+        _random = new Random(Seed);
+        Emit(Burst);
+    }
+
+    public void Emit(int count)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        if (_random == null || count == 0) return;
+        if (_particles.Length == 0) _particles = new Particle[Capacity];
+        count = Math.Min(count, _particles.Length - _count);
+        var pose = Node.World;
+        var launch = Vector3.TransformNormal(LaunchVelocity, pose);
+        for (int i = 0; i < count; i++)
+        {
+            float y = _random.NextSingle() * 2 - 1, a = MathF.Tau * _random.NextSingle();
+            float r = MathF.Sqrt(1 - y * y);
+            var spread = new Vector3(r * MathF.Cos(a), y, r * MathF.Sin(a));
+            _particles[_count++] = new Particle
+            {
+                Position = pose.Translation, Previous = pose.Translation, Lifetime = Lifetime * (0.8f + 0.2f * _random.NextSingle()),
+                Velocity = launch + spread * (Spread * _random.NextSingle()), Angle = a, Spin = y * 6,
+            };
+        }
+    }
+
+    public override void Update(in FrameTime time)
+    {
+        float dt = (float)time.DeltaSeconds;
+        var own = Node.Get<Collider>();
+        for (int i = _count - 1; i >= 0; i--)
+        {
+            ref var p = ref _particles[i];
+            p.Age += dt;
+            if (p.Age >= p.Lifetime)
+            {
+                p = _particles[--_count];
+                continue;
+            }
+            p.Angle += p.Spin * dt;
+            p.Previous = p.Position;
+            Vector3 delta = (p.Velocity + Acceleration * (dt * 0.5f)) * dt;
+            p.Velocity += Acceleration * dt;
+            if (CollisionLayers != 0 && delta.LengthSquared() > 1e-10f)
+            {
+                var hits = Node.Scene.Physics.RaycastAll(p.Position, delta, delta.Length(), CollisionLayers, false, own);
+                if (!hits.IsEmpty)
+                {
+                    p.Position = hits[0].Point + hits[0].Normal * 0.002f;
+                    p.Velocity = Vector3.Reflect(p.Velocity, hits[0].Normal) * Bounce;
+                    continue;
+                }
+            }
+            p.Position += delta;
+        }
+        _fraction += time.DeltaSeconds * Rate;
+        if (_fraction >= 1)
+        {
+            Emit((int)Math.Min(_fraction, Capacity));
+            _fraction -= Math.Floor(_fraction);
+        }
+    }
+
+    public override void Stop()
+    {
+        _particles = [];
+        _count = 0;
+        _fraction = 0;
+        _random = null;
+    }
+}

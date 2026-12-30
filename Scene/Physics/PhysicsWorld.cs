@@ -17,6 +17,7 @@ public sealed partial class PhysicsWorld
         public readonly Definition Definition = definition;
         public State Last = state;
         public int Depth;
+        public MeshKey? Mesh;
     }
 
     private readonly record struct Notice(Collider A, Collider B, bool Enter, bool Trigger, Vector3 Point, Vector3 Normal);
@@ -41,9 +42,10 @@ public sealed partial class PhysicsWorld
     internal void Register(Collider collider) => _sources.Add(collider);
     internal void Unregister(Collider collider) => _sources.Remove(collider);
 
-    internal void Start(EngineHost engine, Vector3 gravity)
+    internal void Start(EngineHost engine, Vector3 gravity, Assets.AssetManager? assets)
     {
         if (_engine != null) throw new InvalidOperationException("This scene is already playing.");
+        _assets = assets;
         _engine = engine;
         _thread = Environment.CurrentManagedThreadId;
         Steps = 0;
@@ -63,6 +65,8 @@ public sealed partial class PhysicsWorld
         _scratch = [];
         _hits = [];
         _hitCount = 0;
+        _meshes.Clear();
+        _assets = null;
         _actors.Clear();
         _byId.Clear();
         _dynamic.Clear();
@@ -165,6 +169,7 @@ public sealed partial class PhysicsWorld
         foreach (var (joint, link) in _links)
             if (link.First == actor || link.Second == actor) Detach(joint);
         pxRemove(actor.Handle);
+        if (actor.Mesh is { } key) ReleaseMesh(key);
         _actors.Remove(actor.Collider);
         _byId.Remove(actor.Id);
         if (actor.Definition.Motion == Motion.Dynamic) _dynamic.Remove(actor);
@@ -188,9 +193,10 @@ public sealed partial class PhysicsWorld
             var body = node.Get<RigidBody>() is { Enabled: true } rigid ? rigid : null;
             var transform = WorldTransform(node, body is { IsKinematic: false }, out int depth);
             var definition = Describe(collider, body, transform.Scale);
+            var mesh = MeshFor(collider);
             var state = new State(new(transform.Position, transform.Rotation), body?.LinearVelocity ?? default,
                 body?.AngularVelocity ?? default);
-            if (_actors.TryGetValue(collider, out var actor) && (actor.Definition != definition || actor.Body != body))
+            if (_actors.TryGetValue(collider, out var actor) && (actor.Definition != definition || actor.Body != body || actor.Mesh != mesh))
             {
                 if (actor.Body != body || definition.Motion != Motion.Dynamic) actor.Body?.ResetSimulation();
                 Remove(actor);
@@ -200,9 +206,15 @@ public sealed partial class PhysicsWorld
             {
                 if (_native == null) Load(gravity);
                 uint id = checked(++_sequence);
-                nint handle = pxAdd(_native!, id, definition, state);
-                if (handle == 0) throw new InvalidOperationException($"PhysX could not create '{node.Name}'.");
-                actor = new(id, handle, collider, body, definition, state);
+                nint geometry = mesh is { } key ? AcquireMesh(key) : 0;
+                nint handle = pxAdd(_native!, id, definition, state, geometry, out var center);
+                if (handle == 0)
+                {
+                    if (mesh is { } failed) ReleaseMesh(failed);
+                    throw new InvalidOperationException($"PhysX could not create '{node.Name}'.");
+                }
+                if (body != null) body.LocalMassCenter = center / transform.Scale;
+                actor = new(id, handle, collider, body, definition, state) { Mesh = mesh };
                 _actors.Add(collider, actor);
                 _byId.Add(id, actor);
                 if (definition.Motion == Motion.Dynamic) { _dynamic.Add(actor); _sort = true; }
@@ -253,6 +265,14 @@ public sealed partial class PhysicsWorld
             float half = Math.Max(0, c.Height * s.Y * 0.5f - radius);
             if (half == 0) shape = ColliderShape.Sphere;
             dimensions = new(radius, half, 0);
+        }
+        if (shape is ColliderShape.TriangleMesh or ColliderShape.ConvexHull)
+        {
+            if (shape == ColliderShape.TriangleMesh && (body != null || c.IsTrigger))
+                throw new InvalidDataException("Triangle mesh colliders must be static and solid. Use a convex hull on moving objects.");
+            if (!(scale.X is >= 1e-6f and <= 1e6f && scale.Y is >= 1e-6f and <= 1e6f && scale.Z is >= 1e-6f and <= 1e6f))
+                throw new InvalidDataException("Mesh colliders require positive scale.");
+            dimensions = scale;
         }
         var center = c.Center * scale;
         if (!float.IsFinite(center.LengthSquared() + dimensions.LengthSquared()) || dimensions.X <= 0 ||

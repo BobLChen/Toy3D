@@ -3,7 +3,7 @@ using Toy3D.Core.Reflection;
 
 namespace Toy3D.Scenes;
 
-public enum ColliderShape { Box, Sphere, Capsule }
+public enum ColliderShape { Box, Sphere, Capsule, TriangleMesh, ConvexHull }
 
 /// <summary>Point and inward normal describe the first contact. Exits and triggers carry zero vectors.</summary>
 public readonly record struct Collision(Collider Other, bool IsTrigger, Vector3 Point, Vector3 Normal);
@@ -14,6 +14,7 @@ public readonly record struct RaycastHit(Collider Collider, float Distance, Vect
 public sealed class Collider : Component
 {
     [EngineProperty] public ColliderShape Shape { get; set; }
+    [EngineProperty] public Guid Mesh { get; set; }
     [EngineProperty] public Vector3 Center { get; set; }
     [EngineProperty] public Vector3 Size { get; set; } = Vector3.One;
     [EngineProperty(Minimum = 0.001, Step = 0.05)] public float Radius { get; set; } = 0.5f;
@@ -63,6 +64,30 @@ public sealed class RigidBody : Component
     public void AddTorque(Vector3 newtonMetres) => Accumulate(ref Pending.Torque, newtonMetres);
     public void AddAngularImpulse(Vector3 impulse) => Accumulate(ref Pending.AngularImpulse, impulse);
 
+    internal Vector3? LocalMassCenter;
+    public Vector3 CenterOfMass => Vector3.Transform(LocalMassCenter ?? Node.Get<Collider>()?.Center ?? default, Node.World);
+    public Vector3 VelocityAt(Vector3 point) => LinearVelocity + Vector3.Cross(AngularVelocity, point - CenterOfMass);
+
+    public void AddForceAt(Vector3 force, Vector3 worldPoint) => ApplyAt(force, worldPoint, false);
+    public void AddImpulseAt(Vector3 impulse, Vector3 worldPoint) => ApplyAt(impulse, worldPoint, true);
+
+    private void ApplyAt(Vector3 amount, Vector3 point, bool impulse)
+    {
+        var result = Pending;
+        var spin = Vector3.Cross(point - CenterOfMass, amount);
+        if (impulse)
+        {
+            Accumulate(ref result.Impulse, amount);
+            Accumulate(ref result.AngularImpulse, spin);
+        }
+        else
+        {
+            Accumulate(ref result.Force, amount);
+            Accumulate(ref result.Torque, spin);
+        }
+        Pending = result;
+    }
+
     private void Accumulate(ref Vector3 total, Vector3 value)
     {
         if (!IsAlive || !Enabled || IsKinematic || !Node.ActiveInHierarchy || Node.Get<Collider>() is not { Enabled: true })
@@ -80,6 +105,7 @@ public sealed class RigidBody : Component
 
     internal void ResetSimulation()
     {
+        LocalMassCenter = null;
         Pending = default;
         IsSleeping = false;
     }

@@ -638,6 +638,16 @@
     {"id":"19c6d340-3d48-4402-82a1-000000000634","type":"Transform","version":1,"name":"Transform","data":{"Node":"19c6d340-3d48-4402-82a1-000000000633","Position":[0,-0.72,0],"Scale":[0.72,0.08,0.72],"Rotation":[0,0.3826834323650898,0,0.9238795325112867]}},
     {"id":"19c6d340-3d48-4402-82a1-000000000635","type":"MeshFilter","version":1,"name":"MeshFilter","data":{"Node":"19c6d340-3d48-4402-82a1-000000000633","Shape":"Cube"}},
     {"id":"19c6d340-3d48-4402-82a1-000000000636","type":"MeshRenderer","version":1,"name":"MeshRenderer","data":{"Node":"19c6d340-3d48-4402-82a1-000000000633","Material":"19c6d340-3d48-4402-82a1-000000000018"}},
+    {"id":"19c6d340-3d48-4402-82a1-000000000641","type":"MeshFilter","version":1,"name":"MeshFilter","data":{"Node":"19c6d340-3d48-4402-82a1-000000000401","Shape":"Cube"}},
+    {"id":"19c6d340-3d48-4402-82a1-000000000642","type":"MeshRenderer","version":1,"name":"MeshRenderer","data":{"Node":"19c6d340-3d48-4402-82a1-000000000401","Material":"19c6d340-3d48-4402-82a1-000000000019"}},
+    {"id":"19c6d340-3d48-4402-82a1-000000000643","type":"ParticleEmitter","version":1,"name":"ParticleEmitter","data":{"Node":"19c6d340-3d48-4402-82a1-000000000401","Capacity":96,"Rate":0,"Lifetime":0.85,"LaunchVelocity":[0,2.6,0],"Spread":4.6,"Acceleration":[0,-8,0],"StartSize":0.12,"EndSize":0.02,"CollisionLayers":1}},
+    {"id":"19c6d340-3d48-4402-82a1-000000000644","type":"MeshFilter","version":1,"name":"MeshFilter","data":{"Node":"19c6d340-3d48-4402-82a1-000000000449","Shape":"Cube"}},
+    {"id":"19c6d340-3d48-4402-82a1-000000000645","type":"MeshRenderer","version":1,"name":"MeshRenderer","data":{"Node":"19c6d340-3d48-4402-82a1-000000000449","Material":"19c6d340-3d48-4402-82a1-000000000019"}},
+    {"id":"19c6d340-3d48-4402-82a1-000000000646","type":"ParticleEmitter","version":1,"name":"ParticleEmitter","data":{"Node":"19c6d340-3d48-4402-82a1-000000000449","Capacity":96,"Rate":0,"Lifetime":0.85,"LaunchVelocity":[0,2.6,0],"Spread":4.6,"Acceleration":[0,-8,0],"StartSize":0.12,"EndSize":0.02,"CollisionLayers":1}},
+    {"id":"19c6d340-3d48-4402-82a1-000000000647","type":"LocalLight","version":1,"name":"LocalLight","data":{"Node":"19c6d340-3d48-4402-82a1-000000000545","Type":"Point","Color":[1,0.38,0.025],"Range":2.75,"Intensity":22}},
+    {"id":"19c6d340-3d48-4402-82a1-000000000648","type":"LocalLight","version":1,"name":"LocalLight","data":{"Node":"19c6d340-3d48-4402-82a1-000000000568","Type":"Point","Color":[1,0.38,0.025],"Range":2.75,"Intensity":22}},
+    {"id":"19c6d340-3d48-4402-82a1-000000000649","type":"LocalLight","version":1,"name":"LocalLight","data":{"Node":"19c6d340-3d48-4402-82a1-000000000591","Type":"Point","Color":[1,0.38,0.025],"Range":2.75,"Intensity":22}},
+    {"id":"19c6d340-3d48-4402-82a1-000000000650","type":"LocalLight","version":1,"name":"LocalLight","data":{"Node":"19c6d340-3d48-4402-82a1-000000000614","Type":"Point","Color":[1,0.38,0.025],"Range":2.75,"Intensity":22}},
     {"id":"19c6d340-3d48-4402-82a1-000000000637","type":"Scene","version":1,"name":"Signal Run","data":{"GameMenu":true,"MainCamera":"19c6d340-3d48-4402-82a1-000000000003"}}
   ]
 }
