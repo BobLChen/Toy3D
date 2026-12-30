@@ -429,6 +429,7 @@ public sealed class SceneWorld : IDisposable
             node.Get<IKGoal>()?.Validate();
             node.Get<IKJoint>()?.Validate();
             node.Get<LocalLight>()?.Validate();
+            node.Get<ParticleEmitter>()?.ValidateGraph();
             node.Get<StreamingCell>()?.Validate();
             node.Get<NavigationAgent>()?.ValidateTree();
             node.Get<NavigationLink>()?.Validate();

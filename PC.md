@@ -5,7 +5,7 @@
 | 模块与参照 | 起点 | 已补能力与边界 |
 | --- | --- | --- |
 | 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | [C# 游戏脚本](Scripts/Gameplay/README.md)、第三人称相机、发布包预制体与材质实例、场景切换、[分区预制体流送](Scene/SceneStreaming.cs)、初始化失败回退、存档槽、指定版本迁移与 PC 偏好设置。还缺多用户分区协作和大规模实体调度 |
-| 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 点光、聚光、[局部光阴影](#局部光与特效)、网格粒子、[材质贴图节点图](Editor/Studio/README.md#材质贴图节点图)、[逐帧渲染图检查](Editor/Studio/README.md#渲染图检查)。尚缺通用着色器图、粒子节点图和逐绘制回放 |
+| 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 点光、聚光、[局部光阴影](#局部光与特效)、网格粒子、[粒子节点图](Editor/Studio/README.md#粒子节点图)、[材质贴图节点图](Editor/Studio/README.md#材质贴图节点图)、[逐帧渲染图检查](Editor/Studio/README.md#渲染图检查)。尚缺通用着色器图、粒子图的 GPU 模拟和逐绘制回放 |
 | [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色、五种关节、网格碰撞、四轮车、[布料自碰撞](Scene/Physics/Cloth.SelfCollision.cs)、[布料撕裂](Scene/Physics/Cloth.Tearing.cs)、[风吹布料与分级破碎](Examples/Physics/README.md#布料和破碎)。对照 [UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)，尚缺非规则布面和任意网格切割 |
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、[GPU 和 CPU 蒙皮](Runtime/SceneRenderer.Skinning.cs)、渐进形态动画、双骨骼 IK、Editor 拖动、[一维混合树](Scene/AnimationPlayer.Blend.cs)、[二维混合空间](Scene/BlendSpace2D.cs)、[骨骼动画重定向](Tools/AssetBuilder/AnimationRetargeter.cs)。支持[足底贴地和锁定](Scene/TwoBoneIK.Foot.cs)、[全身 IK](#全身-ik)。还缺动作匹配和姿态搜索 |
 | [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | [多声道 WAV](Assets/AudioClip.cs)、48 kHz 立体声和 [5.1 / 7.1 环绕声](#环绕声)、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、可选 Opus 压缩、异步流式解码、[独立混音线程](Scene/WaveDevice.cs)、设备选择和重连。尚缺耳机 HRTF 和高度声道 |
@@ -72,6 +72,10 @@ dotnet run --project Tools/AssetBuilder -c Release -- --msix .\bin\GameV2 .\bin\
 ![两盏局部灯的软阴影](Runtime/Rendering/LocalShadows.png)
 
 Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子模板。采用有上限的世界空间实例池，支持初始爆发、连续发射、脚本 Emit、加速度、随机种子、颜色大小渐变和可选的 PhysX 射线反弹。颜色的透明度需要透明材质。停止或停用会释放实例池。播放时可在 Inspector 试发射并查看粒子数。Signal Run 的拾取物会关闭自身的光源，并在拾取者身上触发粒子和声音。联机时由服务器指定拾取者，重连不重播旧特效。
+
+[粒子节点图](Editor/Studio/README.md#粒子节点图) 参考 [Unreal Niagara](https://dev.epicgames.com/documentation/unreal-engine/overview-of-niagara-effects-for-unreal-engine?lang=en-US) 区分出生和持续更新。[CPU 求值器](Scene/ParticleGraph.cs) 接受最多 64 个节点，校验连接和环路后，只把接通输出的分支编译到对应阶段。停止或未运行时可用 `emitter.SetGraph(ParticleGraph.Halo())` 或 `ParticleGraph.Vortex()` 设置。单条指令的输出分量限于 ±10,000，大小和颜色倍率限于 0 到 100。含逐帧指令的发射器首次发射时为每个槽额外分配 36 字节，以便保存随机值和显示结果。纯出生图与默认发射器省去这部分存储。
+
+![Halo 粒子经共享 Vulkan 管线绘制的实测画面](Runtime/Rendering/ParticleHalo.png)
 
 ## 运行与编辑
 
@@ -217,6 +221,8 @@ dotnet run --project testcase/Scene -c Release
 dotnet run --project testcase/Scene -c Release -- --body
 dotnet run --project testcase/Scene -c Release -- --curves
 dotnet run --project testcase/Rendering -c Debug -- --skin
+dotnet run --project testcase/Scene -c Release -- --particles
+dotnet run --project testcase/Rendering -c Debug -- --emitter
 dotnet run --project testcase/Physics -c Release
 dotnet run --project testcase/Physics -c Release -- --navigation
 dotnet run --project testcase/Physics -c Release -- --links

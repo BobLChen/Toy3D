@@ -938,6 +938,89 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(!history.Visible, "Inactive profiler");
     }
 
+    private async Task ParticleTools(StudioSession studio, StudioInspector inspector)
+    {
+        studio.Create("Empty");
+        var id = studio.Document.Selected.Single().Id;
+        studio.Edit(world =>
+        {
+            var node = world.Find<GameObject>(id)!;
+            world.Add<MeshFilter>(node);
+            world.Add<MeshRenderer>(node).Material = world.CreateMaterial("Particles");
+            var emitter = world.Add<ParticleEmitter>(node);
+            emitter.Rate = 460;
+            emitter.Burst = 72;
+            emitter.Spread = 0.12f;
+            emitter.StartSize = emitter.EndSize = 0.052f;
+            emitter.StartColor = emitter.EndColor = new(0.32f, 0.33f, 0.7f, 1);
+            emitter.Acceleration = new(0, -0.5f, 0);
+            emitter.LaunchVelocity = new(0, 1.4f, 0);
+            emitter.Capacity = 1024;
+        });
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        window.UpdateLayout();
+        inspector.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == "Particle graph")
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        if (Application.Current?.ApplicationLifetime is not Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop)
+            throw new InvalidOperationException("Expected a desktop application.");
+        var dialog = desktop.Windows.OfType<ParticleGraphWindow>().Single();
+        try
+        {
+            dialog.UpdateLayout();
+            var canvas = dialog.GetVisualDescendants().OfType<ParticleGraphCanvas>().Single();
+            var preview = dialog.GetVisualDescendants().OfType<ParticlePreview>().Single();
+            void Click(string text) => dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == text)
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Click("Pause");
+            canvas.Fit();
+            Check(preview.Live > 0 && preview.Paused && preview.Spawn == 6 && preview.UpdateCount == 7, "Particle preview");
+            var initial = dialog.Nodes;
+            Drag(canvas, canvas.Screen(new(25, 181)), canvas.Screen(new(42, 197)));
+            Check(dialog.Nodes[1].X > initial[1].X, "Drag a particle node");
+            Click("Undo");
+            Check(initial == dialog.Nodes, "Undo node move");
+            Drag(canvas, canvas.Screen(new(159, 356)), canvas.Screen(new(222, 456)));
+            Check(dialog.Nodes[9].B == 7, "Connect particle input");
+            var wired = dialog.Nodes;
+            Drag(canvas, canvas.Screen(new(381, 432)), canvas.Screen(new(222, 432)));
+            Check(dialog.Nodes == wired, "Reject cyclic particle graph");
+            Click("Undo");
+            Check(dialog.Nodes == initial, "Undo wiring");
+            dialog.SelectNode(7);
+            dialog.UpdateLayout();
+            var box = dialog.GetVisualDescendants().OfType<TextBox>().Single(b => b.Tag as string == "Particle constant 0");
+            box.Text = "0.24";
+            box.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+            Check(dialog.Nodes[6].Value.X == 0.24f, "Particle parameter");
+            dialog.UpdateLayout();
+            if (Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } folder)
+            {
+                var root = (Control)dialog.Content!;
+                using var image = new Avalonia.Media.Imaging.RenderTargetBitmap(new((int)root.Bounds.Width, (int)root.Bounds.Height));
+                image.Render(root);
+                using var file = new FileStream(Path.Combine(folder, "ParticleGraph.png"), FileMode.CreateNew, FileAccess.Write);
+                image.Save(file, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+            }
+            dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == "Apply particle graph")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(!dialog.IsVisible && studio.World.Find<GameObject>(id)!.Get<ParticleEmitter>()!.GetGraph().SequenceEqual(dialog.Nodes),
+                "Apply particle graph");
+        }
+        finally { if (dialog.IsVisible) dialog.Close(); }
+        host.TogglePreview();
+        await Frame(host.Frames);
+        var live = studio.World.Find<GameObject>(id)!.Get<ParticleEmitter>()!;
+        Check(live.Live.Length > 0 && live.UpdateInstructions == 7 && live.GraphParticleBytes > 0, "Runtime particle graph");
+        host.TogglePreview();
+        await Frame(host.Frames);
+        studio.Undo();
+        Check(studio.World.Find<GameObject>(id)!.Get<ParticleEmitter>()!.NodeCount == 0, "Undo graph as one scene edit");
+        studio.Undo();
+        studio.Undo();
+        Console.WriteLine("[Particle graph] Simulate, move, wire, reject cycle, edit, apply, play and undo");
+    }
+
     private async Task PhysicsPreview(StudioSession studio, StudioInspector inspector)
     {
         var original = studio.World.Serialize();
@@ -970,6 +1053,8 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
             studio.Undo();
         }
         Check(original.SequenceEqual(studio.World.Serialize()), "Undo physics edits");
+        await ParticleTools(studio, inspector);
+        Check(original.SequenceEqual(studio.World.Serialize()), "Undo particle edits");
         studio.Create("Empty");
         var root = studio.Document.Selected.Single().Id;
         foreach (string name in new[] { "Full Body IK", "IK Joint", "IK Goal" })
@@ -996,6 +1081,8 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
             node.Get<FullBodyIK>()!.MaxRootShift = 0.3f;
         });
         host.TogglePreview();
+        host.TogglePause();
+        host.Step();
         await Frame(host.Frames);
         var rig = studio.World.Find<GameObject>(root)!.Get<FullBodyIK>()!;
         Check(rig.ActiveGoals == 1 && Math.Abs(rig.RootShift.X - 0.3f) < 0.001f, "IK preview");

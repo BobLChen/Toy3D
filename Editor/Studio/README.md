@@ -24,6 +24,18 @@
 
 [构建器](../../Tools/AssetBuilder/TextureGraph.cs) 支持 1 到 64 个节点，输出边长 32 到 1024 的二次幂。将颜色转换到线性空间后混色，再按用途压缩、生成 mip 链。只有通向输出的节点需要求值。发布时使用编译后的纹理，游戏无需重新求值，也无需保留节点源文件。这个编辑器用于烘焙材质贴图。逐帧计算、光照和自定义着色器仍通过 `.shader` 与渲染管线实现。
 
+## 粒子节点图
+
+给物体添加 **Particle Emitter**，在 Inspector 点击 **Particle graph**。新图以 Halo 环形发射为例。点击 Presets 可加载 Vortex 涡旋，Empty 可移除所有节点。窗口内的改动在点击 **Apply graph** 或按 Ctrl+S 时一起应用，返回场景后可以一次撤销。保存场景或预制体可保留节点与位置。
+
+![粒子节点连线、参数和轨迹预览](ParticleGraph.png)
+
+- 从右侧输出点拖到另一个节点的输入点，右键点输入可断开。侧边栏可以选取输入或修改 Constant 的四个分量。拖动空白处平移，滚轮缩放，F 居中，Delete 删除选中节点，Ctrl+Z 和 Ctrl+Y 撤销与重做。
+- **Spawn** 输出在出生时生效。SpawnOffset 叠加局部偏移，Impulse 增加局部发射速度。Ring 生成 XZ 单位圆方向，Direction 给出球面方向，Random 是粒子存活期间固定的随机数。
+- **Update** 在每步积分前计算。Force 增加世界空间加速度，Drag 使用指数阻尼，Spin 给自转增加角速度。Position 相对当前发射点，Velocity 和 Speed 取当前速度。Age 使用秒，Phase 为已过寿命比例。
+- **Display** 的 Tint 和 Size 分别乘以基础的颜色和大小。Mix 在 A、B 间插值，用 Phase 连 Weight 可以做渐变。每条连线承载四个数值，标量复制到四个分量，只需一个数值的输入读取 X。未接的运算输入取零，未接的输出不生效。每个输出只可出现一次。
+- 右侧 **Motion preview** 在独立模拟中投影至多 512 个点。Pause 暂停，Restart 重启。要观察场景材质、实际网格和 PhysX 碰撞，应用后进入 Play。**Live simulation** 显示生成和更新的指令数与额外粒子池开销。
+
 ## 多轨时间轴
 
 从 **View → Timeline** 打开面板，点击 **Create timeline**。新物体上的 Timeline 组件可设置时长、播放速度、自动播放和循环。下拉菜单可选择场景里的其他时间轴，旁边的设置按钮可重新选中控制物体。

@@ -253,7 +253,13 @@ internal sealed partial class StudioInspector
                 info.Text += $"\n{nav.Walkable:N0} walkable cells";
                 if (nav.Mode == NavigationMode.Polygons) info.Text += $"    ·    {nav.PolygonCount:N0} polygons";
             }
-            if (particles != null) info.Text += $"\n{particles.Live.Length:N0} / {particles.Capacity:N0} particles";
+            if (particles != null)
+            {
+                info.Text += $"\n{particles.Live.Length:N0} / {particles.Capacity:N0} particles";
+                if (particles.NodeCount > 0)
+                    info.Text += $"\nGraph    ·    {particles.SpawnInstructions} spawn    ·    {particles.UpdateInstructions} update" +
+                        $"    ·    {particles.GraphParticleBytes / 1024.0:F1} KB pool";
+            }
             if (node?.Get<Vehicle>() is { } car) info.Text += $"\n{car.Speed * 3.6f:F1} km/h    ·    {car.GroundedWheels} wheels grounded";
             updating = true;
             if (audioTime != null && source != null)

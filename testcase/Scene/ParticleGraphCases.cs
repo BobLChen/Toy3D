@@ -1,0 +1,183 @@
+using System.Diagnostics;
+using System.Numerics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Toy3D.Core;
+using Toy3D.Scenes;
+using static Tests;
+
+internal static class ParticleGraphCases
+{
+    public static void Run()
+    {
+        Validation();
+        Evolve();
+        Expressions();
+        Capacity();
+    }
+
+    private static ParticleEmitter Create(SceneWorld scene)
+    {
+        var e = scene.Add<ParticleEmitter>(scene.Create("Emitter"));
+        e.Lifetime = 2;
+        e.Rate = e.Spread = 0;
+        e.LaunchVelocity = e.Acceleration = Vector3.Zero;
+        e.StartColor = e.EndColor = Vector4.One;
+        e.StartSize = e.EndSize = 1;
+        return e;
+    }
+
+    private static void Tick(ParticleEmitter e, double seconds) => e.Update(new FrameTime(0, seconds, 0, 0, 0));
+
+    private static void Validation()
+    {
+        using var scene = new SceneWorld();
+        var emitter = Create(scene);
+        emitter.SetGraph(ParticleGraph.Halo());
+        var valid = emitter.GetGraph();
+        Reject<InvalidDataException>(() => emitter.SetGraph([.. valid, valid[0]]));
+        Reject<InvalidDataException>(() => emitter.SetGraph([.. valid, new(25, ParticleOp.Tint, 1, 1)]));
+        Reject<InvalidDataException>(() => emitter.SetGraph([new(2, ParticleOp.Size, 1, 1, 3)]));
+        Reject<InvalidDataException>(() => emitter.SetGraph([new(1, ParticleOp.Mix, 0, 0, 1)]));
+        Reject<InvalidDataException>(() => emitter.SetGraph([new(1, ParticleOp.Mix, 0, 0, 2), new(2, ParticleOp.Add, 0, 0, 1)]));
+        Reject<InvalidDataException>(() => emitter.SetGraph([new(1, ParticleOp.Size, 0, 0), new(2, ParticleOp.Add, 0, 0, 1)]));
+        Reject<InvalidDataException>(() => emitter.SetGraph([new(1, (ParticleOp)99, 0, 0)]));
+        Reject<InvalidDataException>(() => emitter.SetGraph([new(1, ParticleOp.Ring, 0, float.NaN)]));
+        Reject<InvalidDataException>(() => emitter.SetGraph([new(1, ParticleOp.Constant, 0, 0, Value: new(float.NaN))]));
+        Reject<InvalidDataException>(() => emitter.SetGraph([new(1, ParticleOp.Constant, 0, 0, Value: new(10001))]));
+        Reject<InvalidDataException>(() => emitter.SetGraph([new(1, ParticleOp.Random, 0, 0, 0, 1)]));
+        Reject<InvalidDataException>(() => emitter.SetGraph([new(65, ParticleOp.Phase, 0, 0)]));
+        Check(emitter.GetGraph().SequenceEqual(valid));
+        var bytes = scene.Serialize();
+        using var loaded = SceneWorld.Deserialize(bytes);
+        Check(loaded.Find<ParticleEmitter>(emitter.Id)!.GetGraph().SequenceEqual(valid));
+        var doc = JsonNode.Parse(bytes)!;
+        var data = doc["objects"]!.AsArray().Single(n => n!["id"]!.GetValue<Guid>() == emitter.Id)!["data"]!.AsObject();
+        data["Connections"]!.AsArray().RemoveAt(0);
+        Reject<InvalidDataException>(() => SceneWorld.Deserialize(JsonSerializer.SerializeToUtf8Bytes(doc)));
+        var many = Enumerable.Range(1, 64).Select(i => new ParticleNode(i, ParticleOp.OneMinus, i, 0, i - 1)).ToArray();
+        many[^1] = many[^1] with { Operation = ParticleOp.Size };
+        emitter.SetGraph(many);
+        Reject<InvalidDataException>(() => emitter.SetGraph([.. many, new(65, ParticleOp.Position, 0, 0)]));
+        emitter.Start();
+        Check(emitter.UpdateInstructions == 64 && emitter.GraphParticleBytes == 0);
+        emitter.Emit(1);
+        Check(emitter.Appearance(0).Size == 1);
+        Reject<InvalidOperationException>(() => emitter.SetGraph([]));
+        emitter.Stop();
+        Reject<ArgumentOutOfRangeException>(() => emitter.Appearance(0));
+    }
+
+    private static void Evolve()
+    {
+        using var scene = new SceneWorld();
+        var e = Create(scene);
+        e.Node.Transform.Position = new(2, 3, 4);
+        e.Node.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 1.2f);
+        e.SetGraph([new(25, ParticleOp.Speed, 0, 0), .. ParticleGraph.Halo().Reverse()]);
+        e.Start();
+        Check(e.SpawnInstructions == 6 && e.UpdateInstructions == 7);
+        e.Emit(256);
+        var initial = e.Live.ToArray();
+        for (int i = 0; i < initial.Length; ++i)
+        {
+            var p = initial[i];
+            var offset = p.Position - e.Node.Transform.Position;
+            Check(Math.Abs(offset.Length() - 0.75f) < 1e-5 && p.Previous == p.Position);
+            Check(Math.Abs(p.Velocity.Length() - 1) < 1e-5 && Math.Abs(Vector3.Dot(offset, p.Velocity)) < 1e-5);
+            Check(e.Appearance(i) == (1, new Vector4(0.15f, 3, 4, 1)));
+        }
+        Tick(e, 1.8);
+        Check(e.Live.Length is > 75 and < 180);
+        foreach (var p in e.Live)
+        {
+            Check(Vector3.Distance(p.Position, p.Previous + 1.8f * p.Velocity) < 1e-5);
+            Check(initial.Any(source => source.Position == p.Previous && source.Spin == p.Spin));
+        }
+        for (int i = 0; i < e.Live.Length; ++i)
+        {
+            float phase = 1.8f / e.Live[i].Lifetime;
+            var (size, tint) = e.Appearance(i);
+            Check(Math.Abs(size - (1 - phase)) < 1e-6);
+            Check(Vector4.Distance(tint, Vector4.Lerp(new(0.15f, 3, 4, 1), new(4, 0.5f, 2, 1), phase)) < 1e-5);
+        }
+        e.Stop();
+        Check(e.GraphParticleBytes == 0 && e.SpawnInstructions == 0);
+        e.SetGraph(ParticleGraph.Halo());
+        e.Start();
+        e.Emit(256);
+        for (int i = 0; i < initial.Length; i++) Check(e.Live[i].Equals(initial[i]));
+        e.Stop();
+        e.SetGraph([new(1, ParticleOp.Direction, 0, 0), new(2, ParticleOp.Impulse, 0, 0, 1)]);
+        e.Start();
+        e.Emit(1);
+        Check(e.GraphParticleBytes == 0 && e.UpdateInstructions == 0 && e.Appearance(0) == (1, Vector4.One));
+        e.Stop();
+    }
+
+    private static void Expressions()
+    {
+        using var scene = new SceneWorld();
+        var e = Create(scene);
+        e.LaunchVelocity = Vector3.UnitY;
+        e.SetGraph([
+            new(1, ParticleOp.Constant, 0, 0, Value: new(2)),
+            new(2, ParticleOp.Drag, 0, 0, 1),
+            new(3, ParticleOp.Spin, 0, 0, 1),
+            new(4, ParticleOp.Age, 0, 0),
+            new(5, ParticleOp.Sine, 0, 0, 4),
+            new(6, ParticleOp.Smooth, 0, 0, 5),
+            new(7, ParticleOp.Velocity, 0, 0),
+            new(8, ParticleOp.Normalize, 0, 0, 7),
+            new(9, ParticleOp.Add, 0, 0, 8, 1),
+            new(10, ParticleOp.Force, 0, 0, 9),
+            new(11, ParticleOp.Size, 0, 0, 6),
+            new(12, ParticleOp.Random, 0, 0),
+            new(13, ParticleOp.Tint, 0, 0, 12),
+        ]);
+        e.Start();
+        e.Emit(256);
+        var initial = e.Live.ToArray();
+        var colors = initial.Select((_, i) => e.Appearance(i).Tint).ToArray();
+        Tick(e, 0.2);
+        var f = MathF.Sin(0.2f);
+        for (int i = 0; i < initial.Length; ++i)
+        {
+            var p = e.Live[i];
+            var v = Vector3.UnitY * MathF.Exp(-0.4f);
+            Check(Vector3.Distance(p.Velocity, v + new Vector3(2, 3, 2) * 0.2f) < 1e-5f);
+            Check(Math.Abs(p.Angle - initial[i].Angle - (p.Spin + 2) * 0.2f) < 1e-5);
+            Check(Math.Abs(e.Appearance(i).Size - f * f * (3 - 2 * f)) < 1e-6);
+            Check(e.Appearance(i).Tint == colors[i] && colors[i].X is >= 0 and <= 1);
+        }
+        Tick(e, 1.6);
+        for (int i = 0; i < e.Live.Length; ++i)
+        {
+            float spin = e.Live[i].Spin;
+            int source = Array.FindIndex(initial, p => p.Spin == spin);
+            Check(e.Appearance(i).Tint == colors[source]);
+        }
+        e.Stop();
+    }
+
+    private static void Capacity()
+    {
+        using var scene = new SceneWorld();
+        var e = Create(scene);
+        e.SetGraph(ParticleGraph.Vortex());
+        e.Capacity = e.Burst = 65536;
+        e.Lifetime = 30;
+        e.Start();
+        for (int i = 0; i < 8; ++i) Tick(e, 1.0 / 60);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < 32; ++i) Tick(e, 1.0 / 60);
+        var elapsed = Stopwatch.GetElapsedTime(start);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Particles] {e.Live.Length} particles, {e.UpdateInstructions} instructions, {e.GraphParticleBytes / 1024} KB additional pool, " +
+            $"{elapsed.TotalMilliseconds / 32:F3} ms/tick, {allocated} B over 32 ticks");
+        Check(e.GraphParticleBytes == 65536 * 36 && e.Live.Length == e.Capacity && allocated == 0);
+        foreach (ref readonly var p in e.Live) Check(float.IsFinite(p.Position.LengthSquared()) && p.Velocity.Length() > 0);
+        e.Stop();
+    }
+}

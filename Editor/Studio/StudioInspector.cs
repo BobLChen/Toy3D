@@ -96,6 +96,14 @@ internal sealed partial class StudioInspector : StudioPanel
                 Camera => "Camera", Transform => "Move", MeshRenderer => "Renderer", MeshFilter => "Scene", _ => "Bolt",
             }, actions);
             Describe(group, parts);
+            if (part is ParticleEmitter emitter && parts.Length == 1)
+            {
+                var graph = ActionButton("Particle graph", () => Studio.Guard(() =>
+                    _ = new ParticleGraphWindow(Studio, emitter).ShowDialog(Window(this))), "Bolt");
+                graph.Tag = "Particle graph";
+                group.Children.Add(graph);
+                if (emitter.NodeCount > 0) group.Children.Add(Note($"{emitter.NodeCount} nodes    ·    Saved with this emitter"));
+            }
             if (part is FullBodyIK)
                 group.Children.Add(Note("Add IK Goal to hands, feet or the head. Keep targets outside this hierarchy. IK Joint can limit rotation or set an initial bend."));
             if (part is IKGoal effector && parts.Length == 1 && effector.Target == null)

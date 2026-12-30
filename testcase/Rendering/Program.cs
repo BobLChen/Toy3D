@@ -122,6 +122,12 @@ if (args is ["--film"] or ["--film", _])
     return;
 }
 
+if (args is ["--emitter"] or ["--emitter", _])
+{
+    Measure("Particle graph mesh instances", () => EmitterCases.Run(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--particles"] or ["--particles", _])
 {
     Measure("Particle and trail sampling", ParticleCases.Cpu);

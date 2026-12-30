@@ -41,7 +41,7 @@ public struct Particle
 
 /// <summary>World-space mesh instances with a bounded dense pool. No entity allocation per particle.</summary>
 [EngineType("ParticleEmitter")]
-public sealed class ParticleEmitter : ScriptComponent
+public sealed partial class ParticleEmitter : ScriptComponent
 {
     [EngineProperty(Minimum = 1, Maximum = 65536)] public int Capacity { get; set; } = 256;
     [EngineProperty(Minimum = 0, Maximum = 65536)] public int Burst { get; set; }
@@ -70,6 +70,7 @@ public sealed class ParticleEmitter : ScriptComponent
             float.IsFinite(StartSize + EndSize + Spread + Acceleration.LengthSquared() + LaunchVelocity.LengthSquared() +
                 StartColor.LengthSquared() + EndColor.LengthSquared())))
             throw new InvalidDataException("Invalid emitter parameters.");
+        _kernel = NodeCount == 0 ? null : new ParticleKernel(GetGraph());
         _random = new Random(Seed);
         Emit(Burst);
     }
@@ -87,11 +88,14 @@ public sealed class ParticleEmitter : ScriptComponent
             float y = _random.NextSingle() * 2 - 1, a = MathF.Tau * _random.NextSingle();
             float r = MathF.Sqrt(1 - y * y);
             var spread = new Vector3(r * MathF.Cos(a), y, r * MathF.Sin(a));
-            _particles[_count++] = new Particle
+            float lifetime = Lifetime * (0.8f + 0.2f * _random.NextSingle()), speed = _random.NextSingle();
+            _particles[_count] = new Particle
             {
-                Position = pose.Translation, Previous = pose.Translation, Lifetime = Lifetime * (0.8f + 0.2f * _random.NextSingle()),
-                Velocity = launch + spread * (Spread * _random.NextSingle()), Angle = a, Spin = y * 6,
+                Position = pose.Translation, Previous = pose.Translation, Lifetime = lifetime,
+                Velocity = launch + spread * (Spread * speed), Angle = a, Spin = y * 6,
             };
+            if (_kernel != null) Spawn(_count, pose, new(spread, speed));
+            _count++;
         }
     }
 
@@ -99,6 +103,7 @@ public sealed class ParticleEmitter : ScriptComponent
     {
         float dt = (float)time.DeltaSeconds;
         var own = Node.Get<Collider>();
+        var origin = _samples.Length != 0 ? Node.World.Translation : default;
         for (int i = _count - 1; i >= 0; i--)
         {
             ref var p = ref _particles[i];
@@ -106,12 +111,25 @@ public sealed class ParticleEmitter : ScriptComponent
             if (p.Age >= p.Lifetime)
             {
                 p = _particles[--_count];
+                if (_samples.Length != 0) _samples[i] = _samples[_count];
                 continue;
             }
-            p.Angle += p.Spin * dt;
+            var acceleration = Acceleration;
+            float spin = p.Spin;
+            if (_samples.Length != 0)
+            {
+                ref var sample = ref _samples[i];
+                var state = _kernel!.Evaluate(false, p, origin, sample.Seed);
+                spin += state.Spin;
+                acceleration += state.Force;
+                if (state.Drag > 0) p.Velocity *= MathF.Exp(-state.Drag * dt);
+                sample.Tint = state.Tint;
+                sample.Size = state.Size;
+            }
+            p.Angle += spin * dt;
             p.Previous = p.Position;
-            Vector3 delta = (p.Velocity + Acceleration * (dt * 0.5f)) * dt;
-            p.Velocity += Acceleration * dt;
+            Vector3 delta = (p.Velocity + acceleration * (dt * 0.5f)) * dt;
+            p.Velocity += acceleration * dt;
             if (CollisionLayers != 0 && delta.LengthSquared() > 1e-10f)
             {
                 var hits = Node.Scene.Physics.RaycastAll(p.Position, delta, delta.Length(), CollisionLayers, false, own);
@@ -134,6 +152,8 @@ public sealed class ParticleEmitter : ScriptComponent
 
     public override void Stop()
     {
+        _kernel = null;
+        _samples = [];
         _particles = [];
         _count = 0;
         _fraction = 0;

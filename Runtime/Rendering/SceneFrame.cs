@@ -217,19 +217,20 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
                 throw new InvalidDataException("Submesh outside model.");
             if (emitter != null)
             {
-                foreach (ref readonly var particle in emitter.Live)
+                var live = emitter.Live;
+                string shaderKeywords = KeywordNames(renderer.Material);
+                int first = Math.Max(0, filter.Submesh);
+                int end = filter.Submesh < 0 ? mesh.Parts.Length : first + 1;
+                for (int index = 0; index < live.Length; index++)
                 {
-                    float phase = particle.Age / particle.Lifetime;
-                    float size = float.Lerp(emitter.StartSize, emitter.EndSize, phase);
+                    ref readonly var particle = ref live[index];
+                    var (size, tint) = emitter.Appearance(index);
                     if (size < 1e-5f) continue;
-                    var tint = Vector4.Lerp(emitter.StartColor, emitter.EndColor, phase);
                     var model = Matrix4x4.CreateScale(size) * Matrix4x4.CreateRotationY(particle.Angle);
                     model.Translation = particle.Position;
                     var prior = model;
                     prior.Translation = particle.Previous;
-                    int first = Math.Max(0, filter.Submesh);
-                    int end = filter.Submesh < 0 ? mesh.Parts.Length : first + 1;
-                    for (int part = first; part < end; part++) Add(node.Id, renderer, model, mesh, part, tint, prior);
+                    for (int part = first; part < end; part++) Add(node.Id, renderer, model, mesh, part, tint, prior, shaderKeywords);
                 }
                 continue;
             }
@@ -316,8 +317,15 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         return order == 0 ? a.Group.CompareTo(b.Group) : order;
     }
 
+    private static string KeywordNames(Material? material) => material?.Keywords switch
+    {
+        null or [] => "",
+        [var name] => name,
+        var keywords => string.Join(' ', keywords.Order(StringComparer.Ordinal)),
+    };
+
     private void Add(Guid node, MeshRenderer renderer, Matrix4x4 model, MeshData mesh, int index,
-        Vector4? particleTint = null, Matrix4x4? previousPose = null)
+        Vector4? particleTint = null, Matrix4x4? previousPose = null, string? shaderKeywords = null)
     {
         var bounds = mesh.Bounds[index].Transform(model);
         bool visible = Coast == null ? Camera.Frustum.Intersects(bounds) :
@@ -331,8 +339,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         var material = renderer.Material;
         bool transparent = Coast != null && material?.Transparent == true;
         if (transparent && !visible) return;
-        var keywords = material?.Keywords ?? [];
-        string names = keywords.Length == 0 ? "" : string.Join(' ', keywords.Order(StringComparer.Ordinal));
+        string names = shaderKeywords ?? KeywordNames(material);
         var shader = _shaders.Get((material?.Shader ?? default, names), _generation, assets, static (a, key) =>
         {
             string[] keywords = key.Names.Length == 0 ? [] : key.Names.Split(' ');
