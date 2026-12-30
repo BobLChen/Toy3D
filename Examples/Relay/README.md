@@ -41,6 +41,22 @@ dotnet run --project Tools/AssetBuilder -c Release -- --publish Examples/Relay .
 .\bin\SignalRun\Toy3D.exe --host 127.0.0.1:5060
 ```
 
-在另一个终端运行 `.\bin\SignalRun\Toy3D.exe --join 127.0.0.1:5060`。也可用 `--server 127.0.0.1:5060` 启动无窗口的专用服务器，Ctrl+C 结束。服务器可加 `--ticks 600` 限定步数。可信局域网可指定主机实际内网地址。当前会话没有加密或账号认证，只适用于本机和可信内网。
+在另一个终端运行 `.\bin\SignalRun\Toy3D.exe --join 127.0.0.1:5060`。也可用 `--server 127.0.0.1:5060` 启动无窗口的专用服务器，Ctrl+C 结束。服务器可加 `--ticks 600` 限定步数。可信局域网可指定主机实际内网地址。省略 `--invite` 会使用明文 TCP，只适用于本机和可信内网。
+
+### 加密联机
+
+使用当前源码导出的游戏。在第一个终端启动专服，也可将 `--server` 换为 `--host` 同时作为黄色机器人游玩。
+
+```powershell
+.\bin\SignalRun\Toy3D.exe --server 127.0.0.1:5060 --invite "$env:LOCALAPPDATA\round1.toyinvite"
+```
+
+看到 TLS invitation 后，在同一账号的第二个终端加入。
+
+```powershell
+.\bin\SignalRun\Toy3D.exe --join 127.0.0.1:5060 --invite "$env:LOCALAPPDATA\round1.toyinvite"
+```
+
+两台电脑联机时，双方都把回环地址改为主机的内网地址，用可信的私密渠道将新生成的文件送到客户端，指定本机收到的路径。文件包含本局公开证书和所有来宾共用的入场凭据。不要提交、公开或放入游戏目录。主机只创建新文件，下一局需换文件名。主机停止后请删除双方的副本。会话没有个人账号、匹配或中继，勿将端口直接开放到公网。
 
 场景、材质、动画和合成提示音均随本例提供。参见[组件说明、测试与边界](../../PC.md)。

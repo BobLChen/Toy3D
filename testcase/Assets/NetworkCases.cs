@@ -9,11 +9,17 @@ using static Tests;
 
 internal static class NetworkCases
 {
-    public static void Run()
+    public static void Run() => Run(false);
+    public static void Secure() => Run(true);
+
+    private static void Run(bool secure)
     {
         using var temp = new TestDirectory();
         var project = StarterProject.Create(temp.Root);
         var builder = new ProjectBuilder(project);
+        string? invite = secure ? Path.Combine(temp.Root, "join.toyinvite") : null;
+        string hiddenFile = Path.Combine(project.Sources, "ignored.toyinvite");
+        File.WriteAllText(hiddenFile, "{}");
         using var prefab = new SceneWorld();
         var root = prefab.CreateMesh(Primitive.Sphere);
         prefab.Add<NetworkTransform>(root).SmoothingSeconds = 0;
@@ -22,6 +28,7 @@ internal static class NetworkCases
         prefab.SavePrefab(root, path);
         var game = Path.Combine(temp.Root, "Game");
         builder.Cook(game);
+        Check(!File.Exists(hiddenFile + ".meta") && !Directory.EnumerateFiles(game, "*.toyinvite", SearchOption.AllDirectories).Any());
         using var assets = new AssetManager(new ProjectPaths(game), 0);
         var token = assets.Catalog["Token.prefab"].Id;
         using var server = new SceneWorld();
@@ -32,7 +39,7 @@ internal static class NetworkCases
             server.Add<NetworkTransform>(node).PlayerSlot = slot;
         }
         var original = server.Serialize();
-        using var host = Multiplayer.Host(server, new(IPAddress.Loopback, 0));
+        using var host = Multiplayer.Host(server, new(IPAddress.Loopback, 0), invite);
         using var simulation = new EngineHost();
         Reject<InvalidOperationException>(() => host.Spawn(token, Transform3.Identity));
         simulation.Add(new SceneSimulation(server, assets, host));
@@ -46,12 +53,12 @@ internal static class NetworkCases
         Check(id != 0 && host.FindSpawn(id) == item && host.SpawnedCount == 1);
 
         using var client = SceneWorld.Deserialize(original);
-        using var link = Multiplayer.Connect(client, host.Endpoint);
+        using var link = Multiplayer.Connect(client, host.Endpoint, invite);
         using var view = new EngineHost();
         view.Add(new SceneSimulation(client, assets, link));
         view.Start();
         Reject<InvalidOperationException>(() => link.Spawn(token, pose));
-        Pump(18);
+        WaitFor(() => link.FindSpawn(id) != null);
         var copy = link.FindSpawn(id)!;
         Check(copy != null && copy.Id != item.Id && copy.Transform.Local == pose);
         Check(client.Nodes.Single(n => n.Parent == copy).Get<MeshRenderer>()!.Material == copy!.Get<MeshRenderer>()!.Material);
@@ -62,11 +69,11 @@ internal static class NetworkCases
         Pump(18);
         Check(!copy!.Active && copy.Transform.Position == item.Transform.Position);
         using var joined = SceneWorld.Deserialize(original);
-        using var late = Multiplayer.Connect(joined, host.Endpoint);
+        using var late = Multiplayer.Connect(joined, host.Endpoint, invite);
         using var extra = new EngineHost();
         extra.Add(new SceneSimulation(joined, assets, late));
         extra.Start();
-        Pump(18, extra);
+        WaitFor(() => late.FindSpawn(id) != null, extra);
         Check(host.Connections == 2 && late.FindSpawn(id) is { Active: false } hidden && hidden.Transform.Local == item.Transform.Local);
 
         host.Despawn(item);
@@ -74,7 +81,7 @@ internal static class NetworkCases
         for (int i = 0; i < nodes.Length; i++)
             nodes[i] = host.Spawn(token, pose with { Position = new(i, 0, 0) });
         Reject<InvalidOperationException>(() => host.Spawn(token, pose));
-        Pump(20, extra);
+        WaitFor(() => link.SpawnedCount == nodes.Length && late.SpawnedCount == nodes.Length, extra);
         Check(!copy.IsAlive && late.FindSpawn(id) == null && host.FindSpawn(id) == null);
         Check(link.SpawnedCount == nodes.Length && late.SpawnedCount == nodes.Length);
         foreach (var node in nodes)
@@ -84,7 +91,7 @@ internal static class NetworkCases
         }
         for (int i = 0; i < nodes.Length; i++)
             if (i % 2 == 0) host.Despawn(nodes[i]); else server.Delete(nodes[i]);
-        Pump(25, extra);
+        WaitFor(() => link.SpawnedCount == 0 && late.SpawnedCount == 0, extra);
         foreach (var world in new[] { server, joined, client })
             Check(world.Network!.SpawnedCount == 0 && world.Nodes.Count == 3 && !world.Materials.Any());
         Check(assets.ResidentBytes == 0);
@@ -96,18 +103,25 @@ internal static class NetworkCases
         using var mismatch = new AssetManager(project);
         Check(mismatch.Catalog[token].Revision != assets.Catalog[token].Revision);
         using var foreign = SceneWorld.Deserialize(original);
-        using var connection = Multiplayer.Connect(foreign, host.Endpoint);
+        using var connection = Multiplayer.Connect(foreign, host.Endpoint, invite);
         using var other = new EngineHost();
         other.Add(new SceneSimulation(foreign, mismatch, connection));
         other.Start();
-        Reject<IOException>(() => Pump(60, extra, other));
+        Reject<IOException>(() => WaitFor(() => connection.Snapshots != 0, extra, other));
         Check(connection.Snapshots == 0 && host.Connections == 2 && foreign.Nodes.Count == 3);
         host.Spawn(token, pose);
-        Pump(16, extra);
+        WaitFor(() => link.SpawnedCount == 1 && late.SpawnedCount == 1, extra);
         Check(host.SpawnedCount == 1 && link.SpawnedCount == 1 && late.SpawnedCount == 1);
         view.Dispose();
         simulation.Dispose();
         Check(server.Network == null && client.Network == null && client.Nodes.Count == 3 && server.Nodes.Count == 3);
+
+        void WaitFor(Func<bool> condition, EngineHost? second = null, EngineHost? third = null)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            while (!condition() && watch.ElapsedMilliseconds < 6000) Pump(3, second, third);
+            Check(condition());
+        }
 
         void Pump(int count, EngineHost? second = null, EngineHost? third = null)
         {

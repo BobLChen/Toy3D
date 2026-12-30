@@ -6,6 +6,11 @@ using Toy3D.Assets.Build;
 using Toy3D.Scenes;
 using static Tests;
 
+if (args is ["--secure"])
+{
+    Measure("TLS prefab replication, late join, churn and revision checks", NetworkCases.Secure);
+    return;
+}
 if (args is ["--timeline"])
 {
     Measure("Timeline motion and sound", TimelineMediaCases.Run);
@@ -73,6 +78,7 @@ Measure("Cooked game content", Cook);
 Measure("Timeline motion and sound", TimelineMediaCases.Run);
 Measure("Async cells, physics, cancellation and save restore", StreamingCases.Run);
 Measure("Network prefab authority, late join, churn and revision checks", NetworkCases.Run);
+Measure("TLS prefab replication, late join, churn and revision checks", NetworkCases.Secure);
 Measure("Windows release verification, ZIP and content patch", ReleaseCases.Run);
 Measure("Scene switching, scoped saves and rollback", Saves);
 Measure("Versioned saves, checksums, opt-in transfer and incompatible parents", SaveCases.Upgrade);

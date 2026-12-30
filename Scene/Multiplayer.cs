@@ -22,13 +22,15 @@ public sealed class NetworkTransform : Component
     internal ushort Collector;
 }
 
-/// <summary>Explicitly started trusted-LAN session. Server simulates, clients submit bounded controls only.</summary>
+/// <summary>Explicitly started LAN or TLS invitation session. Server simulates, clients submit bounded controls only.</summary>
 public sealed partial class Multiplayer : IDisposable
 {
     // Commands have a fixed size. Snapshots carry a bounded list after the fixed scene state.
     // Never queue more than one pending write per peer.
-    private sealed class Peer(Socket socket, int input, int output) : IDisposable
+    private sealed class Peer(Socket socket, int input, int output, SessionIdentity? identity) : IDisposable
     {
+        private readonly SecureLink? _secure = identity == null ? null : new(socket, identity);
+        public bool Authenticated => _secure?.Active != false;
         private readonly byte[] _receive = new byte[input == CommandSize ? input : input + MaxSpawnBytes];
         private readonly byte[] _send = new byte[output];
         private readonly int _minimum = input;
@@ -62,26 +64,31 @@ public sealed partial class Multiplayer : IDisposable
             if (!_pending || Dead) return;
             try
             {
-                int n = socket.Send(_send.AsSpan(_sent, _length - _sent), SocketFlags.None);
+                int n = _secure == null ? socket.Send(_send.AsSpan(_sent, _length - _sent), SocketFlags.None) :
+                    _secure.Write(_send.AsMemory(_sent, _length - _sent));
+                if (n < 0) return;
                 if (n == 0) Dead = true;
                 _sent += n;
                 _pending = _sent != _length;
             }
             catch (SocketException e) when (e.SocketErrorCode == SocketError.WouldBlock) { }
-            catch (SocketException) { Dead = true; }
+            catch (Exception e) when (e is SocketException or IOException) { Dead = true; }
         }
 
         public void Pump(Action<Peer, ReadOnlySpan<byte>> process)
         {
-            Flush();
             if (Stopwatch.GetElapsedTime(_last).TotalSeconds > 10) Dead = true;
+            if (!Authenticated) { Dead |= _secure!.Rejected; return; }
+            Flush();
             try
             {
-                for (int i = 0; !Dead && i < 16 && socket.Poll(0, SelectMode.SelectRead); i++)
+                for (int i = 0; !Dead && i < 16 && (_secure != null || socket.Poll(0, SelectMode.SelectRead)); i++)
                 {
-                    int n = socket.Receive(_receive.AsSpan(_read, _expected - _read), SocketFlags.None);
+                    int? n = _secure == null ? socket.Receive(_receive.AsSpan(_read, _expected - _read), SocketFlags.None) :
+                        _secure.Read(_receive.AsMemory(_read, _expected - _read));
+                    if (n == null) break;
                     if (n == 0) { Dead = true; break; }
-                    _read += n;
+                    _read += n.Value;
                     if (_read < _expected) break;
                     if (_minimum != CommandSize && _expected == _minimum)
                     {
@@ -97,10 +104,14 @@ public sealed partial class Multiplayer : IDisposable
                 }
             }
             catch (SocketException e) when (e.SocketErrorCode == SocketError.WouldBlock) { }
-            catch (SocketException) { Dead = true; }
+            catch (Exception e) when (e is SocketException or IOException) { Dead = true; }
         }
 
-        public void Dispose() => socket.Dispose();
+        public void Dispose()
+        {
+            socket.Dispose();
+            _secure?.Dispose();
+        }
     }
 
     private const int Header = 32, CommandSize = Header + 17, SnapshotHeader = Header + 14, Stride = 43;
@@ -114,6 +125,8 @@ public sealed partial class Multiplayer : IDisposable
     private readonly Action<Peer, ReadOnlySpan<byte>> _process;
     private readonly int _snapshotSize;
     private readonly Socket? _listener;
+    private readonly SessionIdentity? _identity;
+    public bool Secure => _identity != null;
     private double _next;
     private bool _disposed;
     public bool Server => _listener != null;
@@ -122,10 +135,12 @@ public sealed partial class Multiplayer : IDisposable
     public IPEndPoint Endpoint { get; }
     public long Snapshots { get; private set; }
 
-    public static Multiplayer Host(SceneWorld world, IPEndPoint endpoint) => new(world, endpoint, true);
-    public static Multiplayer Connect(SceneWorld world, IPEndPoint endpoint) => new(world, endpoint, false);
+    public static Multiplayer Host(SceneWorld world, IPEndPoint endpoint) => Host(world, endpoint, null);
+    public static Multiplayer Connect(SceneWorld world, IPEndPoint endpoint) => Connect(world, endpoint, null);
+    public static Multiplayer Host(SceneWorld world, IPEndPoint endpoint, string? invite) => new(world, endpoint, true, invite);
+    public static Multiplayer Connect(SceneWorld world, IPEndPoint endpoint, string? invite) => new(world, endpoint, false, invite);
 
-    private Multiplayer(SceneWorld world, IPEndPoint endpoint, bool host)
+    private Multiplayer(SceneWorld world, IPEndPoint endpoint, bool host, string? invite)
     {
         _world = world;
         _items = world.Nodes.Select(n => n.Get<NetworkTransform>()).OfType<NetworkTransform>()
@@ -158,18 +173,22 @@ public sealed partial class Multiplayer : IDisposable
                 socket.Blocking = false;
                 _listener = socket;
                 Endpoint = (IPEndPoint)socket.LocalEndPoint!;
+                if (invite != null) _identity = SessionIdentity.Open(invite, true);
             }
             else
             {
+                if (invite != null) _identity = SessionIdentity.Open(invite, false);
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 socket.ConnectAsync(endpoint, timeout.Token).AsTask().GetAwaiter().GetResult();
-                socket.Blocking = false;
-                _peers.Add(new(socket, _snapshotSize, CommandSize));
+                socket.Blocking = Secure;
+                _peers.Add(new(socket, _snapshotSize, CommandSize, _identity));
                 Endpoint = endpoint;
             }
         }
-        catch { socket.Dispose(); throw; }
+        catch { socket.Dispose(); _identity?.Dispose(); throw; }
     }
+
+    private int FreeSlot() => _controls.Keys.Order().FirstOrDefault(id => !_peers.Exists(p => p.Slot == id));
 
     internal void BeforeStep()
     {
@@ -179,11 +198,15 @@ public sealed partial class Multiplayer : IDisposable
             for (int i = 0; i < 4 && _listener.Poll(0, SelectMode.SelectRead); i++)
             {
                 var socket = _listener.Accept();
-                int slot = _controls.Keys.Order().FirstOrDefault(id => !_peers.Exists(p => p.Slot == id));
-                if (slot == 0) { socket.Dispose(); continue; }
-                socket.NoDelay = true;
-                socket.Blocking = false;
-                _peers.Add(new(socket, CommandSize, _snapshotSize + MaxSpawnBytes) { Slot = slot });
+                int slot = Secure ? 0 : FreeSlot();
+                if (Secure ? _peers.Count(p => p.Slot == 0) >= 8 : slot == 0) { socket.Dispose(); continue; }
+                try
+                {
+                    socket.NoDelay = true;
+                    socket.Blocking = Secure;
+                    _peers.Add(new(socket, CommandSize, _snapshotSize + MaxSpawnBytes, _identity) { Slot = slot });
+                }
+                catch (Exception ex) when (ex is IOException or SocketException) { socket.Dispose(); }
             }
             foreach (var motor in _controls.Values) motor.RemoteInput = (default, false, false);
         }
@@ -191,13 +214,21 @@ public sealed partial class Multiplayer : IDisposable
         {
             var peer = _peers[i];
             peer.Pump(_process);
+            // Pending TLS handshakes never consume gameplay slots. Wait for the first valid scene command.
+            if (Server && !peer.Dead && peer.Slot == 0 && peer.Ready)
+            {
+                peer.Slot = FreeSlot();
+                if (peer.Slot == 0) peer.Dead = true;
+            }
             if (peer.Dead)
             {
                 _peers.RemoveAt(i);
                 peer.Dispose();
-                if (!Server) throw new IOException("Server disconnected, timed out or uses a different scene.");
+                if (!Server) throw new IOException(Secure ? "Secure connection closed. Check the invitation, scene and available slots." :
+                    "Server disconnected, timed out or uses a different scene.");
                 continue;
             }
+            if (!peer.Authenticated || Server && peer.Slot == 0) continue;
             if (Server)
             {
                 _controls[peer.Slot].RemoteInput = (peer.Movement, peer.Jump, peer.Sprint);
@@ -370,6 +401,7 @@ public sealed partial class Multiplayer : IDisposable
         foreach (var peer in _peers) peer.Dispose();
         _peers.Clear();
         _listener?.Dispose();
+        _identity?.Dispose();
         if (_world.Network == this) Stop();
     }
 }

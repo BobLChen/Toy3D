@@ -69,7 +69,8 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
         foreach (string file in Directory.EnumerateFiles(paths.Sources, "*", options).Order(StringComparer.Ordinal))
         {
             token.ThrowIfCancellationRequested();
-            if (file.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+            if (file.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) ||
+                file.EndsWith(".toyinvite", StringComparison.OrdinalIgnoreCase))
                 continue;
             if (file.EndsWith(IndexSuffix, StringComparison.OrdinalIgnoreCase))
             {

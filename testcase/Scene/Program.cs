@@ -8,6 +8,9 @@ using static Tests;
 
 using var temp = new TestDirectory();
 
+Measure("TLS invitations, certificate trust, slot admission and reconnect", SecureSessionCases.Run);
+if (args is ["--secure"]) return;
+
 Measure("Camera cut scheduling, references and restoration", TimelineCases.Cuts);
 Measure("Timeline editing, camera, light, looping and restore", TimelineCases.Run);
 

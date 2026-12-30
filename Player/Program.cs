@@ -50,7 +50,7 @@ try
         threeD = true;
         args = args[1..];
     }
-    string? mode = null;
+    string? mode = null, invite = null;
     System.Net.IPEndPoint? endpoint = null;
     if (args is ["--host" or "--join" or "--server", var address, ..])
     {
@@ -58,10 +58,15 @@ try
             throw new ArgumentException("Choose a 3D project and IP:port.");
         mode = args[0];
         args = args[2..];
+        if (args is ["--invite", var file, ..])
+        {
+            invite = file;
+            args = args[2..];
+        }
         if (mode == "--server")
         {
             if (project == null || documentPath != null) throw new ArgumentException("Dedicated server requires a startup project.");
-            return DedicatedServer.Run(project, endpoint, args);
+            return DedicatedServer.Run(project, endpoint, args, invite);
         }
     }
     bool hideUI = args is ["--no-ui", ..];
@@ -88,7 +93,7 @@ try
     var capture = CaptureRun.Parse(args);
     using var session = new ProfileSession();
     Run(capture, new FrameProfiler(session.Profiler), strategy, keywords, documentPath, threeD, project,
-        !hideUI && (capture == null || showcase || physics), physics, mode, endpoint);
+        !hideUI && (capture == null || showcase || physics), physics, mode, endpoint, invite);
     return 0;
 }
 catch (Exception exception)
@@ -99,7 +104,7 @@ catch (Exception exception)
 
 static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy strategy,
     IReadOnlyCollection<string> keywords, string? documentPath, bool threeD, ProjectPaths? project, bool showUI, bool physics,
-    string? mode, System.Net.IPEndPoint? endpoint)
+    string? mode, System.Net.IPEndPoint? endpoint, string? invite)
 {
     using var document = threeD ? null : new TriangleDocument();
     using var assets = threeD ? new AssetManager(project) : null;
@@ -115,11 +120,11 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     if (project != null) Console.WriteLine($"[Game] {project.Settings.Name} · {world!.Settings.Name}");
     using var network = mode switch
     {
-        "--host" => Multiplayer.Host(world!, endpoint!),
-        "--join" => Multiplayer.Connect(world!, endpoint!),
+        "--host" => Multiplayer.Host(world!, endpoint!, invite),
+        "--join" => Multiplayer.Connect(world!, endpoint!, invite),
         _ => null,
     };
-    if (network != null) Console.WriteLine($"[Network] {mode} {network.Endpoint}");
+    if (network != null) Console.WriteLine($"[Network] {mode} {network.Endpoint} · {(network.Secure ? "TLS invitation" : "trusted LAN")}");
     bool controlled = world?.Nodes.Any(n => n.Get<CharacterMotor>() != null || n.Get<Vehicle>() != null) == true;
     var game = network == null && project != null && documentPath == null && world!.Settings.GameMenu
         ? new GameSession(world, assets!, project) : null;

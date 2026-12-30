@@ -7,21 +7,21 @@ using Toy3D.Scenes;
 
 internal static class DedicatedServer
 {
-    public static int Run(ProjectPaths project, IPEndPoint endpoint, string[] args)
+    public static int Run(ProjectPaths project, IPEndPoint endpoint, string[] args, string? invite)
     {
         long limit = args switch
         {
             [] => long.MaxValue,
             ["--ticks", var n] when long.TryParse(n, out var count) && count > 0 => count,
-            _ => throw new ArgumentException("Use --server IP:port [--ticks N]."),
+            _ => throw new ArgumentException("Use --server IP:port [--invite new.toyinvite] [--ticks N]."),
         };
         using var assets = new AssetManager(project);
         using var world = SceneLoading.Startup(project, assets);
-        using var network = Multiplayer.Host(world, endpoint);
+        using var network = Multiplayer.Host(world, endpoint, invite);
         using var host = new EngineHost();
         host.Add(new SceneSimulation(world, assets, network));
         host.Start();
-        Console.WriteLine($"[Server] {project.Settings.Name} · {network.Endpoint}");
+        Console.WriteLine($"[Server] {project.Settings.Name} · {network.Endpoint} · {(network.Secure ? "TLS invitation" : "trusted LAN")}");
         using var quit = new CancellationTokenSource();
         void Cancel(object? sender, ConsoleCancelEventArgs e) { e.Cancel = true; quit.Cancel(); }
         Console.CancelKeyPress += Cancel;
