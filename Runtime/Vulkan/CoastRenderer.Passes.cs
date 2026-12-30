@@ -11,10 +11,12 @@ namespace Toy3D.Vulkan;
 /// <summary>Vulkan recorders. The camera graph owns scheduling, dependencies and profiling.</summary>
 internal sealed unsafe partial class CoastRenderer
 {
+    private Guid? _lastLens;
+
     private bool CameraCut(SceneFrame frame)
     {
         var pose = frame.Camera.World;
-        return !_initialized || frame.StreamRevision != _meshRevision || frame.Camera.Projection != _lastProjection ||
+        return !_initialized || frame.Coast?.Lens?.Id != _lastLens || frame.StreamRevision != _meshRevision || frame.Camera.Projection != _lastProjection ||
             Vector3.DistanceSquared(pose.Translation, _lastPose.Translation) > 36 ||
             Vector3.Dot(new(pose.M31, pose.M32, pose.M33), new(_lastPose.M31, _lastPose.M32, _lastPose.M33)) < 0.82f ||
             Vector3.Dot(new(pose.M21, pose.M22, pose.M23), new(_lastPose.M21, _lastPose.M22, _lastPose.M23)) < 0.82f;
@@ -52,6 +54,7 @@ internal sealed unsafe partial class CoastRenderer
         MeshActive = _terrain && _mesh != null && coast.World.MeshShading && coast.On(RenderFeature.MeshShader);
         RateActive = _terrain && _vrs && coast.World.VariableRate && coast.On(RenderFeature.VRS);
         _cut = CameraCut(frame);
+        _lastLens = coast.Lens?.Id;
         _meshRevision = frame.StreamRevision;
         _lastPose = frame.Camera.World;
         _lastProjection = frame.Camera.Projection;

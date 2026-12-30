@@ -123,6 +123,12 @@ if (args is ["--atmosphere"] or ["--atmosphere", _])
     return;
 }
 
+if (args is ["--cuts"] or ["--cuts", _])
+{
+    Measure("Timeline cameras and history reset", () => SceneRenderingCases.CameraCuts(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--lamps"] or ["--lamps", _])
 {
     Measure("Point and spot shadow visibility", () => LampCases.Run(args.Length == 2 ? args[1] : null));

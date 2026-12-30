@@ -80,6 +80,8 @@ public sealed class SceneWorld : IDisposable
     private readonly List<GameObject> _nodes = [];
     public SceneSchema Schema { get; }
     public SceneSettings Settings { get; }
+    internal Timeline? CameraDirector;
+    public Camera? ActiveCamera => CameraDirector?.CurrentCamera ?? Settings.MainCamera;
     public AudioMixer Audio { get; } = new();
     public GameSession? Session { get; internal set; }
     public Multiplayer? Network { get; internal set; }
@@ -154,7 +156,11 @@ public sealed class SceneWorld : IDisposable
 
     private void Destroy(Component component)
     {
-        if (component == Settings.MainCamera) Settings.MainCamera = null;
+        if (component is Camera camera)
+        {
+            if (camera == Settings.MainCamera) Settings.MainCamera = null;
+            foreach (var node in _nodes) node.Get<Timeline>()?.RemoveCamera(camera);
+        }
         if (component is TimelineTrack track) track.ReleaseMedia();
         if (component is Collider collider) Physics.Unregister(collider);
         _store.Destroy(component);

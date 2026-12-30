@@ -61,6 +61,61 @@ internal static class SceneRenderingCases
         Check(cell.Instance == null && Draw("evicted").SequenceEqual(distant));
     }
 
+    public static void CameraCuts(string? directory)
+    {
+        const int w = 960, h = 540;
+        using var temp = new TestDirectory();
+        string game = Path.Combine(temp.Root, "Game");
+        new Toy3D.Assets.Build.ProjectBuilder(new ProjectPaths("Examples/Relay")).Cook(game);
+        var project = new ProjectPaths(game);
+        using var assets = new AssetManager(project);
+        using var world = SceneLoading.Startup(project, assets);
+        var camera = world.Settings.MainCamera!;
+        var hero = world.Nodes.First(n => n.Get<CharacterMotor>() is { PlayerInput: true });
+        var focus = hero.World.Translation;
+        var eye = focus + new Vector3(2.7f, 2, 4);
+        var close = world.Add<Camera>(world.Create("Close up"));
+        close.Node.Transform.Local = Toy3D.Core.Geometry.Transform3.FromMatrix(
+            Matrix4x4.CreateWorld(eye, focus - eye, Vector3.UnitY));
+        close.FieldOfViewDegrees = 41;
+        var director = world.Add<Timeline>(world.Create("Edit"));
+        director.SetCut(1, close);
+        var follow = world.Add<Camera>(world.Create("Follow"));
+        follow.Node.Transform.Local = camera.Node.Transform.Local;
+        follow.Node.Transform.Position += Vector3.UnitX;
+        follow.FieldOfViewDegrees = camera.FieldOfViewDegrees;
+        director.SetCut(2.75, follow);
+        director.SetCut(3, camera);
+        using var frame = new SceneFrame(assets);
+        using var gpu = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
+        using var target = new FloatRenderTarget(gpu, w, h);
+        using var engine = new Toy3D.Core.EngineHost();
+        engine.Add(new SceneSimulation(world, assets));
+        engine.Start();
+        Vector4[] Draw(double time, Camera expected, string name)
+        {
+            director.Seek(time);
+            frame.Build(world, (float)w / h);
+            Check(frame.Camera.World == expected.Node.World && world.Settings.MainCamera == camera);
+            var pixels = target.DrawScene(frame).ToArray();
+            if (directory != null) VisibilityCases.Save(directory, name, pixels, w, h);
+            Check(pixels.All(p => float.IsFinite(p.LengthSquared()) && p.W == 1));
+            return pixels;
+        }
+        var wide = Draw(0, camera, "wide");
+        var detail = Draw(1, close, "detail");
+        // Match the 16-frame Halton jitter phase without disabling temporal AA.
+        // The last cut moves less than the generic distance threshold, so the lens ID must invalidate history.
+        target.DrawScene(frame, 13);
+        Draw(2.75, follow, "follow");
+        var back = Draw(3, camera, "back");
+        double change = CoastFixture.Difference(wide, detail), restored = CoastFixture.Difference(wide, back);
+        Console.WriteLine($"[Cuts] delta {change:F5} restored {restored:F5}");
+        Check(change > 0.025 && restored < 0.01);
+        var single = Draw(2, close, "scrub");
+        Check(CoastFixture.Difference(detail, single) < 0.01);
+    }
+
     public static void Relay(string? directory)
     {
         const int w = 1280, h = 720;

@@ -8,6 +8,7 @@ using static Tests;
 
 using var temp = new TestDirectory();
 
+Measure("Camera cut scheduling, references and restoration", TimelineCases.Cuts);
 Measure("Timeline editing, camera, light, looping and restore", TimelineCases.Run);
 
 Measure("Hierarchy and components", () =>

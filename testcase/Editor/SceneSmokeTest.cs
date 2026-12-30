@@ -504,11 +504,37 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         length.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
         await Refresh();
         Check(media.ClipAt(0).Length == 1.6, "Trim animation");
+        Guid detailId = default;
+        studio.Edit(world =>
+        {
+            var close = world.Add<Camera>(world.Create("Close-up"));
+            close.Node.Transform.Local = world.Settings.MainCamera!.Node.Transform.Local;
+            close.FieldOfViewDegrees = 36;
+            detailId = close.Node.Id;
+        });
+        async Task Cut(Guid node, string at)
+        {
+            studio.Select(node);
+            await Refresh();
+            Seek(at);
+            Click("Cut to camera");
+            await Refresh();
+        }
+        await Cut(cameraId, "0");
+        await Cut(detailId, "1");
+        await Cut(cameraId, "3");
+        var cuts = Panel().GetVisualDescendants().OfType<Control>().Single(c => c.Tag as string == "Camera cuts");
+        Drag(cuts, new(X(1.2), 10), new(X(1.4), 10));
+        await Refresh();
+        var sequence = studio.World.Find<Timeline>(studio.TimelineId)!;
+        Check(sequence.CutCount == 3 && Math.Abs(sequence.CutAt(1).Start - 1.2) < 0.001, "Retime a camera cut");
         Seek("1.5");
         Click("Preview timeline");
         await Refresh();
         Seek("1.5");
         await Frame(host.Frames);
+        Check(studio.World.ActiveCamera?.Node.Id == detailId && studio.World.Settings.MainCamera?.Node.Id == cameraId,
+            "Preview camera cut without replacing main camera");
         Check(Math.Abs(studio.World.Find<GameObject>(actorId)!.Get<AnimationPlayer>()!.Time - 1) < 0.0001, "Timeline animation clock");
         Check(host.Paused && studio.Document.Playing &&
             Math.Abs(studio.World.Find<GameObject>(cameraId)!.Transform.Position.X - originalPosition.X - 3) < 1e-5,
@@ -516,6 +542,9 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         if (Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } directory)
         {
             var panel = Panel();
+            var expanded = new Size(panel.Bounds.Width, Math.Max(208, panel.Bounds.Height));
+            panel.Measure(expanded);
+            panel.Arrange(new Rect(panel.Bounds.Position, expanded));
             var size = new PixelSize((int)panel.Bounds.Width, (int)panel.Bounds.Height);
             using var image = new Avalonia.Media.Imaging.RenderTargetBitmap(size);
             image.Render(panel);
@@ -525,9 +554,9 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Click("Stop timeline");
         Check(!studio.Document.Playing && studio.World.Find<GameObject>(cameraId)!.Transform.Position.X == originalPosition.X + 8,
             "Return to original edit pose");
-        for (int i = 0; i < 15; i++) studio.Undo();
+        for (int i = 0; i < 20; i++) studio.Undo();
         Check(studio.World.Nodes.All(n => n.Get<Timeline>() == null && n.Get<TimelineTrack>() == null), "Timeline cleanup");
-        Console.WriteLine("[Timeline] Record, retime, delete, undo, insert sound and animation, trim, preview and scrub");
+        Console.WriteLine("[Timeline] Record, retime, delete, undo, insert sound and animation, trim, cut cameras, preview and scrub");
         await Refresh();
     }
 

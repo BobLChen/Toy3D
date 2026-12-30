@@ -103,7 +103,7 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
 
     public static CameraView GameCamera(SceneWorld world, float aspect)
     {
-        if (world.Settings.MainCamera is { Enabled: true } main && main.Node.ActiveInHierarchy) return main.View(aspect);
+        if (world.ActiveCamera is { Enabled: true } main && main.Node.ActiveInHierarchy) return main.View(aspect);
         for (int i = 0; i < world.Nodes.Count; i++)
             if (world.Nodes[i].Get<Camera>() is { Enabled: true } camera && camera.Node.ActiveInHierarchy)
                 return camera.View(aspect);
@@ -140,7 +140,7 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
         TraceObjects.Clear();
         Overlays.Clear();
         var settings = world.Settings;
-        var lens = camera == null && settings.MainCamera is { Enabled: true } main && main.Node.ActiveInHierarchy
+        var lens = camera == null && world.ActiveCamera is { Enabled: true } main && main.Node.ActiveInHierarchy
             ? main : null;
         var previous = Coast;
         Coast = CoastFrame.Read(world, lens, previous);

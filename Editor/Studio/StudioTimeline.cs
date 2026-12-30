@@ -65,7 +65,8 @@ internal sealed class StudioTimeline : StudioPanel
         studio.TimelineCursor = editing ? Math.Min(studio.TimelineCursor, sequence.Duration) : sequence.Time;
         var tracks = sequence.Tracks();
         var keys = tracks.SelectMany(t => t.Times.Concat(Enumerable.Range(0, t.ClipCount)
-            .SelectMany(i => new[] { t.ClipAt(i).Start, t.ClipAt(i).End }))).Distinct().Order().ToArray();
+            .SelectMany(i => new[] { t.ClipAt(i).Start, t.ClipAt(i).End })))
+            .Concat(Enumerable.Range(0, sequence.CutCount).Select(i => sequence.CutAt(i).Start)).Distinct().Order().ToArray();
         var selected = studio.Document.Selected.ToArray();
         var lanes = new List<Lane>();
         var picker = Choice(timelines.Select(t => t.Node.Name).ToArray(), Array.IndexOf(timelines, sequence), i =>
@@ -170,8 +171,28 @@ internal sealed class StudioTimeline : StudioPanel
             track.AddClip(new(asset.Kind, asset.Id, start, Math.Min(duration, end - start)));
         });
 
-        var remove = IconButton("Minus", "Delete selected keys at playhead", () => studio.Edit(_ =>
+        var activeCamera = selected.Length == 1 ? selected[0].Get<Camera>() : null;
+        var cut = IconButton("Camera", "Cut to the selected camera at the playhead", () =>
+            studio.Edit(_ => sequence.SetCut(studio.TimelineCursor, activeCamera!)));
+        cut.IsVisible = activeCamera != null;
+        cut.Tag = "Cut to camera";
+        int SelectedCut()
         {
+            for (int i = 0; i < sequence.CutCount; i++)
+            {
+                var shot = sequence.CutAt(i);
+                if (shot.Start == studio.TimelineCursor && shot.Camera == activeCamera) return i;
+            }
+            return -1;
+        }
+        var remove = IconButton("Minus", "Delete the selected cut or keys at the playhead", () => studio.Edit(_ =>
+        {
+            int indexToRemove = SelectedCut();
+            if (indexToRemove >= 0)
+            {
+                sequence.RemoveCut(indexToRemove);
+                return;
+            }
             foreach (var track in tracks)
                 if (selected.Contains(track.Node) && Array.IndexOf(track.Times, studio.TimelineCursor) is var index && index >= 0)
                     track.RemoveAt(index);
@@ -188,7 +209,7 @@ internal sealed class StudioTimeline : StudioPanel
             {
                 Row(2, picker, add, settings),
                 Row(3, previous, play, stop, next, clock, length),
-                Row(4, media, key, remove),
+                Row(4, cut, media, key, remove),
             },
         };
         Grid.SetColumn(bar.Children[1], 1);
@@ -200,6 +221,19 @@ internal sealed class StudioTimeline : StudioPanel
         header.Foreground = Muted;
         header.VerticalAlignment = VerticalAlignment.Center;
         list.Children.Add(Line(header, null, Muted, false));
+        if (sequence.CutCount > 0)
+        {
+            var shots = new Segment[sequence.CutCount];
+            for (int i = 0; i < shots.Length; i++)
+            {
+                var (start, camera) = sequence.CutAt(i);
+                double end = i + 1 < shots.Length ? sequence.CutAt(i + 1).Start : sequence.Duration;
+                shots[i] = new(i, new(AssetKind.Camera, camera.Id, start, end - start), camera.Node.Name);
+            }
+            var title = Row(7, SmallIcon("Camera", Amber), Label("Camera cuts"));
+            title.Margin = new(10, 0);
+            list.Children.Add(Line(title, null, Amber, false, shots));
+        }
         foreach (var track in tracks)
         {
             bool chosen = selected.Contains(track.Node);
@@ -244,7 +278,7 @@ internal sealed class StudioTimeline : StudioPanel
             }
         }
         header.Text = $"{list.Children.Count - 1} TRACKS";
-        if (tracks.Length == 0)
+        if (tracks.Length == 0 && sequence.CutCount == 0)
             list.Children.Add(new Border { Margin = new(12, 15), Child = Note("Select scene objects, set the playhead, then click Key selection.") });
         var scroll = new ScrollViewer { [Grid.RowProperty] = 1, Content = list, Background = Inset };
         scroll.ScrollChanged += (_, _) => _scroll = scroll.Offset.Y;
@@ -265,6 +299,7 @@ internal sealed class StudioTimeline : StudioPanel
         root.SizeChanged += (_, _) =>
         {
             double width = root.Bounds.Width;
+            width -= cut.IsVisible ? 30 : 0;
             media.IsVisible = width >= 490;
             length.IsVisible = width >= 720;
             previous.IsVisible = next.IsVisible = width >= 650;
@@ -290,7 +325,9 @@ internal sealed class StudioTimeline : StudioPanel
             if (!clock.IsFocused) clock.Text = Format();
             string icon = !editing && !host.Paused && sequence.Playing ? "PauseTimeline" : "PlayTimeline";
             if (play.Content is Views.Glyph glyph) glyph.Kind = icon;
-            remove.IsEnabled = editing && tracks.Any(t => selected.Contains(t.Node) && Array.IndexOf(t.Times, studio.TimelineCursor) >= 0);
+            cut.IsEnabled = editing && activeCamera != null && studio.TimelineCursor < sequence.Duration;
+            remove.IsEnabled = editing && (SelectedCut() >= 0 ||
+                tracks.Any(t => selected.Contains(t.Node) && Array.IndexOf(t.Times, studio.TimelineCursor) >= 0));
             foreach (var lane in lanes)
             {
                 if (lane.CursorTime == studio.TimelineCursor) continue;
@@ -317,7 +354,13 @@ internal sealed class StudioTimeline : StudioPanel
             {
                 [Grid.ColumnProperty] = 1, ClipToBounds = true, Height = track == null ? 20 : 22,
             };
-            lane.Tag = track == null ? "Timeline ruler" : clips == null ? track.Node.Id : $"Timeline {clips[0].Clip.Kind} {track.Node.Id}";
+            lane.Tag = (track, clips) switch
+            {
+                (null, null) => "Timeline ruler",
+                (null, _) => "Camera cuts",
+                (_, null) => track.Node.Id,
+                _ => $"Timeline {clips[0].Clip.Kind} {track.Node.Id}",
+            };
             lanes.Add(lane);
             int drag = -1;
             Point start = default;
@@ -327,9 +370,9 @@ internal sealed class StudioTimeline : StudioPanel
                 if (!e.GetCurrentPoint(lane).Properties.IsLeftButtonPressed) return;
                 start = e.GetPosition(lane);
                 moving = false;
-                drag = track == null ? -1 : clips != null
+                drag = clips != null
                     ? Array.FindIndex(clips, s => start.X >= lane.X(s.Clip.Start) && start.X < lane.X(s.Clip.End))
-                    : Array.FindIndex(track.Times, t => Math.Abs(lane.X(t) - start.X) <= 6);
+                    : track == null ? -1 : Array.FindIndex(track.Times, t => Math.Abs(lane.X(t) - start.X) <= 6);
                 Seek(drag < 0 || clips != null ? lane.At(start.X) : track!.Times[drag]);
                 e.Pointer.Capture(lane);
                 e.Handled = true;
@@ -343,7 +386,8 @@ internal sealed class StudioTimeline : StudioPanel
                 if (clips != null && drag >= 0 && editing)
                 {
                     var clip = clips[drag].Clip;
-                    Seek(Math.Clamp(clip.Start + lane.At(x) - lane.At(start.X), 0, Math.Max(0, sequence.Duration - clip.Length)));
+                    double bound = clip.Kind == AssetKind.Camera ? 1.0 / 30 : clip.Length;
+                    Seek(Math.Clamp(clip.Start + lane.At(x) - lane.At(start.X), 0, Math.Max(0, sequence.Duration - bound)));
                 }
                 else Seek(lane.At(x));
             };
@@ -351,7 +395,17 @@ internal sealed class StudioTimeline : StudioPanel
             {
                 if (e.Pointer.Captured != lane) return;
                 e.Pointer.Capture(null);
-                if (track == null) return;
+                if (track == null)
+                {
+                    if (clips != null && drag >= 0)
+                    {
+                        var shot = sequence.CutAt(drag);
+                        if (editing && moving) studio.Edit(_ => sequence.MoveCut(drag, studio.TimelineCursor));
+                        studio.Select(shot.Camera.Node.Id);
+                    }
+                    e.Handled = true;
+                    return;
+                }
                 if (drag >= 0 && editing && moving)
                     studio.Edit(_ =>
                     {
@@ -382,21 +436,22 @@ internal sealed class StudioTimeline : StudioPanel
         public override void Render(DrawingContext context)
         {
             double h = Bounds.Height, mid = h * 0.5;
-            context.FillRectangle(track == null ? Header : selected ? Raised : Inset, new Rect(Bounds.Size));
+            bool ruler = track == null && clips == null;
+            context.FillRectangle(ruler ? Header : selected ? Raised : Inset, new Rect(Bounds.Size));
             double desired = duration / Math.Clamp((int)WidthAvailable / 66, 2, 20);
             double unit = Math.Pow(10, Math.Floor(Math.Log10(desired)));
             double step = unit * ((desired / unit) switch { <= 1 => 1, <= 2 => 2, <= 5 => 5, _ => 10 });
             for (int i = 0; i * step <= duration * 5 + 1e-9; i++)
             {
                 double t = step * i / 5, x = X(t);
-                if (track == null && i % 5 == 0)
+                if (ruler && i % 5 == 0)
                 {
                     var label = new FormattedText(t.ToString("0.####", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture,
                         FlowDirection.LeftToRight, new Typeface(CodeFont), 11, Muted);
                     context.DrawText(label, new(Math.Clamp(x - label.Width / 2, 0, Math.Max(0, Bounds.Width - label.Width)), 1));
                 }
-                if (i % 5 == 0 || track == null)
-                    context.DrawLine(Tick, new(x, track == null ? h - 6 : 0), new(x, h));
+                if (i % 5 == 0 || ruler)
+                    context.DrawLine(Tick, new(x, ruler ? h - 6 : 0), new(x, h));
             }
             if (clips != null)
             {
@@ -427,7 +482,7 @@ internal sealed class StudioTimeline : StudioPanel
             }
             double cursor = X(CursorTime);
             context.DrawLine(Marker, new(cursor, 0), new(cursor, h));
-            if (track == null) context.FillRectangle(Red, new Rect(cursor - 4, 0, 8, 5), 1);
+            if (ruler) context.FillRectangle(Red, new Rect(cursor - 4, 0, 8, 5), 1);
         }
     }
 }

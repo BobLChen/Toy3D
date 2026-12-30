@@ -234,7 +234,7 @@ public sealed class AudioMixer
         if (!(Master is >= 0 and <= 2)) throw new ArgumentException("Invalid master gain.");
         Span<MixParameters> states = stackalloc MixParameters[_voices.Count];
         states.Clear();
-        var ear = Listener?.Node ?? _world?.Settings.MainCamera?.Node;
+        var ear = Listener?.Node ?? _world?.ActiveCamera?.Node;
         var listener = ear?.World ?? Matrix4x4.Identity;
         var right = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitX, listener));
         for (int v = _voices.Count - 1; v >= 0; v--)

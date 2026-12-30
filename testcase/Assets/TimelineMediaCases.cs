@@ -114,6 +114,18 @@ internal static class TimelineMediaCases
         Check(!audio.Playing && audio.BufferedBytes == 0 && store.ResidentCount == 0);
         lane.Enabled = true;
         sequence.Seek(0.5);
+        var left = scene.Settings.MainCamera = scene.Add<Camera>(scene.Create("Left"));
+        var right = scene.Add<Camera>(scene.Create("Right"));
+        left.Node.Transform.Position = -Vector3.UnitX;
+        right.Node.Transform.Position = Vector3.UnitX * 3;
+        audio.Spatial = true;
+        sequence.SetCut(0.5, right);
+        sequence.Seek(0.5);
+        scene.Audio.Mix(buffer.AsSpan(0, 2));
+        Check(buffer[0] > 0.4f && buffer[1] == 0);
+        sequence.SetCut(0.5, left);
+        scene.Audio.Mix(buffer.AsSpan(0, 2));
+        Check(buffer[0] == 0 && buffer[1] > 0.4f);
         lane.RemoveClip(2);
         Check(!audio.Playing && store.ResidentCount == 0 && lane.ClipCount == 2);
         sequence.Seek(0.55);

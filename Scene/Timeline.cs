@@ -10,7 +10,7 @@ public enum TimelineState { Initial, Playing, Paused, Finished }
 
 /// <summary>Coordinates local poses, camera lenses and lights on the same clock.</summary>
 [EngineType("Timeline")]
-public sealed class Timeline : PresentationScript
+public sealed partial class Timeline : PresentationScript
 {
     public const int MaxSeconds = 86400;
     [EngineProperty(Minimum = 0.01, Maximum = MaxSeconds, Step = 0.1)] public double Duration { get; set; } = 5;
@@ -31,6 +31,7 @@ public sealed class Timeline : PresentationScript
     {
         if (!(Duration is >= 0.01 and <= MaxSeconds && Speed is >= 0 and <= 16 && Time >= 0 && Time <= Duration))
             throw new InvalidDataException("Invalid timeline range or speed.");
+        ValidateCuts(CutTimes, CutCameras);
     }
 
     public void Rebind()
@@ -79,6 +80,7 @@ public sealed class Timeline : PresentationScript
     {
         if (!double.IsFinite(time)) throw new ArgumentOutOfRangeException(nameof(time));
         Time = Math.Clamp(time, 0, Duration);
+        UpdateCamera();
         foreach (var track in _tracks)
         {
             if (!track.IsAlive || !track.Enabled || track.Director != Node || !track.Node.ActiveInHierarchy)
@@ -110,6 +112,7 @@ public sealed class Timeline : PresentationScript
         foreach (var track in _tracks) track.ReleaseMedia();
         _tracks = [];
         _ready = false;
+        UpdateCamera();
     }
 }
 

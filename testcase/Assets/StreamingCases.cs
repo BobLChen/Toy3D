@@ -68,6 +68,21 @@ internal static class StreamingCases
         }
         Tick();
         Check(manager.Count == 1 && manager.Loaded == 0 && manager.Pending == 0 && assets.ResidentBytes == 0);
+        var away = world.Create("Cut");
+        var cameraTrack = world.Add<Timeline>(away);
+        cameraTrack.PlayOnStart = false;
+        var remote = world.Add<Camera>(away);
+        away.Transform.Position = marker.Transform.Position;
+        cameraTrack.SetCut(1, remote);
+        Tick();
+        cameraTrack.Seek(1);
+        Until(() => cell.State == CellState.Loaded);
+        Check(world.Settings.MainCamera!.Node == observer && world.ActiveCamera == remote && manager.Loaded == 1);
+        cameraTrack.Seek(0);
+        Until(() => cell.State == CellState.Unloaded);
+        Check(world.ActiveCamera?.Node == observer && manager.Loaded == 0);
+        world.Delete(away);
+        Tick();
         for (int i = 0; i < 24; i++)
         {
             observer.Transform.Position = new(16, 100, 0);

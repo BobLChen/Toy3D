@@ -95,7 +95,7 @@ public sealed class SceneStreaming
         var assets = world.Assets;
         foreach (var cell in _cells)
         {
-            var observer = cell.Observer ?? world.Settings.MainCamera?.Node;
+            var observer = cell.Observer ?? world.ActiveCamera?.Node;
             if (!cell.IsAlive || !cell.Enabled || !cell.Node.ActiveInHierarchy || cell.Prefab == Guid.Empty ||
                 observer is not { ActiveInHierarchy: true })
             {

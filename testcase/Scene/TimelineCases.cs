@@ -5,6 +5,58 @@ using static Tests;
 
 internal static class TimelineCases
 {
+    public static void Cuts()
+    {
+        using var scene = new SceneWorld();
+        using var other = new SceneWorld();
+        var sequence = scene.Add<Timeline>(scene.Create("Coverage"));
+        var main = scene.Settings.MainCamera = scene.Add<Camera>(scene.Create("Main"));
+        var left = scene.Add<Camera>(scene.Create("Left"));
+        var right = scene.Add<Camera>(scene.Create("Right"));
+        sequence.Duration = 4;
+        sequence.SetCut(2, right);
+        sequence.SetCut(1, right);
+        sequence.SetCut(1, left);
+        sequence.SetCut(3, left);
+        sequence.MoveCut(2, 3.5);
+        Check(sequence.CutCount == 3 && sequence.CutAt(0) == (1, left) && sequence.CutAt(2) == (3.5, left));
+        Reject<InvalidDataException>(() => sequence.SetCut(double.NaN, left));
+        Reject<InvalidDataException>(() => sequence.SetCut(4, main));
+        Reject<InvalidOperationException>(() => sequence.MoveCut(1, 1));
+        Reject<InvalidDataException>(() => sequence.SetCut(1, other.Add<Camera>(other.Create("Invalid"))));
+        using var engine = new EngineHost();
+        engine.Add(new SceneSimulation(scene));
+        engine.Start();
+        for (int i = 0; i <= 800; i++)
+        {
+            sequence.Seek(i / 200.0);
+            Check(scene.Settings.MainCamera == main);
+            Check(scene.ActiveCamera == (i < 200 || i == 800 ? main : i < 400 || i >= 700 ? left : right));
+        }
+        sequence.Seek(2.5);
+        sequence.Pause();
+        using var copy = SceneWorld.Deserialize(scene.Serialize());
+        using var replay = new EngineHost();
+        replay.Add(new SceneSimulation(copy));
+        replay.Start();
+        Check(copy.ActiveCamera == copy.Find<Camera>(right.Id) && copy.Settings.MainCamera?.Id == main.Id);
+        right.Enabled = false;
+        Check(scene.ActiveCamera == main);
+        right.Enabled = true;
+        Check(scene.ActiveCamera == right);
+        scene.Remove(right);
+        Check(sequence.CutCount == 2 && scene.ActiveCamera == left);
+        scene.Delete(left.Node);
+        Check(sequence.CutCount == 0 && scene.ActiveCamera == main);
+        using var valid = SceneWorld.Deserialize(scene.Serialize());
+        Check(valid.ActiveCamera?.Id == main.Id);
+        var loaded = copy.Find<Timeline>(sequence.Id)!;
+        loaded.RemoveCut(1);
+        Check(copy.ActiveCamera?.Id == left.Id);
+        replay.Dispose();
+        Check(copy.ActiveCamera?.Id == main.Id);
+    }
+
     public static void Run()
     {
         using var scene = new SceneWorld();
