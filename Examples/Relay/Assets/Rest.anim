@@ -1,0 +1,19 @@
+{
+  "Start": 0,
+  "End": 1.2,
+  "Tracks": [
+    {
+      "Element": 0,
+      "Type": "Rotation",
+      "Property": "",
+      "Keys": [
+        {
+          "Time": 0,
+          "Value": {
+            "W": 1
+          }
+        }
+      ]
+    }
+  ]
+}

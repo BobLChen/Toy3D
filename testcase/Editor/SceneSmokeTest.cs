@@ -193,7 +193,15 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         studio.Select(null);
         await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
         Check(inspector.GetVisualDescendants().OfType<TextBlock>().Any(b => b.Text == "Dead zone"), "Input action editor");
-        var id = studio.World.Nodes.First(n => n.Get<AnimationPlayer>() != null).Id;
+        var arm = studio.World.Nodes.First(n => n.Get<AnimationPlayer>() is { BlendClips.Length: > 0 }).Id;
+        studio.Select(arm);
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        var append = inspector.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == "Add blend clip");
+        append.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(studio.World.Find<GameObject>(arm)!.Get<AnimationPlayer>()!.BlendClips.Length == 3, "Edit blend tree");
+        studio.Undo();
+        Check(original.SequenceEqual(studio.World.Serialize()), "Undo blend tree");
+        var id = studio.World.Nodes.First(n => n.Name == "Pulse" && n.Get<AnimationPlayer>() != null).Id;
         studio.Select(id);
         await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
         var orbit = inspector.GetVisualDescendants().OfType<Button>().Where(b => b.ContextMenu != null)
@@ -211,6 +219,13 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         slider.Value = 0.9;
         var play = studio.World;
         Check(Math.Abs(play.Find<GameObject>(id)!.Transform.Position.Y - 0.04) < 0.001, "Scrub clip in preview");
+        studio.Select(arm);
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        var blend = inspector.GetVisualDescendants().OfType<Slider>().Single(s => s.Tag as string == "Blend parameter");
+        blend.Value = 3.4;
+        var armPlayer = play.Find<GameObject>(arm)!.Get<AnimationPlayer>()!;
+        Check(armPlayer.UpperWeight is > 0.49f and < 0.51f, "Preview blend weights");
+        armPlayer.OverrideParameter(null);
         var hero = play.Nodes.Single(n => n.Get<CharacterMotor>() is { PlayerInput: true, InputPlayer: 1 });
         var partner = play.Nodes.Single(n => n.Get<CharacterMotor>() is { PlayerInput: true, InputPlayer: 2 });
         studio.Select(hero.Id);

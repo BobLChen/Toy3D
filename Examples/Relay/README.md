@@ -22,6 +22,10 @@ dotnet run -c Release -- --project Examples/Relay
 
 编辑时运行 `dotnet run --project Editor -c Release -- --project Examples/Relay`，按 Play 后在 Game 视图操作。选中 Pulse 可预览关键帧，选中 Scout 可试听拾取音效、发射粒子，选中 Patrol 可查看导航状态。Project settings 里可重绑定按键。Player 的目标进度由 Toy3D.UI 绘制。
 
+## 速度驱动的动画
+
+在 Hierarchy 展开 Scout，选中任一 Manipulator。Animation Player 中的 Ground Speed 读取父级角色的水平速度。两个阈值 0 和 6.8 m/s 分别对应静止和全速摆臂，左右摆动相位相反。用 Add clip 添加中间片段，输入新的阈值后自动排序，可撤销。播放时在 Inspector 拖动 Parameter 可覆盖驱动值，观察混合权重，点击 Use animation driver 恢复速度控制。
+
 ## 单机暂停菜单
 
 按 Esc 暂停，选择存档槽后保存或读取进度。覆盖现有存档需要二次点击。切换中文后点「应用设置」保存语言、分辨率、全屏、帧率和主音量。可用 Tab、方向键和回车操作。重新开始会从工程的启动场景加载。

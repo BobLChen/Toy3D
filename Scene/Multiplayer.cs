@@ -284,8 +284,11 @@ public sealed partial class Multiplayer : IDisposable
         float t = item.SmoothingSeconds <= 0 ? 1 : 1 - MathF.Exp(-(float)seconds / item.SmoothingSeconds);
         var pose = item.Node.Transform.Local;
         var next = item.Target;
+        var motor = item.Node.Get<CharacterMotor>();
+        var before = motor == null ? default : item.Node.World.Translation;
         item.Node.Transform.Local = new(Vector3.Lerp(pose.Position, next.Position, t),
             Quaternion.Slerp(pose.Rotation, next.Rotation, t), next.Scale);
+        if (motor != null) motor.Velocity = (item.Node.World.Translation - before) / (float)seconds;
     }
 
     private void WriteTransform(Span<byte> data, NetworkTransform item)

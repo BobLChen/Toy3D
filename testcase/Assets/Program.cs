@@ -29,6 +29,7 @@ Measure("Scene switching, scoped saves and rollback", Saves);
 Measure("Spatial audio, resampling, buses and release", Sound);
 Measure("Streamed PCM, page boundaries, occlusion and reverb", StreamedSound);
 Measure("Clip events, blending, leases and skinning", Animation);
+Measure("Phase-synced blend trees and on-demand clip residency", BlendCases.Run);
 Measure("shader imports", Shader);
 Measure("live reload", () => Watch().GetAwaiter().GetResult());
 

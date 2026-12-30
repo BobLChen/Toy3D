@@ -216,6 +216,12 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
                     if (Read("Model", out var model)) yield return (model, AssetKind.ModelScene);
                     if (Read("Clip", out var clip)) yield return (clip, AssetKind.Animation);
                     if (Read("MovingClip", out var moving)) yield return (moving, AssetKind.Animation);
+                    if (data.TryGetProperty("BlendClips", out var clips))
+                    {
+                        if (clips.GetArrayLength() > Toy3D.Scenes.AnimationPlayer.MaxBlendClips)
+                            throw new InvalidDataException("Too many animation blend clips.");
+                        foreach (var entry in clips.EnumerateArray()) yield return (entry.GetGuid(), AssetKind.Animation);
+                    }
                     break;
                 case "Material":
                     if (Read("Texture", out var texture)) yield return (texture, AssetKind.Texture);

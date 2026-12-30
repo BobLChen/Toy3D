@@ -392,6 +392,7 @@ public sealed class SceneWorld : IDisposable
             node.Get<Joint>()?.Describe();
             node.Get<CharacterMotor>()?.Validate();
             node.Get<AudioSource>()?.Validate();
+            node.Get<AnimationPlayer>()?.ValidateBlend();
             node.Get<LocalLight>()?.Validate();
             if (node.Get<Camera>() is { } camera && camera.Near >= camera.Far)
                 throw new InvalidDataException("Expected camera near < far.");

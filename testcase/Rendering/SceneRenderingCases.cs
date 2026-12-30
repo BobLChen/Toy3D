@@ -35,9 +35,12 @@ internal static class SceneRenderingCases
         var partnerStart = partner.World.Translation;
         var patrol = world.Nodes.Single(n => n.Get<NavigationAgent>() != null);
         var start = patrol.World.Translation;
-        var pulse = world.Nodes.First(n => n.Get<AnimationPlayer>() != null);
+        var pulse = world.Nodes.First(n => n.Name == "Pulse" && n.Get<AnimationPlayer>() != null);
+        var arms = world.Nodes.Where(n => n.Parent == player && n.Name == "Manipulator")
+            .Select(n => n.Get<AnimationPlayer>()!).ToArray();
+        Check(arms.Length == 2 && arms.All(a => a.Blending && a.UpperClip == Guid.Empty));
         var offset = pulse.Transform.Position;
-        Check(assets.Catalog.Entries.Count() == 3 && !Directory.Exists(project.Sources));
+        Check(assets.Catalog.Entries.Count() == 6 && !Directory.Exists(project.Sources));
         Check(world.Nodes.Count(n => n.Get<Collectible>() != null) == 4);
         Vector4[] Draw(string name)
         {
@@ -75,6 +78,8 @@ internal static class SceneRenderingCases
         Check(world.Nodes.Count(n => n.Get<Collectible>() != null && n.Active) == 3);
         Check(Vector3.Distance(start, patrol.World.Translation) > 0.8f);
         Check(pulse.Transform.Position != offset);
+        Check(arms.All(a => a.UpperWeight is > 0.60f and < 0.65f));
+        Check(arms[0].Node.Transform.Rotation.X * arms[1].Node.Transform.Rotation.X < -0.0001f);
         var sound = player.Get<AudioSource>()!;
         sound.Play();
         float[] samples = new float[48000];

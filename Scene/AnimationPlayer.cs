@@ -7,7 +7,7 @@ using Toy3D.Core.Reflection;
 namespace Toy3D.Scenes;
 
 [EngineType("AnimationPlayer")]
-public sealed class AnimationPlayer : ScriptComponent
+public sealed partial class AnimationPlayer : ScriptComponent
 {
     [EngineProperty(Hidden = true)] public Guid Model { get; set; }
     [EngineProperty] public Guid Clip { get; set; }
@@ -18,7 +18,8 @@ public sealed class AnimationPlayer : ScriptComponent
     [EngineProperty(Minimum = 0, Step = 0.05)] public float BlendSeconds { get; set; } = 0.2f;
     public bool Playing { get; private set; }
     public double Time { get; private set; }
-    public double Duration => _current?.Value.Duration ?? 0;
+    public double Duration => _upper == null ? _current?.Value.Duration ?? 0 :
+        double.Lerp(_current!.Value.Duration, _upper.Value.Duration, UpperWeight);
     public Guid ActiveClip { get; private set; }
     public event Action<string>? Cue;
     public event Action? Finished;
@@ -30,8 +31,8 @@ public sealed class AnimationPlayer : ScriptComponent
     {
         public readonly Transform Transform = transform;
         public readonly Transform3 Rest = transform.Local;
-        public Transform3 Pose, Previous;
-        public Channels Current, Fading;
+        public Transform3 Pose, Upper, Previous;
+        public Channels Current, Fading, Sampled;
     }
 
     private readonly Dictionary<int, Binding> _nodes = [];
@@ -62,7 +63,9 @@ public sealed class AnimationPlayer : ScriptComponent
             }
             SkinInstance.Bind(assets, Model, transforms, visible, _skins, _morphs);
         }
-        if (PlayOnStart && Clip != Guid.Empty) Play(Clip);
+        ValidateBlend();
+        if (PlayOnStart && BlendClips.Length != 0) PlayBlend();
+        else if (PlayOnStart && Clip != Guid.Empty) Play(Clip);
         ApplySkin();
     }
 
@@ -81,7 +84,19 @@ public sealed class AnimationPlayer : ScriptComponent
         if (blendSeconds < 0 || !float.IsFinite(blendSeconds)) throw new ArgumentOutOfRangeException(nameof(blendSeconds));
         var assets = Node.Scene.Assets ?? throw new InvalidOperationException("Animation requires a playing project.");
         var next = assets.AcquireAnimation(clip);
-        _remaining = _fade = _current == null ? 0 : blendSeconds;
+        CapturePose(_current == null ? 0 : blendSeconds);
+        ClearBlend();
+        _current?.Dispose();
+        _current = next;
+        ActiveClip = clip;
+        Time = 0;
+        Playing = true;
+        Pose();
+    }
+
+    private void CapturePose(float blendSeconds)
+    {
+        _remaining = _fade = blendSeconds;
         foreach (var binding in _nodes.Values)
         {
             binding.Previous = binding.Transform.Local;
@@ -89,12 +104,6 @@ public sealed class AnimationPlayer : ScriptComponent
             binding.Current = default;
         }
         foreach (var channel in _morphs.Values) channel.Previous = channel.Animated;
-        _current?.Dispose();
-        _current = next;
-        ActiveClip = clip;
-        Time = 0;
-        Playing = true;
-        Pose();
     }
 
     public void Pause(bool paused) => Playing = !paused && _current != null;
@@ -110,18 +119,20 @@ public sealed class AnimationPlayer : ScriptComponent
     public override void Update(in FrameTime time)
     {
         if (!Playing || _current == null) return;
-        if (MovingClip != Guid.Empty && Clip != Guid.Empty && Node.Get<CharacterMotor>() is { } motor)
+        if (Blending) SelectPair(Input());
+        else if (MovingClip != Guid.Empty && Clip != Guid.Empty && Node.Get<CharacterMotor>() is { } motor)
         {
             var clip = (motor.Velocity with { Y = 0 }).LengthSquared() > 0.01f ? MovingClip : Clip;
             if (clip != ActiveClip) Play(clip, BlendSeconds);
         }
         if (Speed is < 0 or > 16 || !float.IsFinite(Speed)) throw new InvalidDataException("Invalid animation speed.");
         var current = _current;
-        var data = current.Value;
+        var data = UpperWeight >= 0.5f ? _upper!.Value : current.Value;
+        double duration = Duration;
         double start = Time;
         double end = Time + time.DeltaSeconds * Speed;
-        bool done = end >= data.Duration && (!Loop || data.Duration <= 0);
-        Time = done ? data.Duration : end % data.Duration;
+        bool done = end >= duration && (!Loop || duration <= 0);
+        Time = done ? duration : end % duration;
         _remaining = Math.Max(0, _remaining - time.DeltaSeconds);
         Playing = !done;
         Pose();
@@ -130,8 +141,8 @@ public sealed class AnimationPlayer : ScriptComponent
             // Coalesce repeated cycles during a long frame. Callbacks may replace the clip.
             foreach (var cue in data.Events)
             {
-                double at = cue.Time - data.Start;
-                if ((at > start && at <= end) || (Loop && end >= data.Duration && at <= end - data.Duration))
+                double at = data.Duration > 0 ? (cue.Time - data.Start) / data.Duration * duration : 0;
+                if ((at > start && at <= end) || (Loop && end >= duration && at <= end - duration))
                     Cue?.Invoke(cue.Name);
                 if (_current != current || !IsAlive) return;
             }
@@ -139,45 +150,68 @@ public sealed class AnimationPlayer : ScriptComponent
         if (done) Finished?.Invoke();
     }
 
-    private void Pose()
+    private void Sample(ModelAnimation data, double t, bool upper)
     {
-        if (_current == null) return;
-        foreach (var binding in _nodes.Values) binding.Pose = binding.Rest;
-        foreach (var channel in _morphs.Values) channel.Target = channel.Default;
-        foreach (var track in _current.Value.Tracks)
+        foreach (var track in data.Tracks)
         {
             if (track.Keys.Length == 0) continue;
             if (track.Type == TrackType.Property)
             {
                 if (track.Property == "DeformPercent" && _morphs.TryGetValue(track.Element, out var channel))
-                    channel.Target = ModelAnimation.Sample(track, Time + _current.Value.Start).X * 0.01f;
+                {
+                    float value = ModelAnimation.Sample(track, t).X * 0.01f;
+                    if (upper) channel.Upper = value;
+                    else channel.Target = value;
+                }
                 continue;
             }
             if (!_nodes.TryGetValue(track.Element, out var binding)) continue;
-            var v = ModelAnimation.Sample(track, Time + _current.Value.Start);
-            binding.Current |= track.Type switch
+            var v = ModelAnimation.Sample(track, t);
+            binding.Sampled |= track.Type switch
             {
                 TrackType.Position => Channels.Position, TrackType.Scale => Channels.Scale, _ => Channels.Rotation,
             };
-            binding.Pose = track.Type switch
+            ref var pose = ref (upper ? ref binding.Upper : ref binding.Pose);
+            pose = track.Type switch
             {
-                TrackType.Position => binding.Pose with { Position = new(v.X, v.Y, v.Z) },
-                TrackType.Scale => binding.Pose with { Scale = new(v.X, v.Y, v.Z) },
-                _ => binding.Pose with { Rotation = Quaternion.Normalize(new(v.X, v.Y, v.Z, v.W)) },
+                TrackType.Position => pose with { Position = new(v.X, v.Y, v.Z) },
+                TrackType.Scale => pose with { Scale = new(v.X, v.Y, v.Z) },
+                _ => pose with { Rotation = Quaternion.Normalize(new(v.X, v.Y, v.Z, v.W)) },
             };
         }
+    }
+
+    private void Pose()
+    {
+        if (_current == null) return;
+        foreach (var binding in _nodes.Values)
+        {
+            binding.Pose = binding.Upper = binding.Rest;
+            binding.Sampled = default;
+        }
+        foreach (var channel in _morphs.Values) channel.Target = channel.Upper = channel.Default;
+        double phase = Duration > 0 ? Time / Duration : 0;
+        var first = _current.Value;
+        Sample(first, first.Start + (_upper == null ? Time : phase * first.Duration), false);
+        if (_upper != null) Sample(_upper.Value, _upper.Value.Start + phase * _upper.Value.Duration, true);
         float blend = _remaining > 0 ? (float)(1 - _remaining / _fade) : 1;
-        foreach (var channel in _morphs.Values) channel.Animated = float.Lerp(channel.Previous, channel.Target, blend);
+        foreach (var channel in _morphs.Values)
+            channel.Animated = float.Lerp(channel.Previous, float.Lerp(channel.Target, channel.Upper, UpperWeight), blend);
         foreach (var b in _nodes.Values)
         {
-            var mask = b.Current | b.Fading;
+            var mask = b.Current | b.Fading | b.Sampled;
+            b.Current = b.Sampled;
             if (mask == 0 || !b.Transform.IsAlive) continue;
+            var target = _upper == null ? b.Pose : new Transform3(
+                Vector3.Lerp(b.Pose.Position, b.Upper.Position, UpperWeight),
+                Quaternion.Slerp(b.Pose.Rotation, b.Upper.Rotation, UpperWeight),
+                Vector3.Lerp(b.Pose.Scale, b.Upper.Scale, UpperWeight));
             // Leave channels controlled by gameplay untouched. Restore a departing track only once.
             var now = b.Transform.Local;
             b.Transform.Local = new(
-                (mask & Channels.Position) == 0 ? now.Position : Vector3.Lerp(b.Previous.Position, b.Pose.Position, blend),
-                (mask & Channels.Rotation) == 0 ? now.Rotation : Quaternion.Slerp(b.Previous.Rotation, b.Pose.Rotation, blend),
-                (mask & Channels.Scale) == 0 ? now.Scale : Vector3.Lerp(b.Previous.Scale, b.Pose.Scale, blend));
+                (mask & Channels.Position) == 0 ? now.Position : Vector3.Lerp(b.Previous.Position, target.Position, blend),
+                (mask & Channels.Rotation) == 0 ? now.Rotation : Quaternion.Slerp(b.Previous.Rotation, target.Rotation, blend),
+                (mask & Channels.Scale) == 0 ? now.Scale : Vector3.Lerp(b.Previous.Scale, target.Scale, blend));
             if (blend >= 1) b.Fading = default;
         }
     }
@@ -190,6 +224,7 @@ public sealed class AnimationPlayer : ScriptComponent
     public override void Stop()
     {
         Playing = false;
+        ClearBlend();
         _current?.Dispose();
         _current = null;
         ActiveClip = default;

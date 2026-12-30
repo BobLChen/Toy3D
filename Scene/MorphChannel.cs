@@ -11,7 +11,7 @@ public sealed class MorphChannel
     public float Default { get; }
     public float Weight => _manual ?? Animated;
     public bool Overridden => _manual.HasValue;
-    internal float Animated, Target, Previous;
+    internal float Animated, Target, Upper, Previous;
     private float? _manual;
 
     internal MorphChannel(int element, string name, float initial)

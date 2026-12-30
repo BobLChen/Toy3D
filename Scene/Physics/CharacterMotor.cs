@@ -18,7 +18,7 @@ public sealed class CharacterMotor : ScriptComponent
     [EngineProperty] public int Layers { get; set; } = -1;
     [EngineProperty] public bool FaceMovement { get; set; }
     public bool Grounded { get; private set; }
-    public Vector3 Velocity { get; private set; }
+    public Vector3 Velocity { get; internal set; }
     public Vector2 Intent { get; set; }
     public bool JumpRequested { get; set; }
     internal (Vector2 Axis, bool Jump, bool Sprint)? RemoteInput;

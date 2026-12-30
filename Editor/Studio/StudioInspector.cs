@@ -96,6 +96,7 @@ internal sealed partial class StudioInspector : StudioPanel
                 Camera => "Camera", Transform => "Move", MeshRenderer => "Renderer", MeshFilter => "Scene", _ => "Bolt",
             }, actions);
             Describe(group, parts);
+            if (part is AnimationPlayer player && parts.Length == 1) BlendTree(group, player);
             if (part is Coast coast && parts.Length == 1) Rendering(body, coast);
             if (part is Camera camera && nodes.Length == 1)
                 group.Children.Add(ActionButton(Studio.World.Settings.MainCamera == camera ? "Main camera" : "Set as main camera",
@@ -224,6 +225,8 @@ internal sealed partial class StudioInspector : StudioPanel
         var instance = targets[0];
         foreach (var property in Studio.World.Schema.Types.Get(instance.GetType()).InspectorProperties)
         {
+            if (instance is AnimationPlayer player && (player.BlendClips.Length == 0
+                ? property.Name is "Parameter" or "Driver" : property.Name is "Clip" or "MovingClip")) continue;
             if (instance is Transform && property.Name == "Enabled" || property.Name == "Keywords") continue;
             if (instance is Coast && targets.Length == 1 && property.Name is "MeshShading" or "VariableRate" or "OcclusionCulling" or "Foliage" or "Grass" or "UsePvs") continue;
             if (instance is MeshFilter { Shape: not Primitive.Imported } && property.Name is "Mesh" or "Submesh") continue;

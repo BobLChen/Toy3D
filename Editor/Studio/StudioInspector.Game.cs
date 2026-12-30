@@ -73,6 +73,7 @@ internal sealed partial class StudioInspector
         var info = Note("");
         rows.Children.Add(info);
         Slider? seek = null;
+        Action? updateBlend = null;
         bool updating = false;
         var animator = node?.Get<AnimationPlayer>();
         if (animator != null && animator.Duration > 0)
@@ -87,6 +88,7 @@ internal sealed partial class StudioInspector
                 session.Redraw();
             };
             timeline.Children.Add(seek);
+            if (animator.Blending) updateBlend = PreviewBlend(timeline, animator);
             timeline.Children.Add(ActionButton("Play / pause clip", () =>
             {
                 if (animator.Time == animator.Duration) animator.Seek(0);
@@ -179,7 +181,12 @@ internal sealed partial class StudioInspector
                 if (source.Occluded) info.Text += "    ·    Occluded";
             }
             if (channel != null && morph != null && !morph.IsPointerOver) morph.Value = channel.Weight;
-            if (animator != null && seek != null && !seek.IsPointerOver) seek.Value = animator.Time;
+            if (animator != null && seek != null && !seek.IsPointerOver)
+            {
+                seek.Maximum = animator.Duration;
+                seek.Value = animator.Time;
+            }
+            updateBlend?.Invoke();
             updating = false;
         }
         timer.Tick += (_, _) => Refresh();
