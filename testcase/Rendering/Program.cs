@@ -619,6 +619,23 @@ static void Imported(string? output)
         int transferred = DrawRig(1, 0.5f, 0, "retarget");
         Console.WriteLine($"[Import] Retarget {src} -> {dst} · {transferred} pixels");
         Check(transferred > end && transferred < start);
+        var idle = animation.ActiveClip;
+        var rigTake = to.Elements.Single(e => e.Type == ModelElementType.AnimationStack).Asset;
+        animation.BlendClips = [idle, rigTake];
+        animation.Thresholds = [0, 1];
+        animation.MotionMatching = true;
+        animation.PlayBlend();
+        animation.Pause(true);
+        animation.Seek(0.5);
+        animation.SetParameter(1);
+        Check(animation.ActiveClip == rigTake && Math.Abs(animation.Time - 0.5) <= 1.0 / 30);
+        Check(animation.MotionClipIndex == 1 && animation.IndexedPoses > 0 && animation.MotionScores(1).Length > 0);
+        frame.Build(model, 1);
+        var matched = target.DrawScene(frame).ToArray();
+        int area = matched.Count(p => (p.X > 0.98f || p.Z > 0.98f) && p.Y < 0.02f);
+        Console.WriteLine($"[Import] Motion matching · {animation.IndexedPoses} poses · {animation.Time:F3} s · area {area}");
+        Check(Math.Abs(area - half) < 1200);
+        if (output != null) VisibilityCases.Save(output, "motion", matched, 256, 256);
         player.Dispose();
         Check(filters.All(f => f.Deformed == null) && animation.Morphs.Count == 0);
     }

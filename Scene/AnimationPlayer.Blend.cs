@@ -35,6 +35,9 @@ public sealed partial class AnimationPlayer
 
     internal void ValidateBlend()
     {
+        if (MotionMatching && (BlendClips.Length == 0 || MotionRoot < -1 || !(PoseWeight is >= 0 and <= 2) ||
+            !(BlendSeconds >= 0 && float.IsFinite(BlendSeconds)) || !(Speed is >= 0 and <= 16)))
+            throw new InvalidDataException("Motion matching requires a configured tree and valid search settings.");
         if (TwoDimensional)
         {
             if (BlendPoints.Length != BlendClips.Length || Thresholds.Length != 0 || !Enum.IsDefined(Driver) ||
@@ -76,12 +79,13 @@ public sealed partial class AnimationPlayer
     {
         if (!(blendSeconds >= 0 && float.IsFinite(blendSeconds))) throw new ArgumentOutOfRangeException(nameof(blendSeconds));
         bool fade = _current != null;
-        SelectBlend(Input());
+        SelectBlend(Input(), start: true);
         TimelineOwner = null;
         CapturePose(fade ? blendSeconds : 0);
         Blending = Playing = true;
-        Time = 0;
+        if (!MotionMatching) Time = 0;
         Pose();
+        _motion?.Observe(0);
         ApplySkin();
     }
 
@@ -94,6 +98,7 @@ public sealed partial class AnimationPlayer
         Parameter = value;
         if (!Blending) return;
         Pose();
+        if (!Playing) _motion?.Observe(0);
         ApplySkin();
     }
 
@@ -106,6 +111,7 @@ public sealed partial class AnimationPlayer
         _overrideY = null;
         SelectBlend(Input());
         Pose();
+        if (!Playing) _motion?.Observe(0);
         ApplySkin();
     }
 
@@ -118,6 +124,7 @@ public sealed partial class AnimationPlayer
         ParameterY = value.Y;
         if (!Blending) return;
         Pose();
+        if (!Playing) _motion?.Observe(0);
         ApplySkin();
     }
 
@@ -130,13 +137,20 @@ public sealed partial class AnimationPlayer
         _overrideY = point?.Y;
         SelectBlend(Input());
         Pose();
+        if (!Playing) _motion?.Observe(0);
         ApplySkin();
     }
 
-    private void SelectBlend(float value, float? y = null)
+    private void SelectBlend(float value, float? y = null, bool start = false, double? elapsed = null)
     {
         ValidateBlend();
         if (!float.IsFinite(value) || BlendClips.Length == 0) throw new InvalidOperationException("Missing blend tree or input.");
+        if (MotionMatching)
+        {
+            SelectMotion(new(value, TwoDimensional ? y ?? Input(true) : 0), start, elapsed);
+            return;
+        }
+        _motion = null;
         if (_space != null)
         {
             float vertical = y ?? Input(true);
@@ -178,10 +192,10 @@ public sealed partial class AnimationPlayer
         CurrentParameterY = 0;
     }
 
-    private void SelectClips(Guid a, Guid b, Guid c, float weight, float thirdWeight)
+    private void SelectClips(Guid a, Guid b, Guid c, float weight, float thirdWeight, bool refresh = false)
     {
         double phase = Duration > 0 ? Time / Duration : 0;
-        if (a != ActiveClip || b != UpperClip || c != ThirdClip)
+        if (refresh || a != ActiveClip || b != UpperClip || c != ThirdClip)
         {
             var assets = Node.Scene.Assets ?? throw new InvalidOperationException("Blending requires a playing project.");
             var first = assets.AcquireAnimation(a);
@@ -217,6 +231,7 @@ public sealed partial class AnimationPlayer
 
     private void ClearBlend()
     {
+        _motion = null;
         _upper?.Dispose();
         _upper = null;
         _third?.Dispose();

@@ -23,7 +23,7 @@ internal sealed partial class StudioInspector
         pad.MovePoint = (i, point) => Studio.Edit(_ => positions[i] = point);
         group.Children.Add(pad);
         var names = clips.Select(c => c.Path).ToArray();
-        group.Children.Add(Note("Drag a point or enter its X and Y coordinates."));
+        group.Children.Add(Note(player.MotionMatching ? "Right / forward speed. Root −1 uses these values for in-place clips." : "Drag a point or enter its X and Y coordinates."));
         for (int i = 0; i < positions.Length; i++)
         {
             int at = i;
@@ -68,6 +68,7 @@ internal sealed partial class StudioInspector
             player.Clip = ids[0];
             player.BlendClips = [];
             player.BlendPoints = [];
+            player.MotionMatching = false;
         }));
         Grid.SetColumn(clear, 1);
         group.Children.Add(new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 5, Children = { add, clear } });
@@ -78,6 +79,8 @@ internal sealed partial class StudioInspector
         var studio = Studio;
         var pad = new MotionPad(player.BlendPoints) { Tag = "Blend pad" };
         var summary = Note("");
+        group.Children.Add(pad);
+        var chart = AddMotionChart(group, player);
         pad.Scrub = point => studio.Guard(() =>
         {
             if (!player.IsAlive || !player.Blending) return;
@@ -85,7 +88,6 @@ internal sealed partial class StudioInspector
             studio.Redraw();
             Refresh();
         });
-        group.Children.Add(pad);
         group.Children.Add(summary);
         group.Children.Add(ActionButton("Use animation drivers", () => studio.Guard(() =>
         {
@@ -99,11 +101,12 @@ internal sealed partial class StudioInspector
         {
             pad.IsEnabled = player.Blending;
             if (!player.Blending) return;
+            chart?.InvalidateVisual();
             pad.Marker = player.CurrentPoint;
             pad.InvalidateVisual();
             string Line(Guid id, float weight) => id == Guid.Empty ? "" :
                 $"\n{Path.GetFileNameWithoutExtension(studio.Assets.Catalog[id].Path)}   {weight:P0}";
-            summary.Text = $"X  {player.CurrentPoint.X:F2}     Y  {player.CurrentPoint.Y:F2}" +
+            summary.Text = player.MotionMatching ? MotionSummary(player) : $"X  {player.CurrentPoint.X:F2}     Y  {player.CurrentPoint.Y:F2}" +
                 Line(player.ActiveClip, player.PrimaryWeight) + Line(player.UpperClip, player.UpperWeight) +
                 Line(player.ThirdClip, player.ThirdWeight);
         }

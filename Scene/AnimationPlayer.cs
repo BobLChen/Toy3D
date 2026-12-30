@@ -119,13 +119,14 @@ public sealed partial class AnimationPlayer : ScriptComponent
         Time = Math.Clamp(seconds, 0, Duration);
         _remaining = 0;
         Pose();
+        _motion?.Observe(0);
         ApplySkin();
     }
 
     public override void Update(in FrameTime time)
     {
         if (!Playing || _current == null) return;
-        if (Blending) SelectBlend(Input());
+        if (Blending) SelectBlend(Input(), elapsed: time.DeltaSeconds);
         else if (MovingClip != Guid.Empty && Clip != Guid.Empty && Node.Get<CharacterMotor>() is { } motor)
         {
             var clip = (motor.Velocity with { Y = 0 }).LengthSquared() > 0.01f ? MovingClip : Clip;
@@ -143,6 +144,7 @@ public sealed partial class AnimationPlayer : ScriptComponent
         _remaining = Math.Max(0, _remaining - time.DeltaSeconds);
         Playing = !done;
         Pose();
+        _motion?.Observe(time.DeltaSeconds);
         if (Cue != null)
         {
             // Coalesce repeated cycles during a long frame. Callbacks may replace the clip.
@@ -216,8 +218,10 @@ public sealed partial class AnimationPlayer : ScriptComponent
             if (_third != null) target = Interpolate(target, b.Third, ThirdWeight);
             // Leave channels controlled by gameplay untouched. Restore a departing track only once.
             var now = b.Transform.Local;
+            var position = (mask & Channels.Position) == 0 ? now.Position : Vector3.Lerp(b.Previous.Position, target.Position, blend);
+            if (_motion?.Root == b) position = new(now.Position.X, position.Y, now.Position.Z);
             b.Transform.Local = new(
-                (mask & Channels.Position) == 0 ? now.Position : Vector3.Lerp(b.Previous.Position, target.Position, blend),
+                position,
                 (mask & Channels.Rotation) == 0 ? now.Rotation : Quaternion.Slerp(b.Previous.Rotation, target.Rotation, blend),
                 (mask & Channels.Scale) == 0 ? now.Scale : Vector3.Lerp(b.Previous.Scale, target.Scale, blend));
             if (blend >= 1) b.Fading = default;

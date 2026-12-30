@@ -493,6 +493,31 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
             image.Save(stream, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
         }
         host.TogglePreview();
+        await Refresh();
+        ((CheckBox)Find("Motion matching")).IsChecked = true;
+        await Refresh();
+        host.TogglePreview();
+        host.TogglePause();
+        await Refresh();
+        var search = Find("Motion search");
+        var matched = studio.World.Find<GameObject>(id)!.Get<AnimationPlayer>()!;
+        Check(matched.MotionMatching && matched.IndexedPoses > 0 && matched.MotionClipIndex >= 0, "Build pose index");
+        var pad = Find("Blend pad");
+        var origin = new Point(pad.Bounds.Width / 2, pad.Bounds.Height / 2);
+        Drag(pad, origin, new(pad.Bounds.Width - 26, origin.Y));
+        await Refresh();
+        Check(matched.MotionSearches > 1 && matched.MotionClipIndex == 1 &&
+            matched.UpperClip == Guid.Empty && matched.MotionScores(1).Length > 0, "Pose search preview");
+        if (Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } folder)
+        {
+            using var image = new Avalonia.Media.Imaging.RenderTargetBitmap(new((int)search.Bounds.Width, (int)search.Bounds.Height));
+            image.Render(search);
+            using var file = new FileStream(Path.Combine(folder, "Motion.png"), FileMode.CreateNew, FileAccess.Write);
+            image.Save(file, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        }
+        Console.WriteLine($"[Motion] {matched.IndexedPoses} poses · {matched.MotionSearches} searches · clip {matched.MotionClipIndex}");
+        host.TogglePreview();
+        studio.Undo();
         studio.Undo();
         studio.Undo();
         await Refresh();

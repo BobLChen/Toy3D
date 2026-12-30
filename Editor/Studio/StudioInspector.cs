@@ -276,7 +276,8 @@ internal sealed partial class StudioInspector : StudioPanel
             if (instance is AnimationPlayer player && (property.Name switch
             {
                 "ParameterY" or "DriverY" => !player.TwoDimensional,
-                "Parameter" or "Driver" => player.BlendClips.Length == 0,
+                "Parameter" or "Driver" or "MotionMatching" => player.BlendClips.Length == 0,
+                "MotionRoot" or "PoseWeight" => !player.MotionMatching,
                 "Clip" or "MovingClip" => player.BlendClips.Length != 0,
                 _ => false,
             })) continue;
@@ -320,6 +321,8 @@ internal sealed partial class StudioInspector : StudioPanel
             };
             if (targets.Skip(1).Any(t => !Equals(property.GetValue(t), value))) title += " *";
             var control = Editor(property, value, targets);
+            if (instance is AnimationPlayer && property.Name == nameof(AnimationPlayer.MotionMatching))
+                control.Tag = "Motion matching";
             control.IsEnabled = !property.ReadOnly;
             rows.Children.Add(Field(title, control, title.Length > 10 ? 106 : 83));
         }

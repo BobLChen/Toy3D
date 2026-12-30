@@ -80,7 +80,8 @@ internal sealed partial class StudioInspector
             return;
         }
 
-        group.Children.Add(new Weights(values) { Value = player.Parameter });
+        if (player.MotionMatching) group.Children.Add(Note("Each clip has a target speed. Root −1 uses these speeds for in-place animation."));
+        else group.Children.Add(new Weights(values) { Value = player.Parameter });
         var paths = clips.Select(a => a.Path).ToArray();
         for (int i = 0; i < ids.Length; i++)
         {
@@ -124,6 +125,7 @@ internal sealed partial class StudioInspector
             player.MovingClip = Guid.Empty;
             player.BlendClips = [];
             player.Thresholds = [];
+            player.MotionMatching = false;
         }));
         Grid.SetColumn(clear, 1);
         group.Children.Add(new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 5, Children = { add, clear } });
@@ -146,7 +148,8 @@ internal sealed partial class StudioInspector
             if (updating || !player.IsAlive || !player.Blending) return;
             session.Guard(() => { player.OverrideParameter((float)value.Value); session.Redraw(); });
         };
-        group.Children.Add(weights);
+        var chart = AddMotionChart(group, player);
+        if (chart == null) group.Children.Add(weights);
         group.Children.Add(summary);
         group.Children.Add(Field("Parameter", value));
         group.Children.Add(ActionButton("Use animation driver", () => session.Guard(() =>
@@ -161,12 +164,20 @@ internal sealed partial class StudioInspector
             updating = true;
             weights.Value = player.CurrentParameter;
             weights.InvalidateVisual();
+            chart?.InvalidateVisual();
             if (!value.IsPointerOver) value.Value = player.CurrentParameter;
             updating = false;
             string Name(Guid id) => Path.GetFileNameWithoutExtension(session.Assets.Catalog[id].Path);
-            summary.Text = $"{Name(player.ActiveClip)}  {1 - player.UpperWeight:P0}" +
+            summary.Text = player.MotionMatching ? MotionSummary(player) : $"{Name(player.ActiveClip)}  {1 - player.UpperWeight:P0}" +
                 (player.UpperClip == Guid.Empty ? "" : $"     {Name(player.UpperClip)}  {player.UpperWeight:P0}");
         };
+    }
+
+    private string MotionSummary(AnimationPlayer player)
+    {
+        var name = Path.GetFileNameWithoutExtension(Studio.Assets.Catalog[player.ActiveClip].Path);
+        return $"{name}    {player.Time:F2} s    ·    Cost {player.MotionCost:F3}\n" +
+            $"{player.IndexedPoses:N0} poses    ·    {player.MotionBytes / 1024.0:N1} KB    ·    {player.MotionTransitions} selections";
     }
 
     private sealed class Weights : Control

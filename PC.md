@@ -7,7 +7,7 @@
 | 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | [C# 游戏脚本](Scripts/Gameplay/README.md)、第三人称相机、发布包预制体与材质实例、场景切换、[分区预制体流送](Scene/SceneStreaming.cs)、初始化失败回退、存档槽、指定版本迁移与 PC 偏好设置。还缺多用户分区协作和大规模实体调度 |
 | 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 点光、聚光、[局部光阴影](#局部光与特效)、网格粒子、[粒子节点图](Editor/Studio/README.md#粒子节点图)、[材质贴图节点图](Editor/Studio/README.md#材质贴图节点图)、[逐帧渲染图检查](Editor/Studio/README.md#渲染图检查)。尚缺通用着色器图、粒子图的 GPU 模拟和逐绘制回放 |
 | [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色、五种关节、网格碰撞、四轮车、[布料自碰撞](Scene/Physics/Cloth.SelfCollision.cs)、[布料撕裂](Scene/Physics/Cloth.Tearing.cs)、[风吹布料与分级破碎](Examples/Physics/README.md#布料和破碎)。对照 [UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)，尚缺非规则布面和任意网格切割 |
-| 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、[GPU 和 CPU 蒙皮](Runtime/SceneRenderer.Skinning.cs)、渐进形态动画、双骨骼 IK、Editor 拖动、[一维混合树](Scene/AnimationPlayer.Blend.cs)、[二维混合空间](Scene/BlendSpace2D.cs)、[骨骼动画重定向](Tools/AssetBuilder/AnimationRetargeter.cs)。支持[足底贴地和锁定](Scene/TwoBoneIK.Foot.cs)、[全身 IK](#全身-ik)。还缺动作匹配和姿态搜索 |
+| 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、[GPU 和 CPU 蒙皮](Runtime/SceneRenderer.Skinning.cs)、渐进形态动画、双骨骼 IK、Editor 拖动、[一维混合树](Scene/AnimationPlayer.Blend.cs)、[二维混合空间](Scene/BlendSpace2D.cs)、[骨骼动画重定向](Tools/AssetBuilder/AnimationRetargeter.cs)。支持[足底贴地和锁定](Scene/TwoBoneIK.Foot.cs)、[全身 IK](#全身-ik)、[动作匹配和姿态搜索](#动作匹配)。目前每个播放器在首次播放时构建索引 |
 | [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | [多声道 WAV](Assets/AudioClip.cs)、48 kHz 立体声和 [5.1 / 7.1 环绕声](#环绕声)、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、可选 Opus 压缩、异步流式解码、[独立混音线程](Scene/WaveDevice.cs)、设备选择和重连。尚缺耳机 HRTF 和高度声道 |
 | [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 四套本地动作映射、独立手柄轴与按键、重绑定、Game 视图键鼠、[本地分屏](#本地分屏)。手柄仍需实机回归 |
 | [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、[Recast 多边形导航](#多边形导航)、局部避让、视野、听觉、巡逻、追踪、C# 行为树、可视化编排、逐节点执行状态、[共享黑板](Scene/Blackboard.cs)、路径调试、[跨区寻路和跳跃连接](#跨区寻路和跳跃连接)。还缺自动寻找跳点和动态局部重烘焙 |
@@ -178,6 +178,18 @@ dotnet run --project Tools/AssetBuilder -c Release -- --retarget Game Scout.fbx 
 - [TwoBoneIK](Scene/TwoBoneIK.cs) 加在手或脚，父节点是肘或膝，祖父节点是肩或髋。指定链外的 Target 作为目标，Pole 指定弯曲方向，Weight 混合姿势，Rotation Weight 控制末端朝向。上级使用均匀缩放。每帧在动画采样后、蒙皮前求解，无法触达时保持骨长。
 - 在脚部的 Two Bone IK 勾选 Ground Foot 后，PhysX 向下探测 Ground Layers 内的地面，忽略触发器和角色自身。Sole Height 是踝关节到鞋底的距离，Sole Up 为脚部局部上向量。将 Rotation Weight 设为 1 可让脚底贴合坡面。Step Up 控制向上探测高度，Plant Height 控制落脚距离，Release Margin 用于避免抬脚临界点反复吸附。Lock Radius 限定脚相对落点的水平偏移，设 0 仅贴地。移动平台使用局部落点，角色离地、支撑失效或目标超出腿长时不再施加约束。Inspector 的 Live simulation 显示支撑物和接触高度。[足底测试](testcase/Scene/FootCases.cs) 覆盖旋转平台、斜坡和胶囊角色起跳。
 - [FBX 测试](testcase/Assets/ModelFixture.cs) 包含两个材质槽、一个移动骨骼和两个中间权重。运行 Rendering 的 `--imports` 检查每个顶点和实际绘制面积，附加输出目录可保存起始、中间、结束和手动控制帧。
+
+### 动作匹配
+
+参照 [Unreal Engine Motion Matching](https://dev.epicgames.com/documentation/en-us/unreal-engine/motion-matching-in-unreal-engine)，[动画播放器](Scene/AnimationPlayer.Motion.cs) 可从各动画片段的候选帧中选择起点。原来的一维和二维混合配置默认保持插值播放。
+
+1. 在 Animation Player 配置混合树，勾选 **Motion Matching**。一维可用 Ground Speed，二维可用 Local Right Speed 和 Local Forward Speed。使用原地动画时，Motion Root 保持 −1，把阈值或点坐标设为对应动画的移动速度。
+2. 带根位移的动画可将 Motion Root 设为对应的模型元素编号。普通单节点动画填 0。以该节点的局部 X 和 −Z 作为右和前，计算未来 0.2 秒和 0.5 秒内的平均速度。根节点水平位置留给游戏逻辑，动画仍控制垂直位置。缺少该位置轨道的片段使用手填速度。脚本可给 `FutureInput` 设置半秒后的期望速度，默认与当前输入相同。
+3. 调整 **Pose Weight** 控制关节局部位置、旋转、线速度和角速度对选择的影响。自动驱动每 0.1 秒查一次，继续播放有少量优先权。Blend Seconds 控制自动切换的过渡。预览时拖动参数或采样点会立即查询，每行由左至右对应片段的起点到终点，绿色越亮表示代价越低，橙线标记播放位置。
+
+![动作匹配候选帧评分](Editor/Studio/Motion.png)
+
+首次播放逐片段取得租约，以每秒约 30 帧建索引，播放时只持有当前片段。每个播放器最多 256 个绑定节点、32,768 个姿态和 1,048,576 个关节样本。预览中的 KB 统计姿态、轨迹和评分数组的有效载荷，不含对象头和资源缓存。当前采用线性搜索，启用前应测量长片段和大量角色的成本。运行 `dotnet run --project testcase/Assets -c Release -- --motion` 检查[方向、轨迹、资源释放和查询分配](testcase/Assets/MotionCases.cs)。Rendering 的 `--imports` 还检查从重定向动作切入 FBX 后的实际蒙皮画面。
 
 ### 全身 IK
 
