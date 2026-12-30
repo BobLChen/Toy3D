@@ -5,6 +5,79 @@ using static Tests;
 
 internal static class TimelineCases
 {
+    public static void Curves()
+    {
+        using var scene = new SceneWorld();
+        var sequence = scene.Add<Timeline>(scene.Create("Timing"));
+        var node = scene.Create("Crane");
+        var camera = scene.Add<Camera>(node);
+        var lamp = scene.Add<LocalLight>(node);
+        var track = scene.Add<TimelineTrack>(node);
+        track.Director = sequence.Node;
+        track.Curve = TimelineCurve.Hold;
+        Reject<ArgumentOutOfRangeException>(() => track.SetEasing(0, Vector4.One));
+        for (int i = 0; i < 4; i++)
+        {
+            node.Transform.Position = Vector3.UnitZ * i;
+            node.Transform.Scale = new(i + 1);
+            node.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, i * 0.5f);
+            lamp.Intensity = 4 * i;
+            camera.FieldOfViewDegrees = 40 + i * 10;
+            track.Capture(i);
+        }
+        Check(track.EasingAt(0) == null && track.Progress(0, 0.5) == 0);
+        Reject<ArgumentOutOfRangeException>(() => track.EasingAt(-1));
+        Reject<ArgumentOutOfRangeException>(() => track.SetEasing(3, Vector4.Zero));
+        Reject<ArgumentOutOfRangeException>(() => track.SetEasing(1, new(0, 1, 0.5f, float.NaN)));
+        Reject<ArgumentOutOfRangeException>(() => track.SetEasing(1, new(-1)));
+        Reject<ArgumentOutOfRangeException>(() => track.SetEasing(1, new(0, 0.5f, 1.5f, 0)));
+        Reject<ArgumentOutOfRangeException>(() => track.Progress(0, double.PositiveInfinity));
+        var random = new Random(602);
+        for (int curve = 0; curve < 96; curve++)
+        {
+            Vector4 p = curve switch
+            {
+                0 => new(0, 1, 0, 1), 1 => new(1, 0, 1, 0), 2 => new(1, 0, 0, 1), 3 => new(1, 1, 0, 0),
+                _ => new(random.NextSingle(), random.NextSingle(), random.NextSingle(), random.NextSingle()),
+            };
+            track.SetEasing(0, p);
+            for (int sample = 0; sample <= 256; sample++)
+            {
+                double t = sample / 256.0, u = 1 - t;
+                double Coordinate(float a, float b) => u * u * t * 3 * a + u * t * t * 3 * b + t * t * t;
+                double x = Coordinate(p.X, p.Z);
+                double y = Coordinate(p.Y, p.W);
+                Check(Math.Abs(track.Progress(0, x) - y) < 1e-6);
+            }
+        }
+        var ease = new Vector4(1f / 3, 0, 2f / 3, 0);
+        track.SetEasing(0, ease);
+        track.SetEasing(1, Vector4.One);
+        track.Capture(3);
+        track.Move(0, 1.5);
+        Check(track.EasingAt(0) == Vector4.One && track.EasingAt(1) == ease);
+        track.Move(1, 0);
+        track.SetEasing(1, null);
+        track.RemoveAt(2);
+        Check(track.EasingAt(0) == ease && track.EasingAt(1) == null);
+        using var restored = SceneWorld.Deserialize(scene.Serialize());
+        var replay = restored.Find<Timeline>(sequence.Id)!;
+        var copy = restored.Find<GameObject>(node.Id)!;
+        using var engine = new EngineHost();
+        engine.Add(new SceneSimulation(restored));
+        engine.Start();
+        replay.Seek(0.5);
+        Check(Math.Abs(copy.Transform.Position.Z - 0.125f) < 1e-6);
+        Check(Math.Abs(copy.Transform.Scale.X - 1.125f) < 1e-6);
+        Check(Math.Abs(copy.Get<Camera>()!.FieldOfViewDegrees - 41.25f) < 1e-5);
+        Check(Math.Abs(copy.Get<LocalLight>()!.Intensity - 0.5f) < 1e-6);
+        Check(Math.Abs(Quaternion.Dot(copy.Transform.Rotation, Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.0625f))) > 0.99999f);
+        replay.Seek(1.5);
+        Check(copy.Transform.Position.Z == 1);
+        track.SetEasing(0, null);
+        Check(track.Progress(0, 0.8) == 0);
+    }
+
     public static void Cuts()
     {
         using var scene = new SceneWorld();

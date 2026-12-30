@@ -132,18 +132,19 @@ public sealed partial class TimelineTrack : Component
     [EngineProperty(Hidden = true)] private Vector3[] Colors { get; set; } = [];
     [EngineProperty(Hidden = true)] private Vector2[] LensAndPower { get; set; } = [];
 
-    private readonly record struct Key(double Time, Transform3 Pose, Vector3 Color, Vector2 LensAndPower);
+    private readonly record struct Key(double Time, Transform3 Pose, Vector3 Color, Vector2 LensAndPower, Vector4 Handles);
 
-    private Key Read(int i) => new(Times[i], new(Positions[i], Rotations[i], Scales[i]), Colors[i], LensAndPower[i]);
+    private Key Read(int i) => new(Times[i], new(Positions[i], Rotations[i], Scales[i]), Colors[i], LensAndPower[i], Handles(i));
 
     public void Capture(double time)
     {
         var lamp = Node.Get<LocalLight>();
         var sun = Node.Get<DirectionalLight>();
         var camera = Node.Get<Camera>();
+        int index = Array.IndexOf(Times, time);
         var key = new Key(time, Node.Transform.Local, lamp?.Color ?? sun?.Color ?? Vector3.One,
-            new(camera?.FieldOfViewDegrees ?? 55, lamp?.Intensity ?? sun?.Intensity ?? 1));
-        Replace(Array.IndexOf(Times, time), key);
+            new(camera?.FieldOfViewDegrees ?? 55, lamp?.Intensity ?? sun?.Intensity ?? 1), Handles(index));
+        Replace(index, key);
     }
 
     public void Move(int index, double time)
@@ -173,11 +174,13 @@ public sealed partial class TimelineTrack : Component
         Scales = keys.Select(k => k.Pose.Scale).ToArray();
         Colors = keys.Select(k => k.Color).ToArray();
         LensAndPower = keys.Select(k => k.LensAndPower).ToArray();
+        Easing = keys.Any(k => k.Handles != Inherit) ? keys.Select(k => k.Handles).ToArray() : [];
     }
 
     internal void Validate()
     {
         int n = Times.Length;
+        if (Easing.Length != 0 && Easing.Length != n) throw new InvalidDataException("Mismatched easing keys.");
         if (n != Positions.Length || n != Rotations.Length || n != Scales.Length || n != Colors.Length || n != LensAndPower.Length)
             throw new InvalidDataException("Mismatched timeline key channels.");
         ValidateKeys(n, Read);
@@ -199,6 +202,8 @@ public sealed partial class TimelineTrack : Component
                 key.LensAndPower.X is >= 1 and <= 175 && key.LensAndPower.Y is >= 0 and <= 100000 &&
                 float.IsFinite(key.Color.LengthSquared()) && Vector3.Min(key.Color, Vector3.Zero) == Vector3.Zero))
                 throw new InvalidDataException("Invalid key or duration shorter than the last key.");
+            if (key.Handles != Inherit && !ValidHandles(key.Handles))
+                throw new InvalidDataException("Invalid timeline easing controls.");
             _ = key.Pose.Matrix;
             var next = key.Pose.Scale;
             if (i != 0 && (MathF.Sign(scale.X) != MathF.Sign(next.X) || MathF.Sign(scale.Y) != MathF.Sign(next.Y) ||
@@ -215,8 +220,7 @@ public sealed partial class TimelineTrack : Component
         int i = Array.BinarySearch(Times, time);
         if (i < 0) i = Math.Max(0, ~i - 1);
         int j = Math.Min(i + 1, Times.Length - 1);
-        float t = i == j || Curve == TimelineCurve.Hold ? 0 : (float)Math.Max(0, (time - Times[i]) / (Times[j] - Times[i]));
-        if (Curve == TimelineCurve.Smooth) t = t * t * (3 - 2 * t);
+        float t = i == j ? 0 : Progress(i, (time - Times[i]) / (Times[j] - Times[i]));
         if (AnimatePose)
         {
             Node.Transform.Local = new(Vector3.Lerp(Positions[i], Positions[j], t),

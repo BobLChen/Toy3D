@@ -477,6 +477,46 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(track.Times.Length == 4, "Delete key");
         studio.Undo();
         await Refresh();
+        studio.Select(cameraId);
+        await Refresh();
+        T ControlByTag<T>(string tag) where T : Control =>
+            window.GetVisualDescendants().OfType<T>().Single(c => c.Tag as string == tag);
+        ControlByTag<ComboBox>("Easing segment").SelectedIndex = 1;
+        await Refresh();
+        var graph = ControlByTag<Control>("Easing handles");
+        Point Handle(double x, double y) => new(16 + (graph.Bounds.Width - 32) * x, 16 + (graph.Bounds.Height - 32) * (1 - y));
+        Drag(graph, Handle(1.0 / 3, 0), Handle(0.18, 0.63));
+        await Refresh();
+        var curveTrack = studio.World.Find<GameObject>(cameraId)!.Get<TimelineTrack>()!;
+        Check(curveTrack.EasingAt(1) is { X: > 0.17f and < 0.19f, Y: > 0.62f and < 0.64f }, "Drag easing handle");
+        var field = ControlByTag<TextBox>("Easing End X");
+        field.Text = "0.73";
+        field.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        await Refresh();
+        Check(curveTrack.EasingAt(1)?.Z == 0.73f && curveTrack.Progress(1, 0.5) > 0.7f, "Numeric easing field");
+        if (Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } screenshots)
+        {
+            var editor = ControlByTag<StackPanel>("Easing editor");
+            using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(new((int)editor.Bounds.Width, (int)editor.Bounds.Height));
+            bitmap.Render(editor);
+            using var file = new FileStream(Path.Combine(screenshots, "Easing.png"), FileMode.CreateNew, FileAccess.Write);
+            bitmap.Save(file, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        }
+        var expected = 2 + 2 * curveTrack.Progress(1, 0.5);
+        Seek("1.5");
+        Click("Preview timeline");
+        await Refresh();
+        Seek("1.5");
+        await Frame(host.Frames);
+        Check(Math.Abs(studio.World.Find<GameObject>(cameraId)!.Transform.Position.X - originalPosition.X - expected) < 1e-5,
+            "Scrub the curved segment in a running scene");
+        Click("Stop timeline");
+        await Refresh();
+        studio.Undo();
+        studio.Undo();
+        await Refresh();
+        Check(studio.World.Find<GameObject>(cameraId)!.Get<TimelineTrack>()!.EasingAt(1) == null, "Undo curve edits");
+        Console.WriteLine("[Easing] Drag, numerical controls, isolated preview and undo");
         var actor = studio.World.Nodes.First(n => n.Get<AnimationPlayer>() != null);
         Guid actorId = actor.Id;
         studio.Select(actorId);
