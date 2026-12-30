@@ -85,11 +85,16 @@ internal sealed unsafe class FloatRenderTarget : IDisposable
         return _colors;
     }
 
-    public ReadOnlySpan<Vector4> DrawScene(Toy3D.Rendering.SceneFrame frame, int samples = 1)
+    public ReadOnlySpan<Vector4> DrawScene(Toy3D.Rendering.SceneFrame frame, int samples = 1,
+        Action<CommandBuffer>? capture = null)
     {
         for (int sample = 1; sample < samples; sample++)
             _scene!.RenderToImage(frame, _image, _view, _extent, PixelFormat, static _ => { });
-        _scene!.RenderToImage(frame, _image, _view, _extent, PixelFormat, CopyToHost);
+        _scene!.RenderToImage(frame, _image, _view, _extent, PixelFormat, capture == null ? CopyToHost : command =>
+        {
+            capture(command);
+            CopyToHost(command);
+        });
         _readback.Read(_pixels, MemoryMarshal.AsBytes(_colors.AsSpan()));
         return _colors;
     }

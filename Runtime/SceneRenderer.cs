@@ -24,6 +24,8 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
     private readonly List<RenderSlot> _slots = [];
     private readonly IReadOnlyList<RenderPassPlan> _graph;
     private CoastRenderer? _coast;
+    public CoastStatus? ActiveCoast => _coast?.Status;
+    internal CoastRenderer? Landscape => _coast;
     public bool MeshShading => _coast?.MeshActive == true;
     public bool VariableRateShading => _coast?.RateActive == true;
     public int RayTriangles => _coast?.RayTriangles ?? 0;
@@ -217,7 +219,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
             if (_coast?.Matches(format, extent, size, Strategy) != true)
             {
                 ReleaseCoast();
-                _coast = new(_context, format, extent, size, Strategy);
+                _coast = new(_context, format, extent, size, Strategy, frame.Coast);
             }
         }
         else ReleaseCoast();

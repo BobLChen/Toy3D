@@ -2,7 +2,7 @@ Shader "Toy3D/Coast"
 {
     Pass "Headland"
     {
-        #pragma multi_compile _ SHADOW OUTPUT
+        #pragma multi_compile _ SHADOW OUTPUT FORWARD
         Vertex
         {
         #ifdef OUTPUT
@@ -50,6 +50,9 @@ Shader "Toy3D/Coast"
             layout(location = 0) out vec4 albedoRoughness;
             layout(location = 1) out vec4 normalMetal;
             layout(location = 2) out vec2 motion;
+        #endif
+        #ifdef FORWARD
+            #include "coast/material.glsl"
         #endif
             #include "coast/surface.glsl"
         #endif

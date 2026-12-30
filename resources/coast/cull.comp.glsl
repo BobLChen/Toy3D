@@ -11,21 +11,45 @@ void appendObject(uint group, uint id)
     if (group == 4u) atomicAdd(draws.values[group * 8u + 4u], 1u);
 }
 
-bool hidden(vec3 center, float radius)
+bool hidden(vec3 center, float radius, mat4 rows)
 {
-    vec4 c = scene.previous * vec4(center, 1);
-    if (c.w <= radius * 2.0) return false;
-    vec2 uv = c.xy / c.w * 0.5 + 0.5;
-    // A conservative projected footprint. The farthest of the covered depth blocks must occlude the sphere.
-    vec2 halfWidth = vec2(2.3 * radius / (c.w - radius)) + 2.0 / scene.size.xy;
-    if (any(lessThan(uv - halfWidth, vec2(0))) || any(greaterThan(uv + halfWidth, vec2(1)))) return false;
-    uint mip = uint(max(ceil(log2(2.0 * max(halfWidth.x * scene.size.x, halfWidth.y * scene.size.y))), 0.0));
-    float z = 0.0;
-    for (int y = -1; y <= 1; y++)
-    for (int x = -1; x <= 1; x++) z = max(z, pyramid.z[addressOf(mip, uv + vec2(x,y) * halfWidth)]);
-    vec3 nearest = center + normalize(scene.eyeTime.xyz - center) * (radius * 1.4);
-    vec4 q = scene.previous * vec4(nearest, 1);
-    return z + 0.000015 < q.z / q.w;
+    // Bound x/w, y/w and z/w for every point of the sphere, including off-axis projections.
+    vec4 c = scene.vp * vec4(center, 1);
+    float wMin = c.w - radius * length(rows[3].xyz);
+    if (wMin <= 1e-5) return false;
+    vec3 ndc = c.xyz / c.w;
+    vec3 extent;
+    for (int i = 0; i < 3; i++)
+        extent[i] = radius * length(rows[i].xyz - ndc[i] * rows[3].xyz) / wMin;
+    float nearest = ndc.z - extent.z;
+    if (nearest <= 0.0) return false;
+    vec2 lo = clamp((ndc.xy - extent.xy) * 0.5 + 0.5, 0.0, 1.0);
+    vec2 hi = clamp((ndc.xy + extent.xy) * 0.5 + 0.5, 0.0, 1.0);
+    uvec2 largest = uvec2(scene.size.xy) - 1u;
+    uvec2 a = min(uvec2(lo * scene.size.xy), largest);
+    uvec2 b = min(uvec2(hi * scene.size.xy), largest);
+    if (!enabled(F_HiZ))
+    {
+        // Exhaustive full-resolution test for small objects. Keep large rectangles conservatively.
+        if (any(greaterThan(b - a, uvec2(7)))) return false;
+        for (uint y = a.y; y <= b.y; y++)
+        for (uint x = a.x; x <= b.x; x++)
+            if (texelFetch(depthMap, ivec2(x,y), 0).r + 0.000001 >= nearest) return false;
+        return true;
+    }
+    uint mip = uint(findMSB(max(b.x-a.x, b.y-a.y)) + 1);
+    // The inclusive pixel rectangle spans at most two blocks on each axis.
+    float z = max(max(pyramid.z[addressOf(mip, lo)], pyramid.z[addressOf(mip, hi)]),
+                  max(pyramid.z[addressOf(mip, vec2(lo.x, hi.y))], pyramid.z[addressOf(mip, vec2(hi.x, lo.y))]));
+    return z + 0.000001 < nearest;
+}
+
+void mark(vec3 center, uint reason)
+{
+    if (!inspecting(F_FrustumCulling) && !inspecting(F_OcclusionCulling)) return;
+    ivec2 cell = ivec2(floor(center.xz - scene.eyeTime.xz + 128.0));
+    if (all(greaterThanEqual(cell,ivec2(0))) && all(lessThan(cell,ivec2(256))))
+        atomicMax(draws.values[DEBUG_MAP + uint(cell.x + cell.y * 256)],reason);
 }
 
 void main()
@@ -36,20 +60,28 @@ void main()
     vec3 center = obj.bounds.xyz;
     float r = obj.bounds.w;
     uint kind = uint(obj.shape.w);
+    bool cards = enabled(F_Impostor);
+    if (kind == 3u && !cards) kind = 2u;
     float dist = length(center - scene.eyeTime.xyz);
-    if (dist < 510.0 + r && (kind != 4u || dist < 22.0)) appendObject(kind + 6u, id);
+    uint phase = cmd.value.x;
+    if (phase != 2u && dist < 510.0 + r && (kind != 4u || dist < 22.0)) appendObject(kind + 6u, id);
+    bool occluder = kind == 0u || kind == 5u;
+    if ((phase == 1u && !occluder) || (phase == 2u && occluder)) return;
     if (kind == 4u && dist > 43.0) return;
-    if (kind == 2u && dist > 53.0) kind = 3u;
+    if (kind == 2u && cards && dist > 53.0) kind = 3u;
     mat4 planes = transpose(scene.vp);
+    if (enabled(F_FrustumCulling))
     for (int i = 0; i < 6; i++)
     {
         vec4 plane = i == 4 ? planes[2] : planes[3] + (i % 2 == 0 ? 1.0 : -1.0) * planes[i / 2];
-        if (dot(plane, vec4(center, 1)) < -r * length(plane.xyz)) return;
+        if (dot(plane, vec4(center, 1)) < -r * length(plane.xyz)) { mark(center, 2u); return; }
     }
-    if (kind != 0u && scene.counts.z > 0.0 && hidden(center, r))
+    if (phase == 2u && hidden(center, r, planes))
     {
-        atomicAdd(draws.values[97],1u);
+        mark(center, 3u);
+        atomicAdd(draws.values[105],1u);
         return;
     }
-    appendObject(kind, id);
+    mark(center, 1u);
+    appendObject(kind==0u && obj.shape.y>=2.0 ? 12u : kind, id);
 }

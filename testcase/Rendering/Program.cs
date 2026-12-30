@@ -16,6 +16,13 @@ if (args is ["--gallery", var directory])
     return;
 }
 
+if (args is ["--visibility"] or ["--visibility", _])
+{
+    Measure("Graph and feature settings", VisibilityCases.Graph);
+    Measure("Visibility and depth readback", () => VisibilityCases.Gpu(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--headland"] or ["--dlss"])
 {
     if (args[0] == "--headland") Measure("World streaming", CoastCases.Streaming);
@@ -30,6 +37,7 @@ if (args is ["--bathroom", var reference])
 }
 
 Measure("Render graph", Graph);
+Measure("Graph and feature settings", VisibilityCases.Graph);
 Measure("Queue, culling and picking", Queue);
 if (args is not ["--cpu"])
 {

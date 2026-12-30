@@ -1,36 +1,73 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
 using Silk.NET.Vulkan;
 using Toy3D.Rendering;
+using Toy3D.Scenes;
 
 namespace Toy3D.Vulkan;
 
 internal sealed unsafe partial class CoastRenderer
 {
-    private void ResetDraws(SceneFrame frame)
+    private CoastVisibility? _cpuVisibility;
+
+    private uint VertexCount(uint kind) => kind switch
+    {
+        0 => 32 * 32 * 6 + 4 * 32 * 6,
+        1 => 8 * 4 * 6,
+        2 => 7 * 8 * 6,
+        3 => 6,
+        4 => 24,
+        5 => (uint)_beacon.Length,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+    };
+
+    private void ResetDraws(SceneFrame frame, Matrix4x4 vp, Vector3 eye, StageData stage)
     {
         // Commands are pairs of VkDrawIndirectCommand and VkDrawMeshTasksIndirectCommandEXT, padded to 32 bytes.
-        ReadOnlySpan<uint> counts = [32 * 32 * 6 + 4 * 32 * 6, 8 * 4 * 6, 7 * 8 * 6, 6, 24, (uint)_beacon.Length];
         Span<uint> entries = stackalloc uint[CounterCount];
         entries.Clear();
-        entries[96] = (uint)_world.Items.Count;
-        entries[98] = (uint)frame.Instances.Length;
-        entries[99] = (uint)frame.Culled;
-        entries[100] = (uint)frame.Triangles;
-        for (int i = 0; i < 12; i++)
+        entries[104] = (uint)_world.Items.Count;
+        entries[106] = (uint)frame.Instances.Length;
+        entries[107] = (uint)frame.Culled;
+        entries[108] = (uint)frame.Triangles;
+        for (int i = 0; i < 13; i++)
         {
-            entries[i * 8] = counts[i % 6];
+            entries[i * 8] = VertexCount((uint)i % 6);
             entries[i * 8 + 5] = entries[i * 8 + 6] = 1;
         }
+        bool diagnostic = _debug is RenderFeature.FrustumCulling or RenderFeature.OcclusionCulling;
+        if (!_graph.Features.GpuDriven)
+        {
+            var coast = frame.Coast!;
+            _cpuVisibility ??= new();
+            _cpuVisibility.Build(_world.Items, vp, eye, coast.On(RenderFeature.FrustumCulling),
+                coast.On(RenderFeature.Impostor), diagnostic);
+            for (int i = 0; i < _cpuVisibility.Groups.Length; i++)
+            {
+                var instances = _cpuVisibility.Groups[i];
+                entries[i * 8 + 1] = (uint)instances.Count;
+                if (instances.Count != 0)
+                    Upload(3, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(instances)), stage, (256UL + (ulong)i * CoastTerrain.MaxObjects) * 4);
+            }
+            if (diagnostic) Upload(3, MemoryMarshal.AsBytes(_cpuVisibility.Map.AsSpan()), stage, DebugMapStart);
+        }
+        else if (diagnostic)
+            _vk.CmdFillBuffer(_cmd, _buffers[3].Buffer, _buffers[3].Offset + DebugMapStart, ParticleBinsStart - DebugMapStart, 0);
         fixed (uint* start = entries)
             _vk.CmdUpdateBuffer(_cmd, _buffers[3].Buffer, _buffers[3].Offset, (ulong)entries.Length * 4, start);
     }
 
-    private void Geometry(bool shadow, RenderSlot slot, SceneFrame frame, DrawObjects drawObjects)
+    private enum GeometryPass { All, Shadows, Occluders, Detail }
+
+    private void Geometry(GeometryPass pass, RenderSlot slot, SceneFrame frame, DrawObjects drawObjects)
     {
+        bool shadow = pass == GeometryPass.Shadows;
+        var load = pass == GeometryPass.Detail ? AttachmentLoadOp.Load : AttachmentLoadOp.Clear;
         var depthImage = _targets[shadow ? 14 : 12];
         var depth = new RenderingAttachmentInfo
         {
             SType = StructureType.RenderingAttachmentInfo, ImageView = depthImage.View, ImageLayout = ImageLayout.General,
-            LoadOp = AttachmentLoadOp.Clear, StoreOp = AttachmentStoreOp.Store,
+            LoadOp = load, StoreOp = AttachmentStoreOp.Store,
             ClearValue = new ClearValue { DepthStencil = new(1, 0) },
         };
         var colors = stackalloc RenderingAttachmentInfo[3];
@@ -38,7 +75,7 @@ internal sealed unsafe partial class CoastRenderer
             colors[i] = new()
             {
                 SType = StructureType.RenderingAttachmentInfo, ImageView = _targets[i == 2 ? 13 : 10 + i].View,
-                ImageLayout = ImageLayout.General, LoadOp = AttachmentLoadOp.Clear, StoreOp = AttachmentStoreOp.Store,
+                ImageLayout = ImageLayout.General, LoadOp = load, StoreOp = AttachmentStoreOp.Store,
             };
         var info = new RenderingInfo
         {
@@ -49,21 +86,31 @@ internal sealed unsafe partial class CoastRenderer
         for (uint layer = 0; layer < (shadow ? AtlasCount : 1); layer++)
         {
             Viewport(shadow ? new(ShadowSide, ShadowSide) : _size, (int)layer * ShadowSide);
-            for (uint kind = 0; kind < 6; kind++)
+            for (uint batch = 0; batch < (shadow ? 6 : 7); batch++)
             {
+                uint kind = batch % 6;
+                bool occluder = kind is (uint)CoastTerrain.Kind.Ground or (uint)CoastTerrain.Kind.Building;
+                if ((pass == GeometryPass.Detail && occluder) || (pass == GeometryPass.Occluders && !occluder)) continue;
                 bool mesh = !shadow && kind == (int)CoastTerrain.Kind.Grass && MeshActive;
-                bool coarse = !shadow && RateActive && kind == (int)CoastTerrain.Kind.Impostor;
+                bool coarse = batch == 6 && RateActive;
                 var pipeline = Program(shadow ? "Shadow" : mesh ? "Meadow" : coarse ? "Coarse" : "Geometry");
                 _vk.CmdBindPipeline(_cmd, PipelineBindPoint.Graphics, pipeline);
-                uint group = kind + (shadow ? 6u : 0u);
+                uint group = batch == 6 ? 12u : kind + (shadow ? 6u : 0u);
                 Push(kind, layer, group);
                 var buffer = _buffers[3];
                 ulong offset = buffer.Offset + group * 32;
-                if (mesh) _mesh!.CmdDrawMeshTasksIndirect(_cmd, buffer.Buffer, offset + 16, 1, 12);
+                if (!_graph.Features.GpuDriven)
+                {
+                    uint count = (uint)_cpuVisibility!.Groups[group].Count;
+                    if (count == 0) continue;
+                    if (mesh) _mesh!.CmdDrawMeshTask(_cmd, count, 1, 1);
+                    else _vk.CmdDraw(_cmd, VertexCount(kind), count, 0, 0);
+                }
+                else if (mesh) _mesh!.CmdDrawMeshTasksIndirect(_cmd, buffer.Buffer, offset + 16, 1, 12);
                 else _vk.CmdDrawIndirect(_cmd, buffer.Buffer, offset, 1, 16);
                 Draws++;
             }
-            if (frame.Batches.Count > 0)
+            if (pass != GeometryPass.Detail && frame.Batches.Count > 0)
             {
                 _vk.CmdBindPipeline(_cmd, PipelineBindPoint.Graphics, Program(shadow ? "ObjectShadow" : "SceneObject"));
                 Push(0, layer);

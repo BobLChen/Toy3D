@@ -11,10 +11,11 @@ public enum Weather { Clear, Rain, Snow }
 public enum Reconstruction { Native, TAA, TAAU, DLSS }
 
 [EngineType("Coast")]
-public sealed class Coast : ScriptComponent
+public sealed partial class Coast : ScriptComponent
 {
     [EngineProperty] public int Seed { get; set; } = 87;
     [EngineProperty] public CoastView View { get; set; }
+    [EngineProperty(Minimum = 0, Maximum = 16)] public int DepthMip { get; set; } = 4;
     [EngineProperty] public bool MeshShading { get; set; } = true;
     [EngineProperty] public bool VariableRate { get; set; } = true;
     [EngineProperty] public bool OcclusionCulling { get; set; } = true;

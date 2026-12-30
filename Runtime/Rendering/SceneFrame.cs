@@ -156,7 +156,7 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
     private void Add(Guid node, MeshRenderer renderer, Matrix4x4 model, MeshData mesh, int index)
     {
         var bounds = mesh.Bounds[index].Transform(model);
-        bool visible = Camera.Frustum.Intersects(bounds);
+        bool visible = Coast?.On(RenderFeature.FrustumCulling) == false || Camera.Frustum.Intersects(bounds);
         if (!visible && Trace == null && Coast?.Rays != true) { Culled++; return; }
         var part = mesh.Parts[index];
         var material = renderer.Material;

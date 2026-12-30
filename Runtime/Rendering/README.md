@@ -24,12 +24,27 @@
 
 [Windward Headland](../../Examples/Headland/README.md) 在场景中启用 [Coast 组件](../../Scene/Coast.cs)。[CoastRenderer](../Vulkan/CoastRenderer.cs) 编译 Render Graph，按依赖调度场景上传、几何展开、材质页烘焙、剔除、级联阴影、G-buffer、Hi-Z、天空、光线查询、延迟光照、屏幕空间效果、海面、大气、粒子、曝光、重建、泛光和合成。各通道由同一图形与计算队列执行，跨通道用同步屏障保护。阴影与天空使用独立分辨率。分辨率、输出格式或分配策略变更会重建视图资源。
 
+### 渲染功能检查
+
+[实施与验收](PLAN.md) 按技术记录证据。选择带 Coast 的节点，在 Inspector 的 Rendering 中用左侧开关控制功能。每行的 Debug 切换对应视图，Exit debug 返回主画面。可以通过 `Coast.SetFeature(RenderFeature.HiZ, false)` 单独关闭功能，`Coast.DebugFeature` 选择诊断项目。禁用列表和调试视图随场景保存。旧场景的空列表保留原始配置。
+
+[CoastGraph](../Vulkan/CoastGraph.cs) 从最终显示输出和设备绑定操作反向收集依赖，按所需计算、光栅和传输阶段同步。关闭 Render Graph 后按固定顺序执行海岬通道，使用完整屏障并保留独立的照明和水面图。启用渲染图且无需光追时，两者在不同阶段使用同一张图。VSM 关闭时只保留 1×1 描述符占位图。更改共享图像绑定前等待使用中的帧槽。
+
+| 视图 | 解读 |
+| --- | --- |
+| Render Graph | 行依赖青色列，顺序见通道记录。对角线绿色为图形、蓝色为计算、橙色为传输，固定顺序用灰色 |
+| Deferred | 左上为底色，右上为法线，左下为粗糙度和金属度，右下为速度和深度。关闭延迟光照后，片元直接着色，左上显示光照结果，太阳阴影用光栅回退 |
+| GPU driven | 对数长度代表各批次实例数。前 6 行为相机，中间 6 行为阴影，末行为远地形。关闭后 CPU 构建列表并直接绘制，跳过依赖 GPU 间接命令的遮挡剔除 |
+| Hi-Z | Depth Mip 选择层级。关闭后显示原始深度，剔除只对不超过 8×8 的像素区域逐点测试 |
+| Frustum / Occlusion | 相机周围 256 米俯视图，白色表示相机，绿色为保留，红色为视锥外，橙色为被遮挡。每米显示优先级最高的结果 |
+| Mesh Shader / VRS | 绿色表示实际走 Mesh Shader 的草簇或 2×2 着色的远地形。设备能力不足时回到顶点着色或正常着色率 |
+
 ### 世界和绘制
 
 - [CoastTerrain](CoastTerrain.cs) 以 16 米区块开始，围绕相机维护 7 层 Geometry Clipmap。内层 8×8 页，外层每圈 48 页，最多 352 页。每页存 33×33 个高度、梯度和材质混合样本。重复边界和侧边裙带遮挡 LOD 裂缝。每 128 米移动浮动原点，CPU 侧保留世界坐标。
 - 虚拟纹理按层级和世界区块查询环形页表。物理页槽可重用，移动时只上传缺失页。[bake.comp.glsl](../../resources/coast/bake.comp.glsl) 在 GPU 运行时为新页合成草地和小径。当前用途是地形高度与材质，数据存储在分页缓冲区中。没有通用磁盘纹理反馈、缺页中断或硬件稀疏驻留。
 - PCG 根据种子、坡度和高度放置松树、草簇和岩石。[BeaconMesh](BeaconMesh.cs) 生成灯塔、房屋和围栏。PVS 在首次进入 8 米观察格时估算被地形遮挡的植被区块，缓存最近使用的最多 64 个格。地形采样采用近似判断，可在 Inspector 中关闭 PVS。
-- [cull.comp.glsl](../../resources/coast/cull.comp.glsl) 做视锥剔除、上一帧 Hi-Z 遮挡测试和远树 LOD 选择，生成间接绘制命令。近树使用几何，远树使用相机朝向的 Billboard Impostor。支持时远树走 2×2 VRS，草地走 [Mesh Shader](../../resources/coast/meadow.mesh.glsl)。普通顶点路径复用相同的生成函数。
+- [cull.comp.glsl](../../resources/coast/cull.comp.glsl) 做视锥剔除、当前帧 Hi-Z 遮挡测试和远树 LOD 选择，生成间接绘制命令。先绘制地形、建筑和场景物体，按覆盖区域的最大深度剔除细节，再补画并重建最终深度链。近树使用几何，远树使用相机朝向的 Billboard Impostor。关闭 Billboard 后卡片朝向固定，关闭 Impostor 改用几何。支持时地形第 2 级起使用 2×2 VRS，草地走 [Mesh Shader](../../resources/coast/meadow.mesh.glsl)。普通顶点路径复用相同的生成函数。
 - Editor 新增的网格使用 [CoastObject](../../resources/coastObject.shader)，复用网格、实例、贴图和采样器，进入级联阴影和 G-buffer。当前使用固定粗糙度和透明度裁剪。自定义前向 Shader 要在普通三维场景执行。程序化地形、树和草通过组件调节，不单独创建层级节点。
 
 ### 光照和海洋

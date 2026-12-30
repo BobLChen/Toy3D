@@ -95,6 +95,7 @@ internal sealed partial class StudioInspector : StudioPanel
                 Camera => "Camera", Transform => "Move", MeshRenderer => "Renderer", MeshFilter => "Scene", _ => "Bolt",
             }, actions);
             Describe(group, parts);
+            if (part is Coast coast && parts.Length == 1) Rendering(body, coast);
             if (part is Camera camera && nodes.Length == 1)
                 group.Children.Add(ActionButton(Studio.World.Settings.MainCamera == camera ? "Main camera" : "Set as main camera",
                     () => Studio.Edit(world => world.Settings.MainCamera = camera), "Camera"));
@@ -107,6 +108,15 @@ internal sealed partial class StudioInspector : StudioPanel
         Offer<Camera>();
         Offer<DirectionalLight>();
         Offer<Spin>();
+        if (nodes.Length == 1)
+        {
+            Offer<Coast>();
+            Offer<CoastLighting>();
+            Offer<CoastFilm>();
+            Offer<CoastEffects>();
+            Offer<Ocean>();
+            Offer<SunAndSky>();
+        }
         Menu(add, items);
         add.IsEnabled = items.Count != 0;
         add.Margin = new Thickness(12, 0, 12, 12);
@@ -150,6 +160,7 @@ internal sealed partial class StudioInspector : StudioPanel
         foreach (var property in Studio.World.Schema.Types.Get(instance.GetType()).InspectorProperties)
         {
             if (instance is Transform && property.Name == "Enabled" || property.Name == "Keywords") continue;
+            if (instance is Coast && targets.Length == 1 && property.Name is "MeshShading" or "VariableRate" or "OcclusionCulling" or "Foliage" or "Grass") continue;
             if (instance is MeshFilter { Shape: not Primitive.Imported } && property.Name is "Mesh" or "Submesh") continue;
             var value = property.GetValue(instance);
             var title = property.Name switch

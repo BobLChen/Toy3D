@@ -21,11 +21,12 @@ internal sealed unsafe partial class CoastRenderer
             _rayWarning = true;
             Console.WriteLine("[Coast] No ray query support. Using PCSS/GTAO for requested ray effects.");
         }
-        if (_rays != null && (!enabled || _worldChanged || !_rays.Matches(frame.TraceObjects)))
+        bool replace = _rays != null && (!enabled || _worldChanged || !_rays.Matches(frame.TraceObjects));
+        if (replace || (_initialized && enabled && _rays == null))
         {
             // Finish readers before replacing the scene's descriptor set and acceleration structures.
             waitForSlots();
-            _rays.Dispose();
+            _rays?.Dispose();
             _rays = null;
         }
         if (!enabled || _rays != null)

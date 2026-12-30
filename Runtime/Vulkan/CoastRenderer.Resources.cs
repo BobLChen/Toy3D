@@ -14,6 +14,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
     private const int ShadowSide = 1024, WaveSide = 128;
     private const int AtlasCount = 3;
     private const int FirstTexture = 10, FirstStorage = 15, BindingCount = 23;
+    private const ImageUsageFlags StorageUsage = StorageBit | SampledBit | TransferDstBit | TransferSrcBit;
     private const Format Hdr = Format.R16G16B16A16Sfloat;
     private const Format Depth = Format.D32Sfloat;
     private readonly VulkanContext _context;
@@ -21,6 +22,10 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
     private readonly Device _device;
     private readonly Format _output;
     private readonly Extent2D _display, _size;
+    private readonly DepthLevel[] _pyramid;
+    internal BufferSlice DepthChain => _buffers[5];
+    internal BufferSlice DrawCommands => _buffers[3];
+    internal ImageTarget SceneDepth => _targets[12];
     private readonly BufferPool _pool;
     private readonly BufferPool _readback;
     private readonly Dictionary<RenderSlot, BufferSlice> _counters = [];
@@ -53,13 +58,15 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
     public bool RateActive { get; private set; }
     public int Pages => _world.Resident;
 
-    public CoastRenderer(VulkanContext context, Format format, Extent2D display, Extent2D size, AllocationStrategy strategy)
+    public CoastRenderer(VulkanContext context, Format format, Extent2D display, Extent2D size, AllocationStrategy strategy, CoastFrame frame)
     {
+        _graph = CoastGraph.Get(CoastFeatures.From(frame, context.SupportsPathTracing));
         _context = context;
         _vk = context.Api;
         _device = context.Device;
         _display = display;
         _size = size;
+        _pyramid = DepthLevel.Layout(size.Width, size.Height);
         _output = format;
         if (!context.SupportsCompute) throw new NotSupportedException("Coast requires a graphics queue with compute.");
         _pool = context.CreateBufferPool(4 * 1024 * 1024, BufferUsageFlags.StorageBufferBit |
@@ -68,7 +75,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         try
         {
             _readback = context.CreateBufferPool(4096, BufferUsageFlags.TransferDstBit, BufferAccess.Readback, strategy);
-            if (context.SupportsMeshShading && _vk.TryGetDeviceExtension(context.Instance, _device, out ExtMeshShader mesh))
+            if (SupportsMeadow() && _vk.TryGetDeviceExtension(context.Instance, _device, out ExtMeshShader mesh))
                 _mesh = mesh;
             _vrs = HasRate2x2();
             Allocate();
@@ -82,6 +89,19 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
     public bool Matches(Format format, Extent2D display, Extent2D size, AllocationStrategy strategy) =>
         format == _output && _pool.Strategy == strategy && display.Width == _display.Width &&
         display.Height == _display.Height && size.Width == _size.Width && size.Height == _size.Height;
+
+    private bool SupportsMeadow()
+    {
+        if (!_context.SupportsMeshShading) return false;
+        var mesh = new PhysicalDeviceMeshShaderPropertiesEXT { SType = StructureType.PhysicalDeviceMeshShaderPropertiesExt };
+        var properties = new PhysicalDeviceProperties2 { SType = StructureType.PhysicalDeviceProperties2, PNext = &mesh };
+        _vk.GetPhysicalDeviceProperties2(_context.PhysicalDevice, &properties);
+        // There are 64 inner tiles with at most 305 grass clusters each.
+        const uint maxClusters = 64 * 305;
+        return mesh.MaxMeshWorkGroupCount[0] >= maxClusters && mesh.MaxMeshWorkGroupTotalCount >= maxClusters &&
+            mesh.MaxMeshWorkGroupSize[0] >= 8 && mesh.MaxMeshWorkGroupInvocations >= 8 &&
+            mesh.MaxMeshOutputVertices >= 24 && mesh.MaxMeshOutputPrimitives >= 8 && mesh.MaxMeshOutputComponents >= 20;
+    }
 
     private bool HasRate2x2()
     {
@@ -114,27 +134,27 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         Buffer(3, ParticleBinsStart + Math.Max(4UL * CoastTerrain.MaxObjects,
             97UL * 4 * ((_size.Width + 15) / 16) * ((_size.Height + 15) / 16)));
         Buffer(4, (ulong)(_beacon.Length * sizeof(BeaconMesh.Point)));
-        Buffer(5, checked(8UL * _size.Width * _size.Height + 4096));
+        Buffer(5, _pyramid[^1].End * 4UL);
         Buffer(6, WaveSide * WaveSide * 16);
         Buffer(7, 16 * (131072UL + 2UL * ((_display.Width + 3) / 4) * ((_display.Height + 3) / 4)));
         Buffer(8, 512 * 1024);
         Buffer(9, 4096);
         const ImageUsageFlags color = ImageUsageFlags.ColorAttachmentBit | SampledBit;
         const ImageUsageFlags depth = DepthStencilAttachmentBit | SampledBit;
-        const ImageUsageFlags storage = StorageBit | SampledBit | TransferDstBit | TransferSrcBit;
         Image(10, _size, Hdr, color);
         Image(11, _size, Hdr, color);
-        Image(12, _size, Depth, depth);
+        Image(12, _size, Depth, depth | TransferSrcBit);
         Image(13, _size, Format.R16G16Sfloat, color);
         Image(14, new(ShadowSide * AtlasCount, ShadowSide), Depth, depth);
-        Image(15, _size, Hdr, storage);
-        Image(16, _size, Hdr, storage);
-        Image(17, _display, Hdr, storage);
-        Image(18, _display, Hdr, storage);
-        Image(19, new(ShadowSide * AtlasCount, ShadowSide), Format.R32G32Sfloat, storage);
-        Image(20, new(256, 128), Hdr, storage);
-        Image(21, _size, Hdr, storage);
-        Image(22, _size, Hdr, storage);
+        Image(15, _size, Hdr, StorageUsage);
+        Image(16, _size, Hdr, StorageUsage);
+        Image(17, _display, Hdr, StorageUsage);
+        Image(18, _display, Hdr, StorageUsage);
+        Image(19, MomentSize(_graph), Format.R32G32Sfloat, StorageUsage);
+        Image(20, new(256, 128), Hdr, StorageUsage);
+        if (_graph.ReuseLighting) _targets[21] = _targets[15];
+        else Image(21, _size, Hdr, StorageUsage);
+        Image(22, _size, Hdr, StorageUsage);
 
         void Buffer(int binding, ulong bytes)
         {
@@ -146,6 +166,45 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
             var target = new ImageTarget(_context, extent, format, 1, format == Depth, usage);
             _targets[binding] = target;
             ImageBytes += target.Bytes;
+        }
+    }
+
+    private static Extent2D MomentSize(CoastGraph graph) =>
+        graph.Features.Variance ? new(ShadowSide * AtlasCount, ShadowSide) : new(1, 1);
+
+    private void Configure(CoastGraph graph, Action waitForSlots)
+    {
+        bool moments = graph.Features.Variance != _graph.Features.Variance;
+        bool water = graph.ReuseLighting != _graph.ReuseLighting;
+        if (moments || water)
+        {
+            // The descriptor set is shared. No readers may remain when an image or binding changes.
+            waitForSlots();
+            if (moments) Replace(19, new(_context, MomentSize(graph), Format.R32G32Sfloat, 1, false, StorageUsage));
+            if (water) Replace(21, graph.ReuseLighting ? _targets[15] : new(_context, _size, Hdr, 1, false, StorageUsage));
+            Barrier();
+        }
+        _graph = graph;
+
+        void Replace(int binding, ImageTarget image)
+        {
+            var previous = _targets[binding];
+            _targets[binding] = image;
+            if (image != _targets[15])
+            {
+                ImageBytes += image.Bytes;
+                InitializeImage(image);
+            }
+            var info = new DescriptorImageInfo(default, image.View, ImageLayout.General);
+            var write = new WriteDescriptorSet
+            {
+                SType = StructureType.WriteDescriptorSet, DstSet = _set, DstBinding = (uint)binding,
+                DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, PImageInfo = &info,
+            };
+            _vk.UpdateDescriptorSets(_device, 1, &write, 0, null);
+            if (previous == _targets[15]) return;
+            ImageBytes -= previous.Bytes;
+            previous.Dispose();
         }
     }
 
@@ -241,15 +300,17 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
 
     private Pipeline Program(string name)
     {
-        if (_programs.TryGetValue(name, out var pipeline)) return pipeline;
+        bool forward = !_graph.Features.Deferred && name is "Geometry" or "Coarse" or "Meadow" or "SceneObject";
+        string key = forward ? "Forward." + name : name;
+        if (_programs.TryGetValue(key, out var pipeline)) return pipeline;
         string stem = Path.Combine(AppContext.BaseDirectory, "resources", "coast");
         Format[] gbuffer = [Hdr, Hdr, Format.R16G16Sfloat];
         pipeline = name switch
         {
-            "Geometry" or "Coarse" or "Meadow" => VulkanPipeline.CreateGenerated(_context, ShaderVariant.Load(stem),
+            "Geometry" or "Coarse" or "Meadow" => VulkanPipeline.CreateGenerated(_context, ShaderVariant.Load(stem, forward ? ["FORWARD"] : []),
                 gbuffer, _layout, Depth, name == "Coarse", name == "Meadow" ? Kernel("meadow.mesh") : default),
             "SceneObject" or "ObjectShadow" => VulkanPipeline.CreateGenerated(_context,
-                ShaderVariant.Load(stem + "Object", name == "ObjectShadow" ? ["SHADOW"] : []),
+                ShaderVariant.Load(stem + "Object", name == "ObjectShadow" ? ["SHADOW"] : forward ? ["FORWARD"] : []),
                 name == "ObjectShadow" ? [] : gbuffer, _layout, Depth, sceneMesh: true),
             "Shadow" => VulkanPipeline.CreateGenerated(_context, ShaderVariant.Load(stem, ["SHADOW"]),
                 [], _layout, Depth),
@@ -257,7 +318,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
                 [_output], _layout, Format.Undefined),
             _ => VulkanPipeline.Compute(_context, _layout, Kernel(name + ".comp")),
         };
-        _programs.Add(name, pipeline);
+        _programs.Add(key, pipeline);
         return pipeline;
     }
 
@@ -271,6 +332,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         if (_materialLayout.Handle != 0) _vk.DestroyDescriptorSetLayout(_device, _materialLayout, null);
         if (_setLayout.Handle != 0) _vk.DestroyDescriptorSetLayout(_device, _setLayout, null);
         if (_sampler.Handle != 0) _vk.DestroySampler(_device, _sampler, null);
+        if (_targets[21] == _targets[15]) _targets[21] = null!;
         foreach (var target in _targets) target?.Dispose();
         foreach (var slice in _buffers) if (slice.Size > 0) _pool.Retire(slice, 0);
         _pool.Collect(0);

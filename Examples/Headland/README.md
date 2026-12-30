@@ -39,6 +39,8 @@ dotnet run -c Release -- --project $scene
 
 ### 在 Editor 里调参
 
+选中 **Windward Headland**，在 **Rendering** 中切换功能并点击对应的 **Debug** 查看诊断图。各视图颜色和回退行为见[渲染功能检查](../../Runtime/Rendering/README.md#渲染功能检查)。
+
 | 层级节点 | Inspector 参数 |
 | --- | --- |
 | Overlook | 调景深的光圈半径和对焦距离。在 Game 看主相机效果，Scene 可独立导航 |

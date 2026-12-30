@@ -2,7 +2,7 @@ Shader "Toy3D/CoastObject"
 {
     Pass "Deferred"
     {
-        #pragma multi_compile _ SHADOW
+        #pragma multi_compile _ SHADOW FORWARD
 
         Vertex
         {
@@ -39,6 +39,9 @@ Shader "Toy3D/CoastObject"
         Fragment
         {
             #include "coast/common.glsl"
+        #ifdef FORWARD
+            #include "coast/material.glsl"
+        #endif
             layout(location = 0) in vec3 point;
             layout(location = 1) in vec3 direction;
             layout(location = 2) in vec2 texcoord;
@@ -56,6 +59,9 @@ Shader "Toy3D/CoastObject"
             #ifndef SHADOW
                 base = vec4(sampleColor.rgb,0.55);
                 orientation = vec4(normalize(direction),0);
+            #ifdef FORWARD
+                base.rgb = forwardLight(point,base,orientation);
+            #endif
                 motion = velocity(point,gl_FragCoord.xy/scene.size.xy);
             #endif
             }

@@ -5,6 +5,8 @@ using Microsoft.Win32.SafeHandles;
 using RuntimeProfiling;
 using Silk.NET.Vulkan;
 using Toy3D.Editor.ViewModels;
+using Toy3D.Rendering;
+using Toy3D.Scenes;
 using Toy3D.Vulkan;
 
 namespace Toy3D.Editor.Viewport;
@@ -28,6 +30,7 @@ internal sealed class ScenePresenter : IAsyncDisposable
     private ICompositionImportedGpuSemaphore? _rendered;
     private ICompositionImportedGpuSemaphore? _released;
     private PixelSize _size;
+    private CoastStatus? _previousStatus;
 
     public ScenePresenter(ICompositionGpuInterop interop, CompositionDrawingSurface surface, Workspace workspace)
     {
@@ -78,19 +81,26 @@ internal sealed class ScenePresenter : IAsyncDisposable
         {
             _studio.Build((float)size.Width / size.Height);
             _scene!.Render(_studio.Frame, size.Width, size.Height);
-            if (!_workspace.Animating && !_scene.Accumulating || _scene.FramesPresented % 15 == 1)
+            if (_previousStatus != _scene.ActiveCoast || !_workspace.Animating && !_scene.Accumulating || _scene.FramesPresented % 15 == 1)
             {
+                _previousStatus = _scene.ActiveCoast;
                 var stats = _scene.Statistics;
                 var gpu = stats.GpuMilliseconds is { } ms ? $"{ms:F2} ms" : "—";
                 var mode = _scene.TraceSamples > 0 ? $"RT · {_scene.TraceSamples} spp" :
                     _studio.World.Settings.PathTracing && !_scene.SupportsPathTracing ? "RT unavailable" : $"{stats.DrawCalls} draws";
-                if (_scene.ResidentPages > 0)
+                if (_previousStatus is { } status)
                 {
-                    var film = _studio.World.Nodes.Select(n => n.Get<Toy3D.Scenes.CoastFilm>()).FirstOrDefault(f => f?.Enabled == true);
-                    var resolve = film?.Reconstruction.ToString() ?? "TAA";
-                    if (resolve == "DLSS" && !_scene.DlssActive) resolve = "TAAU fallback";
-                    string ray = _scene.RayTriangles > 0 ? "RT · " : "";
-                    mode = $"{ray}{resolve}{(film?.FrameGeneration == true ? " + FG" : "")} · {stats.Instances:N0} visible";
+                    var resolve = status.Requested == status.Active ? status.Active.ToString() : $"{status.Active} fallback";
+                    string path = (status.Deferred ? "" : "Forward · ") + (status.GpuDriven ? "" : "CPU draws · ") +
+                        (status.HardwareRays ? "RT · " : "");
+                    string debug = status.Debug switch
+                    {
+                        RenderFeature.None => "",
+                        RenderFeature.MeshShader when !status.MeshShader => "Vertex fallback · ",
+                        RenderFeature.VRS when !status.VariableRate => "1×1 fallback · ",
+                        _ => $"{status.Debug} · ",
+                    };
+                    mode = $"{debug}{path}{resolve}{(status.FrameGeneration ? " + FG" : "")} · {stats.Instances:N0} visible";
                 }
                 _workspace.Metrics = $"{mode}   ·   {stats.Triangles:N0} tris   ·   " +
                     $"{(stats.BufferCapacity + stats.ImageBytes) / 1048576.0:F1} MB   ·   GPU {gpu}";

@@ -86,6 +86,20 @@ void main()
     }
     albedoRoughness = vec4(albedo,roughness);
     normalMetal = vec4(n,metal);
+#ifdef FORWARD
+    albedoRoughness.rgb = forwardLight(p,albedoRoughness,normalMetal);
+#endif
+    bool mesh = kind==4 && (scene.diagnostic.z&1u)!=0u;
+    bool coarse = cmd.value.z==12u && (scene.diagnostic.z&2u)!=0u;
+    if (inspecting(F_MeshShader) || inspecting(F_VRS) || inspecting(F_Grass) || inspecting(F_Foliage) ||
+        inspecting(F_Impostor) || inspecting(F_Billboard))
+    {
+        bool selected = inspecting(F_MeshShader) ? mesh : inspecting(F_VRS) ? coarse :
+            inspecting(F_Grass) ? kind==4 : inspecting(F_Foliage) ? (kind==2||kind==3) :
+            kind==3 && (!inspecting(F_Billboard) || enabled(F_Billboard));
+        albedoRoughness.rgb = selected ? (inspecting(F_Billboard) ? vec3(aux.xy,0.15) : vec3(0.12,0.95,0.49)) :
+            vec3(0.04+0.12*saturate(n.y));
+    }
     motion = velocity(kind==4 ? p + vec3(aux.z,0,aux.w) : p,gl_FragCoord.xy / scene.size.xy);
 #endif
 }

@@ -6,7 +6,9 @@
 
 [EditorTools](EditorTools/EditorToolSmokeTest.cs) 使用真实的 Editor 窗口和临时脚本目录，检查从菜单新建 C# 工具、更新按钮及回调、修改子目录中的辅助类、错误恢复、保留输入值、浮动、重新停靠和删除。运行 `dotnet run --project Editor -c Debug -- --smoke-test --tools`，需要 Vulkan 1.4 设备。
 
-[Rendering](Rendering/Program.cs) 用 `dotnet run --project testcase/Rendering -c Debug` 检查渲染图、1,001 个对象的剔除和批处理、三角面拾取、Vulkan 浮点目标的像素、深度、纹理热更新、分配算法切换、变体预热与资源回收。加 `-- --cpu` 只执行前两组。窗口缩放测试使用 `dotnet run -c Debug -- --demo --profile-frames 60 --exercise`。
+[Rendering](Rendering/Program.cs) 用 `dotnet run --project testcase/Rendering -c Debug` 检查渲染图、1,001 个对象的剔除和批处理、三角面拾取、Vulkan 浮点目标的像素、深度、纹理热更新、分配算法切换、变体预热与资源回收。加 `-- --cpu` 只执行 CPU 检查。窗口缩放测试使用 `dotnet run -c Debug -- --demo --profile-frames 60 --exercise`。
+
+[VisibilityCases](Rendering/VisibilityCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --visibility` 检查图调度、开关序列化、实际深度和间接命令。可在参数末尾附加一个新的空目录，导出诊断图。用 `dotnet run --project Editor -c Release -- --project (Resolve-Path Examples/Headland).Path --smoke-test` 验证 Inspector、撤销、缩放与播放。
 
 [GraphicsCases](Assets/GraphicsCases.cs) 随 Assets 组运行。覆盖 PNG/JPEG、非二次幂及单像素边长、线性和 sRGB Mip、glTF/GLB、交错数据、三种索引宽度、子网格、贴图、采样器、依赖和损坏文件。
 

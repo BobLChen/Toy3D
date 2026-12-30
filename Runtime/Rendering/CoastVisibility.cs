@@ -1,0 +1,50 @@
+using System.Numerics;
+using static Toy3D.Rendering.CoastTerrain;
+
+namespace Toy3D.Rendering;
+
+/// <summary>Direct-draw fallback. Uses the same local coordinates, group IDs and frustum as the compute pass.</summary>
+internal sealed class CoastVisibility
+{
+    public List<uint>[] Groups { get; } = Enumerable.Range(0, 13).Select(_ => new List<uint>()).ToArray();
+    public uint[] Map { get; } = new uint[256 * 256];
+
+    public static bool Intersects(Matrix4x4 m, Vector3 center, float radius)
+    {
+        var x = new Vector4(m.M11, m.M21, m.M31, m.M41);
+        var y = new Vector4(m.M12, m.M22, m.M32, m.M42);
+        var z = new Vector4(m.M13, m.M23, m.M33, m.M43);
+        var w = new Vector4(m.M14, m.M24, m.M34, m.M44);
+        return Inside(w + x) && Inside(w - x) && Inside(w + y) && Inside(w - y) && Inside(z) && Inside(w - z);
+
+        bool Inside(Vector4 p) =>
+            Vector4.Dot(p, new(center, 1)) >= -radius * new Vector3(p.X, p.Y, p.Z).Length();
+    }
+
+    public void Build(IReadOnlyList<Item> items, Matrix4x4 vp, Vector3 eye, bool frustum, bool impostors, bool diagnostic)
+    {
+        foreach (var group in Groups) group.Clear();
+        if (diagnostic) Array.Clear(Map);
+        for (int i = 0; i < items.Count; i++)
+        {
+            var instance = items[i];
+            var b = instance.Bounds;
+            var center = new Vector3(b.X, b.Y, b.Z);
+            var kind = (Kind)instance.Shape.W;
+            if (kind == Kind.Impostor && !impostors) kind = Kind.Pine;
+            float distance = Vector3.Distance(eye, center);
+            if (distance < 510 + b.W && (kind != Kind.Grass || distance < 22)) Groups[6 + (int)kind].Add((uint)i);
+            if (kind == Kind.Grass && distance > 43) continue;
+            if (kind == Kind.Pine && impostors && distance > 53) kind = Kind.Impostor;
+            bool visible = !frustum || Intersects(vp, center, b.W);
+            int group = kind == Kind.Ground && instance.Shape.Y >= 2 ? 12 : (int)kind;
+            if (visible) Groups[group].Add((uint)i);
+            if (!diagnostic) continue;
+            int x = (int)MathF.Floor(center.X - eye.X + 128);
+            int z = (int)MathF.Floor(center.Z - eye.Z + 128);
+            if ((uint)x >= 256 || (uint)z >= 256) continue;
+            int cell = x + 256 * z;
+            Map[cell] = Math.Max(Map[cell], visible ? 1u : 2u);
+        }
+    }
+}

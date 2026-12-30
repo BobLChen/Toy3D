@@ -19,7 +19,12 @@ layout(std430, binding = 0) readonly buffer Parameters
     vec4 wind;
     vec4 fx;
     vec4 counts;
+    uvec4 disabled;
+    uvec4 diagnostic;
+    uvec4 passes[32];
 } scene;
+
+#include "features.glsl"
 
 layout(push_constant) uniform Dispatch { uvec4 value; } cmd;
 struct Item { vec4 bounds; vec4 shape; vec4 color; };
@@ -30,6 +35,7 @@ layout(std430, binding = 2) buffer Pages { vec4 texels[]; } pages;
 #else
 layout(std430, binding = 2) readonly buffer Pages { vec4 texels[]; } pages;
 #endif
+const uint DEBUG_MAP = 256u + 12u*65536u + 352u;
 const uint PAGE_TEXELS = 33u*33u;
 const uint ATLAS_TEXELS = PAGE_TEXELS*352u;
 const uint PAGE_TABLE = 2u*ATLAS_TEXELS;
@@ -141,7 +147,9 @@ uint addressOf(uint mip, vec2 uv)
         start += size.x * size.y;
         size = (size + 1u) / 2u;
     }
-    uvec2 p = min(uvec2(clamp(uv, 0.0, 1.0) * vec2(size)), size - 1u);
+    // A mip texel covers 2^mip base pixels even when the last block is incomplete.
+    uvec2 pixel = min(uvec2(clamp(uv, 0.0, 1.0) * scene.size.xy), uvec2(scene.size.xy) - 1u);
+    uvec2 p = pixel >> min(mip, 31u);
     return start + p.x + p.y * size.x;
 }
 

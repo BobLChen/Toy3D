@@ -14,7 +14,7 @@ bool march(vec3 start, vec3 dir, float thickness, out ivec2 hit)
         if (any(lessThanEqual(uv,vec2(0))) || any(greaterThanEqual(uv,vec2(1)))) return false;
         float z = clip.z/clip.w;
         uint level = uint(clamp(log2(stride*scene.size.y/clip.w),0.0,5.0));
-        float coarseDepth = pyramid.z[addressOf(level,uv)];
+        float coarseDepth = enabled(F_HiZ) ? pyramid.z[addressOf(level,uv)] : 1.0;
         if (z >= coarseDepth || z >= readZ(uv))
         {
             float low=previous, high=t;

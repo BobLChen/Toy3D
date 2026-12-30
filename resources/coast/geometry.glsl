@@ -101,7 +101,9 @@ VertexData geometry(Item item, uint kind, uint index)
     }
     else if (kind == 3u)
     {
-        vec3 facing = normalize(vec3(scene.eyeTime.x - p.x,0.001,scene.eyeTime.z - p.z));
+        vec2 axis = scene.eyeTime.xz - p.xz;
+        vec3 facing = dot(axis,axis) > 1e-8 ? normalize(vec3(axis.x,0,axis.y)) : vec3(0,0,1);
+        if (!enabled(F_Billboard)) facing = vec3(sin(item.shape.y),0,cos(item.shape.y));
         vec3 right = vec3(facing.z,0,-facing.x);
         p += scale * ((q.x - 0.5) * 0.49 * right + vec3(0,q.y - 0.5,0));
         n = normalize(facing * 0.7 + right * (q.x - 0.5) * 2.0 + vec3(0,0.45,0));

@@ -104,6 +104,22 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
     private async Task CoastPreview(StudioSession studio, StudioInspector inspector)
     {
         var original = studio.World.Serialize();
+        Coast Landscape() => studio.World.Nodes.Select(n => n.Get<Coast>()).Single(c => c != null)!;
+        studio.Select(Landscape().Node.Id);
+        await Task.Delay(180);
+        var debug = inspector.GetVisualDescendants().OfType<Button>().Single(b => b.Tag is RenderFeature.HiZ && b is not CheckBox);
+        debug.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Frame(host.Frames);
+        Check(Landscape().DebugFeature == RenderFeature.HiZ && host.Metrics.Contains("HiZ"), "Hi-Z diagnostic");
+        await Task.Delay(150);
+        var toggle = inspector.GetVisualDescendants().OfType<CheckBox>().Single(b => b.Tag is RenderFeature.HiZ);
+        toggle.IsChecked = false;
+        await Frame(host.Frames);
+        Check(!Landscape().IsEnabled(RenderFeature.HiZ), "Independent Hi-Z switch");
+        studio.Undo();
+        Check(Landscape().IsEnabled(RenderFeature.HiZ) && Landscape().DebugFeature == RenderFeature.HiZ, "Undo Hi-Z switch");
+        studio.Undo();
+        Check(original.SequenceEqual(studio.World.Serialize()), "Undo debug selection");
         var node = studio.World.Nodes.Single(n => n.Get<CoastFilm>() != null);
         studio.Select(node.Id);
         await Task.Delay(180);
