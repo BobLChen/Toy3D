@@ -122,6 +122,18 @@ public sealed class AudioMixer
     public bool Active => _engine != null;
     public bool DeviceOpen => _device != null;
     public bool OutputEnabled { get; set; }
+    public string PreferredOutput { get; private set; } = "";
+    public string? ActiveOutput => _device?.Output;
+    public static string[] Outputs() => WaveDevice.Outputs().Keys.ToArray();
+
+    /// <summary>An empty name selects the system default. Missing outputs fall back to that default.</summary>
+    public void SelectOutput(string name)
+    {
+        if (name == null || name.Length > 96 || name.Any(char.IsControl)) throw new ArgumentException("Invalid output name.");
+        if (name == PreferredOutput) return;
+        PreferredOutput = name;
+        ResetOutput();
+    }
 
     public float Volume(AudioBus bus)
     {
@@ -160,7 +172,7 @@ public sealed class AudioMixer
             {
                 if (_device == null)
                 {
-                    _device = new WaveDevice();
+                    _device = new WaveDevice(PreferredOutput);
                     _engine!.Log(LogSeverity.Info, "Audio", "Windows PCM · 48 kHz stereo");
                 }
                 _device.Fill(this);

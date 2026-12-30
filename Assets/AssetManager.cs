@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Toy3D.Shaders;
 
 namespace Toy3D.Assets;
@@ -16,7 +17,8 @@ public enum AssetKind : ushort
 
 public enum AssetStorage { Legacy, Library, Imported }
 public sealed record ImportSettings(Guid Id, bool Srgb = true, bool GenerateMips = true,
-    TextureUsage Usage = TextureUsage.Auto, TextureFormat Format = TextureFormat.Auto);
+    TextureUsage Usage = TextureUsage.Auto, TextureFormat Format = TextureFormat.Auto,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] AudioCodec Codec = AudioCodec.Pcm);
 public sealed record AssetRecord(Guid Id, string Path, AssetKind Kind, string Revision, string Blob, int Length, Guid[] Dependencies,
     AssetStorage Storage = AssetStorage.Legacy);
 public sealed record AssetManifest(int Version, AssetRecord[] Entries);

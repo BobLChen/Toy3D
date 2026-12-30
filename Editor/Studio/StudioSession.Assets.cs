@@ -71,6 +71,14 @@ internal sealed partial class StudioSession
         _host.Log("Project settings saved. Cache budget applies on the next open.", LogLevel.Ready);
     }
 
+    public void SetAudioCodec(AssetRecord asset, AudioCodec codec)
+    {
+        string path = Source(asset.Path + ".meta");
+        var settings = ProjectPaths.ReadJson<ImportSettings>(path);
+        ProjectPaths.WriteAtomic(path, JsonSerializer.SerializeToUtf8Bytes(settings with { Codec = codec }, ProjectPaths.Json));
+        Rebuild();
+    }
+
     public void SetImport(AssetRecord asset, bool srgb, bool mips)
     {
         string path = Source(asset.Path + ".meta");

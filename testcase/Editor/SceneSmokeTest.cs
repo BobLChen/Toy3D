@@ -223,6 +223,8 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         host.TogglePreview();
         host.TogglePause();
         await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        var devices = inspector.GetVisualDescendants().OfType<ComboBox>().Single(b => b.Tag as string == "Audio output");
+        Check(devices.Items.Count == AudioMixer.Outputs().Length + 1, "Audio devices");
         var slider = inspector.GetVisualDescendants().OfType<Slider>().Single(s => s.Tag as string == "Animation time");
         slider.Value = 0.9;
         var play = studio.World;

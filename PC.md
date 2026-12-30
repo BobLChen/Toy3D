@@ -8,7 +8,7 @@
 | 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 点光、聚光和网格粒子，Inspector 可配置和试发射。尚缺材质图、粒子节点图、局部光阴影和渲染调试器 |
 | [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色、五种关节、网格碰撞、四轮车、[风吹布料与冲量破碎](Examples/Physics/README.md#布料和破碎)。对照 [UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)，尚缺布料自碰撞、任意网格切割和破坏层级 |
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、CPU 蒙皮、渐进形态动画、双骨骼 IK、Editor 拖动和[一维混合树](Scene/AnimationPlayer.Blend.cs)。还缺二维混合、重定向和 GPU 蒙皮 |
-| [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | WAV、48 kHz 立体声、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、默认设备重连。缺有损编码和手动选择多设备 |
+| [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | WAV、48 kHz 立体声、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、可选 Opus 压缩、设备选择和重连。缺异步流式解码与多声道环绕输出 |
 | [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 四套本地动作映射、独立手柄轴与按键、重绑定、Game 视图键鼠。缺手柄实机回归和分屏视口 |
 | [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、局部避让、视野、听觉、巡逻、追踪、C# 行为树和路径调试。缺多边形导航网格和行为树可视化编辑器 |
 | [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | 可信局域网 TCP 主机、专服、客户端、受限输入、变换和激活同步、平滑、重连、动态预制体、角色输入预测和校正。缺公网安全、匹配和完整世界回滚 |
@@ -63,7 +63,8 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 - [角色](Scene/Physics/CharacterMotor.cs) 的原点是竖直胶囊中心，米制，Y 向上。移动时排除自身和触发器。需要触发或刚体交互时另加同尺寸 Capsule Collider 和运动学 RigidBody。AI 角色关闭 Player Input，通过 Intent 移动。
 - [导航](Scene/Navigation.cs) 以网格节点为中心，向下射线确定地面，用胶囊重叠排除障碍。默认地面第 0 层、障碍第 1 层、角色另用其他层。Levels 默认 1，每格最多保存 8 层。桥面和下层道路需在高度上满足 Clearance。更改环境后调用 Bake 或设置 Rebuild Seconds。Play 后切到 Scene 可看路径，选中网格可重建，选中代理可看状态。
 - [动画](Scene/AnimationPlayer.cs) 实例化含动画的 FBX 时自动绑定文档内的元素编号。动画资源在开始播放或切换时持有租约，停止后归还。Play 支持指定过渡秒数，Moving Clip 可按移动状态切换。自定义 [动画文件](Examples/Relay/Assets/Hover.anim) 使用以秒为单位的变换轨道和可选 Events，独立组件的根元素编号为 0。播放中选中节点可拖动时间。Inspector 里的 Create 1D blend tree 可设置 2 到 32 个片段和递增阈值。参数由脚本、水平速度或输入轴驱动。运行时按归一化相位采样，只持有当前相邻片段，权重较高的片段触发事件。蒙皮按控制点拆分权重，矩阵在网格局部空间计算，暂未覆盖所有 FBX 变形器和属性轨道。
-- [音频](Scene/Audio.cs) 支持单声道和双声道 PCM 8/16/24/32 位、32 位浮点 WAV。AudioListener 默认回退到主摄像机，AudioSource 支持指定总线、音量、循环、衰减距离和变调。支持最多 128 个声源。短音效按资源共享整段采样，长音轨打开 Streaming 后按需读取独立校验的 PCM 页，每个声源最多保留两个 128 KB 采样页，另有索引和解压开销。当前为引擎线程同步读取，工程导入阶段仍整段解码。旧工程需重建音频资产才能开启流式播放。Occlusion Layers 指定场景遮挡层，Reverb Send 控制混响。Play 时在 Audio preview 拖动进度，Audio mixer 可调总线或重连默认输出。Windows 设备不可用时继续无声模拟，定时重试。
+- [音频](Scene/Audio.cs) 支持单声道和双声道 PCM 8/16/24/32 位、32 位浮点 WAV。AudioListener 默认回退到主摄像机，AudioSource 支持指定总线、音量、循环、衰减距离和变调。支持最多 128 个声源。短音效按资源共享整段采样，长音轨打开 Streaming 后按需读取独立校验的采样页，每个声源最多保留两个采样页，PCM 每页 128 KB，Opus 每页 120 KB，另有索引、解码器状态和临时分配。当前为引擎线程同步读取，工程导入阶段仍整段解码。旧工程需重建音频资产才能开启流式播放。Occlusion Layers 指定场景遮挡层，Reverb Send 控制混响。Play 时在 Audio preview 拖动进度，Audio mixer 可调总线、选择或重连 Windows 输出。设备列表来自 [WinMM](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveoutgetdevcapsw)。指定名称不可用时尝试系统默认输出。所有设备均不可用时继续无声模拟，定时重试。
+- 在 Project 中选中 WAV，在 Inspector 将 Codec 从 PCM 切换为 Opus。导入工具通过 [Concentus](https://www.nuget.org/packages/Concentus/2.2.3) 转换到 48 kHz，单声道和立体声可变码率目标分别为 80 和 144 kbit/s。每页包含 20 ms 数据包，后续页预留 80 ms 历史供跳转预热，跳过编码延迟。文件使用 [Toy3D 内部分页格式](Assets/OpusPages.cs)。该选项改变工程编译产物，原始 WAV 保持不变。频繁随机跳转或并发解码时关注临时分配，可通过 `dotnet run --project testcase/Assets -c Release -- --opus` 测量。Windows 设备切换测试 `--audio-output` 使用静音流。
 - [联网](Scene/Multiplayer.cs) 对场景内固定的 NetworkTransform 按 ID 配对。服务器执行游戏逻辑，客户端只发布移动、跳跃和冲刺输入。非零 Player Slot 要求唯一的角色控制器。协议第 4 版要求两端的场景标识、对象布局、预制体 ID 和版本一致。每个连接的收发缓冲区有上限。仅在可信网络显式启用，没有账户验证或传输加密。不要将服务端口暴露给公网。
 - [角色预测](Scene/Multiplayer.Prediction.cs) 默认用于客户端拥有的角色。客户端用本地胶囊查询立即移动，收到快照后恢复服务器位置和竖直速度，重放未确认的输入，最多保留 120 条。远端角色按 Smoothing Seconds 平滑。可在 Network Transform 中关闭 Predict Movement。预测只覆盖本地移动，不回滚整个 PhysX 世界。
 - [动态预制体](Scene/Multiplayer.Spawning.cs) 由服务器通过 `world.Network.Spawn(prefabId, pose)` 生成，`pose` 使用 `Transform3`。每次会话最多同时存在 128 个动态根对象。它们的 NetworkTransform.SpawnId 可传给 `FindSpawn`。动态对象从打包资源创建，按根节点同步位姿和激活状态，子节点保持预制体内的层级。根对象不分配玩家槽位，保持在场景顶层。服务器调用 `Despawn(root)` 或删除根对象后，下个快照会让所有客户端移除它。晚加入的玩家会收到完整列表。[联网用例](testcase/Assets/NetworkCases.cs) 覆盖批量生成、销毁、晚加入和预制体版本不一致。
@@ -84,7 +85,7 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 
 ## 单机场景与存档
 
-启用场景设置 Game Menu，从项目入口启动单机 Player 后按 Esc，运行时用自研 UI 绘制中英文菜单。窗口尺寸、全屏、帧率上限、主音量和语言在应用后保存。联机与 Editor 不会弹出单机菜单。存储位置是 `%LOCALAPPDATA%\Toy3D\<启动场景资产 GUID>`，分别保存 Desktop.json 和独立的 Slot-N.save 文件。
+启用场景设置 Game Menu，从项目入口启动单机 Player 后按 Esc，运行时用自研 UI 绘制中英文菜单。窗口尺寸、全屏、帧率上限、主音量、音频输出和语言在应用后保存。联机与 Editor 不会弹出单机菜单。存储位置是 `%LOCALAPPDATA%\Toy3D\<启动场景资产 GUID>`，分别保存 Desktop.json 和独立的 Slot-N.save 文件。
 
 [GameSession](Scene/GameSession.cs) 从 `Node.Scene.Session` 访问。OpenScene 接受目录中的相对场景路径，先解析，进入下个引擎更新时启动新场景，成功后释放旧模拟。启动失败保留原场景，触发 LoadFailed。脚本可调用 Save、Load、Restart。菜单提供三个槽，接口支持 1 至 9。存档保存带序列化标记的场景字段和当前资源修订，采用原子写入。角色位置、拾取物激活状态等可以恢复。原生求解器缓存、音频播放光标和未序列化脚本变量在恢复时重新初始化。新存档使用格式 2，末尾保存文件头和场景内容的 SHA-256，用于发现损坏。仍可读格式 1。场景数据上限为 16 MB。
 

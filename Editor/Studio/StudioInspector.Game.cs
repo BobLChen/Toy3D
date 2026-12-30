@@ -161,6 +161,11 @@ internal sealed partial class StudioInspector
             gain.ValueChanged += (_, _) => scene.Audio.SetVolume(bus, (float)gain.Value);
             buses.Children.Add(Field(bus.ToString(), gain));
         }
+        var outputs = AudioMixer.Outputs();
+        var output = Choice(["System default", .. outputs], Array.IndexOf(outputs, scene.Audio.PreferredOutput) + 1,
+            i => scene.Audio.SelectOutput(i == 0 ? "" : outputs[i - 1]));
+        output.Tag = "Audio output";
+        buses.Children.Add(Field("Output", output));
         buses.Children.Add(ActionButton("Reconnect output", scene.Audio.ResetOutput));
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(125) };
         void Refresh()

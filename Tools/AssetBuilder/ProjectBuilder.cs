@@ -141,7 +141,9 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
             var dependencies = linked.DistinctBy(d => d.Id).OrderBy(d => d.Id).ToArray();
             var revision = Digest(JsonSerializer.SerializeToUtf8Bytes(new
             {
-                Importer = importer?.Version ?? (source.Kind == AssetKind.Audio ? "audio-2" : "1"),
+                Importer = source.Kind == AssetKind.Audio && source.Settings.Codec != AudioCodec.Pcm
+                    ? $"{importer?.Version}/audio-3-{source.Settings.Codec}"
+                    : importer?.Version ?? (source.Kind == AssetKind.Audio ? "audio-2" : "1"),
                 source.Kind, source.Hash, source.Settings.Srgb, source.Settings.GenerateMips,
                 source.Settings.Usage, source.Settings.Format,
                 Inputs = dependencies.Select(d => new { d.Id, d.Revision }),
@@ -165,7 +167,7 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
                     var bytes = importer?.Import(source.File, source.Settings, file => Lookup(file).Settings.Id)
                         ?? ProjectPaths.ReadBytes(source.File);
                     var clip = AudioClip.Decode(bytes);
-                    (blob, length) = ArtifactWriter.Save(paths.Library, stream => AudioStream.Save(stream, clip));
+                    (blob, length) = ArtifactWriter.Save(paths.Library, stream => AudioStream.Save(stream, clip, source.Settings.Codec));
                 }
                 else if (importer is GltfImporter gltf)
                 {

@@ -13,6 +13,7 @@ internal sealed class GameMenu : IDisposable
     private readonly Action<UiCanvas> _draw;
     private DesktopSettings _draft;
     private string _status = "";
+    private string[] _outputs = [""];
     private float _scale;
     private int _slot = 1;
     private bool _confirm;
@@ -44,6 +45,7 @@ internal sealed class GameMenu : IDisposable
         _status = "";
         _confirm = false;
         _draft = _game.Settings;
+        _outputs = ["", .. AudioMixer.Outputs()];
         Visible = true;
         _host.Paused = true;
         _game.World.Audio.SetPaused(true);
@@ -90,8 +92,8 @@ internal sealed class GameMenu : IDisposable
         var t = c.Theme;
         var bounds = c.Bounds;
         c.Panel(bounds, new(4, 10, 21, 166));
-        float x = MathF.Round(bounds.Center.X - 220), y = MathF.Round(bounds.Center.Y - 260);
-        var panel = new Box(x, y, 440, 520);
+        float x = MathF.Round(bounds.Center.X - 220), y = MathF.Round(bounds.Center.Y - 281);
+        var panel = new Box(x, y, 440, 562);
         c.Shadow(panel, new(0, 0, 0, 110), 17, 23, new(0, 12));
         c.Panel(panel, t.Panel, 17);
         x += 25;
@@ -131,19 +133,24 @@ internal sealed class GameMenu : IDisposable
         c.Slider("volume", new(x + 152, y + 314, 184, 32), _draft.Volume, 0, 1, 0.01, value =>
             _draft = _draft with { Volume = (float)value });
         c.Label(Row(314).End(54), $"{_draft.Volume:P0}", 12, t.Text, Face.Mono, TextAlign.Right);
-        c.Label(Row(355), Text("Language", "语言"), 13, t.Muted);
-        c.Tabs("language", Row(355).End(238), ["English", "中文"], _draft.Language == "zh" ? 1 : 0,
+        c.Label(Row(355), Text("Audio output", "音频输出"), 13, t.Muted);
+        _outputs[0] = Text("System default", "系统默认");
+        int output = _draft.AudioOutput.Length == 0 ? 0 : Math.Max(0, Array.IndexOf(_outputs, _draft.AudioOutput, 1));
+        c.DropDown("output", Row(355).End(238), _outputs, output, i =>
+            _draft = _draft with { AudioOutput = i == 0 ? "" : _outputs[i] });
+        c.Label(Row(396), Text("Language", "语言"), 13, t.Muted);
+        c.Tabs("language", Row(396).End(238), ["English", "中文"], _draft.Language == "zh" ? 1 : 0,
             i => { _draft = _draft with { Language = i == 1 ? "zh" : "en" }; _status = ""; });
-        c.Label(Row(398).Left(250), _status, 12, t.Accent);
-        c.Button("apply", Row(398).End(126), Text("Apply settings", "应用设置"), () => Attempt(() =>
+        c.Label(Row(439).Left(250), _status, 12, t.Accent);
+        c.Button("apply", Row(439).End(126), Text("Apply settings", "应用设置"), () => Attempt(() =>
         {
             _game.Configure(_draft);
             _apply(_draft);
             _status = Text("Settings saved", "设置已保存");
         }));
-        c.Line(x, y + 447, x + 390, y + 447, t.Edge);
-        c.Button("exit", Row(464, 34).Left(120), Text("Exit", "退出"), _exit, flat: true);
-        c.Button("resume", Row(464, 34).End(238), Text("Resume     Esc", "继续游戏     Esc"), Resume, true);
+        c.Line(x, y + 488, x + 390, y + 488, t.Edge);
+        c.Button("exit", Row(505, 34).Left(120), Text("Exit", "退出"), _exit, flat: true);
+        c.Button("resume", Row(505, 34).End(238), Text("Resume     Esc", "继续游戏     Esc"), Resume, true);
     }
 
     public void Dispose()

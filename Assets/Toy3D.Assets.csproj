@@ -8,6 +8,9 @@
 
   <ItemGroup>
     <PackageReference Include="System.IO.Hashing" Version="10.0.0" />
+    <PackageReference Include="Concentus" Version="2.2.3" GeneratePathProperty="true" />
+    <None Include="$(PkgConcentus)/LICENSE" Link="ThirdParty/Concentus-LICENSE.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="BCnEncoder.Net" Version="2.3.0" />
     <ProjectReference Include="../Core/Toy3D.Core.csproj" />
     <ProjectReference Include="../Shaders/Toy3D.Shaders.csproj" />

@@ -23,7 +23,20 @@ internal sealed class WaveDevice : IDisposable
         public nint Next, Reserved;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct Caps
+    {
+        public ushort Manufacturer, Product;
+        public uint Driver;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+        public uint Formats;
+        public ushort Channels, Reserved;
+        public uint Support;
+    }
+
     private const string Library = "winmm.dll";
+    [DllImport(Library)] private static extern uint waveOutGetNumDevs();
+    [DllImport(Library, ExactSpelling = true)] private static extern uint waveOutGetDevCapsW(nuint index, out Caps caps, uint size);
     [DllImport(Library)] private static extern uint waveOutOpen(out nint device, uint id, in WaveFormat format,
         nint callback, nint instance, uint flags);
     [DllImport(Library)] private static extern uint waveOutPrepareHeader(nint device, nint header, int size);
@@ -42,12 +55,32 @@ internal sealed class WaveDevice : IDisposable
     private nint _device;
     private int _next, _prepared;
 
-    public WaveDevice()
+    public static Dictionary<string, uint> Outputs()
+    {
+        var result = new Dictionary<string, uint>(StringComparer.Ordinal);
+        if (!OperatingSystem.IsWindows()) return result;
+        uint devices = waveOutGetNumDevs();
+        uint size = (uint)Marshal.SizeOf<Caps>();
+        for (uint i = 0; i < devices; i++)
+        {
+            if (waveOutGetDevCapsW(i, out var caps, size) != 0 || string.IsNullOrWhiteSpace(caps.Name) ||
+                caps.Name.Any(char.IsControl)) continue;
+            string name = caps.Name;
+            for (int duplicate = 2; !result.TryAdd(name, i); duplicate++) name = $"{caps.Name} ({duplicate})";
+        }
+        return result;
+    }
+
+    public string Output { get; } = "";
+
+    public WaveDevice(string preferred)
     {
         if (!OperatingSystem.IsWindows()) throw new IOException("Windows audio output unavailable.");
         WaveFormat format = new() { Tag = 1, Channels = 2, Bits = 16, Alignment = 4,
             Rate = AudioMixer.SampleRate, BytesPerSecond = AudioMixer.SampleRate * 4 };
-        Check(waveOutOpen(out _device, uint.MaxValue, format, 0, 0, 0));
+        if (preferred.Length != 0 && Outputs().TryGetValue(preferred, out uint index) &&
+            waveOutOpen(out _device, index, format, 0, 0, 0) == 0) Output = preferred;
+        else Check(waveOutOpen(out _device, uint.MaxValue, format, 0, 0, 0));
         try
         {
             for (int i = 0; i < _headers.Length; i++)

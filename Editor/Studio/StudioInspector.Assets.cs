@@ -128,8 +128,19 @@ internal sealed partial class StudioInspector
 
         if (asset.Kind == AssetKind.Audio)
         {
-            using var sound = Studio.Assets.AcquireAudio(asset.Id);
-            group.Children.Add(Note($"{sound.Value.Duration:F2} s  ·  {sound.Value.Channels} ch  ·  {sound.Value.SampleRate} Hz"));
+            if (asset.Storage == AssetStorage.Legacy)
+            {
+                using var sound = Studio.Assets.AcquireAudio(asset.Id);
+                group.Children.Add(Note($"{sound.Value.Duration:F2} s  ·  {sound.Value.Channels} ch  ·  {sound.Value.SampleRate} Hz"));
+            }
+            else
+            {
+                using var stream = Studio.Assets.StreamAudio(asset.Id);
+                group.Children.Add(Note($"{(double)stream.Frames / stream.SampleRate:F2} s  ·  {stream.Channels} ch  ·  {stream.SampleRate} Hz"));
+                if (!child && File.Exists(Studio.Source(asset.Path + ".meta")))
+                    group.Children.Add(Field("Codec", Choice(["PCM", "Opus"], (int)stream.Codec,
+                        index => Studio.Guard(() => Studio.SetAudioCodec(asset, (AudioCodec)index)))));
+            }
         }
         if (asset.Kind == AssetKind.Animation)
         {

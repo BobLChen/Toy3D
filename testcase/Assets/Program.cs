@@ -6,6 +6,16 @@ using Toy3D.Assets.Build;
 using Toy3D.Scenes;
 using static Tests;
 
+if (args is ["--audio-output"])
+{
+    Measure("Windows 48 kHz output, selection and fallback", OpusCases.Output);
+    return;
+}
+if (args is ["--opus"])
+{
+    Measure("Opus pages", OpusCases.Run);
+    return;
+}
 if (args is ["--upgrade-from", var installed])
 {
     Measure("Upgrade Signal Run from a previous release", () => SaveCases.Relay(installed));
@@ -34,6 +44,7 @@ Measure("Scene switching, scoped saves and rollback", Saves);
 Measure("Versioned saves, checksums, opt-in transfer and incompatible parents", SaveCases.Upgrade);
 Measure("Spatial audio, resampling, buses and release", Sound);
 Measure("Streamed PCM, page boundaries, occlusion and reverb", StreamedSound);
+Measure("Paged Opus, rate conversion, seeking, quality and malformed packets", OpusCases.Run);
 Measure("Clip events, blending, leases and skinning", Animation);
 Measure("Phase-synced blend trees and on-demand clip residency", BlendCases.Run);
 Measure("shader imports", Shader);
@@ -366,7 +377,9 @@ static void Saves()
     using var engine = new Toy3D.Core.EngineHost();
     engine.Add(game);
     engine.Start();
-    game.Configure(new(1920, 1080, 144, false, 0.4f, "zh"));
+    game.Configure(new(1920, 1080, 144, false, 0.4f, "zh", "Preferred endpoint"));
+    Check(game.World.Audio.PreferredOutput == "Preferred endpoint");
+    Reject<InvalidDataException>(() => game.Configure(new(AudioOutput: "\t")));
     Reject<InvalidDataException>(() => game.Configure(new(1)));
     Reject<ArgumentOutOfRangeException>(() => game.Save(-1));
     Check(!game.HasSave(1) && game.World.Audio.Master == 0.4f);
@@ -377,6 +390,7 @@ static void Saves()
     Reject<InvalidOperationException>(() => game.Restart());
     engine.Tick(0);
     Check(game.World.Settings.Name == "Second" && game.World.Session == game && game.World.Input == initial.Input);
+    Check(game.World.Audio.PreferredOutput == "Preferred endpoint");
     game.World.Nodes[0].Active = false;
     game.Save(1);
     game.Restart();
@@ -399,7 +413,8 @@ static void Saves()
     engine.Tick(0);
     Check(!game.Switching && loadError is InvalidDataException && game.ScenePath == "Second.toy3d");
     var reopened = new GameSession(initial, assets, project, temp.Root);
-    Check(reopened.Settings.Language == "zh" && reopened.Settings.Volume == 0.4f);
+    Check(reopened.Settings.Language == "zh" && reopened.Settings.Volume == 0.4f &&
+        reopened.Settings.AudioOutput == "Preferred endpoint");
 }
 
 static void Cook()

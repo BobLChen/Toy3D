@@ -102,6 +102,9 @@ internal static class SceneRenderingCases
         Click("save");
         Check(gameSession.HasSave(1));
         Click("language/1");
+        Click("output");
+        Check(menu.Canvas.MenuOpen);
+        menu.Canvas.Key(Toy3D.UI.UiKey.Enter);
         Click("fps");
         menu.Canvas.Key(Toy3D.UI.UiKey.Down);
         menu.Canvas.Key(Toy3D.UI.UiKey.Enter);
