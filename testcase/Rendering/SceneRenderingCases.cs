@@ -359,6 +359,29 @@ internal static class SceneRenderingCases
         wall.Repair();
         engine.Tick(1.0 / 60);
         Check(world.Nodes.Count(n => n.Get<Breakable>() != null) == 1);
+
+        var curtain = Draw("whole");
+        var probe = new Vector2(414f / w, 225f / h);
+        bool covered = frame.Pick(probe) == cloth.Node.Id;
+        int particles = cloth.Positions.Length;
+        Check(cloth.Cut(cloth.Columns / 2, 0, cloth.Columns / 2, cloth.Rows) == cloth.Rows);
+        Check(cloth.Positions.Length == particles + cloth.Rows + 1);
+        for (int i = 0; i < 32; i++) engine.Tick(1.0 / 60);
+        var ripped = Draw("torn");
+        Check(frame.Pick(probe) != cloth.Node.Id, "Pointer hits the background through the gap");
+        Check(frame.Pick(new(350f / w, 260f / h)) == cloth.Node.Id && frame.Pick(new(510f / w, 260f / h)) == cloth.Node.Id,
+            "Both halves remain pickable");
+        int removed = 0;
+        for (int i = 0; i < ripped.Length; i++)
+            if (i % w < w * 0.45 && Vector4.DistanceSquared(curtain[i], ripped[i]) > 0.025f) removed++;
+        Console.WriteLine($"[Fabric] {cloth.TornEdges} torn edges, {removed} left-side pixels changed");
+        Check(removed > 3000);
+        cloth.Reset();
+        var restored = Draw("restored");
+        Check(cloth.Positions.Length == particles && cloth.TornEdges == 0);
+        Check(covered && frame.Pick(probe) == cloth.Node.Id, "Picking recovered after reset");
+        Check(restored.Where((_, i) => i % w < w * 0.4).Zip(before.Where((_, i) => i % w < w * 0.4))
+            .Count(pair => Vector4.DistanceSquared(pair.First, pair.Second) > 0.025f) < w * h / 500);
     }
 
     public static void RoundTrip()

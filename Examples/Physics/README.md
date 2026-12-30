@@ -23,8 +23,14 @@ dotnet run -c Release -- --scene Examples/Physics/Assets/Fabric.toy3d
 ![受风的幕布与碎裂的墙板](Fabric.png)
 
 - 给空对象或 Quad 添加 [Cloth](../../Scene/Physics/Cloth.cs)。初始布面位于本地 XY 平面，尺寸跟随初始缩放。Pins 选择固定上沿、两个顶角、左沿或自由下落。Wind 是世界坐标的加速度，Gust 控制阵风，Compliance 和 Bend Compliance 越小，约束越硬。Collision Radius 为 0 可关闭场景碰撞。每个方向支持 2 到 48 个网格单元。求解器在 CPU 上用 XPBD 距离约束处理拉伸、剪切和弯曲，用 PhysX 球体扫掠避开场景物体。碰撞只影响布料。读档时从初始布面重新求解。
-- **Self Distance** 默认为 0。调高后，[布料自碰撞](../../Scene/Physics/Cloth.SelfCollision.cs) 用空间网格筛选非相邻顶点和三角形，尝试分离重叠的布层。设置值单位为米，有效间距不超过初始最小网格边长的 45%。每个固定步最多做三轮接触修正。Live simulation 可查看候选和修正次数。脚本可用 `SetParticlePosition` 移动自由顶点并清零其速度。高速穿越、边与边交叉、不同布料间碰撞和撕裂尚未处理。
+- **Self Distance** 默认为 0。调高后，[布料自碰撞](../../Scene/Physics/Cloth.SelfCollision.cs) 用空间网格筛选非相邻顶点和三角形，尝试分离重叠的布层。设置值单位为米，有效间距不超过初始最小网格边长的 45%。每个固定步最多做三轮接触修正。Live simulation 可查看候选和修正次数。脚本可用 `SetParticlePosition` 移动自由顶点并清零其速度。高速穿越、边与边交叉和不同布料间碰撞尚未处理。
 - `dotnet run --project testcase/Physics -c Release -- --fabric` 比较关闭和开启自碰撞时的双向折叠层间距，以及 48×48 平铺网格预热后的 64 步求解耗时和调用线程托管分配。计时包含积分和约束，未计网格上传和渲染。
+- **Tear Strain** 表示自动撕裂的拉伸比例，0 关闭，0.4 表示相邻布格的垂直于裂缝的边被拉长超过 40% 时可能撕开。每个固定步优先打开受拉最强的边，数量上限为 **Tears Per Step**。旧场景保持关闭。
+- 选中布料并启动 Play。在 Live simulation 里点 **Cut center** 可从中间纵向剪开，点 **Reset cloth** 复原。脚本也可以调用 `cloth.Cut(x0, y0, x1, y1)`，坐标从左上角 (0, 0) 到右下角 (Columns, Rows)。只接受内部横线或竖线。返回新断开的边数，同一段重复剪切返回 0。单条内部裂边可能仍由周围的布格连在一起，继续沿边剪开才会形成可见开口。
+- [拓扑重建](../../Scene/Physics/Cloth.Tearing.cs) 按剩余连接拆分顶点，复制断开瞬间的速度、UV 和固定状态，重新生成约束、邻接和法线。原三角形数量不变。重建会分配内存，稳定求解阶段复用缓冲区。复位、停止模拟或重新载入场景会清除裂口。用 `dotnet run --project testcase/Physics -c Release -- --tearing` 检查连续和交叉切割、自动撕裂、独立坠落与回收。
+
+![两端固定的幕布从中心剪开后各自随风运动](Torn.png)
+
 - 给空对象或带实心 Box 碰撞体的 Cube 添加 [Breakable](../../Scene/Physics/Breakable.cs)。首次接触时 Collision.Impulse 返回作用在本物体上的法向冲量向量和，单位为 N·s。Threshold 控制门槛，Impact Layers 过滤撞击来源。每次分出 Columns × Rows × Layers 块碎片，范围为 2 至 128。碎片均分动态物体质量或 Static Mass，每片至少 1 g。Debris Seconds 为 0 时保留碎片，调用 `Repair()` 复原。读档可恢复碎片、速度和剩余存活时间。目前按盒子规则分块，不适用于任意三角网格。
 - **Fracture Levels** 选择 1 到 4 级。设为 3 并按 2×2×1 分块时，物体先分成 4 块，每块可以再独立碎裂两次，最终最多 64 块。Child Threshold Scale 将上一级的冲量阈值按比例传给碎片。整个物体完全破碎后最多 256 块。子碎片继承材质、碰撞层、角速度和接触位置处的线速度。单独修复某一块只回收它的子碎片，主物体过期或修复时收回整组。[分级破碎测试](../../testcase/Physics/FractureCases.cs) 还包含 PhysX 自由落地导致的二次撞碎。
 - `dotnet run --project testcase/Physics -c Release` 检查冲量、质量、碰撞、固定点、读档和回收。`dotnet run --project testcase/Rendering -c Debug -- --physics` 在 GPU 上检查开场、布料变化、墙板碎裂和原版撞击示例。

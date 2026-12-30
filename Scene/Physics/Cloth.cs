@@ -47,6 +47,7 @@ public sealed partial class Cloth : ScriptComponent
         if (Columns is < 2 or > 48 || Rows is < 2 or > 48 || !Enum.IsDefined(Pins) ||
             Iterations is < 1 or > 16 || Damping is not (>= 0 and <= 1) || Compliance is not (>= 0 and <= 1) ||
             BendCompliance is not (>= 0 and <= 1) || CollisionRadius is not (>= 0 and <= 1) ||
+            TearStrain is not (>= 0 and <= 10) || TearsPerStep is < 1 or > 32 ||
             SelfDistance is not (>= 0 and <= 1) || Gust is not (>= 0 and <= 1) ||
             GravityScale is not (>= 0 and <= 10) || !(Wind.LengthSquared() <= 1e8f))
             throw new InvalidDataException("Invalid cloth dimensions, constraints or forces.");
@@ -62,6 +63,11 @@ public sealed partial class Cloth : ScriptComponent
         _height = Rows + 1;
         _pins = Pins;
         _seconds = 0;
+        _restPose = Node.World;
+        TornEdges = 0;
+        _cut = [];
+        _tearWork = null;
+        _neighbors = [];
         int count = _width * _height;
         _positions = new Vector3[count];
         _previous = new Vector3[count];
@@ -136,6 +142,7 @@ public sealed partial class Cloth : ScriptComponent
             _previous[i] = p;
         }
 
+        if (TearStrain > 0) Tear();
         Array.Clear(_lambda);
         float stretch = Compliance / (dt * dt), bend = BendCompliance / (dt * dt);
         for (int pass = 0; pass < Iterations; pass++)
@@ -191,6 +198,14 @@ public sealed partial class Cloth : ScriptComponent
         var inverse = Transform3.Inverse(Node.World);
         for (int i = 0; i < _vertices.Length; i++)
             _vertices[i] = _vertices[i] with { Position = Vector3.Transform(_positions[i], inverse) };
+        if (TornEdges > 0) UpdateTornNormals();
+        else UpdateNormals();
+        _filter!.Deformed = new(_vertices, _indices);
+        _dirty = false;
+    }
+
+    private void UpdateNormals()
+    {
         for (int i = 0; i < _vertices.Length; i++)
         {
             int x = i % _width;
@@ -200,8 +215,6 @@ public sealed partial class Cloth : ScriptComponent
             var n = Vector3.Cross(du, dv);
             _vertices[i] = _vertices[i] with { Normal = n.LengthSquared() > 1e-12f ? Vector3.Normalize(n) : Vector3.UnitZ };
         }
-        _filter!.Deformed = new(_vertices, _indices);
-        _dirty = false;
     }
 
     public override void Stop()
@@ -213,6 +226,10 @@ public sealed partial class Cloth : ScriptComponent
         _pinned = [];
         _indices = [];
         _lambda = [];
+        TornEdges = 0;
+        _cut = [];
+        _tearWork = null;
+        _neighbors = [];
         _spacing = 0;
         ClearContacts();
         _links.Clear();

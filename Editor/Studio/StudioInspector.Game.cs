@@ -174,6 +174,18 @@ internal sealed partial class StudioInspector
                 grid.Bake();
                 session.Redraw();
             })));
+        if (node?.Get<Cloth>() is { Enabled: true } curtain)
+        {
+            rows.Children.Add(Views.EditorUI.Row(6, ActionButton("Cut center", () => session.Guard(() =>
+            {
+                curtain.Cut(curtain.Columns / 2, 0, curtain.Columns / 2, curtain.Rows);
+                session.Redraw();
+            })), ActionButton("Reset cloth", () => session.Guard(() =>
+            {
+                curtain.Reset();
+                session.Redraw();
+            }))));
+        }
         var cell = node?.Get<StreamingCell>();
         if (cell != null)
             rows.Children.Add(ActionButton("Retry streaming cell", () => session.Guard(cell.Retry)));
@@ -217,8 +229,11 @@ internal sealed partial class StudioInspector
             if (scene.Streaming.Count > 0)
                 info.Text += $"\n{scene.Streaming.Loaded} / {scene.Streaming.Count} cells    ·    {scene.Streaming.Pending} pending";
             if (cell != null) info.Text += $"\n{cell.State}    ·    {cell.Error ?? cell.Instance?.Name ?? "Streaming cell"}";
-            if (node?.Get<Cloth>() is { SelfDistance: > 0 } cloth)
-                info.Text += $"\nCloth    ·    {cloth.SelfContacts} contacts    ·    {cloth.SelfCandidates} tests";
+            if (node?.Get<Cloth>() is { } cloth)
+            {
+                info.Text += $"\nCloth    ·    {cloth.Positions.Length} points    ·    {cloth.TornEdges} torn edges";
+                if (cloth.SelfDistance > 0) info.Text += $"\n{cloth.SelfContacts} contacts    ·    {cloth.SelfCandidates} tests";
+            }
             if (node?.Get<TwoBoneIK>() is { GroundFoot: true } foot)
                 info.Text += foot.PlantedOn is { IsAlive: true } floor
                     ? $"\nFoot on {floor.Node.Name}    ·    {foot.ContactPoint.Y:F3} m"

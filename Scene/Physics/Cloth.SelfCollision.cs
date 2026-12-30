@@ -139,6 +139,7 @@ public sealed partial class Cloth
         static float Segment(Vector3 p, Vector3 d) => Math.Clamp(Vector3.Dot(p, d) / d.LengthSquared(), 0, 1);
     }
 
-    private bool Adjacent(int i, int j) =>
-        Math.Abs(i / _width - j / _width) <= 1 && Math.Abs(i % _width - j % _width) <= 1;
+    private bool Adjacent(int i, int j) => TornEdges != 0
+        ? i == j || _neighbors.AsSpan(i * NeighborStride, Direct).Contains(j)
+        : Math.Abs(i / _width - j / _width) <= 1 && Math.Abs(i % _width - j % _width) <= 1;
 }

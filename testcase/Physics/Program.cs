@@ -35,6 +35,8 @@ static Collider Floor(SceneWorld world)
     return floor;
 }
 
+if (args is [] or ["--tearing"] or ["--fabric"]) Measure("Cloth topology, strain limits and independent pieces", FabricTearCases.Run);
+if (args is ["--tearing"]) return;
 if (args is [] or ["--links"] or ["--navigation"])
     Measure("Navigation links, cost, reach and motor traversal", NavigationLinkCases.Run);
 if (args is ["--links"]) return;

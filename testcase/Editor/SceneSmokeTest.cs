@@ -42,6 +42,34 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
             window.Close();
             return;
         }
+        if (studio.World.Settings.Name == "Fabric and fracture")
+        {
+            var fabricScene = studio.World.Serialize();
+            var id = studio.World.Nodes.Single(n => n.Get<Cloth>() != null).Id;
+            studio.Select(id);
+            host.TogglePreview();
+            host.TogglePause();
+            await Frame(host.Frames);
+            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+            window.UpdateLayout();
+            var cloth = studio.World.Find<GameObject>(id)!.Get<Cloth>()!;
+            int vertices = cloth.Positions.Length;
+            void Action(string name) => inspector.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == name)
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Action("Cut center");
+            await Frame(host.Frames);
+            Check(cloth.TornEdges == cloth.Rows && cloth.Positions.Length == vertices + cloth.Rows + 1, "Open fabric seam");
+            Check(cloth.Node.Get<MeshFilter>()!.Deformed!.Vertices.Length == cloth.Positions.Length, "Update paused mesh");
+            Action("Reset cloth");
+            await Frame(host.Frames);
+            Check(cloth.TornEdges == 0 && cloth.Positions.Length == vertices, "Restore paused mesh");
+            host.TogglePreview();
+            await Frame(host.Frames);
+            Check(fabricScene.SequenceEqual(studio.World.Serialize()), "Restore original fabric scene");
+            Console.WriteLine("[Cloth] Pause, cut, verify mesh, reset and exit play mode");
+            window.Close();
+            return;
+        }
         if (studio.World.Settings.Name == "PhysX · Impact")
         {
             await PhysicsPreview(studio, inspector);
