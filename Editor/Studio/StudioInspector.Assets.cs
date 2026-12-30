@@ -144,6 +144,11 @@ internal sealed partial class StudioInspector
             {
                 using var stream = Studio.Assets.StreamAudio(asset.Id);
                 group.Children.Add(Note($"{(double)stream.Frames / stream.SampleRate:F2} s  ·  {stream.Channels} ch  ·  {stream.SampleRate} Hz"));
+                if (stream.Channels > 2)
+                {
+                    var layout = stream.ChannelMask switch { 0x60F => "5.1 side", 0x3F => "5.1 rear", _ => "7.1" };
+                    group.Children.Add(Note($"{layout}    ·    Disable Spatial on the source to preserve speaker positions."));
+                }
                 if (!child && File.Exists(Studio.Source(asset.Path + ".meta")))
                     group.Children.Add(Field("Codec", Choice(["PCM", "Opus"], (int)stream.Codec,
                         index => Studio.Guard(() => Studio.SetAudioCodec(asset, (AudioCodec)index)))));

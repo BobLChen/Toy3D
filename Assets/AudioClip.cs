@@ -4,6 +4,16 @@ namespace Toy3D.Assets;
 
 public sealed record AudioClip(int SampleRate, int Channels, float[] Samples)
 {
+    /// <summary>WAVEFORMATEXTENSIBLE speaker bits in ascending interleaved order.</summary>
+    public uint ChannelMask { get; init; } = DefaultMask(Channels);
+    internal static uint DefaultMask(int count) => count switch
+    {
+        1 => 0x4, 2 => 0x3, 6 => 0x60F, 8 => 0x63F, _ => 0,
+    };
+
+    internal static bool Supported(int count, uint mask) =>
+        mask != 0 && (mask == DefaultMask(count) || count == 6 && mask == 0x3F);
+
     public int Frames => Samples.Length / Channels;
     public double Duration => (double)Frames / SampleRate;
 
@@ -31,10 +41,26 @@ public sealed record AudioClip(int SampleRate, int Channels, float[] Samples)
         int rate = BinaryPrimitives.ReadInt32LittleEndian(format[4..]);
         int align = BinaryPrimitives.ReadUInt16LittleEndian(format[12..]);
         int bits = BinaryPrimitives.ReadUInt16LittleEndian(format[14..]);
-        if (rate is < 8000 or > 192000 || channels is < 1 or > 2 ||
+        uint mask = DefaultMask(channels);
+        if (type == 0xFFFE)
+        {
+            if (format.Length < 40 || BinaryPrimitives.ReadUInt16LittleEndian(format[16..]) != 22)
+                throw new InvalidDataException("Expected a 22-byte extensible WAV format.");
+            int precision = BinaryPrimitives.ReadUInt16LittleEndian(format[18..]);
+            mask = BinaryPrimitives.ReadUInt32LittleEndian(format[20..]);
+            if (mask == 0 && channels <= 2) mask = DefaultMask(channels);
+            var subtype = new Guid(format.Slice(24, 16));
+            type = subtype == new Guid("00000001-0000-0010-8000-00aa00389b71") ? 1 :
+                subtype == new Guid("00000003-0000-0010-8000-00aa00389b71") ? 3 : 0;
+            if (precision < 1 || precision > bits || type == 3 && precision != 32 ||
+                BinaryPrimitives.ReadInt32LittleEndian(format[8..]) != (long)rate * align)
+                throw new InvalidDataException("Invalid extensible WAV precision or byte rate.");
+        }
+        else if (channels > 2) throw new InvalidDataException("Surround WAV requires a speaker mask.");
+        if (rate is < 8000 or > 192000 || !Supported(channels, mask) ||
             !(type == 1 && bits is 8 or 16 or 24 or 32 || type == 3 && bits == 32) ||
             align != bits / 8 * channels || data.Length % align != 0 || data.Length / (bits / 8) > ProjectPaths.MaxFile / 4)
-            throw new InvalidDataException("Expected mono/stereo PCM or float WAV.");
+            throw new InvalidDataException("Expected mono, stereo, 5.1 or 7.1 PCM or float WAV.");
         var samples = new float[data.Length / (bits / 8)];
         for (int i = 0; i < samples.Length; i++, data = data[(bits / 8)..])
         {
@@ -49,7 +75,7 @@ public sealed record AudioClip(int SampleRate, int Channels, float[] Samples)
             if (!float.IsFinite(value)) throw new InvalidDataException("Invalid audio sample.");
             samples[i] = Math.Clamp(value, -1, 1);
         }
-        return new(rate, channels, samples);
+        return new(rate, channels, samples) { ChannelMask = mask };
     }
 }
 

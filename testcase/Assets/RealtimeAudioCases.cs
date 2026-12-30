@@ -51,9 +51,10 @@ internal static class RealtimeAudioCases
     public static void Run()
     {
         foreach (var (codec, channels, rate) in new[] { (AudioCodec.Pcm, 2, 192000), (AudioCodec.Opus, 2, 48000),
-            (AudioCodec.Pcm, 1, 44100), (AudioCodec.Opus, 1, 48000) })
+            (AudioCodec.Pcm, 1, 44100), (AudioCodec.Opus, 1, 48000),
+            (AudioCodec.Pcm, 6, 48000), (AudioCodec.Opus, 8, 48000) })
         {
-            int count = (codec == AudioCodec.Opus ? 30720 : 32768) * 3 + channels;
+            int count = (codec == AudioCodec.Opus ? 30720 : 32768) / channels * channels * 3 + channels;
             var audio = new float[count];
             for (int i = 0; i < count; i++) audio[i] = (float)(0.32 * Math.Sin(0.1 * i) + 0.11);
             using var output = new MemoryStream();
@@ -75,16 +76,18 @@ internal static class RealtimeAudioCases
             using var host = new EngineHost();
             host.Add(new SceneSimulation(scene, assets));
             host.Start();
-            var block = new float[512];
+            int stride = Math.Max(2, channels);
+            var layout = (SpeakerLayout)stride;
+            var block = new float[256 * stride];
             store.Resume.Reset();
             store.Watch = true;
             try
             {
-                scene.Audio.MixRealtime(block);
+                scene.Audio.MixRealtime(block, layout);
                 Check(store.Entered.Wait(3000) && store.MainReads == 0);
-                Check(music.Time == 0 && music.StarvedFrames == block.Length / 2 && fx.Time > 0);
-                Check(block[0] == clip.Samples[0] && block[1] == clip.Samples[channels - 1] && block.Any(v => v != 0));
-                for (int i = 0; i < 50; i++) scene.Audio.MixRealtime(block);
+                Check(music.Time == 0 && music.StarvedFrames == block.Length / stride && fx.Time > 0);
+                Check(block[0] == clip.Samples[0] && block[stride - 1] == clip.Samples[channels - 1] && block.Any(v => v != 0));
+                for (int i = 0; i < 50; i++) scene.Audio.MixRealtime(block, layout);
                 Check(music.Time == 0 && music.StarvedFrames == 51 * 256 && fx.Time > 0);
             }
             finally { store.Resume.Set(); }
@@ -101,18 +104,18 @@ internal static class RealtimeAudioCases
                 {
                     if (elapsed.Elapsed.TotalSeconds > 15) throw new TimeoutException("No streaming progress.");
                     long delayed = music.StarvedFrames;
-                    scene.Audio.MixRealtime(block);
-                    int outputFrames = block.Length / 2 - (int)(music.StarvedFrames - delayed);
+                    scene.Audio.MixRealtime(block, layout);
+                    int outputFrames = block.Length / stride - (int)(music.StarvedFrames - delayed);
                     if (outputFrames == 0) { Thread.Sleep(1); continue; }
                     for (int frame = 0; frame < outputFrames; frame++)
                     {
                         int a = (int)cursor, b = (a + 1) % clip.Frames;
-                        for (int side = 0; side < 2; side++)
+                        for (int side = 0; side < stride; side++)
                         {
                             int channel = side % channels;
                             float expected = float.Lerp(clip.Samples[a * channels + channel],
                                 clip.Samples[b * channels + channel], (float)(cursor - a));
-                            if (Math.Abs(block[2 * frame + side] - expected) > 1e-6f)
+                            if (Math.Abs(block[stride * frame + side] - expected) > 1e-6f)
                                 throw new InvalidOperationException($"Stream mismatch at {cursor} with {codec} {pitch}x.");
                         }
                         cursor = (cursor + (double)rate * pitch / AudioMixer.SampleRate) % clip.Frames;
@@ -133,7 +136,7 @@ internal static class RealtimeAudioCases
             store.Watch = true;
             try
             {
-                scene.Audio.MixRealtime(block);
+                scene.Audio.MixRealtime(block, layout);
                 Check(store.Entered.Wait(3000));
                 music.Stop();
                 Check(scene.Audio.Voices == 0 && music.BufferedBytes == 0 && store.Open == 1);
@@ -144,7 +147,7 @@ internal static class RealtimeAudioCases
             bytes[^1] ^= 1;
             music.Play();
             music.Seek((clip.Frames - 0.5) / rate);
-            for (int i = 0; i < 3000 && music.Playing; i++) { scene.Audio.MixRealtime(block); Thread.Sleep(1); }
+            for (int i = 0; i < 3000 && music.Playing; i++) { scene.Audio.MixRealtime(block, layout); Thread.Sleep(1); }
             Check(!music.Playing && scene.Audio.Voices == 0);
         }
     }

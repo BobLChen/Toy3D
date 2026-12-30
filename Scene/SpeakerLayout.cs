@@ -29,3 +29,42 @@ internal readonly record struct SpeakerPair(int A, int B, float GainA, float Gai
         }
     }
 }
+
+/// <summary>Route a non-positional bed without changing speaker order. The mixer adds front L/R and sends.</summary>
+internal static class SurroundBed
+{
+    public static void Route(ReadOnlySpan<float> input, uint mask, Span<float> output, float gain,
+        out float left, out float right)
+    {
+        const float minus3dB = 0.70710678f;
+        left = input[0];
+        right = input[1];
+        if (output.Length == 2)
+        {
+            left += minus3dB * input[2];
+            right += minus3dB * input[2];
+            if (input.Length == 6)
+            {
+                left += minus3dB * input[4];
+                right += minus3dB * input[5];
+            }
+            else
+            {
+                left += 0.5f * (input[4] + input[6]);
+                right += 0.5f * (input[5] + input[7]);
+            }
+            return;
+        }
+        output[2] += input[2] * gain;
+        if (output.Length == 6 && input.Length == 8)
+        {
+            output[4] += minus3dB * (input[4] + input[6]) * gain;
+            output[5] += minus3dB * (input[5] + input[7]) * gain;
+        }
+        else
+        {
+            int shift = output.Length == 8 && mask == 0x60F ? 2 : 0;
+            for (int i = 4; i < input.Length; i++) output[i + shift] += input[i] * gain;
+        }
+    }
+}

@@ -9,7 +9,10 @@ internal sealed class OpusPages : IDisposable
     public const int Rate = 48000, Samples = 30720;
     public const uint Magic = 0x5355504F;
     private const int Frame = 960, Preroll = 4 * Frame, MaxBytes = 1275;
-    private readonly int _channels;
+    private readonly int _channels, _width;
+
+    // Keep speaker tracks independent, particularly the center and LFE channels.
+    private static int Width(int channels) => channels > 2 ? 1 : channels;
     private readonly IOpusDecoder _decoder;
     private readonly byte[] _packet = new byte[MaxBytes];
     private readonly float[] _pcm;
@@ -19,18 +22,20 @@ internal sealed class OpusPages : IDisposable
     public OpusPages(int channels)
     {
         _channels = channels;
-        _pcm = new float[Frame * channels];
-        _decoder = OpusCodecFactory.CreateDecoder(Rate, channels);
+        _width = Width(channels);
+        _pcm = new float[Frame * _width];
+        _decoder = OpusCodecFactory.CreateDecoder(Rate, _width);
     }
 
     public static void Save(Stream output, AudioClip clip)
     {
         int channels = clip.Channels;
+        int width = Width(channels);
         var samples = Resample(clip);
-        using var encoder = OpusCodecFactory.CreateEncoder(Rate, channels, OpusApplication.OPUS_APPLICATION_AUDIO);
-        encoder.Bitrate = channels == 1 ? 80000 : 144000;
+        using var encoder = OpusCodecFactory.CreateEncoder(Rate, width, OpusApplication.OPUS_APPLICATION_AUDIO);
+        encoder.Bitrate = width == 1 ? 80000 : 144000;
         encoder.UseVBR = true;
-        var pcm = new float[Frame * channels];
+        var pcm = new float[Frame * width];
         var packet = new byte[MaxBytes];
         AssetFile.Write(output, AssetKind.Audio, fields =>
         {
@@ -40,6 +45,7 @@ internal sealed class OpusPages : IDisposable
                 w.Write(channels);
                 w.Write(samples.Length);
                 w.Write(Magic);
+                if (channels > 2) w.Write(clip.ChannelMask);
             });
             for (int start = 0; start < samples.Length; start += Samples)
             {
@@ -47,24 +53,28 @@ internal sealed class OpusPages : IDisposable
                 int history = start == 0 ? 0 : Preroll;
                 fields.Field((ushort)(start / Samples + 2), w =>
                 {
-                    encoder.ResetState();
-                    int skip = encoder.Lookahead + history;
-                    if (encoder.Lookahead is < 0 or >= Frame) throw new InvalidDataException("Unsupported Opus delay.");
-                    w.Write((ushort)skip);
-                    for (int i = 0; i < frames + skip; i += Frame)
+                    for (int channel = 0; channel < channels; channel += width)
                     {
-                        int offset = start + (i - history) * channels;
-                        int count = Math.Clamp(samples.Length - offset, 0, pcm.Length);
-                        if (count > 0) samples.AsSpan(offset, count).CopyTo(pcm);
-                        pcm.AsSpan(count).Clear();
-                        int bytes = encoder.Encode(pcm, Frame, packet, MaxBytes);
-                        if (bytes is < 1 or > MaxBytes) throw new InvalidDataException("Opus encoding failed.");
-                        w.Write((ushort)bytes);
-                        w.Write(packet, 0, bytes);
+                        encoder.ResetState();
+                        int skip = encoder.Lookahead + history;
+                        if (encoder.Lookahead is < 0 or >= Frame) throw new InvalidDataException("Unsupported Opus delay.");
+                        w.Write((ushort)skip);
+                        for (int i = 0; i < frames + skip; i += Frame)
+                        {
+                            int offset = start + (i - history) * channels;
+                            int count = Math.Clamp((samples.Length - offset) / channels, 0, Frame);
+                            if (channels == width && count != 0) samples.AsSpan(offset, count * width).CopyTo(pcm);
+                            else for (int j = 0; j < count; j++) pcm[j] = samples[offset + j * channels + channel];
+                            pcm.AsSpan(count * width).Clear();
+                            int bytes = encoder.Encode(pcm, Frame, packet, MaxBytes);
+                            if (bytes is < 1 or > MaxBytes) throw new InvalidDataException("Opus encoding failed.");
+                            w.Write((ushort)bytes);
+                            w.Write(packet, 0, bytes);
+                        }
                     }
                 }, compress: false);
             }
-        }, minorVersion: 1);
+        }, minorVersion: (byte)(channels > 2 ? 3 : 1));
     }
 
     private static float[] Resample(AudioClip clip)
@@ -92,6 +102,11 @@ internal sealed class OpusPages : IDisposable
 
     public void Decode(BinaryReader reader, Span<float> samples)
     {
+        for (int i = 0; i < _channels; i += _width) DecodeTrack(reader, samples, i);
+    }
+
+    private void DecodeTrack(BinaryReader reader, Span<float> samples, int channel)
+    {
         _decoder.ResetState();
         int skip = reader.ReadUInt16();
         if (skip >= Preroll + Frame) throw new InvalidDataException("Invalid Opus page delay.");
@@ -109,9 +124,11 @@ internal sealed class OpusPages : IDisposable
             catch (OpusException error) { throw new InvalidDataException("Invalid Opus data.", error); }
             int first = Math.Min(skip, Frame);
             skip -= first;
-            int count = Math.Min(samples.Length, (Frame - first) * _channels);
-            for (int i = 0; i < count; i++) samples[i] = Math.Clamp(_pcm[first * _channels + i], -1, 1);
-            samples = samples[count..];
+            int count = Math.Min(samples.Length / _channels, Frame - first);
+            for (int i = 0; i < count; i++)
+            for (int j = 0; j < _width; j++)
+                samples[i * _channels + channel + j] = Math.Clamp(_pcm[(first + i) * _width + j], -1, 1);
+            samples = samples[(count * _channels)..];
         }
     }
 

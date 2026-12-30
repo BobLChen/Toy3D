@@ -56,6 +56,7 @@ if (args is ["--streaming"])
 if (args is ["--surround"])
 {
     Measure("Surround panning, bass sends and format changes", SurroundCases.Run);
+    Measure("Multichannel WAV, Opus, page boundaries and downmix", SurroundImportCases.Run);
     return;
 }
 if (args is ["--audio-output"])
@@ -101,6 +102,7 @@ Measure("Scene switching, scoped saves and rollback", Saves);
 Measure("Versioned saves, checksums, opt-in transfer and incompatible parents", SaveCases.Upgrade);
 Measure("Spatial audio, resampling, buses and release", Sound);
 Measure("Surround panning, bass sends and format changes", SurroundCases.Run);
+Measure("Multichannel WAV, Opus, page boundaries and downmix", SurroundImportCases.Run);
 Measure("Streamed PCM, page boundaries, occlusion and reverb", StreamedSound);
 Measure("Non-blocking PCM and Opus paging, pitch, loops, starvation and stop", RealtimeAudioCases.Run);
 Measure("Paged Opus, rate conversion, seeking, quality and malformed packets", OpusCases.Run);

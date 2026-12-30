@@ -23,15 +23,16 @@ public sealed class AudioStream : IDisposable
     public int Frames { get; }
     public int SampleRate { get; }
     public int Channels { get; }
+    public uint ChannelMask { get; }
     public int BufferedBytes => (_buffers[0].Length + _buffers[1].Length) * sizeof(float);
     public long PageReads => Interlocked.Read(ref _reads);
 
     public static void Save(Stream output, AudioClip clip, AudioCodec codec = AudioCodec.Pcm)
     {
-        Check(clip.SampleRate, clip.Channels, clip.Samples.Length);
+        Check(clip.SampleRate, clip.Channels, clip.Samples.Length, clip.ChannelMask);
         if (codec == AudioCodec.Opus) { OpusPages.Save(output, clip); return; }
         if (codec != AudioCodec.Pcm) throw new InvalidDataException("Unknown audio codec.");
-        const int pageSamples = AssetFile.BlockSize / sizeof(float);
+        int pageSamples = PcmPageSamples(clip.Channels);
         AssetFile.Write(output, AssetKind.Audio, fields =>
         {
             fields.Field(1, w =>
@@ -39,6 +40,7 @@ public sealed class AudioStream : IDisposable
                 w.Write(clip.SampleRate);
                 w.Write(clip.Channels);
                 w.Write(clip.Samples.Length);
+                if (clip.Channels > 2) w.Write(clip.ChannelMask);
             });
             int start = 0;
             ushort tag = 2;
@@ -48,12 +50,15 @@ public sealed class AudioStream : IDisposable
                 fields.Bytes(tag++, MemoryMarshal.AsBytes(data));
                 start += data.Length;
             }
-        });
+        }, minorVersion: (byte)(clip.Channels > 2 ? 2 : 0));
     }
 
-    private static void Check(int rate, int channels, int count)
+    // A six-channel frame does not divide a 128 KB block. Never split a frame across pages.
+    private static int PcmPageSamples(int channels) => AssetFile.BlockSize / sizeof(float) / channels * channels;
+
+    private static void Check(int rate, int channels, int count, uint mask)
     {
-        if (rate is < 8000 or > 192000 || channels is < 1 or > 2 || count <= 0 ||
+        if (rate is < 8000 or > 192000 || !AudioClip.Supported(channels, mask) || count <= 0 ||
             count > ProjectPaths.MaxFile / sizeof(float) || count % channels != 0)
             throw new InvalidDataException("Invalid PCM layout.");
     }
@@ -65,19 +70,22 @@ public sealed class AudioStream : IDisposable
         _reader = AssetFile.Open(file, AssetKind.Audio, length);
         Codec = _reader.MinorVersion switch
         {
-            0 => AudioCodec.Pcm,
-            1 => AudioCodec.Opus,
+            0 or 2 => AudioCodec.Pcm,
+            1 or 3 => AudioCodec.Opus,
             _ => throw new InvalidDataException("Unknown audio layout."),
         };
-        (SampleRate, Channels, int count) = _reader.Read(1, r =>
+        (SampleRate, Channels, int count, ChannelMask) = _reader.Read(1, r =>
         {
             var format = (r.ReadInt32(), r.ReadInt32(), r.ReadInt32());
             if (Codec == AudioCodec.Opus && (format.Item1 != OpusPages.Rate || r.ReadUInt32() != OpusPages.Magic))
                 throw new InvalidDataException("Invalid Opus header.");
-            return format;
+            bool surround = _reader.MinorVersion >= 2;
+            if (surround != (format.Item2 > 2)) throw new InvalidDataException("Audio version and channel count disagree.");
+            uint mask = surround ? r.ReadUInt32() : AudioClip.DefaultMask(format.Item2);
+            return (format.Item1, format.Item2, format.Item3, mask);
         });
-        _pageSamples = Codec == AudioCodec.Opus ? OpusPages.Samples : AssetFile.BlockSize / sizeof(float);
-        Check(SampleRate, Channels, count);
+        Check(SampleRate, Channels, count, ChannelMask);
+        _pageSamples = Codec == AudioCodec.Opus ? OpusPages.Samples : PcmPageSamples(Channels);
         Frames = count / Channels;
         int pages = (count + _pageSamples - 1) / _pageSamples;
         if (_reader.Fields.Count() != pages + 1) throw new InvalidDataException("Unexpected audio field count.");
@@ -110,7 +118,7 @@ public sealed class AudioStream : IDisposable
     {
         var result = GC.AllocateUninitializedArray<float>(Frames * Channels);
         for (int i = 0; i < result.Length; i += _pageSamples) ReadPage(i / _pageSamples, result, i);
-        return new(SampleRate, Channels, result);
+        return new(SampleRate, Channels, result) { ChannelMask = ChannelMask };
     }
 
     /// <summary>

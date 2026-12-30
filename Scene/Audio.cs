@@ -377,6 +377,7 @@ public sealed class AudioMixer
         int stride = (int)layout;
         Span<float> send = stackalloc float[samples.Length / stride];
         send.Clear();
+        Span<float> bed = stackalloc float[8];
         bool active = _room?.Active == true;
         for (int v = _voices.Count - 1; v >= 0; v--)
         {
@@ -387,6 +388,7 @@ public sealed class AudioMixer
             var clip = voice.Lease?.Value;
             var stream = voice.Stream;
             int channels = stream?.Channels ?? clip!.Channels;
+            uint mask = stream?.ChannelMask ?? clip!.ChannelMask;
             int frames = voice.SectionEnd;
             float leftGain = parameters.Left, rightGain = parameters.Right;
             float gain = parameters.Spatial ? MathF.Sqrt(leftGain * leftGain + rightGain * rightGain) : leftGain;
@@ -418,22 +420,41 @@ public sealed class AudioMixer
                 }
                 int b = a + 1 < frames ? a + 1 : parameters.Loop ? 0 : a;
                 float t = (float)(cursor - a);
-                float left = Sample(0);
-                float rightSample = channels == 1 ? left : Sample(1);
+                float left, rightSample, dry = 0;
+                if (channels > 2)
+                {
+                    for (int j = 0; j < channels; j++)
+                    {
+                        bed[j] = Sample(j);
+                        if (j != 3) dry += bed[j];
+                    }
+                    dry /= channels - 1;
+                    if (stride > 2) samples[i + 3] += bed[3] * gain;
+                    if (parameters.Spatial) left = rightSample = dry;
+                    else SurroundBed.Route(bed[..channels], mask, samples.Slice(i, stride), gain, out left, out rightSample);
+                }
+                else
+                {
+                    left = Sample(0);
+                    rightSample = channels == 1 ? left : Sample(1);
+                }
                 if (parameters.Spatial)
                 {
                     float mono = (left + rightSample) / 2;
                     voice.LowPass += (mono - voice.LowPass) * (parameters.Occluded ? 0.12f : 1);
                     left = rightSample = voice.LowPass;
                 }
-                send[frame] += (left * leftGain + rightSample * rightGain) * 0.5f * parameters.ReverbSend;
+                bool multichannel = channels > 2 && !parameters.Spatial;
+                if (!multichannel) dry = (left + rightSample) * 0.5f;
+                float wet = multichannel ? dry * gain : (left * leftGain + rightSample * rightGain) * 0.5f;
+                send[frame] += wet * parameters.ReverbSend;
                 samples[i + pair.A] += left * pair.GainA;
                 samples[i + pair.B] += rightSample * pair.GainB;
                 if (bass > 0)
                 {
                     // Two cascaded 120 Hz one-pole filters, 1 - exp(-2*pi*120/48000).
                     const float cutoff = 0.01558524f;
-                    voice.BassA += ((left + rightSample) * 0.5f - voice.BassA) * cutoff;
+                    voice.BassA += (dry - voice.BassA) * cutoff;
                     voice.BassB += (voice.BassA - voice.BassB) * cutoff;
                     samples[i + 3] += bass * voice.BassB;
                 }
