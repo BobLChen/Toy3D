@@ -58,6 +58,8 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
     private bool _disposed;
     private bool _faulted;
 
+    public ulong Submission => _serial;
+    public ulong CompletedSubmission => _completed;
     public long FramesPresented { get; private set; }
     public string DeviceName => _context.DeviceName;
     public RenderStatistics Statistics { get; private set; }

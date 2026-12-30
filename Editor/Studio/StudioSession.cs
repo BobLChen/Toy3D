@@ -28,6 +28,7 @@ internal sealed partial class StudioSession : IAsyncDisposable
     public ProjectPaths? Project => _builder?.Paths;
     public AssetManager Assets { get; }
     public SceneFrame Frame { get; }
+    public FrameHistory Profile { get; } = new();
     public string? FileName { get; private set; }
     public string Name => FileName == null ? "Untitled" : Path.GetFileNameWithoutExtension(FileName);
     public bool Dirty { get; private set; }
@@ -246,6 +247,7 @@ internal sealed partial class StudioSession : IAsyncDisposable
             _clock.Restart();
             Document.Tick(Math.Min(0.25, seconds));
         }
+        if (Profile.Recording) Profile.AfterTick();
         Frame.TransparentBackground = !Game;
         Frame.Build(World, aspect, Game ? null : View(aspect));
     }

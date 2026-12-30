@@ -195,6 +195,7 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(inspector.GetVisualDescendants().OfType<TextBlock>().Any(b => b.Text == "Dead zone"), "Input action editor");
         var id = studio.World.Nodes.First(n => n.Get<AnimationPlayer>() != null).Id;
         studio.Select(id);
+        host.DockFactory.SetActiveDockable(host.DockFactory.Profiler!);
         host.TogglePreview();
         host.TogglePause();
         await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
@@ -211,11 +212,48 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(!play.Input.Held("Vertical") && hero.World.Translation.Z > 2.5f, "Game keyboard");
         Check(play.Nodes.Count(n => n.Active && n.Get<Collectible>() != null) == 3, "Trigger pickup");
         await Frame(host.Frames);
+        await VerifyProfile(studio);
         Console.WriteLine($"[Game smoke] Input, animation, PhysX, navigation · audio device {play.Audio.DeviceOpen}");
         host.TogglePreview();
         await Frame(host.Frames);
         Check(!play.Audio.Active && !play.Physics.Loaded && original.SequenceEqual(studio.World.Serialize()), "Isolated preview");
         Check(host.Error == null && host.Messages.All(m => m.Level != LogLevel.Error), "Game editor log");
+    }
+
+    private async Task VerifyProfile(StudioSession studio)
+    {
+        var history = studio.Profile;
+        for (int i = 0; i < 100 && history.Count < 12; i++) await Task.Delay(25);
+        Check(history.Recording && history.Count >= 4 && history.Display >= 0, "Profiler capture");
+        var panel = window.GetVisualDescendants().OfType<StudioProfiler>().Single();
+        var buttons = panel.GetVisualDescendants().OfType<Button>().ToArray();
+        void Click(string label) => buttons.Single(b => b.Content as string == label).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Click("Freeze");
+        int count = history.Count;
+        await Frame(host.Frames);
+        Check(!history.Recording && history.Count == count, "Freeze frame history");
+        var sample = history[history.Display];
+        Check(sample.PassCount > 0 && sample.Draws > 0 && sample.Cpu > 0 && sample.Bodies > 0, "Profiler data");
+        using var capture = System.Text.Json.JsonDocument.Parse(history.Export());
+        Check(capture.RootElement.GetArrayLength() == count &&
+            capture.RootElement[history.Display].GetProperty("passes").GetArrayLength() == sample.PassCount, "JSON export");
+        Console.WriteLine($"[Profile] {count} frames, {sample.PassCount} passes, {sample.Gpu:F2} ms GPU, {sample.Allocated} B");
+        if (Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } directory)
+        {
+            var size = new PixelSize((int)panel.Bounds.Width, (int)panel.Bounds.Height);
+            using var image = new Avalonia.Media.Imaging.RenderTargetBitmap(size);
+            image.Render(panel);
+            using var stream = new FileStream(Path.Combine(directory, "Profiler.png"), FileMode.CreateNew, FileAccess.Write);
+            image.Save(stream, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        }
+        Click("Resume");
+        await Frame(host.Frames);
+        Check(history.Recording, "Resume capture");
+        Click("Clear");
+        Check(history.Count == 0, "Clear profiler");
+        host.DockFactory.SetActiveDockable(host.DockFactory.Console);
+        await Frame(host.Frames);
+        Check(!history.Visible, "Inactive profiler");
     }
 
     private async Task PhysicsPreview(StudioSession studio, StudioInspector inspector)

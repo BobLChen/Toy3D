@@ -152,6 +152,7 @@ public sealed partial class MainWindow
                         Item("Scene", () => studio.SetGame(false)), Item("Game", () => studio.SetGame(true)),
                         Item("Toggle grid", _workspace.ToggleGrid, "Ctrl+G"), Item("Reset camera", _workspace.ResetView, "Ctrl+0"),
                         Item("Reset layout", _workspace.ResetLayout), Item("Scene settings", () => studio.Select(null)),
+                        Item("Profiler", () => _workspace.DockFactory.SetActiveDockable(_workspace.DockFactory.Profiler!)),
                     },
                 },
                 ToolsMenu,

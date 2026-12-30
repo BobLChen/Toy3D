@@ -12,7 +12,7 @@
 | [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 动作映射、手柄轴与按键、重绑定、Game 视图键鼠。缺多本地玩家和手柄实机回归 |
 | [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 采样、单层网格 A*、视线、巡逻、追踪和路径调试。缺多层导航网格、群体避让和行为树编辑器 |
 | [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | 可信局域网 TCP 主机、专服、客户端、受限输入、变换和激活同步、平滑、重连。缺公网安全、匹配、预测回滚与动态对象复制 |
-| 编辑器 | 场景层级、Inspector、撤销、预制体、运行快照、热重载 | C# Inspector 配置组件、动作映射、动画预览和音频试听、模拟统计、路径显示、发布。缺通用时间轴与性能分析工作区 |
+| 编辑器 | 场景层级、Inspector、撤销、预制体、运行快照、热重载 | C# Inspector 配置组件、动作映射、动画预览和音频试听、模拟统计、路径显示、发布、[Profiler](Editor/Studio/README.md#性能分析)。缺通用时间轴和调用栈火焰图 |
 | [构建发布](https://dev.epicgames.com/documentation/en-us/unreal-engine/packaging-your-project) | 需用户单独指定工程 | Windows 自包含发布、依赖裁剪和自动启动。暂无安装程序、签名和差分补丁 |
 
 ## 导出 Windows 游戏
@@ -77,4 +77,4 @@ dotnet run --project testcase/Rendering -c Debug -- --relay
 dotnet run --project Editor -c Release -- --project Examples/Relay --smoke-test
 ```
 
-资源测试涵盖格式校验、混音、动画过渡、控制点权重和租约归还。场景测试使用真实回环 TCP，检查两个客户端和断线重连。渲染测试从裁剪后的内容启动，逐帧验证角色、AI、拾取、动画和声音。Editor 测试走窗口键盘事件、Inspector 时间滑块和运行副本恢复。
+资源测试涵盖格式校验、混音、动画过渡、控制点权重和租约归还。场景测试使用真实回环 TCP，检查两个客户端和断线重连。渲染测试从裁剪后的内容启动，逐帧验证角色、AI、拾取、动画和声音。Editor 测试走窗口键盘事件、Inspector 时间滑块和运行副本恢复、Profiler 捕获与 JSON 导出。

@@ -19,10 +19,12 @@ public abstract class Panel(Workspace workspace) : Tool
 public sealed class HierarchyPanel(Workspace workspace) : Panel(workspace);
 public sealed class InspectorPanel(Workspace workspace) : Panel(workspace);
 public sealed class ProjectPanel(Workspace workspace) : Panel(workspace);
+public sealed class ProfilerPanel(Workspace workspace) : Panel(workspace);
 public sealed class ConsolePanel(Workspace workspace) : Panel(workspace);
 
 internal sealed class WorkspaceFactory(Workspace workspace) : Factory
 {
+    internal ProfilerPanel? Profiler { get; private set; }
     internal ConsolePanel Console { get; private set; } = null!;
 
     public override IRootDock CreateLayout()
@@ -44,8 +46,14 @@ internal sealed class WorkspaceFactory(Workspace workspace) : Factory
             Pane(new HierarchyPanel(workspace), "Hierarchy", Alignment.Left, 0.535),
             Pane(new ProjectPanel(workspace), "Project", Alignment.Left, 0.465));
         viewport.Proportion = 0.765;
-        var center = Split(Orientation.Vertical, 0.558,
-            viewport, Pane(Console, "Console", Alignment.Bottom, 0.235));
+        var bottom = Pane(Console, "Console", Alignment.Bottom, 0.235);
+        Profiler = null;
+        if (workspace.Studio != null)
+        {
+            Profiler = new(workspace) { Id = "Profiler", Title = "Profiler", CanClose = false, CanPin = false };
+            bottom.VisibleDockables!.Add(Profiler);
+        }
+        var center = Split(Orientation.Vertical, 0.558, viewport, bottom);
         var body = Split(Orientation.Horizontal, 1, browser, center,
             Pane(new InspectorPanel(workspace), "Inspector", Alignment.Right, 0.254));
         var root = CreateRootDock();

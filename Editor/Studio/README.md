@@ -11,6 +11,16 @@
 5. **Ctrl+S** 保存到当前工程的 `Assets` 内。新场景需要在 Project 选中它，点击 **Set as startup**。点击场景空白处或 **File → Project settings** 可以设置启动场景、工程名、缓存预算、默认背景、主相机和分配器。分配器为当前会话的选项。
 6. 在 Game 检查主相机画面，关闭 Editor。独立 Player 用 `dotnet run -c Release -- --project "工程目录"` 读取最后成功构建的启动场景。部署时保留 `Project.toyproject` 与 `Library`。直接传 `--scene` 读取源文件时还需要对应的场景文件。
 
+## 性能分析
+
+在 3D 工作区选择 **View → Profiler** 或底部 Console 旁的 Profiler 标签。播放时记录最近 240 个渲染帧，切走后停止采集。点击图线或 **Freeze** 锁定帧，左右箭头逐帧查看，**Resume** 恢复采集。**Clear** 清空历史。**Export** 将当前窗口的帧和各渲染阶段导出为 JSON。
+
+![Signal Run 的实测帧和渲染阶段](Profiler.png)
+
+紫线是当前线程在模拟、场景提取和渲染提交上的总耗时，包含等待可用渲染资源的时间，P95 取当前窗口的 CPU 样本。绿线是 Vulkan 图形队列计时，按提交编号匹配。未收回的时间戳或无时间戳支持时显示横线。表格按 GPU 耗时降序，无 GPU 数据时使用 CPU。CPU 和 GPU 可重叠执行。
+
+alloc 和每个阶段的 KB 统计当前线程的新托管分配。悬停在汇总行可看资源缓存、图形缓冲及图像容量、三角形数、物理体和声源数。容量以 1024 换算，范围不含进程其他部分及驱动内部开销。冻结只影响采集，游戏仍可运行。
+
 ## 刚体与碰撞
 
 在 Inspector 点 **Add component → Collider** 创建静态碰撞体。选 **Rigid Body** 可添加刚体，并在缺少碰撞体时自动补上。球体默认使用球形，平面使用上表面与网格对齐的薄盒。用 **Is Kinematic** 让脚本通过 Transform 控制运动，勾选 **Is Trigger** 可检测穿过而不阻挡。清空选择后在 **Scene settings → Gravity** 设置重力。播放、暂停和单步都在场景副本中执行，停止后恢复编辑状态。可直接打开 [PhysX 示例](../../Examples/Physics/README.md)。

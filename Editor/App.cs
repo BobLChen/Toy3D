@@ -39,6 +39,7 @@ public sealed class App : Application
             ? new InspectorView { DataContext = p.Workspace } : new StudioInspector { DataContext = p.Workspace }));
         DataTemplates.Add(new FuncDataTemplate<ProjectPanel>((p, _) => p.Workspace.Studio == null
             ? new ProjectView { DataContext = p.Workspace } : new StudioProject { DataContext = p.Workspace }));
+        DataTemplates.Add(new FuncDataTemplate<ProfilerPanel>((p, _) => new StudioProfiler { DataContext = p.Workspace }));
         DataTemplates.Add(new FuncDataTemplate<ConsolePanel>((p, _) => new ConsoleView { DataContext = p.Workspace }));
         DataTemplates.Add(new FuncDataTemplate<EditorToolPanel>((panel, _) => ToolView(panel)));
     }

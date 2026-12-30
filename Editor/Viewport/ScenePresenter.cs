@@ -79,8 +79,13 @@ internal sealed class ScenePresenter : IAsyncDisposable
 
         if (_studio != null)
         {
+            var profile = _studio.Profile;
+            _scene!.ProfilePasses = profile.Recording;
+            if (profile.Recording) profile.Begin();
             _studio.Build((float)size.Width / size.Height);
-            _scene!.Render(_studio.Frame, size.Width, size.Height);
+            if (profile.Recording) profile.AfterBuild();
+            _scene.Render(_studio.Frame, size.Width, size.Height);
+            if (profile.Recording) profile.End(_studio, _scene);
             if (_previousStatus != _scene.ActiveCoast || !_workspace.Animating && !_scene.Accumulating || _scene.FramesPresented % 15 == 1)
             {
                 _previousStatus = _scene.ActiveCoast;
