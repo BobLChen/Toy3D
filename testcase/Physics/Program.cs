@@ -35,6 +35,8 @@ static Collider Floor(SceneWorld world)
     return floor;
 }
 
+if (args is [] or ["--fracture"]) Measure("Multi-level fracture, impulses and nested recovery", FractureCases.Run);
+if (args is ["--fracture"]) return;
 Measure("Cloth folded layers, spatial queries and stability", FabricContactCases.Run);
 if (args is ["--fabric"]) return;
 

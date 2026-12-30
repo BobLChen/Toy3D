@@ -13,6 +13,8 @@ public sealed class Breakable : ScriptComponent
     [EngineProperty(Minimum = 1, Maximum = 8)] public int Columns { get; set; } = 3;
     [EngineProperty(Minimum = 1, Maximum = 8)] public int Rows { get; set; } = 3;
     [EngineProperty(Minimum = 1, Maximum = 8)] public int Layers { get; set; } = 1;
+    [EngineProperty(Minimum = 1, Maximum = 4)] public int FractureLevels { get; set; } = 1;
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.05)] public float ChildThresholdScale { get; set; } = 0.5f;
     [EngineProperty(Minimum = 0.001)] public float StaticMass { get; set; } = 10;
     [EngineProperty(Minimum = 0)] public float SeparationSpeed { get; set; } = 1.5f;
     [EngineProperty(Minimum = 0)] public float DebrisSeconds { get; set; } = 10;
@@ -20,6 +22,7 @@ public sealed class Breakable : ScriptComponent
 
     [EngineProperty(Hidden = true)] public bool Broken { get; private set; }
     [EngineProperty(Hidden = true)] public GameObject? Debris { get; private set; }
+    [EngineProperty(Hidden = true)] private GameObject? FragmentGroup { get; set; }
     private Collider? _collider;
     private MeshRenderer? _renderer;
     [EngineProperty(Hidden = true, Name = "WasVisible")] private bool _visible;
@@ -28,12 +31,21 @@ public sealed class Breakable : ScriptComponent
     private float CellMass(RigidBody? body)
     {
         if (Columns is < 1 or > 8 || Rows is < 1 or > 8 || Layers is < 1 or > 8 ||
-            Columns * Rows * Layers is < 2 or > 128 || !(Threshold >= 0 && SeparationSpeed >= 0 && DebrisSeconds >= 0) ||
+            Columns * Rows * Layers is < 2 or > 128 || FractureLevels is < 1 or > 4 ||
+            !(Threshold >= 0 && SeparationSpeed >= 0 && DebrisSeconds >= 0 && ChildThresholdScale is >= 0 and <= 1) ||
             !float.IsFinite(Threshold + SeparationSpeed + DebrisSeconds))
             throw new InvalidDataException("Breakable requires 2–128 cells and finite, non-negative parameters.");
-        float mass = (body?.Mass ?? StaticMass) / (Columns * Rows * Layers);
-        if (!(mass >= 0.001f && float.IsFinite(mass))) throw new InvalidDataException("Each piece must weigh at least 1 g.");
-        return mass;
+        int pieces = Columns * Rows * Layers;
+        float mass = body?.Mass ?? StaticMass;
+        int leaves = 1;
+        for (int i = 0; i < FractureLevels; i++)
+        {
+            leaves *= pieces;
+            if (leaves > 256) throw new InvalidDataException("A fracture tree supports at most 256 final pieces.");
+            mass /= pieces;
+            if (!(mass >= 0.001f && float.IsFinite(mass))) throw new InvalidDataException("Each piece must weigh at least 1 g.");
+        }
+        return (body?.Mass ?? StaticMass) / pieces;
     }
 
     private RigidBody? Body => Node.Get<RigidBody>() is { Enabled: true } body ? body : null;
@@ -42,7 +54,9 @@ public sealed class Breakable : ScriptComponent
     {
         if (Node.Get<Collider>() is not { IsTrigger: false, Shape: ColliderShape.Box } collider || collider.Enabled == Broken)
             throw new InvalidDataException("Breakable requires a solid box collider, enabled until fracture.");
-        if (!double.IsFinite(_age) || _age < 0 || Debris != null && (!Broken || Debris.Parent != null ||
+        if (FragmentGroup != null && (FragmentGroup != Node.Parent || FragmentGroup.Components.Count != 1))
+            throw new InvalidDataException("A generated fragment must belong to its debris group.");
+        if (!double.IsFinite(_age) || _age < 0 || Debris != null && (!Broken || Debris.Parent != FragmentGroup ||
             SceneWorld.IsDescendant(Node, Debris) || Debris.Scene != Node.Scene ||
             Debris.Components.Count != 1))
             throw new InvalidDataException("Invalid saved fracture state.");
@@ -75,7 +89,9 @@ public sealed class Breakable : ScriptComponent
         var origin = Vector3.Transform(source.Center, matrix);
         _renderer = Node.Get<MeshRenderer>();
         _visible = _renderer is { Enabled: true };
-        var group = world.Create(Node.Name + " debris");
+        // Nested debris groups are siblings of their broken fragment. They inherit the
+        // root lifetime without inheriting that fragment's dynamic body or scaled pose.
+        var group = world.Create(Node.Name + " debris", FragmentGroup);
         try
         {
             for (int z = 0; z < Layers; z++)
@@ -85,7 +101,8 @@ public sealed class Breakable : ScriptComponent
                 var local = source.Center - source.Size * 0.5f + new Vector3(x + 0.5f, y + 0.5f, z + 0.5f) * step;
                 var position = Vector3.Transform(local, matrix);
                 var piece = world.Create("Fragment", group);
-                piece.Transform.Local = new(position, transform.Rotation, size);
+                if (FragmentGroup == null) piece.Transform.Local = new(position, transform.Rotation, size);
+                else world.SetWorld(piece, new Transform3(position, transform.Rotation, size).Matrix);
                 if (_visible && _renderer != null)
                 {
                     world.Add<MeshFilter>(piece).Shape = Primitive.Cube;
@@ -109,6 +126,21 @@ public sealed class Breakable : ScriptComponent
                 if (radial.LengthSquared() > 1e-10f) radial = Vector3.Normalize(radial);
                 part.LinearVelocity = (body?.VelocityAt(position) ?? default) + drift + radial * SeparationSpeed;
                 part.Validate();
+                if (FractureLevels > 1)
+                {
+                    var child = world.Add<Breakable>(piece);
+                    child.FragmentGroup = group;
+                    child.FractureLevels = FractureLevels - 1;
+                    child.ChildThresholdScale = ChildThresholdScale;
+                    child.Threshold = Threshold * ChildThresholdScale;
+                    child.Columns = Columns;
+                    child.Rows = Rows;
+                    child.Layers = Layers;
+                    child.SeparationSpeed = SeparationSpeed;
+                    child.ImpactLayers = ImpactLayers;
+                    child.StaticMass = mass;
+                    child.DebrisSeconds = 0;
+                }
             }
         }
         catch { world.Delete(group); throw; }

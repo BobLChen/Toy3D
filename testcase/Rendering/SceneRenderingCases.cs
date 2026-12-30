@@ -333,6 +333,30 @@ internal static class SceneRenderingCases
         for (int i = 50; i < 180; i++) engine.Tick(1.0 / 60);
         Draw("fragments");
         Check(world.Nodes.Where(n => n.Parent == wall.Debris).All(n => n.World.Translation.Y > 0.1f));
+
+        wall.Repair();
+        wall.FractureLevels = 3;
+        wall.Columns = wall.Rows = 2;
+        wall.Threshold = 100000;
+        wall.DebrisSeconds = 0;
+        var solid = Draw("repaired");
+        for (int level = 0; level < 3; level++)
+        {
+            foreach (var group in world.Nodes.Select(n => n.Get<Breakable>()).OfType<Breakable>().Where(b => !b.Broken).ToArray())
+                group.Fracture();
+            engine.Tick(1.0 / 60);
+        }
+        for (int i = 0; i < 8; i++) engine.Tick(1.0 / 60);
+        var shards = Draw("hierarchy");
+        Check(world.Nodes.Count(n => SceneWorld.IsDescendant(n, wall.Debris!) && n.Get<Collider>() is { Enabled: true }) == 64);
+        int changed = 0;
+        for (int i = 0; i < shards.Length; i++)
+            if (i % w > w / 2 && Vector4.DistanceSquared(solid[i], shards[i]) > 0.025f) changed++;
+        Check(changed > 5000);
+        Console.WriteLine($"[Fabric] Three fracture levels, 64 active pieces, {changed} changed pixels on right");
+        wall.Repair();
+        engine.Tick(1.0 / 60);
+        Check(world.Nodes.Count(n => n.Get<Breakable>() != null) == 1);
     }
 
     public static void RoundTrip()

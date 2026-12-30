@@ -240,6 +240,7 @@ internal sealed partial class StudioInspector : StudioPanel
                 "Clip" or "MovingClip" => player.BlendClips.Length != 0,
                 _ => false,
             })) continue;
+            if (instance is Breakable { FractureLevels: 1 } && property.Name == "ChildThresholdScale") continue;
             if (instance is TwoBoneIK ik && targets.Length == 1 && (property.Name switch
             {
                 "Target" => ik.GroundFoot,
