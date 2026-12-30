@@ -1,0 +1,103 @@
+using System.Numerics;
+using Toy3D.Core;
+using Toy3D.Core.Reflection;
+
+namespace Toy3D.Scenes;
+
+public enum CoastView { Beauty, Albedo, Normal, Roughness, Depth, Motion, HiZ, Cascades, Occlusion, Indirect, Reflections, VirtualPages }
+public enum ShadowFilter { PCF, PCSS, Variance, RayTraced }
+public enum AmbientOcclusion { Off, SSAO, HBAO, GTAO, RayTraced }
+public enum Weather { Clear, Rain, Snow }
+public enum Reconstruction { Native, TAA, TAAU, DLSS }
+
+[EngineType("Coast")]
+public sealed class Coast : ScriptComponent
+{
+    [EngineProperty] public int Seed { get; set; } = 87;
+    [EngineProperty] public CoastView View { get; set; }
+    [EngineProperty] public bool MeshShading { get; set; } = true;
+    [EngineProperty] public bool VariableRate { get; set; } = true;
+    [EngineProperty] public bool OcclusionCulling { get; set; } = true;
+    [EngineProperty] public bool UsePvs { get; set; } = true;
+    [EngineProperty] public bool Foliage { get; set; } = true;
+    [EngineProperty] public bool Grass { get; set; } = true;
+    [EngineProperty] public bool Animate { get; set; } = true;
+    [EngineProperty(Minimum = 0, Maximum = 86400, Step = 0.1)] public float StartSeconds { get; set; } = 4;
+    public double Elapsed { get; private set; }
+    public float Seconds => StartSeconds + (float)(Elapsed % 86400);
+
+    public override void Start() => Elapsed = 0;
+    public override void Update(in FrameTime time)
+    {
+        if (Animate) Elapsed += time.DeltaSeconds;
+    }
+}
+
+[EngineType("SunAndSky")]
+public sealed class SunAndSky : Component
+{
+    [EngineProperty(Minimum = 0, Maximum = 24, Step = 0.05)] public float Hour { get; set; } = 17.2f;
+    [EngineProperty(Minimum = 0, Maximum = 3600, Step = 0.1)] public float DayLengthSeconds { get; set; }
+    [EngineProperty(Minimum = -180, Maximum = 180)] public float Azimuth { get; set; } = 23;
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float CloudCover { get; set; } = 0.46f;
+    [EngineProperty(Minimum = 0, Maximum = 5, Step = 0.01)] public float Haze { get; set; } = 0.6f;
+    [EngineProperty(Minimum = 0, Maximum = 5, Step = 0.01)] public float HeightFog { get; set; } = 0.65f;
+    [EngineProperty] public Weather Weather { get; set; }
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float Intensity { get; set; } = 0.8f;
+}
+
+[EngineType("CoastLighting")]
+public sealed class CoastLighting : Component
+{
+    [EngineProperty] public ShadowFilter Shadows { get; set; } = ShadowFilter.PCSS;
+    [EngineProperty] public AmbientOcclusion Occlusion { get; set; } = AmbientOcclusion.GTAO;
+    [EngineProperty] public bool RayGI { get; set; }
+    [EngineProperty] public bool ScreenGI { get; set; } = true;
+    [EngineProperty] public bool Reflections { get; set; } = true;
+    [EngineProperty] public bool EnvironmentLight { get; set; } = true;
+}
+
+[EngineType("Ocean")]
+public sealed class Ocean : Component
+{
+    [EngineProperty(Minimum = -10, Maximum = 10, Step = 0.1)] public float Level { get; set; }
+    [EngineProperty(Minimum = 0, Maximum = 3, Step = 0.05)] public float Swell { get; set; } = 0.75f;
+    [EngineProperty(Minimum = 0, Maximum = 3, Step = 0.05)] public float Foam { get; set; } = 1;
+    [EngineProperty] public bool FourierWaves { get; set; } = true;
+    [EngineProperty] public bool GerstnerWaves { get; set; } = true;
+}
+
+[EngineType("CoastFilm")]
+public sealed class CoastFilm : Component
+{
+    [EngineProperty] public Reconstruction Reconstruction { get; set; } = Reconstruction.TAA;
+    [EngineProperty(Minimum = 0.5, Maximum = 1, Step = 0.05)] public float Scale { get; set; } = 0.67f;
+    [EngineProperty] public bool FrameGeneration { get; set; }
+    [EngineProperty] public bool AutoExposure { get; set; } = true;
+    [EngineProperty(Minimum = -6, Maximum = 6, Step = 0.05)] public float ExposureEV { get; set; }
+    [EngineProperty(Minimum = 0, Maximum = 2, Step = 0.01)] public float Bloom { get; set; } = 0.11f;
+    [EngineProperty(Minimum = 0, Maximum = 2, Step = 0.01)] public float LensFlare { get; set; } = 0.22f;
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float MotionBlur { get; set; } = 0.12f;
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float ChromaticAberration { get; set; } = 0.08f;
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float Vignette { get; set; } = 0.25f;
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float FilmGrain { get; set; } = 0.035f;
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float Sharpen { get; set; } = 0.2f;
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float Outline { get; set; }
+    [EngineProperty] public bool Dither { get; set; } = true;
+    [EngineProperty] public bool Grade { get; set; } = true;
+    [EngineProperty] public Vector3 Lift { get; set; } = new(0, 0.006f, 0.012f);
+    [EngineProperty] public Vector3 Gain { get; set; } = new(1.04f, 1.01f, 1);
+    [EngineProperty(Minimum = 0, Maximum = 2, Step = 0.02)] public float Saturation { get; set; } = 1.1f;
+}
+
+[EngineType("CoastEffects")]
+public sealed class CoastEffects : Component
+{
+    [EngineProperty] public bool Spray { get; set; } = true;
+    [EngineProperty] public bool Embers { get; set; } = true;
+    [EngineProperty] public bool Smoke { get; set; } = true;
+    [EngineProperty] public bool Trails { get; set; } = true;
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float Dissolve { get; set; }
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float Distortion { get; set; } = 0.25f;
+    [EngineProperty] public Vector2 Wind { get; set; } = new(2, 0.6f);
+}

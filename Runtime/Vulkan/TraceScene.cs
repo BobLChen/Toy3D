@@ -35,14 +35,15 @@ internal sealed unsafe class TraceScene : IDisposable
     public ulong Bytes => _pool.CapacityBytes;
     public int Triangles { get; }
 
-    public TraceScene(VulkanContext context, List<TraceObject> objects, AllocationStrategy strategy, Upload upload)
+    public TraceScene(VulkanContext context, List<TraceObject> objects, AllocationStrategy strategy, Upload upload,
+        int generatedTriangles = 0)
     {
         _vk = context.Api;
         _device = context.Device;
         _objects = objects.ToArray();
-        var mesh = new TraceGeometry(objects);
-        Maps = mesh.Maps;
-        Triangles = mesh.Triangles;
+        var mesh = generatedTriangles == 0 ? new TraceGeometry(objects) : null;
+        Maps = mesh?.Maps ?? [];
+        Triangles = mesh?.Triangles ?? generatedTriangles;
         if (!_vk.TryGetDeviceExtension(context.Instance, _device, out _api))
             throw new NotSupportedException("Cannot load VK_KHR_acceleration_structure.");
         var capabilities = new PhysicalDeviceAccelerationStructurePropertiesKHR
@@ -58,9 +59,18 @@ internal sealed unsafe class TraceScene : IDisposable
             BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit, BufferAccess.Device, strategy);
         try
         {
-            Vertices = Store(mesh.Vertices);
-            Indices = Store(mesh.Indices);
-            Materials = Store(mesh.Materials);
+            if (mesh != null)
+            {
+                Vertices = Store(mesh.Vertices);
+                Indices = Store(mesh.Indices);
+                Materials = Store(mesh.Materials);
+            }
+            else
+            {
+                ulong bytes = checked((ulong)Triangles * 3 * 16);
+                if (bytes > storageLimit) throw new NotSupportedException("Coast acceleration input exceeds GPU storage range.");
+                Vertices = Allocate(bytes);
+            }
             // VkAccelerationStructureInstanceKHR packs two 24:8 bitfields before the BLAS device address.
             var shape = TrianglesGeometry();
             _blas = Create(shape, (uint)Triangles, AccelerationStructureTypeKHR.BottomLevelKhr);
@@ -104,6 +114,9 @@ internal sealed unsafe class TraceScene : IDisposable
         return _vk.GetBufferDeviceAddress(_device, &info) + buffer.Offset;
     }
 
+    private bool Generated => Indices.Size == 0;
+    private uint Stride => Generated ? 16u : (uint)sizeof(TraceGeometry.Point);
+
     private AccelerationStructureGeometryKHR TrianglesGeometry() => new()
     {
         SType = StructureType.AccelerationStructureGeometryKhr,
@@ -111,10 +124,11 @@ internal sealed unsafe class TraceScene : IDisposable
         Geometry = new() { Triangles = new()
         {
             SType = StructureType.AccelerationStructureGeometryTrianglesDataKhr,
-            VertexFormat = Format.R32G32B32Sfloat, VertexStride = (uint)sizeof(TraceGeometry.Point),
+            VertexFormat = Format.R32G32B32Sfloat, VertexStride = Stride,
             VertexData = new() { DeviceAddress = Address(Vertices) },
-            MaxVertex = (uint)(Vertices.Size / (uint)sizeof(TraceGeometry.Point)) - 1,
-            IndexType = IndexType.Uint32, IndexData = new() { DeviceAddress = Address(Indices) + 16 },
+            MaxVertex = (uint)(Vertices.Size / Stride) - 1,
+            IndexType = Generated ? IndexType.NoneKhr : IndexType.Uint32,
+            IndexData = new() { DeviceAddress = Generated ? 0 : Address(Indices) + 16 },
         } },
     };
 
@@ -168,7 +182,9 @@ internal sealed unsafe class TraceScene : IDisposable
     {
         if (_built) return;
         const Stage buildStage = Stage.AccelerationStructureBuildBitKhr;
-        Barrier(_vk, command, Stage.CopyBit, Access.TransferWriteBit, buildStage | Stage.FragmentShaderBit,
+        var reader = Generated ? Stage.ComputeShaderBit : Stage.FragmentShaderBit;
+        Barrier(_vk, command, Stage.CopyBit | (Generated ? Stage.ComputeShaderBit : 0),
+            Access.TransferWriteBit | (Generated ? Access.ShaderStorageWriteBit : 0), buildStage | reader,
             Access.ShaderReadBit | Access.AccelerationStructureReadBitKhr);
         foreach (var (entry, count) in _builds)
         {
@@ -179,7 +195,7 @@ internal sealed unsafe class TraceScene : IDisposable
             var ranges = &range;
             _api.CmdBuildAccelerationStructures(command, 1, &info, &ranges);
             Barrier(_vk, command, buildStage, Access.AccelerationStructureWriteBitKhr,
-                buildStage | Stage.FragmentShaderBit, Access.AccelerationStructureReadBitKhr);
+                buildStage | reader, Access.AccelerationStructureReadBitKhr);
         }
         _built = true;
         foreach (var slice in _temporary)
@@ -189,7 +205,8 @@ internal sealed unsafe class TraceScene : IDisposable
         }
         _temporary.Clear();
         _builds.Clear();
-        Console.WriteLine($"[Path tracing] VK_KHR_ray_query · BLAS + TLAS · {Triangles:N0} triangles · {Maps.Count} maps");
+        if (!Generated)
+            Console.WriteLine($"[Path tracing] VK_KHR_ray_query · BLAS + TLAS · {Triangles:N0} triangles · {Maps.Count} maps");
     }
 
     internal static void Barrier(Vk vk, CommandBuffer command, Stage before, Access source, Stage after, Access target)

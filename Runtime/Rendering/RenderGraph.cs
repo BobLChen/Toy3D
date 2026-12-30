@@ -3,6 +3,7 @@ namespace Toy3D.Rendering;
 public enum ResourceState
 {
     Undefined, TransferDestination, VertexIndex, Sampled, Color, Depth, TransferSource, Present, External,
+    StorageRead, StorageWrite, Indirect,
 }
 
 public readonly record struct ResourceUse(string Name, ResourceState State);
@@ -87,6 +88,6 @@ public sealed class RenderGraph
         }
 
         static bool Writes(ResourceState state) =>
-            state is ResourceState.TransferDestination or ResourceState.Color or ResourceState.Depth;
+            state is ResourceState.TransferDestination or ResourceState.Color or ResourceState.Depth or ResourceState.StorageWrite;
     }
 }

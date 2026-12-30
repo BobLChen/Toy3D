@@ -22,6 +22,12 @@ public sealed class SceneSchema
         Types.Register<Camera>();
         Types.Register<DirectionalLight>();
         Types.Register<Spin>();
+        Types.Register<Coast>();
+        Types.Register<SunAndSky>();
+        Types.Register<CoastLighting>();
+        Types.Register<Ocean>();
+        Types.Register<CoastFilm>();
+        Types.Register<CoastEffects>();
         Serializer = new(Types);
     }
 }

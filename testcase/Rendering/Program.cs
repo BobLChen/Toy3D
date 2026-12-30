@@ -10,6 +10,19 @@ using Toy3D.Scenes;
 using VulkanMemory;
 using static Tests;
 
+if (args is ["--gallery", var directory])
+{
+    Measure("Headland · GPU gallery", () => CoastCases.Gallery(directory));
+    return;
+}
+
+if (args is ["--headland"] or ["--dlss"])
+{
+    if (args[0] == "--headland") Measure("World streaming", CoastCases.Streaming);
+    Measure(args[0], () => CoastCases.Render(args[0] == "--dlss"));
+    return;
+}
+
 if (args is ["--bathroom", var reference])
 {
     Measure("Bathroom · 1024 spp", () => PathTracingCases.Reference(reference));

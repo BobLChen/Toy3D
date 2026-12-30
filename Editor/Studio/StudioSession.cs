@@ -65,7 +65,8 @@ internal sealed partial class StudioSession : IAsyncDisposable
                 foreach (var node in scene.Nodes.Where(n => n.Get<MeshFilter>() != null).ToArray()) scene.Delete(node);
                 foreach (var material in scene.Materials.ToArray()) scene.DeleteMaterial(material);
             }
-            if (!empty && scene.Settings.PathTracing && scene.Settings.MainCamera is { } camera)
+            if (!empty && (scene.Settings.PathTracing || scene.Nodes.Any(n => n.Get<Coast>() is { Enabled: true })) &&
+                scene.Settings.MainCamera is { } camera)
             {
                 _game = true;
                 var world = camera.Node.World;

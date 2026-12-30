@@ -1,9 +1,10 @@
 {
   "apiVersion": "1.4.0",
   "profileOrder": ["desktopSm6", "triangle"],
-  "sceneProfileOrder": ["desktopSm6Query", "rayQuery", "desktopSm6", "triangle"],
+  "sceneProfileOrder": ["desktopVrs", "desktopSm6Query", "rayQuery", "desktopSm6", "triangle"],
   "profiles": {
     "triangle": ["triangle"],
+    "desktopVrs": ["triangle", "sm6", "rayQuery", "shadingRate"],
     "desktopSm6Query": ["triangle", "sm6", "rayQuery"],
     "rayQuery": ["triangle", "rayQuery"],
     "desktopSm6": ["triangle", "sm6"],
@@ -12,7 +13,7 @@
   "capabilities": {
     "triangle": {
       "extensions": ["VK_KHR_swapchain"],
-      "features": ["dynamicRendering", "synchronization2", "maintenance5", "maintenance6"]
+      "features": ["dynamicRendering", "synchronization2", "maintenance5", "maintenance6", "shaderDemoteToHelperInvocation"]
     },
     "sm6": {
       "extensions": [
@@ -52,6 +53,10 @@
         "maxMeshWorkGroupInvocations": 128,
         "maxPushDescriptors": 32
       }
+    },
+    "shadingRate": {
+      "extensions": ["VK_KHR_fragment_shading_rate"],
+      "features": ["pipelineFragmentShadingRate"]
     },
     "rayQuery": {
       "extensions": ["VK_KHR_acceleration_structure", "VK_KHR_deferred_host_operations", "VK_KHR_ray_query"],

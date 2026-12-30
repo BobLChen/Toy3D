@@ -1,0 +1,6 @@
+{
+  "Name": "Windward Headland",
+  "StartupScene": "Headland.toy3d",
+  "Version": 1,
+  "CacheMB": 64
+}

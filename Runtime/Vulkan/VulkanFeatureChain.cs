@@ -7,6 +7,7 @@ namespace Toy3D.Vulkan;
 internal enum VulkanFeature
 {
     DynamicRendering,
+    ShaderDemoteToHelperInvocation,
     Synchronization2,
     Maintenance5,
     Maintenance6,
@@ -23,6 +24,7 @@ internal enum VulkanFeature
     DescriptorBindingUpdateUnusedWhilePending,
     DescriptorBindingVariableDescriptorCount,
     Maintenance4,
+    PipelineFragmentShadingRate,
     MeshShader,
     TaskShader,
     MutableDescriptorType,
@@ -45,6 +47,7 @@ internal unsafe struct VulkanFeatureChain
 {
     public const string ComputeShaderDerivativesExtension = "VK_KHR_compute_shader_derivatives";
     public const string DescriptorBufferExtension = "VK_EXT_descriptor_buffer";
+    public const string ShadingRateExtension = "VK_KHR_fragment_shading_rate";
     public const string MeshShaderExtension = "VK_EXT_mesh_shader";
     public const string MutableDescriptorTypeExtension = "VK_EXT_mutable_descriptor_type";
     public const string ShaderImageAtomicInt64Extension = "VK_EXT_shader_image_atomic_int64";
@@ -59,6 +62,7 @@ internal unsafe struct VulkanFeatureChain
     private PhysicalDeviceVulkan14Features _vulkan14;
     private PhysicalDeviceComputeShaderDerivativesFeaturesKHR _computeDerivatives;
     private PhysicalDeviceDescriptorBufferFeaturesEXT _descriptorBuffer;
+    private PhysicalDeviceFragmentShadingRateFeaturesKHR _rates;
     private PhysicalDeviceMeshShaderFeaturesEXT _meshShader;
     private PhysicalDeviceMutableDescriptorTypeFeaturesEXT _mutableDescriptorType;
     private PhysicalDeviceShaderImageAtomicInt64FeaturesEXT _shaderImageAtomicInt64;
@@ -85,6 +89,8 @@ internal unsafe struct VulkanFeatureChain
         {
             Prepend(core, &chain->_descriptorBuffer, StructureType.PhysicalDeviceDescriptorBufferFeaturesExt);
         }
+        if (extensions.Contains(ShadingRateExtension))
+            Prepend(core, &chain->_rates, StructureType.PhysicalDeviceFragmentShadingRateFeaturesKhr);
         if (extensions.Contains(MeshShaderExtension))
         {
             Prepend(core, &chain->_meshShader, StructureType.PhysicalDeviceMeshShaderFeaturesExt);
@@ -119,6 +125,7 @@ internal unsafe struct VulkanFeatureChain
     {
         switch (feature)
         {
+            case VulkanFeature.ShaderDemoteToHelperInvocation: return ref chain->_vulkan13.ShaderDemoteToHelperInvocation;
             case VulkanFeature.DynamicRendering: return ref chain->_vulkan13.DynamicRendering;
             case VulkanFeature.Synchronization2: return ref chain->_vulkan13.Synchronization2;
             case VulkanFeature.Maintenance5: return ref chain->_vulkan14.Maintenance5;
@@ -137,6 +144,7 @@ internal unsafe struct VulkanFeatureChain
             case VulkanFeature.DescriptorBindingUpdateUnusedWhilePending: return ref chain->_vulkan12.DescriptorBindingUpdateUnusedWhilePending;
             case VulkanFeature.DescriptorBindingVariableDescriptorCount: return ref chain->_vulkan12.DescriptorBindingVariableDescriptorCount;
             case VulkanFeature.Maintenance4: return ref chain->_vulkan13.Maintenance4;
+            case VulkanFeature.PipelineFragmentShadingRate: return ref chain->_rates.PipelineFragmentShadingRate;
             case VulkanFeature.MeshShader: return ref chain->_meshShader.MeshShader;
             case VulkanFeature.TaskShader: return ref chain->_meshShader.TaskShader;
             case VulkanFeature.MutableDescriptorType: return ref chain->_mutableDescriptorType.MutableDescriptorType;

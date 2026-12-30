@@ -28,6 +28,7 @@ internal sealed record VulkanProfileConfiguration(Version32 ApiVersion, VulkanDe
         ["VK_EXT_calibrated_timestamps"] = [],
         [ComputeShaderDerivativesExtension] = [VulkanFeature.ComputeDerivativeGroupLinear],
         [DescriptorBufferExtension] = [VulkanFeature.DescriptorBuffer],
+        [ShadingRateExtension] = [VulkanFeature.PipelineFragmentShadingRate],
         [MeshShaderExtension] = [VulkanFeature.MeshShader, VulkanFeature.TaskShader],
         [MutableDescriptorTypeExtension] = [VulkanFeature.MutableDescriptorType],
         ["VK_KHR_pipeline_library"] = [],

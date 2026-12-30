@@ -1,0 +1,91 @@
+vec4 terrainMaterial(vec2 grid,uint virtualID)
+{
+    vec2 p=clamp(grid,0.0,32.0);
+    uvec2 i=min(uvec2(p),uvec2(31));
+    vec2 f=p-vec2(i);
+    uint index=ATLAS_TEXELS+pageSlot(virtualID)*PAGE_TEXELS+i.x+i.y*33u;
+    return mix(mix(pages.texels[index],pages.texels[index+1u],f.x),
+               mix(pages.texels[index+33u],pages.texels[index+34u],f.x),f.y);
+}
+
+void main()
+{
+    vec3 p = positionKind.xyz;
+    vec3 world = p + scene.origin.xyz;
+    int kind = int(round(positionKind.w));
+    if (kind == 2 && tint.g>tint.r)
+    {
+        float branch = noise2(vec2(aux.x*11.0,aux.y*22.0));
+        float needles = noise2(world.xz*21.0 + world.y*11.0);
+        if (aux.y < 0.02 + 0.22*branch + 0.17*needles) discard;
+    }
+    if (kind == 3)
+    {
+        float branch = fract(aux.y * 8.5 + 0.12 * sin(54.0 * aux.x));
+        float width = (1.0 - aux.y) * (0.52 - 0.26 * branch);
+        if (abs(aux.x - 0.5) > (aux.y < 0.12 ? 0.042 : width)) discard;
+    }
+    if (kind == 5 && scene.wind.w > 0.0 && fbm(world.xy * 2.3 + world.z) < scene.wind.w) discard;
+#ifndef SHADOW
+    vec3 n = normalize(normalBlend.xyz);
+    vec3 albedo = tint.rgb;
+    float roughness = 0.8;
+    float metal = tint.a;
+    if (kind <= 1)
+    {
+        vec2 stone = world.xz * 1.7 + world.y * vec2(0.43,3.15);
+        float strata = fbm(stone*0.64);
+        float bands = sin((world.y+dot(world.xz,vec2(0.32,0.13)))*12.0+strata*8.0);
+        strata *= 0.985+0.117*bands;
+        float cracks = abs(2.0 * noise2(stone * 3.7) - 1.0);
+        float grass = smoothstep(0.1,0.8, normalBlend.a + (strata - 0.5) * 0.84);
+        vec3 rock = mix(vec3(0.054,0.051,0.061), vec3(0.38,0.318,0.262), strata * strata * 1.86);
+        rock *= 0.76 + 0.28 * smoothstep(0.0, 0.085, cracks);
+        if (kind == 1)
+        {
+            vec3 face = normalize(cross(dFdx(p),dFdy(p)));
+            n = normalize(mix(n, face * sign(dot(face,n)), 0.79));
+            rock *= tint.rgb * 6.2;
+        }
+        vec4 material = kind==0 ? terrainMaterial(aux.xy,uint(round(aux.w))) : vec4(0);
+        albedo = mix(rock,material.rgb * (0.71 + strata * 0.78),max(grass,material.a));
+        roughness = mix(0.19,0.88,smoothstep(0.1,1.0,world.y - scene.sea.x));
+        albedo *= mix(0.42,1.0,roughness);
+        vec2 bump = vec2(noise2(stone * 14.0),noise2(stone * 11.0 + 4.1)) - 0.5;
+        n = normalize(n + vec3(bump.x,0,bump.y) * (0.36 - 0.21*grass));
+        if (scene.counts.y == 11.0 && kind == 0)
+            albedo = vec3(fract(aux.z * 0.175), hash(round(aux.zw)), hash(vec2(pageSlot(uint(round(aux.w))),1)));
+    }
+    if (kind == 2 || kind == 3) albedo *= 0.58 + noise2(world.xy * 25.0 + world.z) * 0.83;
+    if (kind == 5)
+    {
+        albedo *= 0.93 + noise2(world.xy * 17.0 + world.z) * 0.12;
+        if (albedo.r>0.4 && albedo.r<1.0)
+        {
+            float row = floor(world.y*4.5);
+            vec2 brick = fract(vec2((world.x+world.z)*1.98+mod(row,2.0)*0.5,world.y*4.5));
+            float mortar = 1.0-smoothstep(0.0,0.075,min(brick.x,brick.y));
+            albedo *= (1.0-mortar*0.095)*(0.8+0.2*smoothstep(5.3,7.2,world.y));
+        }
+        if (tint.a<0.1 && tint.b>tint.g && scene.sun.y<0.0)
+        {
+            metal = -1.0;
+            albedo += vec3(0.62,0.217,0.034)*(1.0-smoothstep(-0.09,0.0,scene.sun.y));
+        }
+        roughness = tint.a > 0.4 || albedo.g > albedo.r ? 0.18 : 0.59;
+    }
+    if (scene.counts.w == 2.0)
+    {
+        float snow = smoothstep(0.45,0.91,n.y + noise2(world.xz * 2.7) * 0.23) * saturate(scene.sky.w * 0.5);
+        albedo = mix(albedo,vec3(0.86,0.9,0.95),snow);
+    }
+    if (scene.counts.w == 1.0)
+    {
+        roughness = mix(roughness,0.115,scene.sky.w * saturate(n.y));
+        albedo *= 1.0 - 0.35 * scene.sky.w;
+    }
+    albedoRoughness = vec4(albedo,roughness);
+    normalMetal = vec4(n,metal);
+    motion = velocity(kind==4 ? p + vec3(aux.z,0,aux.w) : p,gl_FragCoord.xy / scene.size.xy);
+#endif
+}

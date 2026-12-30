@@ -19,3 +19,30 @@
 [TraceGeometry](TraceGeometry.cs) 汇总世界空间三角形、材质和按发光功率加权的光源分布。[TraceScene](../Vulkan/TraceScene.cs) 通过 VMA 分配设备缓冲，先构建 BLAS，再构建引用它的单实例 TLAS。构建暂存内存在提交完成后回收。几何、变换、贴图或材质变化会重建静态场景。镜头变化只重置采样，调整分辨率复用管线和加速结构。整个场景最多使用 16 个不同的纹理与采样器组合，包含默认白纹理。
 
 [PathTracer](../Vulkan/PathTracer.cs) 每帧每像素追踪一条路径，在 GPU 累积线性 HDR 值和亮度二阶矩。相邻帧和滤波各轮之间使用同步屏障。历史缓冲每像素 80 字节，包含累积值、法线与深度、底色和两份滤波中间结果。达到 1024 次采样后只做输出处理，静止的 Editor 停止请求新帧。调曝光、泛光和降噪可直接重用累积结果。
+
+## 海岬渲染路径
+
+[Windward Headland](../../Examples/Headland/README.md) 在场景中启用 [Coast 组件](../../Scene/Coast.cs)。[CoastRenderer](../Vulkan/CoastRenderer.cs) 编译 Render Graph，按依赖调度场景上传、几何展开、材质页烘焙、剔除、级联阴影、G-buffer、Hi-Z、天空、光线查询、延迟光照、屏幕空间效果、海面、大气、粒子、曝光、重建、泛光和合成。各通道由同一图形与计算队列执行，跨通道用同步屏障保护。阴影与天空使用独立分辨率。分辨率、输出格式或分配策略变更会重建视图资源。
+
+### 世界和绘制
+
+- [CoastTerrain](CoastTerrain.cs) 以 16 米区块开始，围绕相机维护 7 层 Geometry Clipmap。内层 8×8 页，外层每圈 48 页，最多 352 页。每页存 33×33 个高度、梯度和材质混合样本。重复边界和侧边裙带遮挡 LOD 裂缝。每 128 米移动浮动原点，CPU 侧保留世界坐标。
+- 虚拟纹理按层级和世界区块查询环形页表。物理页槽可重用，移动时只上传缺失页。[bake.comp.glsl](../../resources/coast/bake.comp.glsl) 在 GPU 运行时为新页合成草地和小径。当前用途是地形高度与材质，数据存储在分页缓冲区中。没有通用磁盘纹理反馈、缺页中断或硬件稀疏驻留。
+- PCG 根据种子、坡度和高度放置松树、草簇和岩石。[BeaconMesh](BeaconMesh.cs) 生成灯塔、房屋和围栏。PVS 在首次进入 8 米观察格时估算被地形遮挡的植被区块，缓存最近使用的最多 64 个格。地形采样采用近似判断，可在 Inspector 中关闭 PVS。
+- [cull.comp.glsl](../../resources/coast/cull.comp.glsl) 做视锥剔除、上一帧 Hi-Z 遮挡测试和远树 LOD 选择，生成间接绘制命令。近树使用几何，远树使用相机朝向的 Billboard Impostor。支持时远树走 2×2 VRS，草地走 [Mesh Shader](../../resources/coast/meadow.mesh.glsl)。普通顶点路径复用相同的生成函数。
+- Editor 新增的网格使用 [CoastObject](../../resources/coastObject.shader)，复用网格、实例、贴图和采样器，进入级联阴影和 G-buffer。当前使用固定粗糙度和透明度裁剪。自定义前向 Shader 要在普通三维场景执行。程序化地形、树和草通过组件调节，不单独创建层级节点。
+
+### 光照和海洋
+
+- HDR 线性空间中使用 GGX 微表面模型、Schlick 菲涅耳和天空环境光照。三层 CSM 使用 3072×1024 深度图集，可选 PCF、PCSS 或方差阴影贴图。SSAO、HBAO 和 GTAO 分别评估深度邻域、方向地平线和切片可见积分。[屏幕空间通道](../../resources/coast/screen.comp.glsl) 使用直接光、深度及法线计算 SSGI，SSR 在深度链上检测交点，屏幕外反射回退到天空。
+- [混合光追](../Vulkan/CoastRenderer.Rays.cs) 按需构建 BLAS/TLAS，计算着色器复用地形和植物顶点生成逻辑。光追包含近两级地形、岩石、近树、灯塔和场景网格。草叶、远树卡片和海面不进入加速结构，透明裁剪使用不透明近似。[rayQuery](../../resources/coast/rays.comp.glsl) 计算近场太阳阴影、半径 1.7 米的 RTAO 和一次余弦加权漫反射。84 米以外的阴影回到级联图，光追间接光和遮蔽在 110 米内计算。分区或网格改变时会同步并重建，快速飞行可能出现耗时尖峰。
+- [天空](../../resources/coast/sky.comp.glsl) 积分 Rayleigh 和 Mie 散射，生成 256×128 的环境图。[大气](../../resources/coast/atmosphere.comp.glsl) 对云层和高度雾做光线步进，包含沿光源方向的云密度采样、级联遮挡和夜间旋转灯束。
+- [海洋](../../resources/coast/fft.comp.glsl) 从 Phillips 频谱演化复振幅，使用两趟 128 点逆 FFT 得到周期波场。[海面通道](../../resources/coast/ocean.comp.glsl) 叠加 Gerstner 波，计算水面交点、菲涅耳、屏幕反射、折射、深度吸收、岸边与波峰泡沫。水下使用折射、全反射近似和分通道吸收。水面交点使用固定次数迭代，极端视角或高波幅下精度有限。
+
+### 特效和时域重建
+
+- [CPU 粒子](CoastParticles.cs) 更新火星与连续拖尾，烘焙 16 帧 Flipbook 和旋流 Flow Map。GPU 计算着色器更新雨雪和浪花。[烟雾模拟](../../resources/coast/fluid.comp.glsl) 在 128×128 平面上平流速度和染料，解散度与压力并投影速度。向量场、噪声和热扰动参与运动或合成。建筑支持噪声溶解。
+- [粒子通道](../../resources/coast/particles.comp.glsl) 用场景深度软化穿插，按 16×16 像素分箱，以加权混合 OIT 合成粒子、拖尾和烟雾。每格最多处理 96 条记录，超额会被舍弃。这套 OIT 仅覆盖特效。
+- [TAA/TAAU](../../resources/coast/temporal.comp.glsl) 使用 Halton 抖动、运动矢量、深度拒绝、YCoCg 邻域裁剪和双历史缓冲。也可启用 [NVIDIA DLSS 超分辨率](../../Tools/Dlss/README.md)。[插帧](../../resources/coast/interpolate.glsl) 对前后两帧做运动补偿，在局部搜索降低亮度误差，先显示中间帧再显示后一个真实帧。会增加显示延迟，快速转动和透明物体附近可能残影。插帧不增加模拟频率。
+- 曝光从 GPU 对数平均亮度随时间适应。泛光采用四分之一宽高的亮部提取和分离模糊。[合成](../../resources/coast/post.glsl) 包含景深、运动模糊、色差、锐化、镜头光晕、暗角、色调映射、可调 17³ LUT、饱和度、颗粒、抖动与深度描边。HDR 指内部浮点渲染，最终输出为 SDR。
+- `RenderStatistics` 的场景实例、剔除和三角形计数从已完成帧的间接命令读回，统计主视图提交量。VMA 容量包括分页、特效、历史和加速结构，未计入驱动或 NGX 内部资源。

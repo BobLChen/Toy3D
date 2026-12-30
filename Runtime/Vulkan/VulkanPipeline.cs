@@ -18,15 +18,57 @@ internal static unsafe class VulkanPipeline
             var fragment = memory + variant.VertexBytes / sizeof(uint);
             variant.ReadVertex(new Span<uint>(memory, variant.VertexBytes / sizeof(uint)));
             variant.ReadFragment(new Span<uint>(fragment, variant.FragmentBytes / sizeof(uint)));
-            return Create(context, variant, format, layout, attributes, bindings, depth, cache, memory, fragment);
+            return Create(context, [format], layout, attributes, bindings, depth, cache, memory,
+                variant.VertexBytes, fragment, variant.FragmentBytes, false, false);
         }
         finally { NativeMemory.Free(memory); }
     }
 
-    private static Pipeline Create(VulkanContext context, ShaderVariant variant, Format format, PipelineLayout layout,
-        ReadOnlySpan<VertexInputAttributeDescription> inputs, ReadOnlySpan<VertexInputBindingDescription> streams,
-        Format depth, PipelineCache cache, uint* vertexCode, uint* fragmentCode)
+    public static Pipeline CreateGenerated(VulkanContext context, ShaderVariant variant, ReadOnlySpan<Format> colors,
+        PipelineLayout layout, Format depth, bool coarse = false, ReadOnlySpan<byte> mesh = default,
+        bool sceneMesh = false)
     {
+        var vertex = new uint[variant.VertexBytes / sizeof(uint)];
+        var fragment = new uint[variant.FragmentBytes / sizeof(uint)];
+        if (mesh.IsEmpty) variant.ReadVertex(vertex);
+        variant.ReadFragment(fragment);
+        fixed (uint* v = vertex, f = fragment)
+        fixed (byte* m = mesh)
+            return Create(context, colors, layout, sceneMesh ? MeshPipelines.Inputs(variant.Interface) : [],
+                sceneMesh ? MeshPipelines.Bindings : [], depth, default, mesh.IsEmpty ? v : (uint*)m,
+                mesh.IsEmpty ? variant.VertexBytes : mesh.Length, f, variant.FragmentBytes, !mesh.IsEmpty, coarse);
+    }
+
+    public static Pipeline Compute(VulkanContext context, PipelineLayout layout, ReadOnlySpan<byte> code)
+    {
+        fixed (byte* bytes = code)
+        fixed (byte* entry = "main\0"u8)
+        {
+            var module = new ShaderModuleCreateInfo
+            {
+                SType = StructureType.ShaderModuleCreateInfo, CodeSize = (nuint)code.Length, PCode = (uint*)bytes,
+            };
+            var info = new ComputePipelineCreateInfo
+            {
+                SType = StructureType.ComputePipelineCreateInfo, Layout = layout, BasePipelineIndex = -1,
+                Stage = new()
+                {
+                    SType = StructureType.PipelineShaderStageCreateInfo, PNext = &module,
+                    Stage = ShaderStageFlags.ComputeBit, PName = entry,
+                },
+            };
+            Check(context.Api.CreateComputePipelines(context.Device, default, 1, in info, null, out var pipeline),
+                "vkCreateComputePipelines");
+            return pipeline;
+        }
+    }
+
+    private static Pipeline Create(VulkanContext context, ReadOnlySpan<Format> colors, PipelineLayout layout,
+        ReadOnlySpan<VertexInputAttributeDescription> inputs, ReadOnlySpan<VertexInputBindingDescription> streams,
+        Format depth, PipelineCache cache, uint* vertexCode, int vertexBytes, uint* fragmentCode, int fragmentBytes,
+        bool mesh, bool coarse)
+    {
+        fixed (Format* formats = colors)
         fixed (VertexInputAttributeDescription* attributes = inputs)
         fixed (VertexInputBindingDescription* bindings = streams)
         fixed (byte* entry = "main\0"u8)
@@ -34,11 +76,11 @@ internal static unsafe class VulkanPipeline
             var vertexShader = new ShaderModuleCreateInfo
             {
                 SType = StructureType.ShaderModuleCreateInfo,
-                CodeSize = (nuint)variant.VertexBytes,
+                CodeSize = (nuint)vertexBytes,
                 PCode = vertexCode,
             };
             var fragmentShader = vertexShader;
-            fragmentShader.CodeSize = (nuint)variant.FragmentBytes;
+            fragmentShader.CodeSize = (nuint)fragmentBytes;
             fragmentShader.PCode = fragmentCode;
 
             var stages = new NativePair<PipelineShaderStageCreateInfo>();
@@ -47,7 +89,7 @@ internal static unsafe class VulkanPipeline
             {
                 SType = StructureType.PipelineShaderStageCreateInfo,
                 PNext = &vertexShader,
-                Stage = ShaderStageFlags.VertexBit,
+                Stage = mesh ? ShaderStageFlags.MeshBitExt : ShaderStageFlags.VertexBit,
                 PName = entry,
             };
             stages.Second = stages.First;
@@ -89,11 +131,13 @@ internal static unsafe class VulkanPipeline
                 ColorWriteMask = ColorComponentFlags.RBit | ColorComponentFlags.GBit |
                                  ColorComponentFlags.BBit | ColorComponentFlags.ABit,
             };
+            var attachments = stackalloc PipelineColorBlendAttachmentState[colors.Length];
+            for (int i = 0; i < colors.Length; i++) attachments[i] = color;
             var blend = new PipelineColorBlendStateCreateInfo
             {
                 SType = StructureType.PipelineColorBlendStateCreateInfo,
-                AttachmentCount = 1,
-                PAttachments = &color,
+                AttachmentCount = (uint)colors.Length,
+                PAttachments = attachments,
             };
             var states = new NativePair<DynamicState>
             {
@@ -113,11 +157,16 @@ internal static unsafe class VulkanPipeline
                 DepthWriteEnable = true,
                 DepthCompareOp = CompareOp.Less,
             };
+            var rate = new PipelineFragmentShadingRateStateCreateInfoKHR
+            {
+                SType = StructureType.PipelineFragmentShadingRateStateCreateInfoKhr, FragmentSize = new(2, 2),
+            };
             var rendering = new PipelineRenderingCreateInfo
             {
                 SType = StructureType.PipelineRenderingCreateInfo,
-                ColorAttachmentCount = 1,
-                PColorAttachmentFormats = &format,
+                PNext = coarse ? &rate : null,
+                ColorAttachmentCount = (uint)colors.Length,
+                PColorAttachmentFormats = formats,
                 DepthAttachmentFormat = depth,
             };
             var info = new GraphicsPipelineCreateInfo
@@ -126,8 +175,8 @@ internal static unsafe class VulkanPipeline
                 PNext = &rendering,
                 StageCount = 2,
                 PStages = &stages.First,
-                PVertexInputState = &vertexInput,
-                PInputAssemblyState = &assembly,
+                PVertexInputState = mesh ? null : &vertexInput,
+                PInputAssemblyState = mesh ? null : &assembly,
                 PViewportState = &viewportState,
                 PRasterizationState = &rasterization,
                 PMultisampleState = &multisample,

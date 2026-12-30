@@ -84,6 +84,14 @@ internal sealed class ScenePresenter : IAsyncDisposable
                 var gpu = stats.GpuMilliseconds is { } ms ? $"{ms:F2} ms" : "—";
                 var mode = _scene.TraceSamples > 0 ? $"RT · {_scene.TraceSamples} spp" :
                     _studio.World.Settings.PathTracing && !_scene.SupportsPathTracing ? "RT unavailable" : $"{stats.DrawCalls} draws";
+                if (_scene.ResidentPages > 0)
+                {
+                    var film = _studio.World.Nodes.Select(n => n.Get<Toy3D.Scenes.CoastFilm>()).FirstOrDefault(f => f?.Enabled == true);
+                    var resolve = film?.Reconstruction.ToString() ?? "TAA";
+                    if (resolve == "DLSS" && !_scene.DlssActive) resolve = "TAAU fallback";
+                    string ray = _scene.RayTriangles > 0 ? "RT · " : "";
+                    mode = $"{ray}{resolve}{(film?.FrameGeneration == true ? " + FG" : "")} · {stats.Instances:N0} visible";
+                }
                 _workspace.Metrics = $"{mode}   ·   {stats.Triangles:N0} tris   ·   " +
                     $"{(stats.BufferCapacity + stats.ImageBytes) / 1048576.0:F1} MB   ·   GPU {gpu}";
             }

@@ -22,6 +22,12 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(window.GetVisualDescendants().OfType<StudioProject>().Any(), "Project");
         var inspector = window.GetVisualDescendants().OfType<StudioInspector>().Single();
         Check(inspector.GetVisualDescendants().OfType<TextBox>().Any(), "Inspector");
+        if (studio.World.Nodes.Any(n => n.Get<Coast>() != null) && studio.Game)
+        {
+            await CoastPreview(studio, inspector);
+            window.Close();
+            return;
+        }
         if (studio.World.Settings.PathTracing && studio.Game)
         {
             await TracePreview(studio);
@@ -93,6 +99,39 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(host.Error == null && host.Messages.All(m => m.Level != LogLevel.Error), "Editor error log");
         host.Log($"3D smoke passed  ·  {host.Frames} frames  ·  {host.Metrics}", LogLevel.Ready);
         window.Close();
+    }
+
+    private async Task CoastPreview(StudioSession studio, StudioInspector inspector)
+    {
+        var original = studio.World.Serialize();
+        var node = studio.World.Nodes.Single(n => n.Get<CoastFilm>() != null);
+        studio.Select(node.Id);
+        await Task.Delay(180);
+        Check(inspector.GetVisualDescendants().OfType<ComboBox>().Any(), "Reconstruction options");
+        var previous = host.Resolution;
+        window.Width += 11;
+        window.Height += 7;
+        await Frame(host.Frames + 6);
+        Check(host.Resolution != previous, "Resized the coast G-buffer");
+        studio.Edit(world => world.Nodes.Single(n => n.Get<CoastFilm>() != null)
+            .Get<CoastFilm>()!.Reconstruction = Reconstruction.TAAU);
+        await Frame(host.Frames + 7);
+        Check(host.Metrics.Contains("TAAU", StringComparison.Ordinal), "TAAU switch");
+        studio.Undo();
+        studio.SetGame(false);
+        studio.Navigate(8, -4, false);
+        await Frame(host.Frames + 8);
+        host.TogglePreview();
+        await Frame(host.Frames + 16);
+        Check(studio.Game && studio.Document.Playing, "Play outdoor scene");
+        host.TogglePause();
+        host.Step();
+        host.TogglePreview();
+        Check(!studio.Game && original.SequenceEqual(studio.World.Serialize()), "Restore coast after Play");
+        studio.SetGame(true);
+        await Frame(host.Frames + 4);
+        Check(host.Error == null && host.Messages.All(m => m.Level != LogLevel.Error), "No coast renderer errors");
+        Console.WriteLine($"[Coast smoke] {host.Frames} frames · {host.Resolution} · {host.Metrics}");
     }
 
     private async Task TracePreview(StudioSession studio)

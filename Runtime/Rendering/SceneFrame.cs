@@ -43,6 +43,7 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
     private readonly Dictionary<TextureData, int> _images = [];
     internal List<TraceObject> TraceObjects { get; } = [];
     internal TraceSettings? Trace { get; private set; }
+    internal CoastFrame? Coast { get; private set; }
     private readonly List<Key> _keys = [];
     private readonly List<Item> _visible = [];
     private readonly List<InstanceData> _instances = [];
@@ -96,7 +97,8 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
         var settings = world.Settings;
         var lens = camera == null && settings.MainCamera is { Enabled: true } main && main.Node.ActiveInHierarchy
             ? main : null;
-        Trace = settings.PathTracing ? new(settings.MaxBounces, lens?.AspectRatio ?? 0,
+        Coast = CoastFrame.Read(world, lens);
+        Trace = Coast == null && settings.PathTracing ? new(settings.MaxBounces, lens?.AspectRatio ?? 0,
             lens?.ApertureRadius ?? 0, lens?.FocusDistance ?? 1, settings.TraceView, settings.Denoise,
             MathF.Pow(2, settings.ExposureEV), new(settings.Background.X, settings.Background.Y, settings.Background.Z),
             default, settings.FogDensity, settings.Bloom) : null;
@@ -155,7 +157,7 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
     {
         var bounds = mesh.Bounds[index].Transform(model);
         bool visible = Camera.Frustum.Intersects(bounds);
-        if (!visible && Trace == null) { Culled++; return; }
+        if (!visible && Trace == null && Coast?.Rays != true) { Culled++; return; }
         var part = mesh.Parts[index];
         var material = renderer.Material;
         var keywords = material?.Keywords ?? [];
@@ -178,7 +180,7 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
         float exposure = material?.Exposure ?? 1;
         color *= new Vector4(exposure, exposure, exposure, 1);
         var data = new InstanceData(model, color, material?.Tiling ?? Vector2.One);
-        if (Trace != null)
+        if (Trace != null || Coast?.Rays == true)
         {
             // Mirrors, secondary rays and shadows all need geometry outside the primary frustum.
             TraceObjects.Add(new(mesh, index, data, material?.Surface ?? SurfaceModel.Diffuse,
@@ -243,6 +245,7 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
         _images.Clear();
         _batches.Clear();
         TraceObjects.Clear();
+        Coast = null;
     }
 
     private sealed class Leases<TKey, T> where TKey : notnull where T : class

@@ -71,7 +71,7 @@ internal sealed class MeshPipelines : IDisposable
         }
     }
 
-    private static readonly VertexInputBindingDescription[] Bindings =
+    internal static readonly VertexInputBindingDescription[] Bindings =
     [
         new() { Binding = 0, Stride = (uint)Marshal.SizeOf<Vertex>(), InputRate = VertexInputRate.Vertex },
         new() { Binding = 1, Stride = (uint)Marshal.SizeOf<InstanceData>(), InputRate = VertexInputRate.Instance },
@@ -86,6 +86,11 @@ internal sealed class MeshPipelines : IDisposable
             shader.Fragment.Outputs is not [{ Location: 0, Format: Format.R32G32B32A32Sfloat }])
             throw new InvalidDataException("Shader does not match the mesh scene or albedo layout.");
 
+        return Inputs(shader);
+    }
+
+    internal static VertexInputAttributeDescription[] Inputs(ShaderInterface shader)
+    {
         return shader.Vertex.Inputs.Select(v => new VertexInputAttributeDescription
         {
             Location = v.Location,

@@ -96,8 +96,6 @@ public sealed unsafe partial class SceneRenderer
         _vk.CmdSetScissor(command, 0, 1, &scissor);
 
         var constants = frame.Scene;
-        var streams = new NativePair<Buffer> { Second = slot.Instances.Buffer };
-        var offsets = new NativePair<ulong> { Second = slot.Instances.Offset };
         Pipeline bound = default;
         for (int i = 0; i < frame.Batches.Count; i++)
         {
@@ -114,17 +112,30 @@ public sealed unsafe partial class SceneRenderer
                 };
                 _vk.CmdPushConstants2(command, &push);
             }
-            var set = slot.Descriptor(program.Layout.Sets[0], batch.Texture, batch.Sampler,
-                _textures[batch.Texture].Target.View, GetSampler(batch.Sampler));
-            _vk.CmdBindDescriptorSets(command, PipelineBindPoint.Graphics, program.Layout.Pipeline, 0, 1, &set, 0, null);
-            var mesh = _meshes[batch.Mesh];
-            streams.First = mesh.Slice.Buffer;
-            offsets.First = mesh.Slice.Offset;
-            _vk.CmdBindVertexBuffers(command, 0, 2, &streams.First, &offsets.First);
-            _vk.CmdBindIndexBuffer(command, mesh.Slice.Buffer, mesh.Slice.Offset + mesh.IndexOffset, IndexType.Uint32);
-            var part = batch.Mesh.Parts[batch.Part];
-            _vk.CmdDrawIndexed(command, (uint)part.IndexCount, (uint)batch.Count, (uint)part.FirstIndex, 0, (uint)batch.FirstInstance);
+            DrawMesh(slot, batch, program.Layout.Pipeline, program.Layout.Sets[0], 0);
         }
         _vk.CmdEndRendering(command);
+    }
+
+    private void DrawCoastObjects(RenderSlot slot, SceneFrame frame, PipelineLayout layout, DescriptorSetLayout material)
+    {
+        foreach (var batch in frame.Batches) DrawMesh(slot, batch, layout, material, 1);
+    }
+
+    private void DrawMesh(RenderSlot slot, DrawBatch batch, PipelineLayout layout, DescriptorSetLayout material, uint setIndex)
+    {
+        var command = slot.Command;
+        var streams = new NativePair<Buffer> { Second = slot.Instances.Buffer };
+        var offsets = new NativePair<ulong> { Second = slot.Instances.Offset };
+        var set = slot.Descriptor(material, batch.Texture, batch.Sampler,
+            _textures[batch.Texture].Target.View, GetSampler(batch.Sampler));
+        _vk.CmdBindDescriptorSets(command, PipelineBindPoint.Graphics, layout, setIndex, 1, &set, 0, null);
+        var mesh = _meshes[batch.Mesh];
+        streams.First = mesh.Slice.Buffer;
+        offsets.First = mesh.Slice.Offset;
+        _vk.CmdBindVertexBuffers(command, 0, 2, &streams.First, &offsets.First);
+        _vk.CmdBindIndexBuffer(command, mesh.Slice.Buffer, mesh.Slice.Offset + mesh.IndexOffset, IndexType.Uint32);
+        var part = batch.Mesh.Parts[batch.Part];
+        _vk.CmdDrawIndexed(command, (uint)part.IndexCount, (uint)batch.Count, (uint)part.FirstIndex, 0, (uint)batch.FirstInstance);
     }
 }

@@ -14,6 +14,11 @@
       "commandLineArgs": "--project ../Examples/Bathroom",
       "hotReloadEnabled": true
     },
+    "Toy3D.Editor (Headland)": {
+      "commandName": "Project",
+      "commandLineArgs": "--project ../Examples/Headland",
+      "hotReloadEnabled": true
+    },
     "Toy3D.Editor (Scripts)": {
       "commandName": "Project",
       "hotReloadEnabled": false,

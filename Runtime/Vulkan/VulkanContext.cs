@@ -33,6 +33,9 @@ internal sealed unsafe partial class VulkanContext : IDisposable
     public uint PresentFamily { get; }
     public Queue GraphicsQueue { get; private set; }
     public Queue PresentQueue { get; private set; }
+    public bool SupportsMeshShading { get; }
+    public bool SupportsShadingRate { get; }
+    public bool SupportsCompute { get; }
     public bool SupportsPathTracing { get; }
     public string DeviceName { get; }
 
@@ -73,6 +76,9 @@ internal sealed unsafe partial class VulkanContext : IDisposable
             DeviceName = selected.Name;
             var profile = profileConfiguration.Profiles[selected.ProfileIndex];
             CreateDevice(profile, selected.Extensions);
+            SupportsMeshShading = profile.Features.Contains(VulkanFeature.MeshShader);
+            SupportsShadingRate = profile.Features.Contains(VulkanFeature.PipelineFragmentShadingRate);
+            SupportsCompute = selected.Compute;
             SupportsPathTracing = profile.Features.Contains(VulkanFeature.RayQuery) &&
                 profile.Features.Contains(VulkanFeature.AccelerationStructure) &&
                 profile.Features.Contains(VulkanFeature.BufferDeviceAddress) &&

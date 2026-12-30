@@ -83,10 +83,11 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         document?.SelectKeywords(keywords);
         if (world != null) foreach (var mat in world.Materials) mat.Keywords = [.. keywords];
     }
+    var coast = CoastControls.Create(world);
     var options = WindowOptions.DefaultVulkan;
     var title = threeD ? $"Toy3D  ·  {project?.Settings.Name ?? "3D Scene"}" : "Toy3D Vulkan Triangle";
     options.Title = title;
-    options.Size = new Vector2D<int>(960, 540);
+    options.Size = coast == null ? new Vector2D<int>(960, 540) : new Vector2D<int>(1600, 900);
     if (world?.Settings is { PathTracing: true, MainCamera.AspectRatio: > 0 } settings)
     {
         float aspect = settings.MainCamera.AspectRatio;
@@ -106,6 +107,7 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     using var input = window.CreateInput();
     foreach (var keyboard in input.Keyboards)
     {
+        if (coast != null && capture == null) keyboard.KeyDown += (_, key, _) => coast.Press(key);
         keyboard.KeyDown += (_, key, _) => { if (key == Key.V) nextVariant = true; };
         keyboard.KeyDown += (_, key, _) => strategy = key switch
         {
@@ -125,7 +127,9 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     window.Render += _ =>
     {
         double now = window.Time;
-        engine.Tick(Math.Max(0, now - previous));
+        double delta = Math.Max(0, now - previous);
+        if (coast != null && capture == null && input.Keyboards.Count > 0) coast.Fly(input.Keyboards[0], (float)delta);
+        engine.Tick(delta);
         previous = now;
         if (nextVariant && renderer != null)
         {
@@ -191,6 +195,9 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         }
     });
     frameError?.Throw();
+    if (coast != null && scene != null)
+        Console.WriteLine($"[Headland] {scene.ResidentPages} pages · {scene.OccludedInstances} occluded · " +
+            $"{scene.GrassClusters} grass tufts · {scene.Impostors} impostors · DLSS={scene.DlssActive} · {scene.GeneratedFrames} generated");
     if (scene != null) Console.WriteLine($"[Scene] {scene.FramesPresented} frames · {scene.Statistics}");
 }
 

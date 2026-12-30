@@ -11,11 +11,15 @@ Toy3D 使用 C#、.NET 11 CoreCLR 和 Silk.NET 2.23.0 渲染 Vulkan 1.4 三维�
 | [Toy3D](Toy3D.csproj) | `dotnet run -c Release` | Player 独立运行 Runtime，通过 Silk.NET 窗口和 Vulkan 交换链呈现 |
 | [Toy3D.Editor](Editor/Toy3D.Editor.csproj) | `dotnet run --project Editor/Toy3D.Editor.csproj -c Release` | Avalonia 桌面窗口，Scene 显示 Runtime 的离屏渲染结果 |
 
-Runtime 类库不依赖窗口框架。Player 可以独立构建和运行，无需安装或启动 Editor。两条路径都需要支持 `dynamicRendering`、`synchronization2`、`maintenance5` 和 `maintenance6`。Player 还需要 `VK_KHR_swapchain`。
+Runtime 类库不依赖窗口框架。Player 可以独立构建和运行，无需安装或启动 Editor。两条路径都需要支持 `dynamicRendering`、`synchronization2`、`maintenance5`、`maintenance6` 和 `shaderDemoteToHelperInvocation`。Player 还需要 `VK_KHR_swapchain`。
 
 ### 光追场景
 
 在 Visual Studio 选择 **Toy3D.Editor (Bathroom RT)** 或按[场景说明](Examples/Bathroom/README.md)从命令行打开。Editor 首次打开会构建资源，之后可用 **Toy3D (Bathroom RT)** 独立运行。支持硬件光线查询时，两者共用渐进式路径追踪。可查看[实机画面](Examples/Bathroom/Preview.png)和[渲染实现](Runtime/Rendering/README.md)。
+
+### 海岬灯塔
+
+在 Visual Studio 选择 **Toy3D.Editor (Headland)**。打开 [Windward Headland](Examples/Headland/README.md) 查看沿岸地形、松林、灯塔、动态海洋与天气。Editor 和 Player 共用 GPU 驱动的延迟渲染、硬件光追和时域重建。请先看[实际画面](Examples/Headland/Preview.png)与[技术说明](Runtime/Rendering/README.md#海岬渲染路径)。默认 TAA，Windows x64 上可按[安装步骤](Tools/Dlss/README.md)启用 NVIDIA DLSS。
 
 ### 创建三维工程
 

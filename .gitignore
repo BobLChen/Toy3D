@@ -6,3 +6,4 @@ resources/*.variants
 *.user
 *.suo
 /Examples/Bathroom/Library/
+/Examples/Headland/Library/

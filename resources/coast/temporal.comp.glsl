@@ -1,0 +1,50 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "history.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+vec3 ycocg(vec3 c) { return vec3(dot(c,vec3(0.25,0.5,0.25)),(c.r-c.b)*0.5, (c.g*2.0-c.r-c.b)*0.25); }
+vec3 rgb(vec3 c) { return vec3(c.x+c.y-c.z,c.x+c.z,c.x-c.y-c.z); }
+
+void main()
+{
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p,ivec2(scene.size.zw)))) return;
+    vec2 uv = (vec2(p)+0.5)/scene.size.zw;
+    vec2 pos = uv*scene.size.xy + scene.jitter.xy - 0.5;
+    ivec2 center = ivec2(round(pos));
+    ivec2 limit = ivec2(scene.size.xy)-1;
+    vec4 s = imageLoad(surfaceColor,clamp(center,ivec2(0),limit));
+    vec3 lo = vec3(65504), hi = vec3(-65504);
+    vec3 sum = vec3(0);
+    float total = 0.0;
+    for (int y=-1;y<=1;y++)
+    for (int x=-1;x<=1;x++)
+    {
+        ivec2 q = center + ivec2(x,y);
+        vec3 tap = imageLoad(surfaceColor,clamp(q,ivec2(0),limit)).rgb;
+        lo = min(lo,ycocg(tap));
+        hi = max(hi,ycocg(tap));
+        vec2 d = abs(pos-vec2(q));
+        float w = max(0.0,1.0-d.x)*max(0.0,1.0-d.y);
+        sum += tap*w;
+        total += w;
+    }
+    vec3 resolved = sum/max(total,0.001);
+    vec2 v = textureLod(motionMap,uv,0).xy;
+    if (s.a > 4500.0 || readZ(uv)==1.0)
+        v = velocity(scene.eyeTime.xyz+rayAt(uv)*s.a,uv);
+    vec2 oldUV = uv+v;
+    if (scene.options.x>0.0 && scene.jitter.w==0.0 && all(greaterThanEqual(oldUV,vec2(0))) && all(lessThanEqual(oldUV,vec2(1))))
+    {
+        vec4 old = sampleHistory(oldUV,!evenFrame());
+        float similar = 1.0-smoothstep(0.015,0.1,abs(s.a-old.a)/max(0.01,s.a));
+        vec3 clipped = rgb(clamp(ycocg(old.rgb),lo,hi));
+        float mixWeight = mix(0.9,0.46,saturate(length(v)*55.0))*similar;
+        resolved = mix(resolved,clipped,mixWeight);
+    }
+    if (any(isnan(resolved)) || any(isinf(resolved))) resolved = vec3(0);
+    vec4 outPixel = vec4(clamp(resolved,0.0,2000.0),s.a);
+    if (evenFrame()) imageStore(historyA,p,outPixel);
+    else imageStore(historyB,p,outPixel);
+}

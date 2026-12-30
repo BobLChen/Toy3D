@@ -1,0 +1,283 @@
+using BufferRanges;
+using Silk.NET.Vulkan;
+using Silk.NET.Vulkan.Extensions.EXT;
+using Toy3D.Rendering;
+using Toy3D.Shaders;
+using VulkanMemory;
+using static Toy3D.Vulkan.VulkanApi;
+using static Silk.NET.Vulkan.ImageUsageFlags;
+
+namespace Toy3D.Vulkan;
+
+internal sealed unsafe partial class CoastRenderer : IDisposable
+{
+    private const int ShadowSide = 1024, WaveSide = 128;
+    private const int AtlasCount = 3;
+    private const int FirstTexture = 10, FirstStorage = 15, BindingCount = 23;
+    private const Format Hdr = Format.R16G16B16A16Sfloat;
+    private const Format Depth = Format.D32Sfloat;
+    private readonly VulkanContext _context;
+    private readonly Vk _vk;
+    private readonly Device _device;
+    private readonly Format _output;
+    private readonly Extent2D _display, _size;
+    private readonly BufferPool _pool;
+    private readonly BufferPool _readback;
+    private readonly Dictionary<RenderSlot, BufferSlice> _counters = [];
+    private readonly BufferSlice[] _buffers = new BufferSlice[FirstTexture];
+    private readonly ImageTarget[] _targets = new ImageTarget[BindingCount];
+    private readonly Dictionary<string, Pipeline> _programs = [];
+    private readonly ExtMeshShader? _mesh;
+    private readonly bool _vrs;
+    private readonly BeaconMesh.Point[] _beacon = BeaconMesh.Generate();
+    private readonly CoastTerrain _world = new();
+    private DescriptorSetLayout _setLayout, _materialLayout;
+    private PipelineLayout _layout;
+    private DescriptorPool _descriptors;
+    private DescriptorSet _set;
+    private Sampler _sampler;
+    private bool _initialized;
+    public int Pipelines => _programs.Count;
+    public int Visible { get; private set; }
+    public int Rejected { get; private set; }
+    public int Occluded { get; private set; }
+    public int Triangles { get; private set; }
+    public int Impostors { get; private set; }
+    public int GrassClusters { get; private set; }
+    public int PageUpdates => _world.Changes.Count;
+    public int HiddenCells => _world.HiddenCells;
+    public ulong BufferBytes => _pool.CapacityBytes + _readback.CapacityBytes + (_rays?.Bytes ?? 0);
+    public ulong ImageBytes { get; private set; }
+    public int Draws { get; private set; }
+    public bool MeshActive { get; private set; }
+    public bool RateActive { get; private set; }
+    public int Pages => _world.Resident;
+
+    public CoastRenderer(VulkanContext context, Format format, Extent2D display, Extent2D size, AllocationStrategy strategy)
+    {
+        _context = context;
+        _vk = context.Api;
+        _device = context.Device;
+        _display = display;
+        _size = size;
+        _output = format;
+        if (!context.SupportsCompute) throw new NotSupportedException("Coast requires a graphics queue with compute.");
+        _pool = context.CreateBufferPool(4 * 1024 * 1024, BufferUsageFlags.StorageBufferBit |
+            BufferUsageFlags.TransferDstBit | BufferUsageFlags.TransferSrcBit | BufferUsageFlags.IndirectBufferBit,
+            BufferAccess.Device, strategy);
+        try
+        {
+            _readback = context.CreateBufferPool(4096, BufferUsageFlags.TransferDstBit, BufferAccess.Readback, strategy);
+            if (context.SupportsMeshShading && _vk.TryGetDeviceExtension(context.Instance, _device, out ExtMeshShader mesh))
+                _mesh = mesh;
+            _vrs = HasRate2x2();
+            Allocate();
+            BindResources();
+            Console.WriteLine($"[Coast] {_size.Width}×{_size.Height} → {_display.Width}×{_display.Height} · " +
+                $"mesh={_mesh != null} · VRS 2×2={_vrs}");
+        }
+        catch { Dispose(); throw; }
+    }
+
+    public bool Matches(Format format, Extent2D display, Extent2D size, AllocationStrategy strategy) =>
+        format == _output && _pool.Strategy == strategy && display.Width == _display.Width &&
+        display.Height == _display.Height && size.Width == _size.Width && size.Height == _size.Height;
+
+    private bool HasRate2x2()
+    {
+        if (!_context.SupportsShadingRate) return false;
+        // This physical-device command is resolved through the instance, even though VRS is a device extension.
+        var query = (delegate* unmanaged<PhysicalDevice, uint*, PhysicalDeviceFragmentShadingRateKHR*, Result>)
+            (nint)_vk.GetInstanceProcAddr(_context.Instance, "vkGetPhysicalDeviceFragmentShadingRatesKHR");
+        if (query == null) return false;
+        uint count = 0;
+        var device = _context.PhysicalDevice;
+        Check(query(device, &count, null), "vkGetPhysicalDeviceFragmentShadingRatesKHR");
+        var items = new PhysicalDeviceFragmentShadingRateKHR[count];
+        foreach (ref var item in items.AsSpan()) item.SType = StructureType.PhysicalDeviceFragmentShadingRateKhr;
+        fixed (PhysicalDeviceFragmentShadingRateKHR* ptr = items)
+            Check(query(device, &count, ptr), "vkGetPhysicalDeviceFragmentShadingRatesKHR");
+        return items.Any(i => i.FragmentSize.Width == 2 && i.FragmentSize.Height == 2 &&
+            (i.SampleCounts & SampleCountFlags.Count1Bit) != 0);
+    }
+
+    private void Allocate()
+    {
+        _vk.GetPhysicalDeviceProperties(_context.PhysicalDevice, out var gpu);
+        var limits = gpu.Limits;
+        if (limits.MaxPerStageDescriptorStorageBuffers < FirstTexture + (_context.SupportsPathTracing ? 1 : 0) ||
+            limits.MaxPerStageDescriptorStorageImages < BindingCount - FirstStorage)
+            throw new NotSupportedException("Coast exceeds the per-stage storage buffer or image limit.");
+        Buffer(0, 2048);
+        Buffer(1, (ulong)(CoastTerrain.MaxObjects * sizeof(CoastTerrain.Item)));
+        Buffer(2, (CoastTerrain.DirtyOffset + CoastTerrain.Capacity) * 16);
+        Buffer(3, ParticleBinsStart + Math.Max(4UL * CoastTerrain.MaxObjects,
+            97UL * 4 * ((_size.Width + 15) / 16) * ((_size.Height + 15) / 16)));
+        Buffer(4, (ulong)(_beacon.Length * sizeof(BeaconMesh.Point)));
+        Buffer(5, checked(8UL * _size.Width * _size.Height + 4096));
+        Buffer(6, WaveSide * WaveSide * 16);
+        Buffer(7, 16 * (131072UL + 2UL * ((_display.Width + 3) / 4) * ((_display.Height + 3) / 4)));
+        Buffer(8, 512 * 1024);
+        Buffer(9, 4096);
+        const ImageUsageFlags color = ImageUsageFlags.ColorAttachmentBit | SampledBit;
+        const ImageUsageFlags depth = DepthStencilAttachmentBit | SampledBit;
+        const ImageUsageFlags storage = StorageBit | SampledBit | TransferDstBit | TransferSrcBit;
+        Image(10, _size, Hdr, color);
+        Image(11, _size, Hdr, color);
+        Image(12, _size, Depth, depth);
+        Image(13, _size, Format.R16G16Sfloat, color);
+        Image(14, new(ShadowSide * AtlasCount, ShadowSide), Depth, depth);
+        Image(15, _size, Hdr, storage);
+        Image(16, _size, Hdr, storage);
+        Image(17, _display, Hdr, storage);
+        Image(18, _display, Hdr, storage);
+        Image(19, new(ShadowSide * AtlasCount, ShadowSide), Format.R32G32Sfloat, storage);
+        Image(20, new(256, 128), Hdr, storage);
+        Image(21, _size, Hdr, storage);
+        Image(22, _size, Hdr, storage);
+
+        void Buffer(int binding, ulong bytes)
+        {
+            if (bytes > limits.MaxStorageBufferRange) throw new NotSupportedException("Storage range exceeds device limits.");
+            _buffers[binding] = _pool.Allocate(bytes, 16);
+        }
+        void Image(int binding, Extent2D extent, Format format, ImageUsageFlags usage)
+        {
+            var target = new ImageTarget(_context, extent, format, 1, format == Depth, usage);
+            _targets[binding] = target;
+            ImageBytes += target.Bytes;
+        }
+    }
+
+    private void BindResources()
+    {
+        var sampler = new SamplerCreateInfo
+        {
+            SType = StructureType.SamplerCreateInfo,
+            AddressModeU = SamplerAddressMode.ClampToEdge, AddressModeV = SamplerAddressMode.ClampToEdge,
+            AddressModeW = SamplerAddressMode.ClampToEdge, MagFilter = Filter.Nearest, MinFilter = Filter.Nearest,
+        };
+        Check(_vk.CreateSampler(_device, &sampler, null, out _sampler), "vkCreateSampler");
+        bool hardware = _context.SupportsPathTracing;
+        int limit = BindingCount + (hardware ? 2 : 0);
+        var bindings = stackalloc DescriptorSetLayoutBinding[limit];
+        for (uint i = 0; i < BindingCount; i++)
+        {
+            var type = i < FirstTexture ? DescriptorType.StorageBuffer :
+                i < FirstStorage ? DescriptorType.CombinedImageSampler : DescriptorType.StorageImage;
+            bindings[i] = new(i, type, 1, ShaderStageFlags.All);
+        }
+        if (hardware)
+        {
+            bindings[23] = new(23, DescriptorType.StorageBuffer, 1, ShaderStageFlags.ComputeBit);
+            bindings[24] = new(24, DescriptorType.AccelerationStructureKhr, 1, ShaderStageFlags.ComputeBit);
+        }
+        var layout = new DescriptorSetLayoutCreateInfo
+        {
+            SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = (uint)limit, PBindings = bindings,
+        };
+        Check(_vk.CreateDescriptorSetLayout(_device, &layout, null, out _setLayout), "vkCreateDescriptorSetLayout");
+        var albedo = new DescriptorSetLayoutBinding(0, DescriptorType.CombinedImageSampler, 1, ShaderStageFlags.FragmentBit);
+        layout.BindingCount = 1;
+        layout.PBindings = &albedo;
+        Check(_vk.CreateDescriptorSetLayout(_device, &layout, null, out _materialLayout), "vkCreateDescriptorSetLayout");
+        var setLayout = _setLayout;
+        var layouts = stackalloc DescriptorSetLayout[2] { _setLayout, _materialLayout };
+        var range = new PushConstantRange(ShaderStageFlags.All, 0, 16);
+        var pipeline = new PipelineLayoutCreateInfo
+        {
+            SType = StructureType.PipelineLayoutCreateInfo, SetLayoutCount = 2, PSetLayouts = layouts,
+            PushConstantRangeCount = 1, PPushConstantRanges = &range,
+        };
+        Check(_vk.CreatePipelineLayout(_device, &pipeline, null, out _layout), "vkCreatePipelineLayout");
+        var counts = stackalloc DescriptorPoolSize[4];
+        counts[0] = new(DescriptorType.StorageBuffer, FirstTexture + (hardware ? 1u : 0u));
+        if (hardware) counts[3] = new(DescriptorType.AccelerationStructureKhr, 1);
+        counts[1] = new(DescriptorType.CombinedImageSampler, FirstStorage - FirstTexture);
+        counts[2] = new(DescriptorType.StorageImage, BindingCount - FirstStorage);
+        var pool = new DescriptorPoolCreateInfo
+        {
+            SType = StructureType.DescriptorPoolCreateInfo, MaxSets = 1, PPoolSizes = counts, PoolSizeCount = hardware ? 4u : 3u,
+        };
+        Check(_vk.CreateDescriptorPool(_device, &pool, null, out _descriptors), "vkCreateDescriptorPool");
+        var request = new DescriptorSetAllocateInfo
+        {
+            SType = StructureType.DescriptorSetAllocateInfo, DescriptorPool = _descriptors,
+            DescriptorSetCount = 1, PSetLayouts = &setLayout,
+        };
+        Check(_vk.AllocateDescriptorSets(_device, &request, out _set), "vkAllocateDescriptorSets");
+        for (uint i = 0; i < BindingCount; i++)
+        {
+            var write = new WriteDescriptorSet
+            {
+                SType = StructureType.WriteDescriptorSet, DstSet = _set, DstBinding = i,
+                DescriptorType = bindings[i].DescriptorType, DescriptorCount = 1,
+            };
+            DescriptorBufferInfo buffer;
+            DescriptorImageInfo image;
+            if (i < FirstTexture)
+            {
+                var slice = _buffers[i];
+                buffer = new(slice.Buffer, slice.Offset, slice.Size);
+                write.PBufferInfo = &buffer;
+            }
+            else
+            {
+                image = new(i < FirstStorage ? _sampler : default, _targets[i].View, ImageLayout.General);
+                write.PImageInfo = &image;
+            }
+            _vk.UpdateDescriptorSets(_device, 1, &write, 0, null);
+        }
+    }
+
+    private static byte[] Kernel(string name)
+    {
+        string file = Path.Combine(AppContext.BaseDirectory, "resources", "coast", name + ".spv");
+        var code = Assets.ProjectPaths.ReadBytes(file, 8 * 1024 * 1024);
+        if (code.Length < 20 || code.Length % 4 != 0 || BitConverter.ToUInt32(code) != 0x07230203)
+            throw new InvalidDataException("Invalid SPIR-V kernel.");
+        return code;
+    }
+
+    private Pipeline Program(string name)
+    {
+        if (_programs.TryGetValue(name, out var pipeline)) return pipeline;
+        string stem = Path.Combine(AppContext.BaseDirectory, "resources", "coast");
+        Format[] gbuffer = [Hdr, Hdr, Format.R16G16Sfloat];
+        pipeline = name switch
+        {
+            "Geometry" or "Coarse" or "Meadow" => VulkanPipeline.CreateGenerated(_context, ShaderVariant.Load(stem),
+                gbuffer, _layout, Depth, name == "Coarse", name == "Meadow" ? Kernel("meadow.mesh") : default),
+            "SceneObject" or "ObjectShadow" => VulkanPipeline.CreateGenerated(_context,
+                ShaderVariant.Load(stem + "Object", name == "ObjectShadow" ? ["SHADOW"] : []),
+                name == "ObjectShadow" ? [] : gbuffer, _layout, Depth, sceneMesh: true),
+            "Shadow" => VulkanPipeline.CreateGenerated(_context, ShaderVariant.Load(stem, ["SHADOW"]),
+                [], _layout, Depth),
+            "Output" => VulkanPipeline.CreateGenerated(_context, ShaderVariant.Load(stem, ["OUTPUT"]),
+                [_output], _layout, Format.Undefined),
+            _ => VulkanPipeline.Compute(_context, _layout, Kernel(name + ".comp")),
+        };
+        _programs.Add(name, pipeline);
+        return pipeline;
+    }
+
+    public void Dispose()
+    {
+        _rays?.Dispose();
+        _dlss?.Dispose();
+        foreach (var pipeline in _programs.Values) _vk.DestroyPipeline(_device, pipeline, null);
+        if (_descriptors.Handle != 0) _vk.DestroyDescriptorPool(_device, _descriptors, null);
+        if (_layout.Handle != 0) _vk.DestroyPipelineLayout(_device, _layout, null);
+        if (_materialLayout.Handle != 0) _vk.DestroyDescriptorSetLayout(_device, _materialLayout, null);
+        if (_setLayout.Handle != 0) _vk.DestroyDescriptorSetLayout(_device, _setLayout, null);
+        if (_sampler.Handle != 0) _vk.DestroySampler(_device, _sampler, null);
+        foreach (var target in _targets) target?.Dispose();
+        foreach (var slice in _buffers) if (slice.Size > 0) _pool.Retire(slice, 0);
+        _pool.Collect(0);
+        _pool.Dispose();
+        foreach (var counter in _counters.Values) _readback.Retire(counter, 0);
+        _readback?.Collect(0);
+        _readback?.Dispose();
+        _mesh?.Dispose();
+    }
+}

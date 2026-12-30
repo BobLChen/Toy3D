@@ -10,7 +10,7 @@ internal sealed unsafe partial class VulkanContext
 {
     private sealed record DeviceCandidate(
         PhysicalDevice Device, string Name, uint GraphicsFamily, uint PresentFamily,
-        HashSet<string> Extensions, int ProfileIndex, bool IsDiscrete);
+        HashSet<string> Extensions, int ProfileIndex, bool IsDiscrete, bool Compute);
 
     private DeviceCandidate SelectPhysicalDevice()
     {
@@ -69,7 +69,7 @@ internal sealed unsafe partial class VulkanContext
             if (missing is null)
             {
                 return new DeviceCandidate(device, name, graphicsFamily, presentFamily, extensions, i,
-                    properties.DeviceType == PhysicalDeviceType.DiscreteGpu);
+                    properties.DeviceType == PhysicalDeviceType.DiscreteGpu, (graphicsFlags & QueueFlags.ComputeBit) != 0);
             }
             Console.WriteLine($"[Vulkan profiles] {name} does not satisfy {profile.Name}: {missing}.");
         }
@@ -158,6 +158,12 @@ internal sealed unsafe partial class VulkanContext
         }
 
         var extensions = profile.Extensions.ToArray();
+        if (OperatingSystem.IsWindows() && File.Exists(Path.Combine(AppContext.BaseDirectory, "Toy3DNGX.dll")))
+        {
+            // NGX resolves these extension entry points by name, including the KHR alias promoted in Vulkan 1.4.
+            string[] ngx = ["VK_NVX_binary_import", "VK_NVX_image_view_handle", "VK_KHR_push_descriptor"];
+            if (ngx.All(availableExtensions.Contains)) extensions = extensions.Union(ngx).ToArray();
+        }
         using var nativeExtensions = SilkMarshal.StringArrayToMemory(extensions, NativeStringEncoding.UTF8);
         var createInfo = new DeviceCreateInfo
         {

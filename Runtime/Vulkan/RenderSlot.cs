@@ -16,7 +16,7 @@ internal sealed unsafe class ImageTarget : IDisposable
     public ImageSubresourceRange Range { get; }
     public Extent2D Extent { get; }
 
-    public ImageTarget(VulkanContext context, Extent2D extent, Format format, uint levels, bool depth)
+    public ImageTarget(VulkanContext context, Extent2D extent, Format format, uint levels, bool depth, ImageUsageFlags usage = 0)
     {
         _context = context;
         Extent = extent;
@@ -30,7 +30,7 @@ internal sealed unsafe class ImageTarget : IDisposable
             SType = StructureType.ImageCreateInfo,
             ImageType = ImageType.Type2D, Format = format, Extent = new(extent.Width, extent.Height, 1),
             MipLevels = levels, ArrayLayers = 1, Samples = SampleCountFlags.Count1Bit, Tiling = ImageTiling.Optimal,
-            Usage = depth ? ImageUsageFlags.DepthStencilAttachmentBit :
+            Usage = usage != 0 ? usage : depth ? ImageUsageFlags.DepthStencilAttachmentBit :
                 ImageUsageFlags.TransferDstBit | ImageUsageFlags.SampledBit,
             SharingMode = SharingMode.Exclusive,
         };

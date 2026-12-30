@@ -1,0 +1,209 @@
+{
+  "format": "Toy3D",
+  "version": 1,
+  "objects": [
+    {
+      "id": "783d60c7-2788-4e83-b784-000000000001",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Overlook",
+      "data": {}
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-000000000002",
+      "type": "Transform",
+      "version": 1,
+      "name": "Overlook",
+      "data": {
+        "Node": "783d60c7-2788-4e83-b784-000000000001",
+        "Position": [
+          4,
+          8.92,
+          20
+        ],
+        "Rotation": [
+          -0.0004999797293041978,
+          0.008999877375507285,
+          0.000004499939062748571,
+          0.9999593752784394
+        ]
+      }
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-000000000003",
+      "type": "Camera",
+      "version": 1,
+      "name": "Camera",
+      "data": {
+        "Node": "783d60c7-2788-4e83-b784-000000000001",
+        "Near": 0.1,
+        "Far": 6000,
+        "FieldOfViewDegrees": 52,
+        "FocusDistance": 40,
+        "ApertureRadius": 0.007
+      }
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-000000000004",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Windward Headland",
+      "data": {}
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-000000000005",
+      "type": "Transform",
+      "version": 1,
+      "name": "Windward Headland",
+      "data": {
+        "Node": "783d60c7-2788-4e83-b784-000000000004"
+      }
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-000000000006",
+      "type": "Coast",
+      "version": 1,
+      "name": "Coast",
+      "data": {
+        "Node": "783d60c7-2788-4e83-b784-000000000004"
+      }
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-000000000007",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Sun & Weather",
+      "data": {}
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-000000000008",
+      "type": "Transform",
+      "version": 1,
+      "name": "Sun & Weather",
+      "data": {
+        "Node": "783d60c7-2788-4e83-b784-000000000007"
+      }
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-000000000009",
+      "type": "SunAndSky",
+      "version": 1,
+      "name": "SunAndSky",
+      "data": {
+        "Node": "783d60c7-2788-4e83-b784-000000000007",
+        "Azimuth": 16.4,
+        "Hour": 17.35
+      }
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-00000000000a",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Lighting",
+      "data": {}
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-00000000000b",
+      "type": "Transform",
+      "version": 1,
+      "name": "Lighting",
+      "data": {
+        "Node": "783d60c7-2788-4e83-b784-00000000000a"
+      }
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-00000000000c",
+      "type": "CoastLighting",
+      "version": 1,
+      "name": "CoastLighting",
+      "data": {
+        "Node": "783d60c7-2788-4e83-b784-00000000000a",
+        "Shadows": "RayTraced"
+      }
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-00000000000d",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Atlantic",
+      "data": {}
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-00000000000e",
+      "type": "Transform",
+      "version": 1,
+      "name": "Atlantic",
+      "data": {
+        "Node": "783d60c7-2788-4e83-b784-00000000000d"
+      }
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-00000000000f",
+      "type": "Ocean",
+      "version": 1,
+      "name": "Ocean",
+      "data": {
+        "Node": "783d60c7-2788-4e83-b784-00000000000d"
+      }
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-000000000010",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Wind & Spray",
+      "data": {}
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-000000000011",
+      "type": "Transform",
+      "version": 1,
+      "name": "Wind & Spray",
+      "data": {
+        "Node": "783d60c7-2788-4e83-b784-000000000010"
+      }
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-000000000012",
+      "type": "CoastEffects",
+      "version": 1,
+      "name": "CoastEffects",
+      "data": {
+        "Node": "783d60c7-2788-4e83-b784-000000000010"
+      }
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-000000000013",
+      "type": "GameObject",
+      "version": 1,
+      "name": "Film",
+      "data": {}
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-000000000014",
+      "type": "Transform",
+      "version": 1,
+      "name": "Film",
+      "data": {
+        "Node": "783d60c7-2788-4e83-b784-000000000013"
+      }
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-000000000015",
+      "type": "CoastFilm",
+      "version": 1,
+      "name": "CoastFilm",
+      "data": {
+        "Node": "783d60c7-2788-4e83-b784-000000000013"
+      }
+    },
+    {
+      "id": "783d60c7-2788-4e83-b784-000000000016",
+      "type": "Scene",
+      "version": 1,
+      "name": "Headland",
+      "data": {
+        "MainCamera": "783d60c7-2788-4e83-b784-000000000003"
+      }
+    }
+  ]
+}

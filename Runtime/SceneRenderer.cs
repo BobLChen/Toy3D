@@ -23,11 +23,24 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
     private readonly MeshPipelines _pipelines;
     private readonly List<RenderSlot> _slots = [];
     private readonly IReadOnlyList<RenderPassPlan> _graph;
+    private CoastRenderer? _coast;
+    public bool MeshShading => _coast?.MeshActive == true;
+    public bool VariableRateShading => _coast?.RateActive == true;
+    public int RayTriangles => _coast?.RayTriangles ?? 0;
+    public bool DlssActive => _coast?.DlssActive == true;
+    public int GeneratedFrames => _coast?.GeneratedCount ?? 0;
+    public bool IsGeneratedFrame => _coast?.GeneratedFrame == true;
+    public int OccludedInstances => _coast?.Occluded ?? 0;
+    public int Impostors => _coast?.Impostors ?? 0;
+    public int GrassClusters => _coast?.GrassClusters ?? 0;
+    public int HiddenCells => _coast?.HiddenCells ?? 0;
+    public int PageUpdates => _coast?.PageUpdates ?? 0;
+    public int ResidentPages => _coast?.Pages ?? 0;
     private PathTracer? _tracer;
     private bool _warned;
     public int TraceSamples => _tracer?.Samples ?? 0;
     public bool SupportsPathTracing => _context.SupportsPathTracing;
-    public bool Accumulating => TraceSamples is > 0 and < PathTracer.SampleLimit;
+    public bool Accumulating => _coast?.Accumulating == true || TraceSamples is > 0 and < PathTracer.SampleLimit;
     private readonly List<Task<MeshPipelines.Program>> _programs = [];
     private ulong _serial, _completed;
     private double? _gpuTime;
@@ -179,6 +192,11 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         if (slot.Submission <= _completed) return;
         using var measure = _frames.Profiler.Begin("WaitForFences");
         _gpuTime = slot.Wait();
+        _coast?.Complete(slot);
+        if (_coast != null) Statistics = Statistics with
+        {
+            Triangles = _coast.Triangles, Instances = _coast.Visible, Culled = _coast.Rejected,
+        };
         _completed = slot.Submission;
         _geometry.Collect(_completed);
         _uploads.Collect(_completed);
@@ -192,8 +210,18 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         _faulted = true;
         _serial++;
         _programs.Clear();
-        bool trace = frame.TraceObjects.Count > 0 && SupportsPathTracing;
-        if (!trace)
+        bool trace = frame.Coast == null && frame.TraceObjects.Count > 0 && SupportsPathTracing;
+        if (frame.Coast != null)
+        {
+            var size = CoastRenderer.InternalSize(frame.Coast, extent);
+            if (_coast?.Matches(format, extent, size, Strategy) != true)
+            {
+                ReleaseCoast();
+                _coast = new(_context, format, extent, size, Strategy);
+            }
+        }
+        else ReleaseCoast();
+        if (!trace && _coast == null)
         {
             if (frame.Trace != null && !SupportsPathTracing && !_warned)
             {
@@ -212,7 +240,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
             {
                 switch (barrier.Name)
                 {
-                    case "depth" when !trace:
+                    case "depth" when !trace && _coast == null:
                         depth = slot.Depth(barrier.Slot, extent);
                         Barrier(slot.Command, depth.Image, depth.Range, barrier);
                         break;
@@ -230,6 +258,9 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
             switch (pass.Name)
             {
                 case "Upload": Upload(slot.Command); break;
+                case "Forward" when _coast != null:
+                    _coast.Draw(slot, frame, view, StageUpload, _frames, DrawCoastObjects, WaitForSlots, _serial);
+                    break;
                 case "Forward" when trace: _tracer!.Draw(slot.Command, frame, view, extent, _serial); break;
                 case "Forward": Forward(slot, frame, view, depth!.View, extent); break;
                 case "Output": readback?.Invoke(slot.Command); break;
@@ -250,7 +281,27 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
                 Pipelines = _pipelines.Count + 2, BufferCapacity = Statistics.BufferCapacity + _tracer.Bytes,
             };
         }
+        if (_coast != null)
+            Statistics = Statistics with
+            {
+                DrawCalls = _coast.Draws, Instances = _coast.Visible, Culled = _coast.Rejected, Triangles = _coast.Triangles,
+                Pipelines = _coast.Pipelines,
+                BufferCapacity = Statistics.BufferCapacity + _coast.BufferBytes, ImageBytes = images + _coast.ImageBytes,
+            };
         if (_frames.Profiler.IsEnabled && _frames.FrameId % 30 == 0) _context.ReportMemoryBudget();
+    }
+
+    private void WaitForSlots()
+    {
+        foreach (var slot in _slots) Wait(slot);
+    }
+
+    private void ReleaseCoast()
+    {
+        if (_coast == null) return;
+        WaitForSlots();
+        _coast.Dispose();
+        _coast = null;
     }
 
     public void Dispose()
@@ -263,6 +314,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
             if (slot.Instances.Size != 0) _uploads.Retire(slot.Instances, slot.Submission);
             slot.Dispose();
         }
+        _coast?.Dispose();
         _tracer?.Dispose();
         _pipelines?.Dispose();
         foreach (var sampler in _samplers.Values) _vk.DestroySampler(_device, sampler, null);
