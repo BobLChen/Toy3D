@@ -175,6 +175,14 @@ public sealed partial class PhysicsWorld
         if (actor.Definition.Motion == Motion.Dynamic) _dynamic.Remove(actor);
     }
 
+    // A client only updates its query scene. No simulation step will consume a kinematic target.
+    internal void RefreshQueries(Vector3 gravity)
+    {
+        if (_sources.Count == 0 && _native == null) return;
+        CheckThread();
+        Synchronize(gravity, false);
+    }
+
     private void Synchronize(Vector3 gravity, bool apply)
     {
         if (!float.IsFinite(gravity.LengthSquared())) throw new InvalidDataException("Invalid scene gravity.");
@@ -221,7 +229,7 @@ public sealed partial class PhysicsWorld
             }
             else
             {
-                if (actor.Last.Pose != state.Pose) pxMove(actor.Handle, state.Pose, definition.Motion);
+                if (actor.Last.Pose != state.Pose) pxMove(actor.Handle, state.Pose, apply ? definition.Motion : Motion.Static);
                 if (definition.Motion == Motion.Dynamic)
                 {
                     if (wake && body!.UseGravity) pxWake(actor.Handle);

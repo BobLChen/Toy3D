@@ -11,7 +11,7 @@
 | [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | WAV、48 kHz 立体声、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、默认设备重连。缺有损编码和手动选择多设备 |
 | [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 四套本地动作映射、独立手柄轴与按键、重绑定、Game 视图键鼠。缺手柄实机回归和分屏视口 |
 | [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、局部避让、视野、听觉、巡逻、追踪、C# 行为树和路径调试。缺多边形导航网格和行为树可视化编辑器 |
-| [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | 可信局域网 TCP 主机、专服、客户端、受限输入、变换和激活同步、平滑、重连。缺公网安全、匹配、预测回滚与动态对象复制 |
+| [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | 可信局域网 TCP 主机、专服、客户端、受限输入、变换和激活同步、平滑、重连、动态预制体、角色输入预测和校正。缺公网安全、匹配和完整世界回滚 |
 | 编辑器 | 场景层级、Inspector、撤销、预制体、运行快照、热重载 | C# Inspector 配置组件、动作映射、动画预览和音频试听、模拟统计、路径显示、发布、[Profiler](Editor/Studio/README.md#性能分析)。缺通用时间轴和调用栈火焰图 |
 | [构建发布](https://dev.epicgames.com/documentation/en-us/unreal-engine/packaging-your-project) | 需用户单独指定工程 | Windows 自包含发布、依赖裁剪、自动启动、校验清单、ZIP 和文件级差分更新。暂无安装程序和发布者签名 |
 
@@ -64,7 +64,9 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 - [导航](Scene/Navigation.cs) 以网格节点为中心，向下射线确定地面，用胶囊重叠排除障碍。默认地面第 0 层、障碍第 1 层、角色另用其他层。Levels 默认 1，每格最多保存 8 层。桥面和下层道路需在高度上满足 Clearance。更改环境后调用 Bake 或设置 Rebuild Seconds。Play 后切到 Scene 可看路径，选中网格可重建，选中代理可看状态。
 - [动画](Scene/AnimationPlayer.cs) 实例化含动画的 FBX 时自动绑定文档内的元素编号。动画资源在开始播放或切换时持有租约，停止后归还。Play 支持指定过渡秒数，Moving Clip 可按移动状态切换。自定义 [动画文件](Examples/Relay/Assets/Hover.anim) 使用以秒为单位的变换轨道和可选 Events，独立组件的根元素编号为 0。播放中选中节点可拖动时间。蒙皮按控制点拆分权重，矩阵在网格局部空间计算，暂未覆盖所有 FBX 变形器和属性轨道。
 - [音频](Scene/Audio.cs) 支持单声道和双声道 PCM 8/16/24/32 位、32 位浮点 WAV。AudioListener 默认回退到主摄像机，AudioSource 支持指定总线、音量、循环、衰减距离和变调。支持最多 128 个声源。短音效按资源共享整段采样，长音轨打开 Streaming 后按需读取独立校验的 PCM 页，每个声源最多保留两个 128 KB 采样页，另有索引和解压开销。当前为引擎线程同步读取，工程导入阶段仍整段解码。旧工程需重建音频资产才能开启流式播放。Occlusion Layers 指定场景遮挡层，Reverb Send 控制混响。Play 时在 Audio preview 拖动进度，Audio mixer 可调总线或重连默认输出。Windows 设备不可用时继续无声模拟，定时重试。
-- [联网](Scene/Multiplayer.cs) 对场景中固定的 NetworkTransform 集合按 ID 配对。服务器执行游戏逻辑，客户端只发布移动、跳跃和冲刺输入。非零 Player Slot 要求唯一的角色控制器。场景标识和对象布局需要一致。每个方向各保留一个固定长度读写缓冲区。仅在可信网络显式启用，没有账户验证、传输加密或权威回滚。不要将服务端口暴露给公网。
+- [联网](Scene/Multiplayer.cs) 对场景内固定的 NetworkTransform 按 ID 配对。服务器执行游戏逻辑，客户端只发布移动、跳跃和冲刺输入。非零 Player Slot 要求唯一的角色控制器。协议第 4 版要求两端的场景标识、对象布局、预制体 ID 和版本一致。每个连接的收发缓冲区有上限。仅在可信网络显式启用，没有账户验证或传输加密。不要将服务端口暴露给公网。
+- [角色预测](Scene/Multiplayer.Prediction.cs) 默认用于客户端拥有的角色。客户端用本地胶囊查询立即移动，收到快照后恢复服务器位置和竖直速度，重放未确认的输入，最多保留 120 条。远端角色按 Smoothing Seconds 平滑。可在 Network Transform 中关闭 Predict Movement。预测只覆盖本地移动，不回滚整个 PhysX 世界。
+- [动态预制体](Scene/Multiplayer.Spawning.cs) 由服务器通过 `world.Network.Spawn(prefabId, pose)` 生成，`pose` 使用 `Transform3`。每次会话最多同时存在 128 个动态根对象。它们的 NetworkTransform.SpawnId 可传给 `FindSpawn`。动态对象从打包资源创建，按根节点同步位姿和激活状态，子节点保持预制体内的层级。根对象不分配玩家槽位，保持在场景顶层。服务器调用 `Despawn(root)` 或删除根对象后，下个快照会让所有客户端移除它。晚加入的玩家会收到完整列表。[联网用例](testcase/Assets/NetworkCases.cs) 覆盖批量生成、销毁、晚加入和预制体版本不一致。
 
 ## AI 行为
 

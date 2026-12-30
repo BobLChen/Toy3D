@@ -18,6 +18,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
         world.Physics.Start(engine, world.Settings.Gravity, assets);
         _startedPhysics = true;
         world.Assets = assets;
+        network?.Start(world);
         world.Audio.Start(world, engine);
         Synchronize();
     }
@@ -102,6 +103,9 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
         _pending.Clear();
         if (_startedPhysics)
         {
+            if (network != null && world.Network == network)
+                try { network.Stop(); }
+                catch (Exception error) { (failures ??= []).Add(error); }
             world.Audio.Stop();
             world.Input.Reset();
             world.Assets = null;

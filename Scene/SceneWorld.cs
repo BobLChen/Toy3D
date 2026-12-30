@@ -79,6 +79,7 @@ public sealed class SceneWorld : IDisposable
     public SceneSettings Settings { get; }
     public AudioMixer Audio { get; } = new();
     public GameSession? Session { get; internal set; }
+    public Multiplayer? Network { get; internal set; }
     public InputActions Input { get; internal set; } = new();
     public Toy3D.Assets.AssetManager? Assets { get; internal set; }
     public PhysicsWorld Physics { get; } = new();

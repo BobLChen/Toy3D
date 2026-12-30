@@ -15,23 +15,28 @@ public sealed class NetworkTransform : Component
 {
     [EngineProperty(Minimum = 0, Maximum = 32)] public int PlayerSlot { get; set; }
     [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float SmoothingSeconds { get; set; } = 0.08f;
+    [EngineProperty] public bool PredictMovement { get; set; } = true;
+    public uint SpawnId { get; internal set; }
     internal Transform3 Target;
     internal bool TargetActive;
     internal ushort Collector;
 }
 
 /// <summary>Explicitly started trusted-LAN session. Server simulates, clients submit bounded controls only.</summary>
-public sealed class Multiplayer : IDisposable
+public sealed partial class Multiplayer : IDisposable
 {
-    // Each direction uses fixed length records. Never queue more than one pending write per peer.
+    // Commands have a fixed size. Snapshots carry a bounded list after the fixed scene state.
+    // Never queue more than one pending write per peer.
     private sealed class Peer(Socket socket, int input, int output) : IDisposable
     {
-        private readonly byte[] _receive = new byte[input];
+        private readonly byte[] _receive = new byte[input == CommandSize ? input : input + MaxSpawnBytes];
         private readonly byte[] _send = new byte[output];
-        private int _read, _sent;
+        private readonly int _minimum = input;
+        private int _read, _sent, _length, _expected = input;
         private long _last = Stopwatch.GetTimestamp();
         private bool _pending;
         public int Slot;
+        public ulong Command;
         public Vector2 Movement;
         public bool Jump, Sprint;
         public bool Ready;
@@ -44,8 +49,9 @@ public sealed class Multiplayer : IDisposable
             get { Flush(); return !_pending && !Dead; }
         }
 
-        public void Send()
+        public void Send(int length = CommandSize)
         {
+            _length = length;
             _sent = 0;
             _pending = true;
             Flush();
@@ -56,10 +62,10 @@ public sealed class Multiplayer : IDisposable
             if (!_pending || Dead) return;
             try
             {
-                int n = socket.Send(_send.AsSpan(_sent), SocketFlags.None);
+                int n = socket.Send(_send.AsSpan(_sent, _length - _sent), SocketFlags.None);
                 if (n == 0) Dead = true;
                 _sent += n;
-                _pending = _sent != _send.Length;
+                _pending = _sent != _length;
             }
             catch (SocketException e) when (e.SocketErrorCode == SocketError.WouldBlock) { }
             catch (SocketException) { Dead = true; }
@@ -73,13 +79,21 @@ public sealed class Multiplayer : IDisposable
             {
                 for (int i = 0; !Dead && i < 16 && socket.Poll(0, SelectMode.SelectRead); i++)
                 {
-                    int n = socket.Receive(_receive.AsSpan(_read), SocketFlags.None);
+                    int n = socket.Receive(_receive.AsSpan(_read, _expected - _read), SocketFlags.None);
                     if (n == 0) { Dead = true; break; }
                     _read += n;
-                    if (_read < _receive.Length) break;
+                    if (_read < _expected) break;
+                    if (_minimum != CommandSize && _expected == _minimum)
+                    {
+                        int count = _receive[Header + 1];
+                        if (count > MaxSpawned) { Dead = true; break; }
+                        _expected += count * SpawnStride;
+                        if (_read < _expected) continue;
+                    }
                     _last = Stopwatch.GetTimestamp();
+                    process(this, _receive.AsSpan(0, _expected));
                     _read = 0;
-                    process(this, _receive);
+                    _expected = _minimum;
                 }
             }
             catch (SocketException e) when (e.SocketErrorCode == SocketError.WouldBlock) { }
@@ -89,11 +103,12 @@ public sealed class Multiplayer : IDisposable
         public void Dispose() => socket.Dispose();
     }
 
-    private const int Header = 32, CommandSize = Header + 9, Stride = 43;
+    private const int Header = 32, CommandSize = Header + 17, SnapshotHeader = Header + 14, Stride = 43;
     private readonly SceneWorld _world;
     private readonly NetworkTransform[] _items;
     private readonly Dictionary<GameObject, ushort> _ids = [];
-    private readonly byte[] _schema;
+    private readonly byte[] _layout;
+    private byte[] _schema = [];
     private readonly List<Peer> _peers = [];
     private readonly Dictionary<int, CharacterMotor> _controls = [];
     private readonly Action<Peer, ReadOnlySpan<byte>> _process;
@@ -116,9 +131,9 @@ public sealed class Multiplayer : IDisposable
         _items = world.Nodes.Select(n => n.Get<NetworkTransform>()).OfType<NetworkTransform>()
             .Where(n => n.Enabled).OrderBy(n => n.Id).ToArray();
         if (_items.Length is 0 or > 1024) throw new InvalidDataException("Expected 1–1024 network transforms.");
-        _snapshotSize = Header + 1 + Stride * _items.Length;
+        _snapshotSize = SnapshotHeader + Stride * _items.Length;
         using var layout = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        layout.AppendData("Toy3D/2"u8);
+        layout.AppendData("Toy3D/4"u8);
         layout.AppendData(world.Settings.Id.ToByteArray());
         foreach (var item in _items)
         {
@@ -131,7 +146,7 @@ public sealed class Multiplayer : IDisposable
             _ids.Add(item.Node, (ushort)(_ids.Count + 1));
         }
         if (_controls.Count == 0) throw new InvalidDataException("Assign at least one remote player slot.");
-        _schema = layout.GetHashAndReset();
+        _layout = layout.GetHashAndReset();
         _process = host ? ReceiveCommand : ReceiveSnapshot;
         var socket = new Socket(endpoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         try
@@ -168,7 +183,7 @@ public sealed class Multiplayer : IDisposable
                 if (slot == 0) { socket.Dispose(); continue; }
                 socket.NoDelay = true;
                 socket.Blocking = false;
-                _peers.Add(new(socket, CommandSize, _snapshotSize) { Slot = slot });
+                _peers.Add(new(socket, CommandSize, _snapshotSize + MaxSpawnBytes) { Slot = slot });
             }
             foreach (var motor in _controls.Values) motor.RemoteInput = (default, false, false);
         }
@@ -196,7 +211,10 @@ public sealed class Multiplayer : IDisposable
                 _schema.CopyTo(peer.Packet);
                 Write(peer.Packet[Header..], input.Movement.X);
                 Write(peer.Packet[(Header + 4)..], input.Movement.Y);
-                peer.Packet[^1] = (byte)((peer.Jump ? 1 : 0) | (input.Held("Sprint") ? 2 : 0));
+                bool sprint = input.Held("Sprint");
+                BinaryPrimitives.WriteUInt64LittleEndian(peer.Packet[(Header + 8)..], ++_command);
+                peer.Packet[^1] = (byte)((peer.Jump ? 1 : 0) | (sprint ? 2 : 0));
+                Remember(new(_command, input.Movement, peer.Jump, sprint));
                 peer.Jump = false;
                 peer.Send();
             }
@@ -206,12 +224,15 @@ public sealed class Multiplayer : IDisposable
     private void ReceiveCommand(Peer peer, ReadOnlySpan<byte> packet)
     {
         var input = new Vector2(Read(packet[Header..]), Read(packet[(Header + 4)..]));
-        if (!_schema.AsSpan().SequenceEqual(packet[..Header]) || !(input.LengthSquared() <= 1.001f) || packet[^1] > 3)
+        ulong command = BinaryPrimitives.ReadUInt64LittleEndian(packet[(Header + 8)..]);
+        if (!_schema.AsSpan().SequenceEqual(packet[..Header]) || !(input.LengthSquared() <= 1.001f) || packet[^1] > 3 ||
+            command == 0 || command != peer.Command + 1)
         {
             peer.Dead = true;
             return;
         }
         peer.Ready = true;
+        peer.Command = command;
         peer.Movement = input;
         peer.Jump |= (packet[^1] & 1) != 0;
         peer.Sprint = (packet[^1] & 2) != 0;
@@ -223,42 +244,89 @@ public sealed class Multiplayer : IDisposable
         {
             if ((_next -= seconds) > 1e-9) return;
             _next += 1.0 / 20;
+            Prune();
             foreach (var peer in _peers)
             {
                 if (!peer.Ready || !peer.CanWrite) continue;
                 _schema.CopyTo(peer.Packet);
                 peer.Packet[Header] = (byte)peer.Slot;
-                var data = peer.Packet[(Header + 1)..];
+                peer.Packet[Header + 1] = (byte)_spawned.Count;
+                BinaryPrimitives.WriteUInt64LittleEndian(peer.Packet[(Header + 2)..], peer.Command);
+                Write(peer.Packet[(Header + 10)..], _controls[peer.Slot].VerticalSpeed);
+                var data = peer.Packet[SnapshotHeader..];
                 foreach (var item in _items)
                 {
-                    if (!item.IsAlive) throw new InvalidOperationException("Network membership changed during play.");
-                    var pose = item.Node.Transform.Local;
-                    Write(data, pose.Position.X); Write(data[4..], pose.Position.Y); Write(data[8..], pose.Position.Z);
-                    Write(data[12..], pose.Rotation.X); Write(data[16..], pose.Rotation.Y);
-                    Write(data[20..], pose.Rotation.Z); Write(data[24..], pose.Rotation.W);
-                    Write(data[28..], pose.Scale.X); Write(data[32..], pose.Scale.Y); Write(data[36..], pose.Scale.Z);
-                    data[40] = item.Node.Active ? (byte)1 : (byte)0;
-                    ushort collector = 0;
-                    if (!item.Node.Active && item.Node.Get<Collectible>()?.Collector is { } player)
-                        _ids.TryGetValue(player, out collector);
-                    BinaryPrimitives.WriteUInt16LittleEndian(data[41..], collector);
+                    if (!item.IsAlive) throw new InvalidOperationException("Fixed network objects must stay in the scene.");
+                    WriteTransform(data, item);
                     data = data[Stride..];
                 }
-                peer.Send();
+                WriteSpawns(data);
+                peer.Send(_snapshotSize + _spawned.Count * SpawnStride);
                 Snapshots++;
             }
         }
         else if (Snapshots != 0)
         {
+            var motor = _controls[LocalSlot];
+            var local = motor.Node.Get<NetworkTransform>()!;
+            bool predict = local.PredictMovement && motor.Enabled && motor.Node.ActiveInHierarchy;
             foreach (var item in _items)
-            {
-                float t = item.SmoothingSeconds <= 0 ? 1 : 1 - MathF.Exp(-(float)seconds / item.SmoothingSeconds);
-                var pose = item.Node.Transform.Local;
-                var next = item.Target;
-                item.Node.Transform.Local = new(Vector3.Lerp(pose.Position, next.Position, t),
-                    Quaternion.Slerp(pose.Rotation, next.Rotation, t), next.Scale);
-            }
+                if (!predict || item != local) Smooth(item, seconds);
+            foreach (var spawn in _spawned.Values) Smooth(spawn.Transform, seconds);
+            _world.Physics.RefreshQueries(_world.Settings.Gravity);
+            if (predict) Predict(motor, local, (float)seconds);
+            else _reconcile = true;
         }
+    }
+
+    private static void Smooth(NetworkTransform item, double seconds)
+    {
+        float t = item.SmoothingSeconds <= 0 ? 1 : 1 - MathF.Exp(-(float)seconds / item.SmoothingSeconds);
+        var pose = item.Node.Transform.Local;
+        var next = item.Target;
+        item.Node.Transform.Local = new(Vector3.Lerp(pose.Position, next.Position, t),
+            Quaternion.Slerp(pose.Rotation, next.Rotation, t), next.Scale);
+    }
+
+    private void WriteTransform(Span<byte> data, NetworkTransform item)
+    {
+        var pose = item.Node.Transform.Local;
+        Write(data, pose.Position.X); Write(data[4..], pose.Position.Y); Write(data[8..], pose.Position.Z);
+        Write(data[12..], pose.Rotation.X); Write(data[16..], pose.Rotation.Y);
+        Write(data[20..], pose.Rotation.Z); Write(data[24..], pose.Rotation.W);
+        Write(data[28..], pose.Scale.X); Write(data[32..], pose.Scale.Y); Write(data[36..], pose.Scale.Z);
+        data[40] = item.Node.Active ? (byte)1 : (byte)0;
+        ushort collector = 0;
+        if (!item.Node.Active && item.Node.Get<Collectible>()?.Collector is { } player)
+            _ids.TryGetValue(player, out collector);
+        BinaryPrimitives.WriteUInt16LittleEndian(data[41..], collector);
+    }
+
+    private readonly record struct State(Transform3 Pose, bool Active, ushort Collector);
+
+    private static bool ValidPose(Vector3 position, Quaternion rotation, Vector3 scale) =>
+        position.LengthSquared() <= 1e14f && rotation.LengthSquared() is > 0.9f and < 1.1f &&
+        scale.LengthSquared() <= 1e12f && Math.Abs(scale.X * scale.Y * scale.Z) >= 1e-12f;
+
+    private bool ReadTransform(ReadOnlySpan<byte> data, out State state)
+    {
+        var position = new Vector3(Read(data), Read(data[4..]), Read(data[8..]));
+        var rotation = new Quaternion(Read(data[12..]), Read(data[16..]), Read(data[20..]), Read(data[24..]));
+        var scale = new Vector3(Read(data[28..]), Read(data[32..]), Read(data[36..]));
+        ushort collector = BinaryPrimitives.ReadUInt16LittleEndian(data[41..]);
+        state = default;
+        if (collector > _items.Length || data[40] > 1 || !ValidPose(position, rotation, scale)) return false;
+        state = new(new(position, Quaternion.Normalize(rotation), scale), data[40] != 0, collector);
+        return true;
+    }
+
+    private void Apply(NetworkTransform item, bool first)
+    {
+        if (first) item.Node.Transform.Local = item.Target;
+        if (!first && item.Node.Active && !item.TargetActive && item.Collector != 0 &&
+            item.Node.Get<Collectible>() != null && _items[item.Collector - 1].Node is { } collector &&
+            collector.Get<CharacterMotor>() != null) Collectible.Feedback(collector);
+        item.Node.Active = item.TargetActive;
     }
 
     private void ReceiveSnapshot(Peer peer, ReadOnlySpan<byte> packet)
@@ -268,32 +336,21 @@ public sealed class Multiplayer : IDisposable
             peer.Dead = true;
             return;
         }
-        var data = packet[(Header + 1)..];
+        ulong ack = BinaryPrimitives.ReadUInt64LittleEndian(packet[(Header + 2)..]);
+        float speed = Read(packet[(Header + 10)..]);
+        if (ack == 0 || ack < LastAcknowledged || ack > _command || !(Math.Abs(speed) <= 1e6f) ||
+            !peer.First && LocalSlot != packet[Header]) { peer.Dead = true; return; }
+        var data = packet[SnapshotHeader..];
         foreach (var item in _items)
         {
-            var position = new Vector3(Read(data), Read(data[4..]), Read(data[8..]));
-            var rotation = new Quaternion(Read(data[12..]), Read(data[16..]), Read(data[20..]), Read(data[24..]));
-            var scale = new Vector3(Read(data[28..]), Read(data[32..]), Read(data[36..]));
-            item.Collector = BinaryPrimitives.ReadUInt16LittleEndian(data[41..]);
-            if (item.Collector > _items.Length || data[40] > 1 || !(position.LengthSquared() <= 1e14f && rotation.LengthSquared() is > 0.9f and < 1.1f &&
-                scale.LengthSquared() <= 1e12f && Math.Abs(scale.X * scale.Y * scale.Z) >= 1e-12f))
-            {
-                peer.Dead = true;
-                return;
-            }
-            item.TargetActive = data[40] != 0;
-            item.Target = new(position, Quaternion.Normalize(rotation), scale);
+            if (!ReadTransform(data, out var state)) { peer.Dead = true; return; }
+            (item.Target, item.TargetActive, item.Collector) = state;
             data = data[Stride..];
         }
-        foreach (var item in _items)
-        {
-            if (peer.First) item.Node.Transform.Local = item.Target;
-            if (!peer.First && item.Node.Active && !item.TargetActive && item.Collector != 0 &&
-                item.Node.Get<Collectible>() != null && _items[item.Collector - 1].Node is { } collector &&
-                collector.Get<CharacterMotor>() != null) Collectible.Feedback(collector);
-            item.Node.Active = item.TargetActive;
-        }
+        if (!ReadSpawns(data)) { peer.Dead = true; return; }
+        foreach (var item in _items) Apply(item, peer.First);
         LocalSlot = packet[Header];
+        Acknowledge(ack, speed);
         peer.First = false;
         peer.Ready = true;
         Snapshots++;
@@ -310,5 +367,6 @@ public sealed class Multiplayer : IDisposable
         foreach (var peer in _peers) peer.Dispose();
         _peers.Clear();
         _listener?.Dispose();
+        if (_world.Network == this) Stop();
     }
 }

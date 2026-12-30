@@ -23,6 +23,7 @@ Measure("PNG, JPEG and mipmaps", GraphicsCases.Texture);
 Measure("glTF and GLB", GraphicsCases.Models);
 Measure("Starter project", Starter);
 Measure("Cooked game content", Cook);
+Measure("Network prefab authority, late join, churn and revision checks", NetworkCases.Run);
 Measure("Windows release verification, ZIP and content patch", ReleaseCases.Run);
 Measure("Scene switching, scoped saves and rollback", Saves);
 Measure("Spatial audio, resampling, buses and release", Sound);

@@ -20,4 +20,4 @@ var tint = scene.LoadMaterial(catalog["Coral.material"].Id);
 cube.Get<MeshRenderer>()!.Material = tint;
 ```
 
-每次生成产生独立对象，预制体内部共享的材质只复制一次。删除对象或移除渲染器后，无渲染器引用的预制体副本材质会自动回收。通过 LoadMaterial 显式导入的材质由调用方管理，最后一个使用者释放后可调用 `scene.DeleteMaterial(tint)`。输入资源在完成反序列化后归还缓存，零预算下立即释放。运行时创建的新对象目前只存在于本机。
+每次生成产生独立对象，预制体内部共享的材质只复制一次。删除对象或移除渲染器后，无渲染器引用的预制体副本材质会自动回收。通过 LoadMaterial 显式导入的材质由调用方管理，最后一个使用者释放后可调用 `scene.DeleteMaterial(tint)`。输入资源在完成反序列化后归还缓存，零预算下立即释放。直接 Instantiate 只创建本机对象。要将动态对象同步给其他玩家，请在主机或专服使用 [Multiplayer.Spawn](../../Scene/Multiplayer.Spawning.cs)。

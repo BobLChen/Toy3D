@@ -282,6 +282,66 @@ Measure("Authoritative loopback multiplayer, slots and reconnect", () =>
     Check(replacement.Find<GameObject>(two.Id)!.Get<ParticleEmitter>()!.Live.Length == 0);
 });
 
+Measure("Client capsule prediction, jump, collision, server correction and history cap", () =>
+{
+    using var server = new SceneWorld();
+    var floor = server.Create("Ground");
+    floor.Transform.Position = new(0, -0.5f, 0);
+    server.Add<Collider>(floor).Size = new(100, 1, 100);
+    var wall = server.Create("Barrier");
+    wall.Transform.Position = new(1.4f, 2, 0);
+    server.Add<Collider>(wall).Size = new(0.2f, 5, 8);
+    var player = server.Create("Runner");
+    player.Transform.Position = new(0, 0.9f, 0);
+    server.Add<CharacterMotor>(player);
+    server.Add<RigidBody>(player).IsKinematic = true;
+    server.Add<Collider>(player);
+    server.Add<NetworkTransform>(player).PlayerSlot = 1;
+    using var client = SceneWorld.Deserialize(server.Serialize());
+    var local = client.Find<GameObject>(player.Id)!;
+    using var listener = Multiplayer.Host(server, new(System.Net.IPAddress.Loopback, 0));
+    using var link = Multiplayer.Connect(client, listener.Endpoint);
+    using var host = new EngineHost();
+    using var view = new EngineHost();
+    host.Add(new SceneSimulation(server, network: listener));
+    view.Add(new SceneSimulation(client, network: link));
+    host.Start();
+    view.Start();
+    const double dt = 1.0 / 60;
+    void Pump(int n)
+    {
+        for (int i = 0; i < n; i++) { view.Tick(dt); host.Tick(dt); if (i % 3 == 0) Thread.Sleep(1); }
+    }
+    Pump(21);
+    Check(link.LastAcknowledged > 0 && client.Physics.Steps == 0);
+    // The server is deliberately stalled. No movement can come from a returned server transform.
+    client.Input.Set("Key.D", 1);
+    client.Input.Set("Key.Space", 1);
+    view.Tick(dt);
+    client.Input.Set("Key.Space", 0);
+    Check(local.Transform.Position.X > 0.05f && local.Transform.Position.Y > 0.95f && player.Transform.Position.X == 0);
+    for (int i = 0; i < 24; i++) view.Tick(dt);
+    Check(local.Transform.Position.X is > 0.85f and < 0.96f && local.Transform.Position.Y > 1.5f);
+    Check(link.PendingCommands >= 24 && player.Transform.Position.X == 0);
+    client.Input.Set("Key.D", 0);
+    // More than three receive budgets of 16 commands guarantee a partial acknowledgement.
+    for (int i = 0; i < 42; i++) view.Tick(dt);
+    player.Transform.Position = new(-5, 0.9f, 0);
+    Pump(90);
+    Check(Vector3.Distance(local.Transform.Position, player.Transform.Position) < 0.02f && player.Transform.Position.X < -4.5f);
+    Console.WriteLine($"[Prediction] ack {link.LastAcknowledged}, replayed {link.ReplayedCommands}, pending {link.PendingCommands}");
+    Check(link.ReplayedCommands > 0);
+    Check(link.PendingCommands < 8 && client.Physics.Steps == 0);
+    local.Get<NetworkTransform>()!.PredictMovement = false;
+    client.Input.Set("Key.W", 1);
+    for (int i = 0; i < 140; i++) view.Tick(dt);
+    Check(link.PendingCommands == 120 && local.Transform.Position.Z == 0);
+    client.Input.Set("Key.W", 0);
+    local.Get<NetworkTransform>()!.PredictMovement = true;
+    Pump(75);
+    Check(link.PendingCommands < 8 && Vector3.Distance(local.Transform.Position, player.Transform.Position) < 0.05f);
+});
+
 [EngineType("Counter")]
 public sealed class Counter : ScriptComponent
 {

@@ -23,6 +23,7 @@ public sealed class CharacterMotor : ScriptComponent
     public bool JumpRequested { get; set; }
     internal (Vector2 Axis, bool Jump, bool Sprint)? RemoteInput;
     private float _vertical;
+    internal float VerticalSpeed { get => _vertical; set => _vertical = value; }
 
     internal void Validate()
     {
