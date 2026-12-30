@@ -70,11 +70,27 @@ internal sealed class ObjectiveHud(SceneWorld world, Multiplayer? session, GameS
                 (i + 1) * _goals.Length <= count * bars ? t.Accent : t.Edge, 3);
         var current = _scene ?? world;
         bool coop = session == null && current.Nodes.Any(n => n.Get<CharacterMotor>() is { PlayerInput: true, InputPlayer: 2 });
-        c.Panel(new(x - 177, 22, 153, 38), t.Panel, 10);
-        c.Circle(x - 158, 41, 5, _slot == 0 ? new(255, 175, 44) : new(60, 239, 224));
-        c.Label(new(x - 142, 29, 111, 24), coop ? (_chinese ? "分屏  F8" : "SPLIT  F8") :
-            session == null ? (_chinese ? "本地" : "LOCAL") : session.Server ? "HOST" : $"PLAYER {_slot}",
-            13, t.Text, Face.Mono);
+        if (session?.PartnerName is { } partner)
+        {
+            string yellow = session.Server ? session.AccountName! : partner;
+            string blue = session.Server ? partner : session.AccountName!;
+            c.Panel(new(x - 310, 22, 286, 72), t.Panel, 12);
+            for (int i = 0; i < 2; ++i)
+            {
+                bool me = session.Server == (i == 0);
+                c.Circle(x - 290, 44 + 28 * i, 5, i == 0 ? new(255, 185, 48) : new(60, 239, 224));
+                c.Label(new(x - 276, 32 + 28 * i, 206, 24), i == 0 ? yellow : blue, 13, t.Text, Face.Mono);
+                if (me) c.Label(new(x - 70, 32 + 28 * i, 30, 24), "YOU", 12, t.Accent, Face.Mono, TextAlign.Right);
+            }
+        }
+        else
+        {
+            c.Panel(new(x - 177, 22, 153, 38), t.Panel, 10);
+            c.Circle(x - 158, 41, 5, _slot == 0 ? new(255, 175, 44) : new(60, 239, 224));
+            c.Label(new(x - 142, 29, 111, 24), coop ? (_chinese ? "分屏  F8" : "SPLIT  F8") :
+                session == null ? (_chinese ? "本地" : "LOCAL") : session.Server ? "HOST" : $"PLAYER {_slot}",
+                13, t.Text, Face.Mono);
+        }
         var map = current.Input;
         string Hint(int player)
         {

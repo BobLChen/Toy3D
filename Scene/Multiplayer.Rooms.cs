@@ -7,7 +7,7 @@ namespace Toy3D.Scenes;
 public sealed partial class Multiplayer
 {
     private readonly RoomHost? _room;
-    public bool Relayed => _identity?.Relay != null;
+    public bool Relayed => _identity?.Relay != null || PartnerName != null;
     public static Multiplayer HostRoom(SceneWorld world, IPEndPoint relay, string invite) => new(world, relay, true, invite, true);
     public static Multiplayer JoinRoom(SceneWorld world, string invite) => new(world, null, false, invite, true);
 

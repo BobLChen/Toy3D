@@ -18,6 +18,13 @@ try
 #if DEBUG
     if (!args.Contains("--renderdoc") && Toy3D.HotReload.DevelopmentSession.Run(args) is int exitCode) return exitCode;
 #endif
+    if (args is ["--create-account", var name, var accountPath])
+    {
+        MatchAccount.Create(name, accountPath);
+        Console.WriteLine("[Match] Local identity created. Keep your account file private.");
+        return 0;
+    }
+    if (args is ["--lobby", ..]) return DedicatedServer.Lobby(args);
     if (args is ["--relay", ..]) return DedicatedServer.Relay(args);
     string content = Path.Combine(AppContext.BaseDirectory, "Content");
     bool packaged = File.Exists(Path.Combine(content, ProjectPaths.SettingsFile));
@@ -67,9 +74,23 @@ try
         threeD = true;
         args = args[1..];
     }
-    string? mode = null, invite = null;
+    string? mode = null, invite = null, account = null;
+    string playlist = "default";
     System.Net.IPEndPoint? endpoint = null;
-    if (args is ["--join-room", var invitation, ..])
+    if (args is ["--queue", var lobby, "--account", var player, ..])
+    {
+        if (project == null) throw new ArgumentException("Choose a networked project.");
+        mode = args[0];
+        account = player;
+        invite = lobby;
+        args = args[4..];
+        if (args is ["--playlist", var queue, ..])
+        {
+            playlist = queue;
+            args = args[2..];
+        }
+    }
+    else if (args is ["--join-room", var invitation, ..])
     {
         if (!threeD) throw new ArgumentException("Choose a 3D project.");
         mode = args[0];
@@ -128,7 +149,7 @@ try
     if (!threeD && capture?.RenderDocPath != null) throw new ArgumentException("Choose a 3D scene for --renderdoc.");
     using var session = new ProfileSession();
     Run(capture, new FrameProfiler(session.Profiler), strategy, keywords, documentPath, threeD, project,
-        !hideUI && (capture is null or { RenderDocPath: not null } || showcase || physics), physics, mode, endpoint, invite, split);
+        !hideUI && (capture is null or { RenderDocPath: not null } || showcase || physics), physics, mode, endpoint, invite, split, account, playlist);
     return 0;
 }
 catch (Exception exception)
@@ -139,7 +160,7 @@ catch (Exception exception)
 
 static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy strategy,
     IReadOnlyCollection<string> keywords, string? documentPath, bool threeD, ProjectPaths? project, bool showUI, bool physics,
-    string? mode, System.Net.IPEndPoint? endpoint, string? invite, SplitLayout? split)
+    string? mode, System.Net.IPEndPoint? endpoint, string? invite, SplitLayout? split, string? account, string playlist)
 {
     using var document = threeD ? null : new TriangleDocument();
     using var assets = threeD ? new AssetManager(project) : null;
@@ -164,9 +185,24 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         "--join" => Multiplayer.Connect(world!, endpoint!, invite),
         "--host-room" => Multiplayer.HostRoom(world!, endpoint!, invite!),
         "--join-room" => Multiplayer.JoinRoom(world!, invite!),
+        "--queue" => Match(),
         _ => null,
     };
-    if (network != null) Console.WriteLine($"[Network] {mode} {network.Endpoint} · {(network.Secure ? "TLS invitation" : "trusted LAN")}");
+    Multiplayer Match()
+    {
+        using var quit = new CancellationTokenSource();
+        void Cancel(object? sender, ConsoleCancelEventArgs e) { e.Cancel = true; quit.Cancel(); }
+        Console.CancelKeyPress += Cancel;
+        try
+        {
+            Console.WriteLine("[Match] Searching for up to 60 seconds. Ctrl+C to cancel.");
+            return Multiplayer.QueueAsync(world!, invite!, account!, playlist, assets, quit.Token).GetAwaiter().GetResult();
+        }
+        finally { Console.CancelKeyPress -= Cancel; }
+    }
+    if (network?.PartnerName != null)
+        Console.WriteLine($"[Match] {network.AccountName} · {(network.Server ? "host" : "guest")} · playing with {network.PartnerName}");
+    else if (network != null) Console.WriteLine($"[Network] {mode} {network.Endpoint} · {(network.Secure ? "TLS invitation" : "trusted LAN")}");
     bool controlled = world?.Nodes.Any(n => n.Get<CharacterMotor>() != null || n.Get<Vehicle>() != null) == true;
     var game = network == null && controls != null ? new GameSession(world!, assets!, project!) : null;
     var coast = controlled || game != null ? null : CoastControls.Create(world);
@@ -266,6 +302,12 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         if (coast != null && capture == null && input.Keyboards.Count > 0 && panel?.BlocksCamera != true)
             coast.Fly(input.Keyboards[0], (float)delta, panel?.Canvas.Focused?.StartsWith("parameter/", StringComparison.Ordinal) != true);
         engine.Tick(delta);
+        if (network?.MatchEnded == true)
+        {
+            Console.WriteLine("[Match] Partner left or connection lost.");
+            window.Close();
+            return;
+        }
         previous = now;
         if (nextVariant && renderer != null)
         {

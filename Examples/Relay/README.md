@@ -89,6 +89,29 @@ dotnet run --project Tools/AssetBuilder -c Release -- --publish Examples/Relay .
 .\Toy3D.exe --join-room "$env:LOCALAPPDATA\room1.toyinvite"
 ```
 
-跨电脑时，将前两步的地址换成双方都能访问的中继内网 IP 和端口。来宾从房间邀请读取中继地址，只接受可信主机发来的文件。房间邀请与直连邀请不可混用，保管和删除要求相同。仅在可信网络运行中继，当前提供私有房间配对，无公共排队和个人账号。
+跨电脑时，将前两步的地址换成双方都能访问的中继内网 IP 和端口。来宾从房间邀请读取中继地址，只接受可信主机发来的文件。房间邀请与直连邀请不可混用，保管和删除要求相同。仅在可信网络运行中继。私有房间无需个人账号。
+
+### 账号和公开匹配
+
+自托管的双人大厅。拿到大厅文件的玩家可以自行注册和排队，无需每局互发房间邀请。先在发布目录的终端启动大厅，Ctrl+C 停止。每次启动用新的大厅文件，保持账号目录不变即可保留注册信息。
+
+```powershell
+.\Toy3D.exe --lobby 127.0.0.1:5071 "$env:LOCALAPPDATA\evening.toylobby" "$env:LOCALAPPDATA\SignalRun-accounts"
+```
+
+在另一个终端创建本机身份，再排队。以后只需执行第二条。
+
+```powershell
+.\Toy3D.exe --create-account Amber "$env:LOCALAPPDATA\Amber.toyaccount"
+.\Toy3D.exe --queue "$env:LOCALAPPDATA\evening.toylobby" --account "$env:LOCALAPPDATA\Amber.toyaccount" --playlist Evening
+```
+
+在第三个终端将上述两条命令中的 Amber 都换成 Robin，保持大厅和队列相同。先到的人控制黄色机器人并运行模拟，后到的人控制青色机器人。双方使用各自的 WASD、左 Shift 和空格。等待限时 60 秒，可按 Ctrl+C 取消。一方离开时对局结束。
+
+![玩家名与本机席位](Match.png)
+
+- 跨电脑时，用大厅主机的内网 IP 启动，通过可信渠道分发该次启动生成的 `.toylobby`。这个文件仅包含地址、版本和公开证书。大厅最多运行 24 小时，两个玩家都只需向大厅建立出站连接。大厅可以读取对局数据，主持玩家控制模拟，只在可信网络部署。
+- `.toyaccount` 含私钥，绑定当前 Windows 用户。不要分享、提交或放入发布目录。名称允许 3 到 24 位英文字母、数字和下划线。首次登录注册，名称忽略大小写，同名只能登录一次。证书有效期三年。密钥遗失或到期需要管理员核实身份，停服并将对应的 `Player-名字.toyprofile` 移出账号目录后才可重新注册。重新开放的名字由下一次成功登录者取得。
+- `--playlist` 可省略，默认 `default`。队列名区分大小写。场景协议、联网对象和预制体版本须匹配。不同玩法或不兼容的游戏脚本应使用不同队列。
 
 场景、材质、动画和合成提示音均随本例提供。参见[组件说明、测试与边界](../../PC.md)。

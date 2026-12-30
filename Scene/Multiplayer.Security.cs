@@ -15,10 +15,10 @@ namespace Toy3D.Scenes;
 public sealed partial class Multiplayer
 {
     // The invitation contains a public certificate and a bearer ticket, never the hosting key.
-    private sealed class SessionIdentity : IDisposable
+    internal sealed class SessionIdentity : IDisposable
     {
         private const string Name = "session.toy3d.invalid";
-        private const SslProtocols Protocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+        internal const SslProtocols Protocols = SslProtocols.Tls12 | SslProtocols.Tls13;
         private sealed record Invitation(int Version, byte[] Certificate, byte[] Ticket,
             [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Relay = null);
         public IPEndPoint? Relay { get; private init; }
@@ -34,7 +34,7 @@ public sealed partial class Multiplayer
             if (host) _context = SslStreamCertificateContext.Create(certificate, null, offline: true);
         }
 
-        private static X509Certificate2 CreateCertificate()
+        internal static X509Certificate2 CreateCertificate()
         {
             using var key = RSA.Create(2048);
             var request = new CertificateRequest($"CN={Name}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -108,7 +108,7 @@ public sealed partial class Multiplayer
             finally { CryptographicOperations.ZeroMemory(bytes); }
         }
 
-        private static bool ValidRelay(IPEndPoint? endpoint)
+        internal static bool ValidRelay(IPEndPoint? endpoint)
         {
             if (endpoint == null || endpoint.Port == 0) return false;
             var ip = endpoint.Address;
@@ -117,7 +117,7 @@ public sealed partial class Multiplayer
                 !ip.Equals(IPAddress.IPv6Any) && !ip.IsIPv6Multicast;
         }
 
-        private static FileStream CreatePrivateFile(string path)
+        internal static FileStream CreatePrivateFile(string path)
         {
             if (!OperatingSystem.IsWindows()) return new(path, new FileStreamOptions
             {
@@ -125,12 +125,26 @@ public sealed partial class Multiplayer
                 UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
             });
             using var current = WindowsIdentity.GetCurrent();
-            var owner = current.User ?? throw new IOException("Cannot identify the user for a private invitation.");
+            var owner = current.User ?? throw new IOException("Cannot identify the user for a private file.");
             var access = new FileSecurity();
             access.SetAccessRuleProtection(true, false);
             access.AddAccessRule(new FileSystemAccessRule(owner, FileSystemRights.FullControl, AccessControlType.Allow));
             return new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None, 4096, FileOptions.None, access);
         }
+
+        internal static SslClientAuthenticationOptions ClientOptions(X509Certificate2 certificate) => new SslClientAuthenticationOptions
+        {
+            TargetHost = Name, EnabledSslProtocols = Protocols, AllowTlsResume = false, AllowRenegotiation = false,
+            CertificateChainPolicy = new X509ChainPolicy
+            {
+                TrustMode = X509ChainTrustMode.CustomRootTrust,
+                CustomTrustStore = { certificate },
+                RevocationMode = X509RevocationMode.NoCheck, DisableCertificateDownloads = true,
+                ApplicationPolicy = { new("1.3.6.1.5.5.7.3.1") },
+            },
+            RemoteCertificateValidationCallback = (_, peer, _, errors) => errors == SslPolicyErrors.None &&
+                peer is X509Certificate2 cert && cert.RawDataMemory.Span.SequenceEqual(certificate.RawDataMemory.Span),
+        };
 
         public async Task<bool> Authenticate(SslStream stream)
         {
@@ -155,19 +169,7 @@ public sealed partial class Multiplayer
                 }
 
                 // Trust exactly this private session. Keep platform name, lifetime and usage checks.
-                await stream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
-                {
-                    TargetHost = Name, EnabledSslProtocols = Protocols, AllowTlsResume = false, AllowRenegotiation = false,
-                    CertificateChainPolicy = new X509ChainPolicy
-                    {
-                        TrustMode = X509ChainTrustMode.CustomRootTrust,
-                        CustomTrustStore = { _certificate },
-                        RevocationMode = X509RevocationMode.NoCheck, DisableCertificateDownloads = true,
-                        ApplicationPolicy = { new("1.3.6.1.5.5.7.3.1") },
-                    },
-                    RemoteCertificateValidationCallback = (_, peer, _, errors) => errors == SslPolicyErrors.None &&
-                        peer is X509Certificate2 cert && cert.RawDataMemory.Span.SequenceEqual(_certificate.RawDataMemory.Span),
-                }, token).ConfigureAwait(false);
+                await stream.AuthenticateAsClientAsync(ClientOptions(_certificate), token).ConfigureAwait(false);
                 await stream.WriteAsync(_ticket, token).ConfigureAwait(false);
                 return true;
             }
@@ -194,6 +196,12 @@ public sealed partial class Multiplayer
         private Task? _write;
         public bool Active => _handshake.IsCompletedSuccessfully && _handshake.Result;
         public bool Rejected => _handshake.IsCompleted && !Active;
+
+        public SecureLink(SslStream authenticated)
+        {
+            _stream = authenticated;
+            _handshake = Task.FromResult(true);
+        }
 
         public SecureLink(Socket socket, SessionIdentity identity)
         {

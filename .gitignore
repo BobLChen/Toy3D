@@ -6,6 +6,9 @@ resources/*.variants
 *.user
 *.suo
 *.toyinvite
+*.toyaccount
+*.toylobby
+*.toyprofile
 *.rdc
 *.toylive
 /Examples/Bathroom/Library/

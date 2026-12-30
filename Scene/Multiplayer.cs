@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Numerics;
 using System.Security.Cryptography;
@@ -22,14 +23,14 @@ public sealed class NetworkTransform : Component
     internal ushort Collector;
 }
 
-/// <summary>Explicitly started LAN or TLS invitation session. Server simulates, clients submit bounded controls only.</summary>
+/// <summary>LAN, invited or matched session. Server simulates, clients submit bounded controls only.</summary>
 public sealed partial class Multiplayer : IDisposable
 {
     // Commands have a fixed size. Snapshots carry a bounded list after the fixed scene state.
     // Never queue more than one pending write per peer.
-    private sealed class Peer(Socket socket, int input, int output, SessionIdentity? identity) : IDisposable
+    private sealed class Peer(Socket socket, int input, int output, SessionIdentity? identity, SslStream? match = null) : IDisposable
     {
-        private readonly SecureLink? _secure = identity == null ? null : new(socket, identity);
+        private readonly SecureLink? _secure = match != null ? new(match) : identity == null ? null : new(socket, identity);
         public bool Authenticated => _secure?.Active != false;
         private readonly byte[] _receive = new byte[input == CommandSize ? input : input + MaxSpawnBytes];
         private readonly byte[] _send = new byte[output];
@@ -126,13 +127,13 @@ public sealed partial class Multiplayer : IDisposable
     private readonly int _snapshotSize;
     private readonly Socket? _listener;
     private readonly SessionIdentity? _identity;
-    public bool Secure => _identity != null;
+    public bool Secure => _identity != null || PartnerName != null;
     private double _next;
     private bool _disposed;
-    public bool Server => _listener != null || _room != null;
+    public bool Server => _listener != null || _room != null || _queueHost;
     public int LocalSlot { get; private set; }
     public int Connections => _peers.Count(p => p.Ready && !p.Dead);
-    public IPEndPoint Endpoint { get; }
+    public IPEndPoint Endpoint { get; private set; } = null!;
     public long Snapshots { get; private set; }
 
     public static Multiplayer Host(SceneWorld world, IPEndPoint endpoint) => Host(world, endpoint, null);
@@ -140,7 +141,7 @@ public sealed partial class Multiplayer : IDisposable
     public static Multiplayer Host(SceneWorld world, IPEndPoint endpoint, string? invite) => new(world, endpoint, true, invite);
     public static Multiplayer Connect(SceneWorld world, IPEndPoint endpoint, string? invite) => new(world, endpoint, false, invite);
 
-    private Multiplayer(SceneWorld world, IPEndPoint? endpoint, bool host, string? invite, bool room = false)
+    private Multiplayer(SceneWorld world)
     {
         _world = world;
         _items = world.Nodes.Select(n => n.Get<NetworkTransform>()).OfType<NetworkTransform>()
@@ -162,7 +163,15 @@ public sealed partial class Multiplayer : IDisposable
         }
         if (_controls.Count == 0) throw new InvalidDataException("Assign at least one remote player slot.");
         _layout = layout.GetHashAndReset();
-        _process = host ? ReceiveCommand : ReceiveSnapshot;
+        _process = (peer, data) =>
+        {
+            if (Server) ReceiveCommand(peer, data);
+            else ReceiveSnapshot(peer, data);
+        };
+    }
+
+    private Multiplayer(SceneWorld world, IPEndPoint? endpoint, bool host, string? invite, bool room = false) : this(world)
+    {
         Socket? socket = null;
         try
         {
@@ -244,6 +253,7 @@ public sealed partial class Multiplayer : IDisposable
             {
                 _peers.RemoveAt(i);
                 peer.Dispose();
+                if (PartnerName != null) { MatchEnded = true; return; }
                 if (!Server) throw new IOException(Secure ? "Secure connection closed. Check the invitation, scene and available slots." :
                     "Server disconnected, timed out or uses a different scene.");
                 continue;

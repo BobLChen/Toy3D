@@ -22,20 +22,25 @@ public sealed partial class Multiplayer
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (world != _world || world.Network != null || _schema.Length != 0)
             throw new InvalidOperationException("Network session already started or bound to another scene.");
+        _schema = Schema(world.Assets, out _prefabs);
+        world.Network = this;
+    }
+
+    private byte[] Schema(AssetManager? assets, out Guid[] prefabs)
+    {
         // Only the matching local catalogue can authorize an object type. No paths or object data arrive from a peer.
-        var entries = world.Assets?.Catalog.Entries.Where(a => a.Kind == AssetKind.Prefab).OrderBy(a => a.Id).ToArray() ?? [];
+        var entries = assets?.Catalog.Entries.Where(a => a.Kind == AssetKind.Prefab).OrderBy(a => a.Id).ToArray() ?? [];
         if (entries.Length > ushort.MaxValue) throw new InvalidDataException("Too many network prefab types.");
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(_layout);
-        _prefabs = new Guid[entries.Length];
+        prefabs = new Guid[entries.Length];
         for (int i = 0; i < entries.Length; i++)
         {
-            _prefabs[i] = entries[i].Id;
+            prefabs[i] = entries[i].Id;
             hash.AppendData(entries[i].Id.ToByteArray());
             hash.AppendData(Convert.FromHexString(entries[i].Revision));
         }
-        _schema = hash.GetHashAndReset();
-        world.Network = this;
+        return hash.GetHashAndReset();
     }
 
     /// <summary>Replicates a prefab hierarchy by its root. Server only. Runtime IDs are unique within the session.</summary>
