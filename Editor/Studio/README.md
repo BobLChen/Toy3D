@@ -11,6 +11,26 @@
 5. **Ctrl+S** 保存到当前工程的 `Assets` 内。新场景需要在 Project 选中它，点击 **Set as startup**。点击场景空白处或 **File → Project settings** 可以设置启动场景、工程名、缓存预算、默认背景、主相机和分配器。分配器为当前会话的选项。
 6. 在 Game 检查主相机画面，关闭 Editor。独立 Player 用 `dotnet run -c Release -- --project "工程目录"` 读取最后成功构建的启动场景。部署时保留 `Project.toyproject` 与 `Library`。直接传 `--scene` 读取源文件时还需要对应的场景文件。
 
+## 多人分区编辑和合并
+
+参考 [Unreal 的独立对象文件](https://dev.epicgames.com/documentation/en-us/unreal-engine/one-file-per-actor-in-unreal-engine)和 [Unity 的场景与预制体合并](https://docs.unity3d.com/6000.0/Documentation/Manual/SmartMerge.html)。在 Toy3D 里可以把一条街道、一栋建筑等[流送分区](../../PC.md#分区预制体)分别保存为独立预制体。把 `.prefab` 和旁边的 `.meta` 一起交给版本控制，主场景引用它的资产 ID。此工作流通过文件交换变更，不提供在线光标或实时编辑会话。
+
+1. 在 Project 单击预制体，点 **Edit prefab**。也可以从 **File → Open scene…** 选择 `.prefab`。保存时保留原有对象 ID。预制体只允许一个根对象。双击资源依然创建独立实例，已实例化的副本不跟随源文件变化。
+2. 保存当前文档时，Editor 比较打开或上次保存的版本、内存里的编辑、磁盘上的最新内容。不同对象或同一组件的不同字段可自动合并。向量按整体处理。同一组件内的列表作为一组，避免把两次编辑的时间和关键帧数据错配。
+3. 下图中，物体名取本地值，位置取磁盘值，缩放还待选择。分别点选需要的值，再按 **Merge and save**。**Use all** 让本列覆盖所有冲突项。按 **Cancel** 保留内存里的修改，磁盘文件不变。若审阅期间磁盘又发生变化，重新保存会读取最新内容。
+
+![场景字段冲突选择](Merge.png)
+
+[合并器](../../Tools/AssetBuilder/SceneMerge.cs)把一边删除、另一边编辑的物体与组件一起处理。引用失效、父子循环、重复组件、双方同时编辑且对象顺序发生变化等情况会阻止写入，可用 **Save as** 保留另一份文件。合入磁盘上的变更后，撤销记录以新磁盘版本为起点，Ctrl+Z 仅撤销这次合入的本地改动，较早的撤销记录会清空。保存到其他文件仍由系统保存对话框确认覆盖。并发写入保护针对使用同一保存流程的 Editor，其他程序应避免在最终写入瞬间替换文件。
+
+也可以用命令行合并同一场景的三个版本。依次传入共同基线、本地版本、传入版本和新文件路径。输出为 `.toy3d` 或 `.prefab`，输入可以使用版本控制工具导出的临时文件名。
+
+```powershell
+dotnet run --project Tools/AssetBuilder -c Release -- --merge base.toy3d mine.toy3d theirs.toy3d result.toy3d
+```
+
+退出码 0 表示已写入新文件，1 表示输入或输出错误，2 表示需要人工选择。冲突时列出对象 ID 和字段名，不生成带冲突标记的资产。检查见[合并测试](../../testcase/Assets/MergeCases.cs)。
+
 ## 材质贴图节点图
 
 点 Project 搜索框右侧的方格按钮 **New material map**。窗口从一张双色条纹贴图开始。新文件保存在当前项目的 Assets 目录下，文件名使用 `.texgraph`，也可以指定子目录。

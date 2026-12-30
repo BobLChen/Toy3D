@@ -96,7 +96,21 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
     {
         var previous = EditWorld;
         EditWorld = SceneWorld.Deserialize(snapshot.Content, previous.Schema);
-        _selection = snapshot.Selection;
+        Select(snapshot.Selection);
+        previous.Dispose();
+    }
+
+    /// <summary>Rebase undo onto the disk revision so undoing our edits keeps other authors' changes.</summary>
+    public void Integrate(ReadOnlyMemory<byte> merged, ReadOnlyMemory<byte> incoming)
+    {
+        if (Playing || Editing) throw new InvalidOperationException("End the current operation first.");
+        var previous = EditWorld;
+        var next = SceneWorld.Deserialize(merged, previous.Schema);
+        _undo.Clear();
+        _redo.Clear();
+        if (!merged.Span.SequenceEqual(incoming.Span)) Push(_undo, new(incoming.ToArray(), _selection));
+        EditWorld = next;
+        Select(_selection);
         previous.Dispose();
     }
 

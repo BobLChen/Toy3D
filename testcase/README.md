@@ -6,6 +6,8 @@
 
 [EditorTools](EditorTools/EditorToolSmokeTest.cs) 使用真实的 Editor 窗口和临时脚本目录，检查从菜单新建 C# 工具、更新按钮及回调、修改子目录中的辅助类、错误恢复、保留输入值、浮动、重新停靠和删除。运行 `dotnet run --project Editor -c Debug -- --smoke-test --tools`，需要 Vulkan 1.4 设备。
 
+[场景合并](Assets/MergeCases.cs) 用 `dotnet run --project testcase/Assets -c Release -- --merge` 检查对象和字段合并、分区预制体、冲突选择、引用校验、并发保存和撤销。用 `--merge-project 新目录` 生成 Editor 测试项目。在环境变量 `TOY3D_TEST_OUTPUT` 指向空目录时，通过 `--project 测试项目 --smoke-test` 检查冲突 UI，测试会编辑生成的场景和预制体。
+
 [实体破碎](Assets/SolidCases.cs) 用 `dotnet run --project testcase/Assets -c Release -- --prism` 检查多材质 glTF 切割、封口、质量、PhysX 碰撞、存档与预计算。用 `dotnet run --project testcase/Rendering -c Debug -- --prism` 检查拾取、撞击、读档重建与复原，可追加空目录导出四张实机图。Editor 运行 `--scene (Resolve-Path Examples/Physics/Assets/Prism.toy3d).Path --smoke-test` 验证暂停时的破碎和复原。
 
 [Physics](Physics/Program.cs) 用 `dotnet run --project testcase/Physics -c Release` 在 CPU 上运行真实 PhysX。检查刚体与碰撞体、运动学目标、连续碰撞、过滤与触发器、射线、脚本和层级、多个场景的生命周期，以及 128 个刚体连续模拟 600 步。用 `dotnet run --project testcase/Rendering -c Debug -- --physics` 验证撞击、重播、变换同步和 Vulkan 像素，末尾可追加新的空目录保存三张实机图。用 `dotnet run --project Editor -c Release -- --project (Resolve-Path Examples/Physics).Path --smoke-test` 检查 Inspector 添加组件、撤销、暂停、单步和还原。

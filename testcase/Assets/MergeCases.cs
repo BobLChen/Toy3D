@@ -1,0 +1,181 @@
+using System.Numerics;
+using Toy3D.Assets;
+using Toy3D.Assets.Build;
+using Toy3D.Scenes;
+using static Tests;
+
+internal static class MergeCases
+{
+    public static void Create(string folder)
+    {
+        var project = StarterProject.Create(folder);
+        project.Configure(project.Settings with { Name = "Scene merge smoke test" });
+        using var scene = SceneWorld.Load(Path.Combine(project.Sources, "Scenes", "Main.toy3d"));
+        scene.Save(Path.Combine(folder, "base.toy3d"));
+        var cube = scene.Nodes.Single(n => n.Name == "Cube");
+        cube.Name = "Local";
+        scene.Save(Path.Combine(folder, "mine.toy3d"));
+        cube.Name = "Remote";
+        scene.Save(Path.Combine(folder, "collision.toy3d"));
+        cube.Name = "Cube";
+        cube.Transform.Position = new(1, 2, 3);
+        scene.Save(Path.Combine(folder, "theirs.toy3d"));
+    }
+
+    public static void Run()
+    {
+        using var temp = new TestDirectory();
+        var schema = new SceneSchema();
+        using var scene = SceneWorld.Demo(schema);
+        var cube = scene.Nodes.Single(n => n.Name == "Cube");
+        var ball = scene.Nodes.Single(n => n.Name == "Sphere");
+        var cell = scene.Create("Forest");
+        scene.Add<StreamingCell>(cell).Prefab = Guid.NewGuid();
+        var director = scene.Add<Timeline>(scene.Create("Director"));
+        var track = scene.Add<TimelineTrack>(ball);
+        track.Director = director.Node;
+        track.Capture(0);
+        track.Capture(1);
+        var baseline = scene.Serialize();
+        SceneWorld Clone() => SceneWorld.Deserialize(baseline, schema);
+        GameObject Cube(SceneWorld w) => w.Find<GameObject>(cube.Id)!;
+        GameObject Ball(SceneWorld w) => w.Find<GameObject>(ball.Id)!;
+        SceneMerge Compare(SceneWorld a, SceneWorld b) => new(baseline, a.Serialize(), b.Serialize(), schema: schema);
+
+        using var local = Clone();
+        using var other = Clone();
+        var position = new Vector3(3, 4, 5);
+        Cube(local).Name = "Wall";
+        Cube(local).Transform.Position = position;
+        var anchor = local.Create("Anchor");
+        local.Reparent(Cube(local), anchor, false);
+        var detail = other.CreateMesh(Primitive.Cube);
+        var paint = Cube(other).Get<MeshRenderer>()!.Material!;
+        paint.Tint = new(0, 1, 0, 1);
+        Cube(other).Transform.Scale = new(2);
+        other.Find<StreamingCell>(cell.Get<StreamingCell>()!.Id)!.LoadDistance = 35;
+        other.Add<LocalLight>(Ball(other)).Intensity = 2;
+        var plan = Compare(local, other);
+        Check(plan.ExternalChanges && plan.Conflicts.Count == 0);
+        using var combined = SceneWorld.Deserialize(plan.Resolve(), schema);
+        Check(Cube(combined).Transform is { Position: var p, Scale: var s } && p == position && s == new Vector3(2));
+        Check(Cube(combined).Name == "Wall" && Cube(combined).Parent == combined.Find<GameObject>(anchor.Id));
+        Check(Cube(combined).Get<MeshRenderer>()!.Material!.Tint == paint.Tint);
+        Check(combined.Find<GameObject>(detail.Id)?.Get<MeshRenderer>()?.Material != null);
+        Check(Ball(combined).Get<LocalLight>()!.Intensity == 2);
+        Check(combined.Find<GameObject>(cell.Id)!.Get<StreamingCell>()!.LoadDistance == 35);
+        Check(Compare(local, local).Resolve().SequenceEqual(local.Serialize()));
+        Check(Compare(scene, other).Resolve().SequenceEqual(other.Serialize()));
+        Check(Compare(local, scene).Resolve().SequenceEqual(local.Serialize()));
+        Check(Compare(local, other).Resolve().SequenceEqual(combined.Serialize()));
+
+        Cube(other).Name = "坡道";
+        Cube(other).Transform.Position = new(-1, 2, 1);
+        var conflict = Compare(local, other);
+        Check(conflict.Conflicts is [{ Field: "Name" }, { Field: "Position", Name: "Cube" }]);
+        Reject<InvalidOperationException>(() => conflict.Resolve());
+        Reject<InvalidOperationException>(() => conflict.Resolve([MergeChoice.Local]));
+        Reject<InvalidOperationException>(() => conflict.Resolve([MergeChoice.Incoming, MergeChoice.Unresolved]));
+        using var resolved = SceneWorld.Deserialize(conflict.Resolve([MergeChoice.Incoming, MergeChoice.Local]), schema);
+        Check(conflict.Conflicts[0].Incoming.Contains("坡道"));
+        Check(Cube(resolved).Name == "坡道" && Cube(resolved).Transform.Position == position);
+        Check(Cube(resolved).Transform.Scale == new Vector3(2) && Cube(resolved).Parent?.Name == "Anchor");
+        using var removed = Clone();
+        removed.Delete(Cube(removed));
+        Check(Compare(scene, removed).Resolve().SequenceEqual(removed.Serialize()));
+        var removal = Compare(removed, other);
+        Check(removal.Conflicts is [{ Local: "Deleted", Field: "Object and components" }]);
+        using var deletion = SceneWorld.Deserialize(removal.Resolve([MergeChoice.Local]), schema);
+        Check(deletion.Find<GameObject>(cube.Id) == null);
+        using var rescued = SceneWorld.Deserialize(removal.Resolve([MergeChoice.Incoming]), schema);
+        Check(Cube(rescued).Name == "坡道" && Cube(rescued).Get<MeshRenderer>()!.Material!.Tint == paint.Tint);
+        Check(Cube(rescued).Components.Count == cube.Components.Count);
+        using var tree = Clone();
+        var child = tree.CreateMesh(Primitive.Sphere, parent: Cube(tree));
+        var leaf = tree.Create("Flag", child);
+        using var stripped = SceneWorld.Deserialize(tree.Serialize(), schema);
+        stripped.Delete(Cube(stripped));
+        using var revision = SceneWorld.Deserialize(tree.Serialize(), schema);
+        revision.Find<GameObject>(leaf.Id)!.Name = "Flag blue";
+        var branch = new SceneMerge(tree.Serialize(), revision.Serialize(), stripped.Serialize(), schema: schema);
+        Check(branch.Conflicts is [{ Incoming: "Deleted" }]);
+        using var restored = SceneWorld.Deserialize(branch.Resolve([MergeChoice.Local]), schema);
+        Check(restored.Find<GameObject>(leaf.Id)!.Parent!.Parent == Cube(restored));
+        Check(restored.Find<GameObject>(child.Id)!.Get<MeshRenderer>() != null);
+        using var links = Clone();
+        links.Reparent(Ball(links), Cube(links), false);
+        Reject<InvalidDataException>(() => Compare(removed, links));
+        using var cycle = Clone();
+        cycle.Reparent(Cube(cycle), Ball(cycle), false);
+        Reject<InvalidDataException>(() => Compare(cycle, links));
+        using var duplicates = Clone();
+        duplicates.Add<LocalLight>(Ball(duplicates));
+        Reject<InvalidDataException>(() => Compare(duplicates, other));
+        using var foreign = SceneWorld.Demo(schema);
+        Reject<InvalidDataException>(() => Compare(scene, foreign));
+        Reject<InvalidDataException>(() => new SceneMerge(baseline, "invalid"u8.ToArray(), baseline, schema: schema));
+        Reject<InvalidDataException>(() => new SceneMerge(baseline, baseline, baseline, prefab: true, schema: schema));
+
+        using var timeA = Clone();
+        using var timeB = Clone();
+        timeA.Find<TimelineTrack>(track.Id)!.Move(1, 2);
+        Ball(timeB).Transform.Position = position;
+        timeB.Find<TimelineTrack>(track.Id)!.Capture(1);
+        var curves = Compare(timeA, timeB);
+        Check(curves.Conflicts is [{ Field: "Linked lists" }]);
+        using var motion = SceneWorld.Deserialize(curves.Resolve([MergeChoice.Local]), schema);
+        Check(motion.Find<TimelineTrack>(track.Id)!.Times.SequenceEqual([0d, 2d]));
+        Check(Ball(motion).Transform.Position == position);
+
+        string path = Path.Combine(temp.Root, "Shared.toy3d");
+        other.Save(path);
+        var review = SceneMerge.Review(path, baseline, local);
+        Check(review.Conflicts.Count == 2);
+        MergeChoice[] decisions = [MergeChoice.Local, MergeChoice.Incoming];
+        var disk = File.ReadAllBytes(path);
+        Reject<InvalidOperationException>(() => review.Commit(path, local));
+        Reject<InvalidOperationException>(() => review.Commit(path, other, decisions));
+        Reject<InvalidOperationException>(() => review.Commit(path + ".other", local, decisions));
+        using (new FileStream(path + ".edit.tmp", FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose))
+            Reject<IOException>(() => review.Commit(path, local, decisions));
+        Check(File.ReadAllBytes(path).SequenceEqual(disk));
+        scene.Save(path);
+        Reject<IOException>(() => review.Commit(path, local, decisions));
+        Check(File.ReadAllBytes(path).SequenceEqual(baseline));
+        other.Save(path);
+        var output = review.Commit(path, local, decisions);
+        Check(output.SequenceEqual(File.ReadAllBytes(path)) && !File.Exists(path + ".edit.tmp"));
+        using var document = new SceneDocument(Clone());
+        document.Select([cube.Id]);
+        document.Edit(w => Cube(w).Name = "Old local change");
+        document.Integrate(output, review.Incoming);
+        Check(document.Selected.Single().Name == "Wall" && Cube(document.World).Transform.Position == Cube(other).Transform.Position);
+        document.Undo();
+        Check(document.World.Serialize().SequenceEqual(other.Serialize()) && !document.CanUndo);
+        document.Redo();
+        Check(document.World.Serialize().SequenceEqual(output));
+        document.BeginEdit();
+        Reject<InvalidOperationException>(() => document.Integrate(output, review.Incoming));
+        document.EndEdit(false);
+
+        var prefab = Path.Combine(temp.Root, "Cell.prefab");
+        scene.SavePrefab(cube, prefab);
+        using var a = SceneWorld.Load(prefab, schema);
+        using var b = SceneWorld.Load(prefab, schema);
+        var initial = a.Serialize();
+        var origin = a.Nodes.Single().Id;
+        a.Nodes.Single().Name = "Terrace";
+        b.Create("Seat", b.Nodes.Single()).Transform.Position = position;
+        b.Save(prefab);
+        var partition = SceneMerge.Review(prefab, initial, a);
+        var bytes = partition.Commit(prefab, a);
+        using var updated = SceneWorld.Load(prefab, schema);
+        Check(updated.Nodes.Single(n => n.Parent != null).Parent == updated.Find<GameObject>(origin));
+        Check(updated.Find<GameObject>(origin)!.Name == "Terrace" && updated.Serialize().SequenceEqual(bytes));
+        updated.Create("Second root");
+        Reject<InvalidDataException>(() => SceneMerge.Review(prefab, bytes, updated));
+        Check(File.ReadAllBytes(prefab).SequenceEqual(bytes));
+        File.Delete(prefab);
+        Reject<FileNotFoundException>(() => SceneMerge.Review(prefab, bytes, a));
+    }
+}

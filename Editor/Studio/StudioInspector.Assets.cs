@@ -127,6 +127,9 @@ internal sealed partial class StudioInspector
             group.Children.Add(use);
             if (asset.Kind == AssetKind.Prefab)
             {
+                var edit = ActionButton("Edit prefab", () => Window(this).OpenStudioScene(Studio.Source(asset.Path)), "Scene");
+                edit.HorizontalAlignment = HorizontalAlignment.Stretch;
+                group.Children.Add(edit);
                 var stream = ActionButton("Add as streaming cell", () => Studio.AddCell(asset), "Plus");
                 stream.HorizontalAlignment = HorizontalAlignment.Stretch;
                 group.Children.Add(stream);

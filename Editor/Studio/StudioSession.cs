@@ -32,6 +32,7 @@ internal sealed partial class StudioSession : IAsyncDisposable
     public double TimelineCursor { get; set; }
     public FrameHistory Profile { get; } = new();
     public string? FileName { get; private set; }
+    public bool EditingPrefab => FileName != null && ProjectBuilder.KindOf(FileName) == AssetKind.Prefab;
     public string Name => FileName == null ? "Untitled" : Path.GetFileNameWithoutExtension(FileName);
     public bool Dirty { get; private set; }
     public bool Game => _game;
@@ -64,6 +65,7 @@ internal sealed partial class StudioSession : IAsyncDisposable
         {
             var scene = file != null ? SceneWorld.Load(file) : SceneWorld.Demo();
             Document = new(scene, Assets, project);
+            if (EditingPrefab) SceneMerge.CheckRoot(scene);
             if (empty)
             {
                 foreach (var node in scene.Nodes.Where(n => n.Get<MeshFilter>() != null).ToArray()) scene.Delete(node);

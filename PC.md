@@ -4,7 +4,7 @@
 
 | 模块与参照 | 起点 | 已补能力与边界 |
 | --- | --- | --- |
-| 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | [C# 游戏脚本](Scripts/Gameplay/README.md)、第三人称相机、发布包预制体与材质实例、场景切换、[分区预制体流送](Scene/SceneStreaming.cs)、初始化失败回退、存档槽、指定版本迁移与 PC 偏好设置。还缺多用户分区协作和大规模实体调度 |
+| 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | [C# 游戏脚本](Scripts/Gameplay/README.md)、第三人称相机、发布包预制体与材质实例、场景切换、[分区预制体流送](Scene/SceneStreaming.cs)、初始化失败回退、存档槽、指定版本迁移与 PC 偏好设置。支持[多人分区编辑和三方合并](Editor/Studio/README.md#多人分区编辑和合并)，尚缺实时共享编辑和大规模实体调度 |
 | 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 点光、聚光、[局部光阴影](#局部光与特效)、网格粒子、[GPU 粒子模拟](#gpu-粒子模拟)、[粒子节点图](Editor/Studio/README.md#粒子节点图)、[材质贴图节点图](Editor/Studio/README.md#材质贴图节点图)、[逐帧渲染图检查](Editor/Studio/README.md#渲染图检查)。已支持[表面着色器节点图](#表面着色器节点图)。尚缺逐绘制回放 |
 | [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色、五种关节、网格碰撞、四轮车、[布料自碰撞](Scene/Physics/Cloth.SelfCollision.cs)、[布料撕裂](Scene/Physics/Cloth.Tearing.cs)、[导入网格布料](Examples/Physics/README.md#导入网格布料)、[风吹布料与分级破碎](Examples/Physics/README.md#布料和破碎)。对照 [UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)，已支持[封闭实体切割与破碎](Examples/Physics/README.md#实体网格破碎)，每个切面需要一条简单闭合轮廓，碎片采用凸包碰撞 |
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、[GPU 和 CPU 蒙皮](Runtime/SceneRenderer.Skinning.cs)、渐进形态动画、双骨骼 IK、Editor 拖动、[一维混合树](Scene/AnimationPlayer.Blend.cs)、[二维混合空间](Scene/BlendSpace2D.cs)、[骨骼动画重定向](Tools/AssetBuilder/AnimationRetargeter.cs)。支持[足底贴地和锁定](Scene/TwoBoneIK.Foot.cs)、[全身 IK](#全身-ik)、[动作匹配和姿态搜索](#动作匹配)。目前每个播放器在首次播放时构建索引 |
@@ -256,7 +256,7 @@ dotnet run --project Tools/AssetBuilder -c Release -- --retarget Game Scout.fbx 
 
 ## 分区预制体
 
-Project 中选择 .prefab，点击 Add as streaming cell，或者在物体上添加 Streaming Cell 并指定 Prefab。移动标记可以平移整个分区，子树保留预制体的本地位姿。默认由主相机的 XZ 坐标决定距离。可指定 Observer 跟踪玩家，也可以关闭 Planar 使用三维距离。进入 Load Distance 开始加载，超过该距离加 Unload Margin 后卸载。Play 时 Inspector 显示加载数量、状态、错误和重试按钮。
+Project 中选择 .prefab，点击 Edit prefab 可单独编辑源文件。点击 Add as streaming cell，或者在物体上添加 Streaming Cell 并指定 Prefab。移动标记可以平移整个分区，子树保留预制体的本地位姿。默认由主相机的 XZ 坐标决定距离。可指定 Observer 跟踪玩家，也可以关闭 Planar 使用三维距离。进入 Load Distance 开始加载，超过该距离加 Unload Margin 后卸载。Play 时 Inspector 显示加载数量、状态、错误和重试按钮。
 
 按距离优先调度，每个世界同时最多四个读取任务。后台读入、解压并校验，主线程每帧最多展开一个预制体。退出范围或停止播放会取消待处理的请求。重新进入时重建子树，碰撞体随下一个物理步加入或移除。单个预制体的场景描述上限为 16 MB，贴图和网格继续使用各自的资源缓存。与 [Coast 的网格流送](Runtime/Rendering/README.md) 可独立使用。
 

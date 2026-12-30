@@ -23,6 +23,13 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(window.GetVisualDescendants().OfType<StudioProject>().Any(), "Project");
         var inspector = window.GetVisualDescendants().OfType<StudioInspector>().Single();
         Check(inspector.GetVisualDescendants().OfType<TextBox>().Any(), "Inspector");
+        if (studio.Project?.Settings.Name == "Scene merge smoke test" &&
+            Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } mergeOutput)
+        {
+            await VerifyMerge(studio, inspector, mergeOutput);
+            window.Close();
+            return;
+        }
         if (studio.Project?.Settings.Name == "Shader graph smoke test" &&
             Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } shaderOutput)
         {
@@ -267,6 +274,98 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(host.Error == null && host.Messages.All(m => m.Level != LogLevel.Error), "Editor error log");
         host.Log($"3D smoke passed  ·  {host.Frames} frames  ·  {host.Metrics}", LogLevel.Ready);
         window.Close();
+    }
+
+    private async Task VerifyMerge(StudioSession studio, StudioInspector inspector, string folder)
+    {
+        if (Application.Current?.ApplicationLifetime is not Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop)
+            throw new InvalidOperationException("Expected a desktop application.");
+        string path = studio.FileName!;
+        var cube = studio.World.Nodes.Single(n => n.Name == "Cube").Id;
+        GameObject Target(SceneWorld world) => world.Find<GameObject>(cube)!;
+        studio.Select(cube);
+        studio.Edit(world =>
+        {
+            Target(world).Name = "Market stall";
+            Target(world).Transform.Position = new(1, 2.5f, 3);
+            Target(world).Transform.Scale = new(2, 2, 2);
+            Target(world).Get<MeshRenderer>()!.Material!.Roughness = 0.42f;
+        });
+        using (var outside = SceneWorld.Load(path))
+        {
+            Target(outside).Name = "Café terrace";
+            Target(outside).Transform.Position = new(-3, 1, 4.5f);
+            Target(outside).Transform.Scale = new(1.3f);
+            outside.Create("Trees");
+            outside.Save(path);
+        }
+        var disk = File.ReadAllBytes(path);
+        var first = window.SaveAsync(false);
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        var canceled = desktop.Windows.OfType<MergeWindow>().Single();
+        canceled.Close();
+        Check(!await first && studio.Dirty && disk.SequenceEqual(File.ReadAllBytes(path)), "Cancel preserves both revisions");
+        var pending = window.SaveAsync(false);
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        var dialog = desktop.Windows.OfType<MergeWindow>().Single();
+        Button Find(string name) => dialog.GetVisualDescendants().OfType<Button>().Single(b =>
+            b.Tag as string == name || b.Content as string == name);
+        void Click(string name) => Find(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        try
+        {
+            Check(!Find("Merge and save").IsEnabled, "Require explicit resolution");
+            Click("Local Name");
+            Click("Disk Position");
+            Check(!Find("Merge and save").IsEnabled, "Unresolved scale");
+            dialog.UpdateLayout();
+            var root = (Control)dialog.Content!;
+            using (var image = new Avalonia.Media.Imaging.RenderTargetBitmap(new((int)root.Bounds.Width, (int)root.Bounds.Height)))
+            {
+                image.Render(root);
+                using var file = new FileStream(Path.Combine(folder, "Merge.png"), FileMode.CreateNew, FileAccess.Write);
+                image.Save(file, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+            }
+            Click("Local Scale");
+            Check(Find("Merge and save").IsEnabled, "Resolution complete");
+            Click("Merge and save");
+            Check(await pending && !studio.Dirty, "Commit selected values");
+        }
+        finally { if (dialog.IsVisible) dialog.Close(); }
+        await Frame(host.Frames);
+        Check(Target(studio.World).Name == "Market stall" && Target(studio.World).Transform.Scale == new Vector3(2) &&
+            Target(studio.World).Transform.Position == new Vector3(-3, 1, 4.5f), "Manual choices");
+        Check(studio.World.Nodes.Any(n => n.Name == "Trees") && Target(studio.World).Get<MeshRenderer>()!.Material!.Roughness == 0.42f,
+            "Other edits from both authors");
+        Check(File.ReadAllBytes(path).SequenceEqual(studio.World.Serialize()) && studio.Document.Selected.Single().Id == cube, "Saved selection");
+        studio.Undo();
+        Check(studio.World.Serialize().SequenceEqual(disk) && !studio.Document.CanUndo, "Undo keeps the other author");
+        studio.Undo(true);
+        Check(!studio.Dirty, "Redo restores the merge");
+        var prefab = studio.Assets.Catalog["Cube.prefab"];
+        studio.Inspect(prefab);
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        var edit = inspector.GetVisualDescendants().OfType<Button>().Single(b =>
+            b.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Edit prefab"));
+        edit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        for (int i = 0; i < 200 && host.Studio == studio; i++) await Task.Delay(25);
+        await Frame(host.Frames);
+        var partition = host.Studio!;
+        Check(partition.EditingPrefab, "Edit prefab as a document");
+        var source = partition.FileName!;
+        var identity = partition.World.Nodes.Single().Id;
+        partition.Edit(world => world.Nodes.Single().Name = "Street corner");
+        using (var outside = SceneWorld.Load(source))
+        {
+            outside.Create("Bench", outside.Nodes.Single());
+            outside.Save(source);
+        }
+        Check(await window.SaveAsync(false), "Automatic prefab merge");
+        Check(partition.World.Nodes.Single(n => n.Name == "Bench").Parent?.Id == identity, "Partition parent identity");
+        Check(partition.World.Find<GameObject>(identity)?.Name == "Street corner", "Local prefab edit");
+        Check(partition.Assets.Catalog["Cube.prefab"].Id == prefab.Id && partition.Project!.Settings.StartupScene == "Scenes/Main.toy3d",
+            "Keep project entry and prefab identity");
+        Check(partition.World.Serialize().SequenceEqual(File.ReadAllBytes(source)), "Updated prefab on disk");
+        Console.WriteLine("[Merge] Cancel, three field choices, undo, redo, prefab editing and automatic merge");
     }
 
     private async Task VerifyShaderGraph(StudioSession studio, StudioInspector inspector, string folder)

@@ -127,8 +127,8 @@ public sealed partial class MainWindow
                     {
                         NewProjectMenu(), OpenProjectMenu(), NewSceneMenu(), DemoMenu(),
                         Item("Open scene…", () => RunStudio(OpenFile)), new Separator(),
-                        Item("Save scene", () => SaveStudio(false), "Ctrl+S"),
-                        Item("Save scene as…", () => SaveStudio(true)),
+                        Item(studio.EditingPrefab ? "Save prefab" : "Save scene", () => SaveStudio(false), "Ctrl+S"),
+                        Item(studio.EditingPrefab ? "Save prefab as…" : "Save scene as…", () => SaveStudio(true)),
                         Item("Save selection as prefab…", () => RunStudio(() => Preset(true))),
                         Item("Save material as…", () => RunStudio(() => Preset(false))), new Separator(),
                         Item("Import assets…", ImportAssets), Item("Project settings", () => studio.Select(null)),
@@ -187,8 +187,8 @@ public sealed partial class MainWindow
     {
         using var file = (await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Open scene", AllowMultiple = false,
-            FileTypeFilter = [new FilePickerFileType("Toy3D scene") { Patterns = ["*.toy3d"] }],
+            Title = "Open scene or prefab", AllowMultiple = false,
+            FileTypeFilter = [new FilePickerFileType("Toy3D scene or prefab") { Patterns = ["*.toy3d", "*.prefab"] }],
         })).FirstOrDefault();
         if (file?.TryGetLocalPath() is { } path && !_shuttingDown) await ChangeScene(null, path);
     }
@@ -259,14 +259,17 @@ public sealed partial class MainWindow
 
     private void SaveStudio(bool saveAs) => RunStudio(async () => { await SaveAsync(saveAs); });
 
-    private async Task<bool> SaveAsync(bool saveAs)
+    internal async Task<bool> SaveAsync(bool saveAs)
     {
         var studio = _workspace.Studio!;
         string? path = saveAs ? null : studio.FileName;
-        path ??= await Destination(studio, "toy3d", studio.Name);
-        if (path == null) return false;
-        studio.Save(path);
-        return true;
+        path ??= await Destination(studio, studio.EditingPrefab ? "prefab" : "toy3d", studio.Name);
+        if (path == null || studio != _workspace.Studio) return false;
+        if (studio.Save(path) is not { } review) return true;
+        var dialog = new MergeWindow(studio.Name, review);
+        var choices = await dialog.ShowDialog<MergeChoice[]?>(this);
+        if (choices == null || studio != _workspace.Studio) return false;
+        return studio.Save(path, review, choices) == null;
     }
 
     private async Task Preset(bool prefab)

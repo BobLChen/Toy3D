@@ -38,20 +38,39 @@ internal sealed partial class StudioSession
         if (_builder != null) Reload(_builder.Build());
     }
 
-    public void Save(string file)
+    public SceneMerge? Save(string file, SceneMerge? review = null, IReadOnlyList<MergeChoice>? choices = null)
     {
         if (Document.Playing || Document.Editing) throw new InvalidOperationException("Finish editing or playback before saving.");
-        if (!file.EndsWith(".toy3d", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Expected a .toy3d file.");
+        bool prefab = SceneMerge.Prefab(file);
         string? relative = Project == null ? null : Relative(file);
-        World.Save(file);
+        if (FileName != null && string.Equals(Path.GetFullPath(file), Path.GetFullPath(FileName),
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        {
+            review ??= SceneMerge.Review(file, _saved, World);
+            if (review.Conflicts.Count != 0 && choices == null) return review;
+            var merged = review.Commit(file, World, choices);
+            if (review.ExternalChanges)
+            {
+                Document.Integrate(merged, review.Incoming);
+                _asset = null;
+                _host.Log($"Merged changes from {Path.GetFileName(file)}. Undo keeps the disk revision.", LogLevel.Ready);
+            }
+        }
+        else
+        {
+            if (review != null) throw new InvalidOperationException("The document changed during review.");
+            if (prefab) SceneMerge.CheckRoot(World);
+            World.Save(file);
+        }
         FileName = file;
-        Rebuild();
-        if (Project != null && Project.Settings.StartupScene == null)
-            Project.Configure(Project.Settings with { StartupScene = relative });
         _saved = World.Serialize();
         Dirty = false;
         Refresh();
+        Rebuild();
+        if (!prefab && Project != null && Project.Settings.StartupScene == null)
+            Project.Configure(Project.Settings with { StartupScene = relative });
         _host.Log($"Saved {Name}", LogLevel.Ready);
+        return null;
     }
 
     public void SavePreset(string file, bool prefab)

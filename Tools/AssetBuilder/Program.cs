@@ -5,6 +5,18 @@ try
 {
     switch (args)
     {
+        case ["--merge", var ancestor, var local, var incoming, var destination]:
+            var plan = SceneMerge.FromFiles(ancestor, local, incoming, destination);
+            if (plan.Conflicts.Count != 0)
+            {
+                foreach (var item in plan.Conflicts)
+                    Console.Error.WriteLine($"Conflict · {item.Id} · {item.Type}.{item.Field}");
+                Environment.ExitCode = 2;
+                return;
+            }
+            ProjectPaths.WriteAtomic(destination, plan.Resolve(), overwrite: false);
+            Console.WriteLine($"Merged {Path.GetFileName(destination)}");
+            return;
         case ["--retarget", var projectPath, var rig, var take, var targetRig, var path, .. var motion] when motion.Length <= 2:
             float scale = 1;
             if (motion.Length == 2 && !float.TryParse(motion[1], System.Globalization.CultureInfo.InvariantCulture, out scale))
@@ -60,6 +72,6 @@ if (args is ["--import", var target, _, ..])
     }
     return;
 }
-if (args is not [var root]) throw new ArgumentException("Usage: Toy3D.AssetBuilder [--new] <project> | --import <project> <file> ... | --retarget <project> <source.fbx> <take> <target.fbx> <new.anim> [motionJoint [scale]] | --publish <project> <new directory> | --verify <build> | --zip <build> <new archive.zip> | --msix <build> <new.msix> <identity> <publisher> <version> [thumbprint] | --patch <old> <new> <changes> | --apply <old> <changes> <new directory>");
+if (args is not [var root]) throw new ArgumentException("Usage: Toy3D.AssetBuilder [--new] <project> | --import <project> <file> ... | --retarget <project> <source.fbx> <take> <target.fbx> <new.anim> [motionJoint [scale]] | --merge <base> <local> <incoming> <new scene or prefab> | --publish <project> <new directory> | --verify <build> | --zip <build> <new archive.zip> | --msix <build> <new.msix> <identity> <publisher> <version> [thumbprint] | --patch <old> <new> <changes> | --apply <old> <changes> <new directory>");
 var result = new ProjectBuilder(new ProjectPaths(root)).Build();
 Console.WriteLine($"Assets · {result.Built} built · {result.Reused} reused");
