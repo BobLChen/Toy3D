@@ -347,6 +347,15 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(plan.Length == 6 && plan[1].Task == AgentTask.Sequence && plan[2].Task == AgentTask.Visible &&
             plan[3].Task == AgentTask.Chase && plan[3].Depth == 2, "Compose and reorder a decision branch");
         Capture("Behavior outline", "Behavior.png");
+        studio.Edit(world => agent.BlackboardNode = world.Add<Blackboard>(world.Create("Squad")).Node);
+        await Refresh();
+        Find<ComboBox>("Behavior step 2").SelectedItem = "Write Number";
+        await Refresh();
+        var key = Find<TextBox>("Behavior key 2");
+        key.Text = "squad.level";
+        key.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        await Refresh();
+        Check(agent.GetTree()[2] is { Task: AgentTask.WriteNumber, Key: "squad.level" }, "Edit shared key");
         host.TogglePreview();
         host.TogglePause();
         host.Step();
@@ -354,11 +363,15 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         var live = studio.World.Find<NavigationAgent>(agent.Id)!;
         Check(live.Trace.Length == 6 && live.Trace[0] == BehaviorStatus.Success, "Behavior execution");
         Check(Find<TextBlock>("Behavior state 0").Text == "Success", "Display live decision state");
+        Check(live.Board?.Contains("squad.level") == true, "Agent published a squad value");
+        await Task.Delay(200);
+        Check(Find<TextBlock>("Blackboard facts").Text!.Contains("squad.level"), "Inspect squad value");
         Capture("Behavior monitor", "Decisions.png");
         host.TogglePreview();
-        for (int i = 0; i < 5; i++) studio.Undo();
+        for (int i = 0; i < 8; i++) studio.Undo();
         await Refresh();
-        Console.WriteLine("[Behavior] Build, wrap, reorder, observe, restore");
+        Check(studio.World.Find<NavigationAgent>(agent.Id) is { BlackboardNode: null, StepCount: 0 }, "Undo board and plan");
+        Console.WriteLine("[Behavior] Build, wrap, reorder, publish, inspect blackboard, restore");
     }
 
     private async Task VerifyTimeline(StudioSession studio)

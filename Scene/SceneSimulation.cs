@@ -34,6 +34,9 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
             return;
         }
         Synchronize();
+        // Expire squad information before any observer can publish a new fact this step.
+        foreach (var script in _active)
+            if (script is Blackboard board && Enabled(board)) board.BeginStep(time.FixedDeltaSeconds);
         foreach (var script in _active)
             if (Enabled(script)) script.FixedUpdate(time);
         _crowd.Resolve(_active);

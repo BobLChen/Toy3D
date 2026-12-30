@@ -10,7 +10,7 @@
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、CPU 蒙皮、渐进形态动画、双骨骼 IK、Editor 拖动、[一维混合树](Scene/AnimationPlayer.Blend.cs)、[二维混合空间](Scene/BlendSpace2D.cs)。还缺重定向和 GPU 蒙皮 |
 | [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | WAV、48 kHz 立体声、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、可选 Opus 压缩、异步流式解码、设备选择和重连。缺多声道环绕输出和独立的音频混音线程 |
 | [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 四套本地动作映射、独立手柄轴与按键、重绑定、Game 视图键鼠。缺手柄实机回归和分屏视口 |
-| [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、局部避让、视野、听觉、巡逻、追踪、C# 行为树、可视化编排、逐节点执行状态和路径调试。缺多边形导航网格与共享黑板 |
+| [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、局部避让、视野、听觉、巡逻、追踪、C# 行为树、可视化编排、逐节点执行状态、[共享黑板](Scene/Blackboard.cs)和路径调试。缺多边形导航网格 |
 | [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | 可信局域网 TCP 主机、专服、客户端、受限输入、变换和激活同步、平滑、重连、动态预制体、角色输入预测和校正。缺公网安全、匹配和完整世界回滚 |
 | 编辑器 | 场景层级、Inspector、撤销、预制体、运行快照、热重载 | C# Inspector 配置组件、动作映射、动画预览和音频试听、模拟统计、路径显示、发布、[多轨时间轴](Editor/Studio/README.md#多轨时间轴)、[Profiler](Editor/Studio/README.md#性能分析)。缺音画剪辑、曲线手柄和调用栈火焰图 |
 | [构建发布](https://dev.epicgames.com/documentation/en-us/unreal-engine/packaging-your-project) | 需用户单独指定工程 | Windows 自包含发布、依赖裁剪、自动启动、校验清单、ZIP、文件级差分更新、MSIX、可选证书签名与签名校验。未实测受信任签名安装与商店分发 |
@@ -92,6 +92,12 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 [导航代理](Scene/Navigation.cs) 按 Sight Degrees 以本地负 Z 轴为朝向检测目标。视线被障碍阻挡后，代理在 Memory Seconds 内搜索最后感知到的位置。Audio Source 的 Noise Radius 大于零时开始播放会通知 Hearing Range 内的代理，脚本也可调用 Hear。默认感知顺序为可见目标、短时记忆、巡逻。
 
 [行为树](Scene/Behavior.cs) 的 Selector 每步重新检查优先级，Sequence 记住正在运行的子节点，While 用条件中断任务，Wait 使用模拟时间。每个角色独立创建一棵树。脚本可以替换 NavigationAgent.Planner，在动作回调中调用 Navigate 设定当前固定步的目标。未发出移动请求时停止转向。
+
+通过共享黑板传递小队情报时，在场景中创建一个节点，添加 **Blackboard**。将各角色 Navigation Agent 的 Blackboard Node 指向它。每块黑板最多保留 64 个区分大小写的数值或位置。键名可用汉字、字母、数字、下划线、连字符和点，最长 48 个字符。运行时数据在停用后清空，场景和预制体保留引用与行为树。
+
+- 让侦察员在 Sequence 中先执行 Report Target，再执行 Chase。Report Target 仅在看见目标时写入坐标，可指定有效秒数，默认 3 秒，0 表示一直保留。
+- 队友在 Selector 中把 Move To Report 放在 Patrol 之前，两个行动者的报告键都填 `target`。报告过期后队友恢复巡逻。While Key 可在条目失效时打断一整段任务。
+- Write Number、Number At Least、Has Key、Clear Key 适合传递警戒级别等信号。键的类型在删除前固定。Play 时选中角色或黑板可查看键、值和剩余时间。每个固定步先清除过期条目，再按脚本执行顺序读写，同一步内后执行的角色能看到之前的写入。
 
 选中带 Navigation Agent 的角色，点击 **Create behavior tree** 即可编辑[场景内的行为树](Scene/NavigationAgent.Tree.cs)。每行菜单可以增删子步骤、调整优先顺序、包装成 Sequence、将子节点提升一级。Selector 优先尝试上方分支，Sequence 依次执行，While Visible 和 While Remembered 在条件失效时打断子步骤。每棵树最多 128 个节点，根节点下最多八层。切到 Play 后查看最近一次固定步的执行结果，横线代表本步没有访问该节点。
 

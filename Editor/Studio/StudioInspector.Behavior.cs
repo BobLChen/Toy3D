@@ -49,7 +49,12 @@ internal sealed partial class StudioInspector
                 new BehaviorStep(op, depth).Branch == step.Branch).ToArray();
             var choice = Choice(types.Select(op => Words(op.ToString())).ToArray(), Array.IndexOf(types, step.Task),
                 j => Change(list => list[at] = new(types[j], depth,
-                    types[j] switch { AgentTask.Wait => 1, AgentTask.WithinRange or AgentTask.Flee => 4, _ => 0 })));
+                    types[j] switch
+                    {
+                        AgentTask.Wait or AgentTask.NumberAtLeast or AgentTask.WriteNumber => 1,
+                        AgentTask.WithinRange or AgentTask.Flee => 4, AgentTask.ReportTarget => 3, _ => 0,
+                    }, new BehaviorStep(types[j], depth).Keyed ? types[j] is AgentTask.NumberAtLeast or AgentTask.WriteNumber
+                        ? "alert" : "target" : "")));
             choice.Tag = $"Behavior step {at}";
             Grid.SetColumn(choice, 1);
             var more = IconButton("More", "Edit branch and priority", () => { });
@@ -105,12 +110,26 @@ internal sealed partial class StudioInspector
                     list[at] = step with { Value = double.Parse(text, CultureInfo.InvariantCulture) }));
                 input.Width = 52;
                 input.Tag = $"Behavior value {at}";
-                ToolTip.SetTip(input, step.Task == AgentTask.Wait ? "Seconds" : "Metres");
+                ToolTip.SetTip(input, step.Task switch
+                {
+                    AgentTask.Wait => "Seconds", AgentTask.ReportTarget => "Seconds until expiry (0 keeps the report)",
+                    AgentTask.WriteNumber => "Value", AgentTask.NumberAtLeast => "Minimum value", _ => "Metres",
+                });
                 Grid.SetColumn(input, 2);
                 line.Children.Add(input);
             }
             rows.Children.Add(line);
+            if (step.Keyed)
+            {
+                var key = Input(step.Key, text => Change(list => list[at] = step with { Key = text }));
+                key.Tag = $"Behavior key {at}";
+                key.MaxLength = 48;
+                key.Margin = new(depth * 9, 0, 0, 3);
+                rows.Children.Add(Field("Board key", key));
+            }
         }
+        if (steps.Any(s => s.Keyed) && agent.Board == null)
+            rows.Children.Add(Note("Choose an active Blackboard node above to share reports with other agents."));
         rows.Children.Add(Note("Top to bottom priority. Use the row menu to add, wrap or reorder steps. Play to inspect decisions."));
     }
 
@@ -123,7 +142,12 @@ internal sealed partial class StudioInspector
         for (int i = 0; i < steps.Length; i++)
         {
             var step = steps[i];
-            string suffix = step.Parameter ? $"  {step.Value:G3} {(step.Task == AgentTask.Wait ? "s" : "m")}" : "";
+            string unit = step.Task switch
+            {
+                AgentTask.Wait or AgentTask.ReportTarget => " s",
+                AgentTask.WriteNumber or AgentTask.NumberAtLeast => "", _ => " m",
+            };
+            string suffix = (step.Keyed ? $"  {step.Key}" : "") + (step.Parameter ? $"  {step.Value:G3}{unit}" : "");
             var name = Label(Words(step.Task.ToString()) + suffix);
             name.Foreground = step.Branch ? Highlight : Text;
             name.Margin = new(step.Depth * 13, 0, 0, 0);

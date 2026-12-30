@@ -75,6 +75,31 @@ internal sealed partial class StudioInspector
         Slider? seek = null;
         Action? updateBlend = null;
         Action? updateTree = node?.Get<NavigationAgent>() is { StepCount: > 0 } behavior ? ObserveTree(body, behavior) : null;
+        Action? updateBoard = null;
+        if (node?.Get<Blackboard>() is { } || node?.Get<NavigationAgent>()?.BlackboardNode != null)
+        {
+            var group = Group(body, "Blackboard", "Hierarchy");
+            var values = Note("");
+            values.Tag = "Blackboard facts";
+            group.Children.Add(values);
+            updateBoard = () =>
+            {
+                var board = node.Get<Blackboard>() ?? node.Get<NavigationAgent>()?.Board;
+                if (board == null || !board.IsAlive || !board.Enabled || !board.Node.ActiveInHierarchy)
+                {
+                    values.Text = "Board offline";
+                    return;
+                }
+                var content = new System.Text.StringBuilder($"{board.Node.Name}    ·    {board.Facts.Length} / {Blackboard.Capacity}");
+                foreach (var fact in board.Facts)
+                {
+                    content.AppendLine().Append(fact.Key).Append("    ");
+                    content.Append(fact.Position is { } p ? $"({p.X:F1}, {p.Y:F1}, {p.Z:F1})" : $"{fact.Number:G5}");
+                    if (fact.SecondsLeft > 0) content.Append($"    ·    {fact.SecondsLeft:F1} s");
+                }
+                values.Text = content.ToString();
+            };
+        }
         bool updating = false;
         var animator = node?.Get<AnimationPlayer>();
         if (animator != null && animator.Duration > 0)
@@ -201,6 +226,7 @@ internal sealed partial class StudioInspector
             }
             updateBlend?.Invoke();
             updateTree?.Invoke();
+            updateBoard?.Invoke();
             updating = false;
         }
         timer.Tick += (_, _) => Refresh();

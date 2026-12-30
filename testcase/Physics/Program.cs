@@ -568,6 +568,96 @@ Measure("Reciprocal passing with independent paths", () =>
     Check(left.Node.World.Translation.X > 3 && right.Node.World.Translation.X < -3);
 });
 
+Measure("Squad blackboard, signals, expiry, isolation and capacity", () =>
+{
+    using var scene = new SceneWorld();
+    Floor(scene);
+    scene.Add<NavigationGrid>(scene.Create("Grid"));
+    NavigationAgent Guard(string name, float x)
+    {
+        var node = scene.Create(name);
+        node.Transform.Position = new(x, 0.9f, 0);
+        var motor = scene.Add<CharacterMotor>(node);
+        motor.PlayerInput = false;
+        motor.Speed = 0;
+        return scene.Add<NavigationAgent>(node);
+    }
+    var scout = Guard("Scout", -1);
+    var ally = Guard("Support", 2);
+    var player = scout.Target = scene.Create("Intruder");
+    player.Transform.Position = new(0, 0.9f, -4);
+    // Create after both readers. Expiry must be processed at the start of the step.
+    var board = scene.Add<Blackboard>(scene.Create("Squad"));
+    scout.BlackboardNode = ally.BlackboardNode = board.Node;
+    scout.SetTree(new(AgentTask.Sequence, 0), new(AgentTask.ReportTarget, 1, 3 * Step, "alert.position"),
+        new(AgentTask.WriteNumber, 1, 7, "level"));
+    ally.SetTree(new(AgentTask.Selector, 0), new(AgentTask.WhileKey, 1, Key: "alert.position"),
+        new(AgentTask.NumberAtLeast, 2, 5, "level"), new(AgentTask.MoveToReport, 2, Key: "alert.position"),
+        new(AgentTask.Idle, 1));
+    using var host = Play(scene);
+    host.Tick(Step);
+    Check(scout.CanSeeTarget && !ally.CanSeeTarget && ally.State == AgentState.Search && ally.Path.Count != 0);
+    Check(board.TryPosition("alert.position", out var p) && p == player.Transform.Position);
+    Check(board.TryNumber("level", out var level) && level == 7 && !board.TryNumber("Level", out _));
+    Check(!board.TrySet("level", Vector3.One) && !board.TryPosition("level", out _));
+    Check(!board.TrySet("alert.position", 1) && !board.TryNumber("alert.position", out _));
+    using (var copy = SceneWorld.Deserialize(scene.Serialize()))
+    {
+        var reader = copy.Find<NavigationAgent>(ally.Id)!;
+        Check(reader.GetTree().SequenceEqual(ally.GetTree()) && reader.Board?.Id == board.Id);
+        Check(reader.Board!.Facts.IsEmpty && board.Facts.Length == 2);
+    }
+    player.Transform.Position += Vector3.UnitX;
+    host.Tick(Step);
+    Check(board.TryPosition("alert.position", out p) && p == player.Transform.Position);
+    player.Active = false;
+    for (int i = 0; i < 2; i++)
+    {
+        host.Tick(Step);
+        Check(ally.State == AgentState.Search && ally.Trace[3] == BehaviorStatus.Running);
+    }
+    host.Tick(Step);
+    Check(ally.State == AgentState.Idle && !board.Contains("alert.position") && ally.Trace[3] == null);
+    Check(board.Contains("level"));
+    ally.SetTree(new(AgentTask.Sequence, 0), new(AgentTask.HasKey, 1, Key: "level"),
+        new(AgentTask.ClearKey, 1, Key: "level"));
+    host.Tick(Step);
+    Check(board.Facts.IsEmpty && ally.Trace[0] == BehaviorStatus.Success);
+    host.Tick(Step);
+    Check(ally.Trace[0] == BehaviorStatus.Failure);
+    Reject<ArgumentException>(() => board.Contains(""));
+    Reject<ArgumentException>(() => board.TrySet("bad\nkey", 1));
+    Reject<ArgumentOutOfRangeException>(() => board.TrySet("key", double.NaN));
+    Reject<ArgumentOutOfRangeException>(() => board.TrySet("key", new Vector3(float.MaxValue)));
+    Reject<ArgumentOutOfRangeException>(() => board.TrySet("key", 0, -1));
+    Reject<InvalidDataException>(() => scout.SetTree(new(AgentTask.Sequence, 0), new(AgentTask.ReportTarget, 1)));
+    Reject<InvalidDataException>(() => scout.SetTree(new(AgentTask.Sequence, 0),
+        new(AgentTask.MoveToReport, 1, Key: new string('x', 49))));
+    for (int trial = 0; trial < 16; trial++)
+    {
+        for (int i = 0; i < Blackboard.Capacity; i++) Check(board.TrySet($"unit.{i}", i, Step));
+        Check(!board.TrySet("overflow", 42) && board.TrySet("unit.0", 99, Step));
+        host.Tick(Step);
+        Check(board.Facts.IsEmpty);
+    }
+    player.Active = true;
+    host.Tick(Step);
+    Check(ally.Trace[2] == BehaviorStatus.Success && board.Facts.Length == 1 && board.Contains("alert.position"));
+    board.Enabled = false;
+    host.Tick(Step);
+    Check(board.Facts.IsEmpty && scout.Board == null && scout.Trace[0] == BehaviorStatus.Failure);
+    board.Enabled = true;
+    host.Tick(Step);
+    Check(board.Facts.Length == 1 && !board.Contains("level"));
+    scene.Remove(board);
+    Check(scout.BlackboardNode == null && ally.BlackboardNode == null);
+    board = scene.Add<Blackboard>(board.Node);
+    scout.BlackboardNode = board.Node;
+    scene.Delete(board.Node);
+    host.Tick(Step);
+    Check(scout.Board == null && scout.BlackboardNode == null && !board.IsAlive);
+});
+
 Measure("Authored behavior trees, perception, priority and debug trace", () =>
 {
     using var scene = new SceneWorld();

@@ -166,6 +166,9 @@ public sealed class SceneWorld : IDisposable
         if (component is Timeline)
             foreach (var node in _nodes)
                 if (node.Get<TimelineTrack>() is { } track && track.Director == component.Node) track.Director = null;
+        if (component is Blackboard)
+            foreach (var node in _nodes)
+                if (node.Get<NavigationAgent>() is { } agent && agent.BlackboardNode == component.Node) agent.BlackboardNode = null;
         component.Node.Unbind(component);
         Destroy(component);
         if (component is MeshRenderer) ReleaseUnusedPrefabMaterials();

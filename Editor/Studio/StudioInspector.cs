@@ -127,6 +127,7 @@ internal sealed partial class StudioInspector : StudioPanel
         Offer<VehicleWheel>();
         Offer<StreamingCell>();
         Offer<NavigationGrid>();
+        Offer<Blackboard>();
         Offer<NavigationAgent>();
         Offer<AnimationPlayer>();
         Offer<Timeline>();
@@ -314,6 +315,8 @@ internal sealed partial class StudioInspector : StudioPanel
             EngineObject[] options = type == typeof(Material) ? Studio.World.Materials.ToArray() :
                 type == typeof(GameObject) && targets[0] is TimelineTrack
                     ? Studio.World.Nodes.Where(n => n.Get<Timeline>() != null).ToArray() :
+                type == typeof(GameObject) && targets[0] is NavigationAgent && field.Name == nameof(NavigationAgent.BlackboardNode)
+                    ? Studio.World.Nodes.Where(n => n.Get<Blackboard>() != null).ToArray() :
                 type == typeof(GameObject) ? Studio.World.Nodes.ToArray() :
                 Studio.World.Nodes.Select(n => n.Get<Camera>()).OfType<Camera>().ToArray();
             return Choice(["None", .. options.Select(o => o is Camera c ? c.Node.Name : o.Name)],

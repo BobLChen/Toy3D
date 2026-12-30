@@ -8,13 +8,17 @@ public enum AgentTask
 {
     Selector, Sequence, WhileVisible, WhileRemembered, Visible, HasMemory, WithinRange, Wait,
     Chase, Search, Patrol, MoveHome, MoveToDestination, Flee, Idle,
+    ReportTarget, MoveToReport, HasKey, WhileKey, ClearKey, WriteNumber, NumberAtLeast,
 }
 
 /// <summary>Preorder display order also determines execution priority. Depth zero is the root.</summary>
-public readonly record struct BehaviorStep(AgentTask Task, int Depth, double Value = 0)
+public readonly record struct BehaviorStep(AgentTask Task, int Depth, double Value = 0, string Key = "")
 {
-    public bool Branch => Task is AgentTask.Selector or AgentTask.Sequence or AgentTask.WhileVisible or AgentTask.WhileRemembered;
-    public bool Parameter => Task is AgentTask.Wait or AgentTask.WithinRange or AgentTask.Flee;
+    public bool Branch => Task is AgentTask.Selector or AgentTask.Sequence or AgentTask.WhileVisible or AgentTask.WhileRemembered or AgentTask.WhileKey;
+    public bool Parameter => Task is AgentTask.Wait or AgentTask.WithinRange or AgentTask.Flee or
+        AgentTask.ReportTarget or AgentTask.WriteNumber or AgentTask.NumberAtLeast;
+    public bool Keyed => Task is AgentTask.ReportTarget or AgentTask.MoveToReport or AgentTask.HasKey or
+        AgentTask.WhileKey or AgentTask.ClearKey or AgentTask.WriteNumber or AgentTask.NumberAtLeast;
 
     public static BehaviorStep[] Default() =>
         [new(AgentTask.Selector, 0), new(AgentTask.Chase, 1), new(AgentTask.Search, 1), new(AgentTask.Patrol, 1)];
@@ -26,11 +30,15 @@ public sealed partial class NavigationAgent
     [EngineProperty(Hidden = true)] private AgentTask[] Tasks { get; set; } = [];
     [EngineProperty(Hidden = true)] private int[] Depths { get; set; } = [];
     [EngineProperty(Hidden = true)] private double[] Arguments { get; set; } = [];
+    [EngineProperty(Hidden = true)] private string[] Keys { get; set; } = [];
+    [EngineProperty] public GameObject? BlackboardNode { get; set; }
+    public Blackboard? Board => BlackboardNode is { ActiveInHierarchy: true } node && node.Scene == Node.Scene &&
+        node.Get<Blackboard>() is { IsAlive: true, Enabled: true } board ? board : null;
     private BehaviorStatus?[] _trace = [];
     public ReadOnlySpan<BehaviorStatus?> Trace => _trace;
     public int StepCount => Tasks.Length;
     public BehaviorStep[] GetTree() => Enumerable.Range(0, StepCount)
-        .Select(i => new BehaviorStep(Tasks[i], Depths[i], Arguments[i])).ToArray();
+        .Select(i => new BehaviorStep(Tasks[i], Depths[i], Arguments[i], Keys.Length == 0 ? "" : Keys[i])).ToArray();
 
     /// <summary>Replace the whole plan atomically. Empty restores the built-in navigation policy.</summary>
     public void SetTree(params ReadOnlySpan<BehaviorStep> steps)
@@ -40,12 +48,14 @@ public sealed partial class NavigationAgent
         Tasks = nodes.Select(s => s.Task).ToArray();
         Depths = nodes.Select(s => s.Depth).ToArray();
         Arguments = nodes.Select(s => s.Value).ToArray();
+        Keys = nodes.Any(s => s.Keyed) ? nodes.Select(s => s.Key).ToArray() : [];
         CompilePlan();
     }
 
     internal void ValidateTree()
     {
-        if (Tasks.Length > MaxSteps || Tasks.Length != Depths.Length || Tasks.Length != Arguments.Length)
+        if (Tasks.Length > MaxSteps || Tasks.Length != Depths.Length || Tasks.Length != Arguments.Length ||
+            Keys.Length != 0 && Tasks.Length != Keys.Length)
             throw new InvalidDataException("Mismatched behavior tree arrays.");
         if (StepCount != 0) ValidateSteps(GetTree());
     }
@@ -62,6 +72,7 @@ public sealed partial class NavigationAgent
             if (!Enum.IsDefined(node.Task) || node.Depth is < 0 or > MaxDepth ||
                 i != 0 && (node.Depth == 0 || node.Depth > nodes[i - 1].Depth + 1) ||
                 node.Branch != child || !(node.Value is >= 0 and <= 86400) ||
+                (node.Keyed ? !Blackboard.ValidKey(node.Key) : node.Key != "") ||
                 node.Task == AgentTask.Flee && node.Value == 0)
                 throw new InvalidDataException($"Invalid behavior step {i + 1}. Branches require children, leaves cannot own children.");
         }
@@ -78,6 +89,7 @@ public sealed partial class NavigationAgent
             int index = next++;
             var op = Tasks[index];
             double value = Arguments[index];
+            string key = Keys.Length == 0 ? "" : Keys[index];
             var children = new List<Plan>();
             while (next < Tasks.Length && Depths[next] > Depths[index]) children.Add(Build());
             Plan step = op switch
@@ -86,6 +98,15 @@ public sealed partial class NavigationAgent
                 AgentTask.Sequence => Plan.Sequence([.. children]),
                 AgentTask.WhileVisible => Plan.While(static a => a.CanSeeTarget, Plan.Sequence([.. children])),
                 AgentTask.WhileRemembered => Plan.While(static a => a._memory > 0, Plan.Sequence([.. children])),
+                AgentTask.WhileKey => Plan.While(a => a.Board?.Contains(key) == true, Plan.Sequence([.. children])),
+                AgentTask.HasKey => Plan.Check(a => a.Board?.Contains(key) == true),
+                AgentTask.ReportTarget => Plan.Check(a => a.CanSeeTarget && a.Board?.TrySet(key, a._lastSeen, value) == true),
+                AgentTask.MoveToReport => Plan.Action((a, _) =>
+                    a.Board is { } board && board.TryPosition(key, out var point)
+                        ? a.MoveUntil(point, AgentState.Search) : BehaviorStatus.Failure),
+                AgentTask.ClearKey => Plan.Check(a => a.Board?.Remove(key) == true),
+                AgentTask.WriteNumber => Plan.Check(a => a.Board?.TrySet(key, value) == true),
+                AgentTask.NumberAtLeast => Plan.Check(a => a.Board is { } board && board.TryNumber(key, out var n) && n >= value),
                 AgentTask.Visible => Plan.Check(static a => a.CanSeeTarget),
                 AgentTask.HasMemory => Plan.Check(static a => a._memory > 0),
                 AgentTask.WithinRange => Plan.Check(a => a.CanSeeTarget &&
@@ -138,13 +159,13 @@ public sealed partial class NavigationAgent
         _ => throw new InvalidDataException("Unknown navigation task."),
     };
 
-    private BehaviorStatus MoveUntil(Vector3 point)
+    private BehaviorStatus MoveUntil(Vector3 point, AgentState mode = AgentState.Patrol)
     {
         var offset = point - Node.World.Translation;
         if (new Vector2(offset.X, offset.Z).Length() <= StopDistance &&
             Math.Abs(offset.Y) <= Node.Get<CharacterMotor>()!.Height * 0.5f + _grid!.MaxStep)
             return BehaviorStatus.Success;
-        Navigate(point);
+        Navigate(point, mode);
         return BehaviorStatus.Running;
     }
 
