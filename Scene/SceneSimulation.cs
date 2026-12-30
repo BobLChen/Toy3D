@@ -126,6 +126,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
             try { _active[i].Stop(); }
             catch (Exception error) { (failures ??= []).Add(error); }
         world.Streaming.Stop();
+        world.ClearEntities();
         _crowd.Clear();
         _active.Clear();
         world.Navigation.Sync(_active);

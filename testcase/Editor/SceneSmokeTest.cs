@@ -56,6 +56,31 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
             window.Close();
             return;
         }
+        if (studio.World.Settings.Name == "Instance field")
+        {
+            var editorScene = studio.World.Serialize();
+            var prototype = studio.World.Nodes.Single(n => n.Get<EntityRenderer>() != null).Id;
+            studio.Select(prototype);
+            host.TogglePreview();
+            await Frame(host.Frames + 3);
+            host.TogglePause();
+            await Frame(host.Frames);
+            var field = studio.World.Find<GameObject>(prototype)!.Get<Toy3D.Gameplay.WaveField>()!;
+            Check(studio.World.EntityCount == 12288 && field.LastChunks > 1 && field.LastWorkers >= 1, "Parallel field");
+            Check(studio.Frame.Batches.Any(b => b.Count > 10000), "Instance batch");
+            Check(studio.Frame.Pick(new(0.5f), out var entity) == prototype && studio.World.Entities.Alive(entity), "Entity picking");
+            var store = studio.World.Entities;
+            await Task.Delay(250);
+            Check(inspector.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text?.Contains("entities") == true),
+                "Live entity statistics");
+            Console.WriteLine($"[Field] {store.Count} entities · {field.LastChunks} chunks · {field.LastWorkers} lanes · {store.BufferBytes} bytes");
+            host.TogglePreview();
+            await Frame(host.Frames);
+            Check(store.Count == 0 && store.Chunks == 0 && studio.World.EntityCount == 0 &&
+                studio.World.Serialize().SequenceEqual(editorScene), "Release transient columns");
+            window.Close();
+            return;
+        }
         if (studio.World.Settings.Name == "Prism fracture")
         {
             var prismScene = studio.World.Serialize();

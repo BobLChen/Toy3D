@@ -77,6 +77,41 @@ sealed class Part : EngineObject
 
 反射赋值、存档和读档执行类型、非空性、数值范围和引用归属校验。直接赋值遵循成员自身的 C# setter。支持布尔、整数、浮点、decimal、字符串、GUID、命名枚举值、Vector2/3/4、Quaternion、引擎对象引用、可空值，以及这些类型的一维数组和 `List<T>`。
 
+## 批量实体与并行任务
+
+[EntityStore](Entities/EntityStore.cs) 将拥有同一组组件的实体放入相同原型（archetype），用连续数组保存每种组件。组件仅限 `unmanaged` 类型。每块按约 32 KB 分配，最多 1,024 行。句柄记录所属存储、槽位和代次。增删组件或移动行不会改变句柄，销毁后槽位重用会更新代次。
+
+```csharp
+using System.Numerics;
+using Toy3D.Core.Entities;
+
+using var entities = new EntityStore();
+var moving = entities.Query.With<Position>().With<Velocity>();
+var id = entities.Create(moving);
+entities.Set(id, new Velocity(Vector3.UnitX));
+entities.Run(moving.Without<Frozen>(), new Move(1f / 60));
+Console.WriteLine(entities.Get<Position>(id).Value);
+
+readonly record struct Position(Vector3 Value);
+readonly record struct Velocity(Vector3 Value);
+readonly record struct Frozen;
+
+readonly record struct Move(float Seconds) : IEntityJob
+{
+    public void Execute(EntityChunk chunk)
+    {
+        var p = chunk.Values<Position>();
+        var v = chunk.Values<Velocity>();
+        for (int i = 0; i < p.Length; i++) p[i] = new(p[i].Value + v[i].Value * Seconds);
+    }
+}
+```
+
+- 由创建存储的线程负责查询构造、结构编辑和调度。`Set` 可添加或更新，`Remove<T>` 移除一个组件，`Destroy` 销毁实体。检查旧句柄用 `Alive`。单个存储最多 64 种组件、4,096 种组合、1,048,576 个槽，组件和句柄分块缓冲最多 512 MB。用 `TrimExcess()` 释放空块，`BufferBytes` 只统计块内数组的有效容量，排除对象头、槽位表和调度元数据。
+- [Run](Entities/EntityJobs.cs) 返回处理的行数。第三个参数指定并发上限，1 表示只用当前线程，0 自动选择，范围 0 到 64。任务结构按块复制，拥有当前块独占的列。只访问在 `With<T>()` 声明过的列。并行任务请避免写入捕获的共享对象。所有工作完成后才返回，下一次 Run 可以读取上一次的结果。
+- 任务内用 `chunk.Destroy(i)` 标记行，成功结束后倒序移除并用末行填空。若抛出异常，调度器等所有工作结束再向调用者抛出，取消本轮待删除标记，已写入的列值仍保留。
+- 在脚本中使用场景自己的 `Node.Scene.Entities`。停止模拟后释放，普通场景序列化、存档和联机同步不包含临时列。[WaveField](../Scripts/Gameplay/WaveField.cs) 展示了如何重建实例并更新材质色和位姿。测量见[实体测试](../testcase/Core/EntityCases.cs)。
+
 ## 文件与兼容性
 
 [ObjectSerializer](Serialization/ObjectSerializer.cs) 的 `Save(path, store)` 先序列化，再在目标目录写临时文件并替换目标。`Load(path)` 返回独立集合，调用方验证业务规则后再替换旧集合。参考 [TriangleDocument](../Runtime/TriangleDocument.cs) 对 Shader 关键字的校验。

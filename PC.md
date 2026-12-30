@@ -4,7 +4,7 @@
 
 | 模块与参照 | 起点 | 已补能力与边界 |
 | --- | --- | --- |
-| 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | [C# 游戏脚本](Scripts/Gameplay/README.md)、第三人称相机、发布包预制体与材质实例、场景切换、[分区预制体流送](Scene/SceneStreaming.cs)、初始化失败回退、存档槽、指定版本迁移与 PC 偏好设置。支持[多人分区编辑和三方合并](Editor/Studio/README.md#多人分区编辑和合并)，尚缺实时共享编辑和大规模实体调度 |
+| 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | [C# 游戏脚本](Scripts/Gameplay/README.md)、第三人称相机、发布包预制体与材质实例、场景切换、[分区预制体流送](Scene/SceneStreaming.cs)、初始化失败回退、存档槽、指定版本迁移与 PC 偏好设置。支持[多人分区编辑和三方合并](Editor/Studio/README.md#多人分区编辑和合并)，支持[批量实体与并行任务](Core/README.md#批量实体与并行任务)和[实体渲染](#实体渲染)，尚缺实时共享编辑 |
 | 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 点光、聚光、[局部光阴影](#局部光与特效)、网格粒子、[GPU 粒子模拟](#gpu-粒子模拟)、[粒子节点图](Editor/Studio/README.md#粒子节点图)、[材质贴图节点图](Editor/Studio/README.md#材质贴图节点图)、[逐帧渲染图检查](Editor/Studio/README.md#渲染图检查)。已支持[表面着色器节点图](#表面着色器节点图)。尚缺逐绘制回放 |
 | [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色、五种关节、网格碰撞、四轮车、[布料自碰撞](Scene/Physics/Cloth.SelfCollision.cs)、[布料撕裂](Scene/Physics/Cloth.Tearing.cs)、[导入网格布料](Examples/Physics/README.md#导入网格布料)、[风吹布料与分级破碎](Examples/Physics/README.md#布料和破碎)。对照 [UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)，已支持[封闭实体切割与破碎](Examples/Physics/README.md#实体网格破碎)，每个切面需要一条简单闭合轮廓，碎片采用凸包碰撞 |
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、[GPU 和 CPU 蒙皮](Runtime/SceneRenderer.Skinning.cs)、渐进形态动画、双骨骼 IK、Editor 拖动、[一维混合树](Scene/AnimationPlayer.Blend.cs)、[二维混合空间](Scene/BlendSpace2D.cs)、[骨骼动画重定向](Tools/AssetBuilder/AnimationRetargeter.cs)。支持[足底贴地和锁定](Scene/TwoBoneIK.Foot.cs)、[全身 IK](#全身-ik)、[动作匹配和姿态搜索](#动作匹配)。目前每个播放器在首次播放时构建索引 |
@@ -253,6 +253,16 @@ dotnet run --project Tools/AssetBuilder -c Release -- --retarget Game Scout.fbx 
 3. 播放后在根节点的 **Live simulation** 检查参与的目标、关节、迭代数和最大残差。达到迭代上限会保留当前结果。输入来自每帧动画和时间轴，随后依次运行全身 IK、双骨骼 IK 和蒙皮，同一条链上的足底贴地可以覆盖前一步的结果。禁用或停播会还原姿势。
 
 [每套骨架](Scene/FullBodyIK.cs)最多支持 16 个活动目标和 128 个参与关节。缩放绝对值须各轴相等，兼容 FBX 根节点镜像。运行 `dotnet run --project testcase/Scene -c Release -- --body` 检查多目标姿势、镜像、容量、恢复和分配开销。Rendering 的 `--skin` 还会检查从 FBX 导入、约束更新到 GPU 和 CPU 最终画面的一致性。
+
+## 实体渲染
+
+参考 [UE MassEntity](https://dev.epicgames.com/documentation/en-us/unreal-engine/overview-of-mass-entity-in-unreal-engine) 和 [Unity Entities](https://docs.unity3d.com/Packages/com.unity.entities@1.3/manual/concepts-archetypes.html)。在同一场景保留有层级和脚本的 GameObject，密集的同类数据可放进 [EntityStore](Core/Entities/EntityStore.cs)。在 Editor 给空物体添加 **Wave Field**，自动补足 Mesh Filter、Mesh Renderer 和 Entity Renderer。播放时在 Live simulation 中查看实体、块、缓冲容量和并发上限。
+
+![相同原型的 12288 个动态实例](Examples/Physics/Field.png)
+
+- [示例](Examples/Physics/Assets/Field.toy3d) 用 4 个场景节点驱动 128 × 96 个方柱。用 `dotnet run -c Release -- --scene Examples/Physics/Assets/Field.toy3d` 打开。发布包运行 `Toy3D.exe --scene Field.toy3d`。
+- [EntityRenderer](Scene/EntityRenderer.cs) 把节点的网格和材质作为模板。`Spawn(pose, tint)` 返回实体句柄。脚本可以给它附加自己的运动或生命值列。更新 `EntityVisual` 调用 `Move` 保留前一帧位姿，坐标相对于模板节点。关闭模板会回收对应实体。
+- [提交绘制](Runtime/Rendering/SceneFrame.Entities.cs) 在场景线程取数，沿用现有相机、视锥剔除、材质、阴影与实例合批。`SceneFrame.Pick(screen, out var entity)` 返回模板节点 ID，并给出命中实体句柄。模板可以有多个材质区，同一模板的各实例共享网格。实体没有独立的 GameObject、PhysX 刚体或脚本生命周期。
 
 ## 分区预制体
 

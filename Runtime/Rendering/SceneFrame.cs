@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Toy3D.Assets;
 using Toy3D.Core;
+using Toy3D.Core.Entities;
 using Toy3D.Core.Geometry;
 using Toy3D.Scenes;
 using Toy3D.Shaders;
@@ -52,7 +53,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
     private Coast? _fallbackWorld;
 
     private readonly record struct Key(ShaderVariant Shader, TextureData Texture, Sampling Sampler, MeshData Mesh, int Part);
-    private readonly record struct Item(int Group, Guid Node, InstanceData Data, Bounds Bounds, ParticleStream? Particles);
+    private readonly record struct Item(int Group, Guid Node, InstanceData Data, Bounds Bounds, ParticleStream? Particles, EntityId Entity);
     internal readonly record struct ParticleBatch(ParticleStream Stream, InstanceData Material, MeshPart Part);
     internal List<ParticleBatch> ParticleBatches { get; } = [];
     internal Dictionary<ShaderVariant, ShaderVariant?> SurfacePrograms { get; } = [];
@@ -136,6 +137,8 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         _casters.Clear();
         Skins.Clear();
         ParticleBatches.Clear();
+        _prototypes.Clear();
+        _entityMaterial = default;
         SurfacePrograms.Clear();
         _transparent.Clear();
         _transparentBatches.Clear();
@@ -232,6 +235,13 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
                 : Primitives.Get(filter.Shape));
             if (filter.Submesh >= mesh.Parts.Length || filter.Submesh < -1)
                 throw new InvalidDataException("Submesh outside model.");
+            if (node.Get<EntityRenderer>() is { Enabled: true, Running: true })
+            {
+                if (Coast != null) _transforms[node.Id] = transform;
+                _prototypes.Add(node.Id, new(renderer, mesh, filter.Submesh, transform,
+                    _lastTransforms.GetValueOrDefault(node.Id, transform), KeywordNames(renderer.Material)));
+                continue;
+            }
             if (emitter != null)
             {
                 var live = emitter.Live;
@@ -260,6 +270,8 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
             if (filter.Submesh >= 0) Add(node.Id, renderer, transform, mesh, filter.Submesh);
             else for (int part = 0; part < mesh.Parts.Length; part++) Add(node.Id, renderer, transform, mesh, part);
         }
+        if (_prototypes.Count > 0 && world.EntityCount > 0)
+            world.Entities.Run(world.Entities.Query.With<EntityVisual>(), new GatherEntities(this), workers: 1);
         if (Trace is { } config && hasLight) Trace = config with { Sun = radiance };
         Scene = new(Camera.ViewProjection, new(direction, 0), new(radiance, (float)world.SimulationTime));
         Append(_visible, _batches);
@@ -317,7 +329,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
 
     private void Append(List<Item> items, List<DrawBatch> batches)
     {
-        items.Sort(_sort ??= Compare);
+        if (_prototypes.Count == 0 || !Sorted(items)) items.Sort(_sort ??= Compare);
         int previous = -1;
         foreach (var item in items)
         {
@@ -333,6 +345,14 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
             previous = item.Particles != null ? -1 : item.Group;
             _instances.Add(item.Data);
         }
+    }
+
+    private bool Sorted(List<Item> items)
+    {
+        var rows = CollectionsMarshal.AsSpan(items);
+        for (int i = 1; i < rows.Length; i++)
+            if (rows[i - 1].Group != rows[i].Group && Compare(rows[i - 1], rows[i]) > 0) return false;
+        return true;
     }
 
     private int Compare(Item a, Item b)
@@ -353,8 +373,8 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
     };
 
     private void Add(Guid node, MeshRenderer renderer, Matrix4x4 model, MeshData mesh, int index,
-        Vector4? particleTint = null, Matrix4x4? previousPose = null, string? shaderKeywords = null,
-        ParticleStream? particles = null)
+        Vector4? instanceTint = null, Matrix4x4? previousPose = null, string? shaderKeywords = null,
+        ParticleStream? particles = null, EntityId entity = default)
     {
         var bounds = mesh.Bounds[index].Transform(model);
         bool visible = Coast == null ? Camera.Frustum.Intersects(bounds) :
@@ -370,6 +390,21 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         var material = renderer.Material;
         bool transparent = Coast != null && material?.Transparent == true;
         if (transparent && !visible) return;
+        bool reusable = entity != default && Trace == null && Coast?.Rays != true &&
+            Coast?.World.DebugFeature is not (RenderFeature.WorldStreaming or RenderFeature.WorldPartition);
+        if (reusable && _entityMaterial.Node == node && _entityMaterial.Part == index)
+        {
+            var basis = _entityMaterial.Material;
+            var instance = basis with
+            {
+                Model = model,
+                Previous = Coast == null ? default : previousPose ?? model,
+                Tint = basis.Tint * instanceTint.GetValueOrDefault(Vector4.One),
+            };
+            (transparent ? _transparent : visible ? _visible : _casters).Add(new(_entityMaterial.Group, node, instance, bounds, null, entity));
+            if (visible) Triangles += part.IndexCount / 3;
+            return;
+        }
         var shaderId = material?.Shader ?? default;
         bool graph = shaderId != Guid.Empty && assets.Catalog[shaderId].Path.EndsWith(".shadergraph", StringComparison.OrdinalIgnoreCase);
         string names = shaderKeywords ?? KeywordNames(material);
@@ -394,7 +429,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         var key = new Key(shader, texture, useModelTexture ? part.Sampler : default, mesh, index);
         var color = renderer.TintOverride ?? material?.Tint ?? Vector4.One;
         if (imported) color *= part.Tint;
-        if (particleTint != null) color *= particleTint.Value;
+        if (instanceTint != null && !reusable) color *= instanceTint.Value;
         float exposure = material?.Exposure ?? 1;
         color *= new Vector4(exposure, exposure, exposure, 1);
         var data = new InstanceData(model, color, material?.Tiling ?? Vector2.One)
@@ -422,7 +457,12 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
             _programs.TryAdd(shader, _programs.Count);
             _images.TryAdd(texture, _images.Count);
         }
-        (transparent ? _transparent : visible ? _visible : _casters).Add(new(group, node, data, bounds, particles));
+        if (reusable)
+        {
+            _entityMaterial = (node, index, group, data);
+            data = data with { Tint = data.Tint * instanceTint.GetValueOrDefault(Vector4.One) };
+        }
+        (transparent ? _transparent : visible ? _visible : _casters).Add(new(group, node, data, bounds, particles, entity));
         if (visible) Triangles += part.IndexCount / 3;
     }
 
@@ -432,23 +472,29 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
 
     public bool TryGetMesh(Guid id, out MeshData mesh) => _models.TryGet(id, out mesh);
 
-    public Guid? Pick(Vector2 screen)
+    public Guid? Pick(Vector2 screen) => Pick(screen, out _);
+
+    /// <summary>Returns the owning node, and a live entity handle when hitting an instanced entity.</summary>
+    public Guid? Pick(Vector2 screen, out EntityId entity)
     {
+        entity = default;
         if (_views.Count > 0)
         {
             for (int i = 0; i < _views.Count; i++)
             {
                 var rect = Viewport(i);
                 var local = (screen - new Vector2(rect.X, rect.Y)) / new Vector2(rect.Z, rect.W);
-                if (local is { X: >= 0 and < 1, Y: >= 0 and < 1 }) return _views[i].Pick(local);
+                if (local is { X: >= 0 and < 1, Y: >= 0 and < 1 }) return _views[i].Pick(local, out entity);
             }
             return null;
         }
         var ray = Camera.Ray(screen);
         Guid? hit = null;
+        EntityId selected = default;
         float closest = float.PositiveInfinity;
         Hit(_visible);
         Hit(_transparent);
+        entity = selected;
         return hit;
 
         void Hit(List<Item> items)
@@ -465,6 +511,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
                         continue;
                     closest = distance;
                     hit = item.Node;
+                    selected = item.Entity;
                 }
                 Vector3 Position(int i) => Vector3.Transform(mesh.Vertices[mesh.Indices[i]].Position, item.Data.Model);
             }
@@ -479,6 +526,8 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         _casters.Clear();
         Skins.Clear();
         ParticleBatches.Clear();
+        _prototypes.Clear();
+        _entityMaterial = default;
         SurfacePrograms.Clear();
         _transparent.Clear();
         _transparentBatches.Clear();

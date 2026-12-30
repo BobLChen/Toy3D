@@ -1,0 +1,28 @@
+{
+  "format": "Toy3D",
+  "version": 1,
+  "objects": [
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000001","type":"GameObject","version":1,"name":"Field camera","data":{}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000002","type":"Transform","version":1,"name":"Field camera","data":{"Node":"b5b534e0-7c00-4604-93cc-cc7400000001","Position":[8,9.8,12.5],"Rotation":[-0.2728532,0.2692401,0.0798376,0.9201559]}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000003","type":"Camera","version":1,"name":"Camera","data":{"Node":"b5b534e0-7c00-4604-93cc-cc7400000001","FieldOfViewDegrees":43,"FocusDistance":17}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000004","type":"GameObject","version":1,"name":"Studio lighting","data":{}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000005","type":"Transform","version":1,"name":"Studio lighting","data":{"Node":"b5b534e0-7c00-4604-93cc-cc7400000004","Position":[0,0,0]}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000006","type":"Coast","version":2,"name":"Rendering","data":{"Node":"b5b534e0-7c00-4604-93cc-cc7400000004","Terrain":false,"Beacon":false,"Foliage":false,"Grass":false}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000007","type":"SunAndSky","version":1,"name":"Light","data":{"Node":"b5b534e0-7c00-4604-93cc-cc7400000004","Hour":15,"Azimuth":-157,"CloudCover":0.12,"Haze":0.1,"HeightFog":0,"VolumeDensity":0}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000008","type":"CoastLighting","version":1,"name":"Lighting","data":{"Node":"b5b534e0-7c00-4604-93cc-cc7400000004","Shadows":"PCSS","Occlusion":"GTAO","OcclusionRadius":0.7,"OcclusionSamples":8,"ScreenGI":false}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000009","type":"CoastFilm","version":1,"name":"Film","data":{"Node":"b5b534e0-7c00-4604-93cc-cc7400000004","AutoExposure":false,"ExposureEV":-1.62,"FilmGrain":0,"MotionBlur":0,"LensFlare":0,"ChromaticAberration":0,"Bloom":0.04,"Contrast":1.05,"Reconstruction":"Native"}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000010","type":"Material","version":1,"name":"Basalt","data":{"Tint":[0.012,0.019,0.038,1],"Roughness":0.6}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000016","type":"Material","version":1,"name":"Enamel","data":{"Roughness":0.24}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000018","type":"GameObject","version":1,"name":"Slate","data":{}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000019","type":"Transform","version":1,"name":"Slate","data":{"Node":"b5b534e0-7c00-4604-93cc-cc7400000018","Position":[0,-0.09,0],"Scale":[600,0.18,600]}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000020","type":"MeshFilter","version":1,"name":"Slate","data":{"Node":"b5b534e0-7c00-4604-93cc-cc7400000018","Shape":"Cube"}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000021","type":"MeshRenderer","version":1,"name":"Slate","data":{"Node":"b5b534e0-7c00-4604-93cc-cc7400000018","Material":"b5b534e0-7c00-4604-93cc-cc7400000010"}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000180","type":"GameObject","version":1,"name":"Wave field","data":{}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000181","type":"Transform","version":1,"name":"Wave field","data":{"Node":"b5b534e0-7c00-4604-93cc-cc7400000180","Position":[0,0,0]}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000182","type":"MeshFilter","version":1,"name":"Wave field","data":{"Node":"b5b534e0-7c00-4604-93cc-cc7400000180","Shape":"Cube"}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000183","type":"MeshRenderer","version":1,"name":"Wave field","data":{"Node":"b5b534e0-7c00-4604-93cc-cc7400000180","Material":"b5b534e0-7c00-4604-93cc-cc7400000016"}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000184","type":"EntityRenderer","version":1,"name":"EntityRenderer","data":{"Node":"b5b534e0-7c00-4604-93cc-cc7400000180"}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000185","type":"WaveField","version":1,"name":"WaveField","data":{"Node":"b5b534e0-7c00-4604-93cc-cc7400000180","Columns":128,"Rows":96,"Height":1.62,"Spacing":0.1,"Speed":1}},
+    {"id":"b5b534e0-7c00-4604-93cc-cc7400000192","type":"Scene","version":1,"name":"Instance field","data":{"MainCamera":"b5b534e0-7c00-4604-93cc-cc7400000003","Gravity":[0,-9.81,0]}}
+  ]
+}

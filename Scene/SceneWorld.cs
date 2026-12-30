@@ -1,5 +1,6 @@
 using System.Numerics;
 using Toy3D.Assets;
+using Toy3D.Core.Entities;
 using Toy3D.Core.Geometry;
 using Toy3D.Core.Objects;
 using Toy3D.Core.Reflection;
@@ -91,6 +92,14 @@ public sealed class SceneWorld : IDisposable
     public Toy3D.Assets.AssetManager? Assets { get; internal set; }
     public SceneStreaming Streaming { get; } = new();
     public PhysicsWorld Physics { get; } = new();
+    private EntityStore? _entities;
+    public EntityStore Entities => _entities ??= new();
+    public int EntityCount => _entities?.Count ?? 0;
+    internal void ClearEntities()
+    {
+        _entities?.Dispose();
+        _entities = null;
+    }
     public NavigationMap Navigation { get; } = new();
     public IReadOnlyList<GameObject> Nodes => _nodes;
     public IEnumerable<Material> Materials => _store.Objects.OfType<Material>();
@@ -496,6 +505,7 @@ public sealed class SceneWorld : IDisposable
     {
         Audio.Stop();
         Physics.Stop();
+        ClearEntities();
         _store.Dispose();
     }
 }

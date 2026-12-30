@@ -151,7 +151,15 @@ internal sealed partial class StudioInspector : StudioPanel
         else offered.Add(typeof(SplitScreen));
         Offer<DirectionalLight>();
         Offer<LocalLight>();
-        Offer<ParticleEmitter>();
+        offered.Add(typeof(ParticleEmitter));
+        offered.Add(typeof(EntityRenderer));
+        offered.Add(typeof(Toy3D.Gameplay.WaveField));
+        if (nodes.All(n => n.Get<EntityRenderer>() == null && n.Get<Toy3D.Gameplay.WaveField>() == null)) Offer<ParticleEmitter>();
+        if (nodes.All(n => n.Get<ParticleEmitter>() == null))
+        {
+            Offer<EntityRenderer>();
+            Offer<Toy3D.Gameplay.WaveField>();
+        }
         Offer<Spin>();
         Offer<Collider>();
         Offer<RigidBody>();
@@ -260,10 +268,13 @@ internal sealed partial class StudioInspector : StudioPanel
                             world.Add<Collider>(node).Shape = node.Get<MeshFilter>()!.Shape == Primitive.Imported
                                 ? ColliderShape.ConvexHull : ColliderShape.Box;
                     }
-                    if (typeof(T) == typeof(ParticleEmitter))
+                    if (typeof(T) == typeof(ParticleEmitter) || typeof(T) == typeof(EntityRenderer) || typeof(T) == typeof(Toy3D.Gameplay.WaveField))
                     {
                         if (node.Get<MeshFilter>() == null) world.Add<MeshFilter>(node);
-                        if (node.Get<MeshRenderer>() == null) world.Add<MeshRenderer>(node).Material = world.CreateMaterial("Particles");
+                        if (node.Get<MeshRenderer>() == null)
+                            world.Add<MeshRenderer>(node).Material = world.CreateMaterial(typeof(T) == typeof(ParticleEmitter) ? "Particles" : "Instances");
+                        if (typeof(T) == typeof(Toy3D.Gameplay.WaveField) && node.Get<EntityRenderer>() == null)
+                            world.Add<EntityRenderer>(node);
                     }
                     if (typeof(T) == typeof(Vehicle))
                     {

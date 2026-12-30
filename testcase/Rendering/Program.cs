@@ -47,6 +47,12 @@ if (args is ["--relay"] or ["--relay", _])
     return;
 }
 
+if (args is ["--entities"] or ["--entities", _])
+{
+    Measure("Chunk jobs, entity picking and instanced Vulkan draws", () => EntityRenderingCases.Run(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--prism"] or ["--prism", _])
 {
     Measure("Solid mesh collision, interiors and rebuilt fragments", () => SceneRenderingCases.Prism(args.Length == 2 ? args[1] : null));
