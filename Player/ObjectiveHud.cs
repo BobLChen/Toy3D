@@ -10,7 +10,7 @@ internal sealed class ObjectiveHud(SceneWorld world, Multiplayer? session, GameS
     private bool _chinese;
     private SplitLayout _split;
     private readonly UiCanvas _canvas = new();
-    private int _remaining = -1, _slot = -1;
+    private int _remaining = -1, _slot = -1, _inputRevision = -1;
 
     public void AddTo(SceneFrame frame, int width, int height)
     {
@@ -25,8 +25,10 @@ internal sealed class ObjectiveHud(SceneWorld world, Multiplayer? session, GameS
         int remaining = _goals.Count(n => n.IsAlive && n.ActiveInHierarchy);
         var split = frame.ViewCount != 2 ? SplitLayout.Single :
             frame.Viewport(1).X > 0 ? SplitLayout.SideBySide : SplitLayout.Stacked;
-        if (_split != split || remaining != _remaining || _slot != (session?.LocalSlot ?? 0))
+        int revision = (_scene ?? world).Input.Revision;
+        if (_inputRevision != revision || _split != split || remaining != _remaining || _slot != (session?.LocalSlot ?? 0))
         {
+            _inputRevision = revision;
             _split = split;
             _remaining = remaining;
             _slot = session?.LocalSlot ?? 0;
@@ -73,29 +75,32 @@ internal sealed class ObjectiveHud(SceneWorld world, Multiplayer? session, GameS
         c.Label(new(x - 142, 29, 111, 24), coop ? (_chinese ? "分屏  F8" : "SPLIT  F8") :
             session == null ? (_chinese ? "本地" : "LOCAL") : session.Server ? "HOST" : $"PLAYER {_slot}",
             13, t.Text, Face.Mono);
-        float width = coop ? 664 : 366;
-        float left = (x - width) / 2;
-        c.Panel(new(left, y - 62, width, 38), t.Panel, 10);
         var map = current.Input;
-        string keys = map.KeyName("Vertical") + map.KeyName("Horizontal", -1) + map.KeyName("Vertical", -1) + map.KeyName("Horizontal");
-        string hint = $"{keys}  Move     {map.KeyName("Sprint")}  Run     {map.KeyName("Jump")}  Jump";
-        if (_chinese) hint = $"{keys}  移动     {map.KeyName("Sprint")}  加速     {map.KeyName("Jump")}  跳跃";
+        string Hint(int player)
+        {
+            string keys = map.KeyName("Vertical", 1, player) + map.KeyName("Horizontal", -1, player) +
+                map.KeyName("Vertical", -1, player) + map.KeyName("Horizontal", 1, player);
+            if (keys == "↑←↓→") keys = _chinese ? "方向键" : "Arrows";
+            var jump = map.KeyName("Jump", player: player);
+            var sprint = map.KeyName("Sprint", player: player);
+            return _chinese ? $"{keys}  移动    {sprint}  加速    {jump}  跳跃" :
+                $"{keys}  Move    {sprint}  Run    {jump}  Jump";
+        }
+        string first = Hint(1), second = coop ? Hint(2) : "";
+        float size = coop ? 12 : 13;
+        float a = Math.Max(coop ? 332 : 366, c.Measure(first, size, Face.Mono) + 48);
+        float b = coop ? Math.Max(332, c.Measure(second, size, Face.Mono) + 48) : 0;
+        float left = (x - a - b) / 2;
+        c.Panel(new(left, y - 62, a + b, 38), t.Panel, 10);
         if (coop)
         {
             c.Circle(left + 20, y - 43, 5, new(255, 185, 48));
-            c.Label(new(left + 34, y - 56, 294, 26), hint, 12, t.Text, Face.Mono);
-            c.Line(left + 329, y - 53, left + 329, y - 33, t.Edge);
-            c.Circle(left + 348, y - 43, 5, new(60, 239, 224));
-            string second = map.KeyName("Vertical", player: 2) == "Up" ? (_chinese ? "方向键" : "Arrows") :
-                map.KeyName("Vertical", player: 2) + map.KeyName("Horizontal", -1, 2) + map.KeyName("Vertical", -1, 2) + map.KeyName("Horizontal", player: 2);
-            var jump = map.KeyName("Jump", player: 2);
-            if (jump == "ControlRight") jump = "R Ctrl";
-            var sprint = map.KeyName("Sprint", player: 2);
-            string partner = _chinese ? $"{second}  移动    {sprint}  加速    {jump}  跳跃" :
-                $"{second}  Move    {sprint}  Run    {jump}  Jump";
-            c.Label(new(left + 362, y - 56, 296, 26), partner, 12, t.Text, Face.Mono);
+            c.Label(new(left + 34, y - 56, a - 38, 26), first, size, t.Text, Face.Mono);
+            c.Line(left + a, y - 53, left + a, y - 33, t.Edge);
+            c.Circle(left + a + 18, y - 43, 5, new(60, 239, 224));
+            c.Label(new(left + a + 32, y - 56, b - 36, 26), second, size, t.Text, Face.Mono);
         }
-        else c.Label(new(left + 8, y - 56, 350, 26), hint, 13, t.Text, Face.Mono, TextAlign.Center);
+        else c.Label(new(left + 8, y - 56, a - 16, 26), first, size, t.Text, Face.Mono, TextAlign.Center);
     }
 
     public void Dispose() => _canvas.Dispose();

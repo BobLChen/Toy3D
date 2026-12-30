@@ -1,5 +1,6 @@
 using System.Numerics;
 using RuntimeProfiling;
+using Silk.NET.Input;
 using Toy3D;
 using Toy3D.Assets;
 using Toy3D.Rendering;
@@ -150,7 +151,7 @@ internal static class SceneRenderingCases
         using var engine = new Toy3D.Core.EngineHost();
         engine.Add(gameSession);
         DesktopSettings? applied = null;
-        using var menu = new GameMenu(gameSession, engine, v => applied = v, () => { });
+        using var menu = new GameMenu(gameSession, new(world.Input, temp.Root), engine, v => applied = v, () => { });
         engine.Start();
         var player = world.Nodes.Single(n => n.Get<CharacterMotor>() is { PlayerInput: true, InputPlayer: 1 });
         var partner = world.Nodes.Single(n => n.Get<CharacterMotor>() is { PlayerInput: true, InputPlayer: 2 });
@@ -209,9 +210,13 @@ internal static class SceneRenderingCases
         Check(samples.Any(x => Math.Abs(x) > 0.05) && !sound.Playing);
         Draw("pickup");
         Check(frame.LocalLightCount == 3 && player.Get<ParticleEmitter>()!.Live.Length == 32);
-        menu.Toggle();
+        Check(!menu.GamepadButton(1, ButtonName.A));
+        Check(menu.GamepadButton(1, ButtonName.Start));
         Check(menu.Visible && engine.Paused);
         Draw("pause");
+        Check(menu.GamepadButton(1, ButtonName.DPadDown) && menu.Canvas.Focused == "slot/0");
+        Check(menu.GamepadButton(1, ButtonName.DPadUp) && menu.Canvas.Focused == "resume");
+        Check(menu.GamepadButton(1, ButtonName.DPadUp) && menu.Canvas.Focused == "controls");
         void Click(string id)
         {
             Vector2 point = menu.Canvas.BoundsOf(id)!.Value.Center;
@@ -221,9 +226,56 @@ internal static class SceneRenderingCases
             frame.Build(gameSession.World, (float)w / h);
             menu.AddTo(frame, w, h);
         }
+        string Bind(string name) => "bind/" + Array.FindIndex(world.Input.Bindings, b => b.Control == name);
+        Check(menu.GamepadButton(1, ButtonName.A));
+        Draw("controls");
+        Check(menu.Canvas.BoundsOf("device/0").HasValue);
+        Click(Bind("Key.Space"));
+        Check(menu.CaptureControl("Key.F8"));
+        Check(menu.CaptureControl("Key.ControlRight"));
+        Draw("conflict");
+        Click("cancelSwap");
+        Click(Bind("Key.Space"));
+        Check(menu.CaptureControl("Key.ControlRight"));
+        Draw("confirm");
+        Click("swap");
+        Check(world.Input.KeyName("Jump") == "Space");
+        Click(Bind("Key.E"));
+        Check(menu.CaptureControl("Mouse.Right"));
+        Draw("mouse");
+        Click("device/1");
+        Click("player/3");
+        Click(Bind("Pad4.A"));
+        Check(menu.GamepadButton(3, ButtonName.B) && menu.CaptureControl("Pad4.LeftY") &&
+            menu.GamepadButton(4, ButtonName.B));
+        Draw("pad");
+        Click(Bind("Pad4.LeftX"));
+        Check(menu.CaptureControl("Pad4.RightX"));
+        Check(menu.GamepadButton(4, ButtonName.B));
+        Draw("cancelled");
+        Check(menu.Visible && engine.Paused);
+        Click("applyControls");
+        Check(world.Input.KeyName("Jump") == "R Ctrl" && world.Input.KeyName("Jump", player: 2) == "Space");
+        world.Input.Set("Pad4.B", 1);
+        Check(world.Input.Held("Jump", 4) && !world.Input.Held("Jump", 3));
+        world.Input.Reset();
+        menu.Toggle();
+        Draw("remapped");
+        menu.Toggle();
+        Draw("return");
+        Click("controls");
+        Click("defaults");
+        Click("back");
+        Check(world.Input.KeyName("Jump") == "R Ctrl");
         Click("save");
         Check(gameSession.HasSave(1));
         Click("language/1");
+        Click("controls");
+        Draw("controls-zh");
+        Click("player/2");
+        Click("device/1");
+        Draw("pad-zh");
+        Click("back");
         Click("layout/2");
         Click("output");
         Check(menu.Canvas.MenuOpen);
@@ -239,6 +291,7 @@ internal static class SceneRenderingCases
         engine.Tick(0);
         Check(!menu.Visible && !engine.Paused && gameSession.World != world);
         Check(gameSession.World.Audio.PreferredLayout == SpeakerLayout.Surround71);
+        Check(gameSession.World.Input.KeyName("Jump") == "R Ctrl");
         Check(gameSession.World.Find<GameObject>(player.Id)!.World.Translation.Z > 3.5f);
         Check(gameSession.World.Nodes.Count(n => n.Get<Collectible>() != null && n.Active) == 3);
         Draw("restored");
@@ -251,6 +304,13 @@ internal static class SceneRenderingCases
         gameSession.Restart();
         engine.Tick(0);
         Check(gameSession.World.Nodes.Count(n => n.Get<Collectible>() != null && n.Active) == 4);
+        menu.Toggle();
+        Draw("defaults");
+        Click("controls");
+        Click("defaults");
+        Click("applyControls");
+        Check(world.Input.KeyName("Jump") == "Space" && world.Input.KeyName("Jump", player: 2) == "R Ctrl");
+        menu.Toggle();
         Console.WriteLine($"[Relay] {gpu.DeviceName} · {engine.Time.FixedStep} steps · {gameSession.World.Physics.ActorCount} actors");
     }
 

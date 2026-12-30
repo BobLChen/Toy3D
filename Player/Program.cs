@@ -153,6 +153,10 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         if (world != null) foreach (var mat in world.Materials) mat.Keywords = [.. keywords];
     }
     if (project != null) Console.WriteLine($"[Game] {project.Settings.Name} · {world!.Settings.Name}");
+    if (world != null && project != null) world.Input.Load(project);
+    var controls = world?.Settings.GameMenu == true && project != null && documentPath == null
+        ? new ControlProfile(world.Input, GameSession.ProfileDirectory(assets!.Catalog[project.Settings.StartupScene!].Id))
+        : null;
     using var network = mode switch
     {
         "--host" => Multiplayer.Host(world!, endpoint!, invite),
@@ -163,8 +167,7 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     };
     if (network != null) Console.WriteLine($"[Network] {mode} {network.Endpoint} · {(network.Secure ? "TLS invitation" : "trusted LAN")}");
     bool controlled = world?.Nodes.Any(n => n.Get<CharacterMotor>() != null || n.Get<Vehicle>() != null) == true;
-    var game = network == null && project != null && documentPath == null && world!.Settings.GameMenu
-        ? new GameSession(world, assets!, project) : null;
+    var game = network == null && controls != null ? new GameSession(world!, assets!, project!) : null;
     var coast = controlled || game != null ? null : CoastControls.Create(world);
     using var objectives = world?.Nodes.Any(n => n.Get<Collectible>() != null) == true ? new ObjectiveHud(world, network, game) : null;
     var options = WindowOptions.DefaultVulkan;
@@ -199,13 +202,13 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     bool nextVariant = false;
     using var input = window.CreateInput();
     if (panel != null) PanelInput.Connect(panel, input, window);
-    using var menu = game == null || !showUI ? null : new GameMenu(game, engine, settings =>
+    using var menu = game == null || !showUI ? null : new GameMenu(game, controls!, engine, settings =>
     {
         window.WindowState = settings.Fullscreen ? WindowState.Fullscreen : WindowState.Normal;
         if (!settings.Fullscreen) window.Size = new(settings.Width, settings.Height);
         window.FramesPerSecond = settings.FrameLimit;
     }, window.Close);
-    if (menu != null) GameInput.Menu(menu, input, window);
+    if (world != null) GameInput.Connect(world.Input, input, window, menu);
     foreach (var keyboard in input.Keyboards)
     {
         keyboard.KeyDown += (device, key, _) =>
@@ -246,8 +249,6 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     }
     if (world != null)
     {
-        if (project != null) world.Input.Load(project);
-        GameInput.Connect(world.Input, input, window);
         world.Audio.OutputEnabled = true;
         if (game != null) engine.Add(game);
         else engine.Add(new SceneSimulation(world, assets, network));

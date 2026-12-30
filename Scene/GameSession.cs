@@ -41,13 +41,16 @@ public sealed class GameSession : IEngineModule
     public event Action? Changed;
     public event Action<Exception>? LoadFailed;
 
+    public static string ProfileDirectory(Guid startup, string? profileRoot = null) =>
+        ProjectPaths.Resolve(profileRoot ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            $"Toy3D/{startup:N}");
+
     public GameSession(SceneWorld initial, AssetManager assets, ProjectPaths project, string? profileRoot = null)
     {
         _assets = assets;
         _startup = assets.Catalog[project.Settings.StartupScene ?? throw new InvalidDataException("Missing startup scene.")].Id;
         _scene = assets.Catalog[_startup];
-        _folder = ProjectPaths.Resolve(profileRoot ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            $"Toy3D/{_startup:N}");
+        _folder = ProfileDirectory(_startup, profileRoot);
         _initial = World = initial;
         _input = initial.Input;
         _simulation = new(initial, assets);

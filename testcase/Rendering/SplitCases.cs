@@ -124,7 +124,7 @@ internal static class SplitCases
         var session = new GameSession(world, assets, project, temp.Root);
         engine.Add(session);
         using var hud = new ObjectiveHud(world, null, session);
-        using var menu = new GameMenu(session, engine, _ => { }, () => { });
+        using var menu = new GameMenu(session, new(world.Input, temp.Root), engine, _ => { }, () => { });
         engine.Start();
 
         void Draw(string name)

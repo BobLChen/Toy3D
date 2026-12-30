@@ -9,7 +9,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="../../Player/RenderPanel.cs;../../Player/RenderingParameters.cs;../../Player/ImpactDemo.cs;../../Player/ObjectiveHud.cs;../../Player/GameMenu.cs" Link="Player/%(Filename)%(Extension)" />
+    <PackageReference Include="Silk.NET.Input.Common" Version="2.23.0" />
+    <Compile Include="../../Player/ControlProfile.cs;../../Player/RenderPanel.cs;../../Player/RenderingParameters.cs;../../Player/ImpactDemo.cs;../../Player/ObjectiveHud.cs;../../Player/GameMenu*.cs" Link="Player/%(Filename)%(Extension)" />
     <ProjectReference Include="../../UI/Toy3D.UI.csproj" />
     <Compile Include="../Assets/ModelFixture.cs" Link="ModelFixture.cs" />
     <Compile Include="../TestSupport.cs" Link="TestSupport.cs" />

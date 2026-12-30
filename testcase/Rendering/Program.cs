@@ -10,6 +10,12 @@ using Toy3D.Scenes;
 using VulkanMemory;
 using static Tests;
 
+if (args is ["--controls"])
+{
+    Measure("Local overrides, defaults, map upgrades and invalid profiles", ControlProfileCases.Run);
+    return;
+}
+
 if (args is ["--map"] or ["--map", _])
 {
     Measure("Baked material graph and Vulkan readback", () => Map(args.Length == 2 ? args[1] : null));

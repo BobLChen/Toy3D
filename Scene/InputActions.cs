@@ -24,6 +24,7 @@ public sealed class InputActions
     private readonly Dictionary<string, float> _values = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _impulses = [];
     private int _phase = 1;
+    public int Revision { get; private set; }
     public Vector2 Pointer { get; set; }
     private Dictionary<string, State> Actions(int player) => player is >= 1 and <= MaxPlayers
         ? _players[player - 1] : throw new ArgumentOutOfRangeException(nameof(player));
@@ -36,8 +37,20 @@ public sealed class InputActions
     {
         if (Actions(player).TryGetValue(action, out var state))
             foreach (var b in state.Bindings)
-                if (b.Control.StartsWith("Key.", StringComparison.OrdinalIgnoreCase) && b.Scale * sign > 0)
-                    return b.Control[4..] switch { "ShiftLeft" => "L Shift", "ShiftRight" => "R Shift", var key => key };
+                if (b.Scale * sign > 0)
+                {
+                    if (b.Control.StartsWith("Key.", StringComparison.OrdinalIgnoreCase))
+                        return b.Control[4..] switch
+                        {
+                            "ShiftLeft" => "L Shift", "ShiftRight" => "R Shift",
+                            "ControlLeft" => "L Ctrl", "ControlRight" => "R Ctrl",
+                            "Left" => "←", "Right" => "→", "Up" => "↑", "Down" => "↓",
+                            var key when key.StartsWith("Number", StringComparison.Ordinal) => key[6..],
+                            var key => key,
+                        };
+                    if (b.Control.StartsWith("Mouse.", StringComparison.OrdinalIgnoreCase))
+                        return b.Control[6..] switch { "Left" => "LMB", "Right" => "RMB", "Middle" => "MMB", var key => key };
+                }
         return "–";
     }
 
@@ -78,6 +91,7 @@ public sealed class InputActions
                 !float.IsFinite(b.Scale) || MathF.Abs(b.Scale) > 1000)
                 throw new InvalidDataException("Invalid action binding.");
         Reset();
+        Revision++;
         _states.Clear();
         foreach (var actions in _players) actions.Clear();
         _values.Clear();

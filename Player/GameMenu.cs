@@ -4,7 +4,7 @@ using Toy3D.Rendering;
 using Toy3D.Scenes;
 using Toy3D.UI;
 
-internal sealed class GameMenu : IDisposable
+internal sealed partial class GameMenu : IDisposable
 {
     private readonly GameSession _game;
     private readonly EngineHost _host;
@@ -25,9 +25,10 @@ internal sealed class GameMenu : IDisposable
     private static readonly int[] Caps = [30, 60, 90, 120, 144, 165, 240];
     private static readonly string[] Rates = Caps.Select(i => $"{i} FPS").ToArray();
 
-    public GameMenu(GameSession game, EngineHost host, Action<DesktopSettings> apply, Action exit)
+    public GameMenu(GameSession game, ControlProfile profile, EngineHost host, Action<DesktopSettings> apply, Action exit)
     {
         _game = game;
+        _profile = profile;
         _draft = game.Settings;
         _host = host;
         _apply = apply;
@@ -42,6 +43,12 @@ internal sealed class GameMenu : IDisposable
     public void Toggle()
     {
         if (Visible && Canvas.MenuOpen) { Canvas.Key(UiKey.Escape); return; }
+        if (_bindings != null)
+        {
+            if (_listening >= 0) CancelBinding();
+            else CloseControls();
+            return;
+        }
         if (Visible) { Resume(); return; }
         _status = "";
         _confirm = false;
@@ -56,7 +63,7 @@ internal sealed class GameMenu : IDisposable
 
     private void Resume()
     {
-        Canvas.Blur(false);
+        CloseControls();
         _host.Paused = false;
         _game.World.Audio.SetPaused(false);
         _game.World.Input.Reset();
@@ -98,6 +105,7 @@ internal sealed class GameMenu : IDisposable
         c.Shadow(panel, new(0, 0, 0, 110), 17, 23, new(0, 12));
         c.Panel(panel, t.Panel, 17);
         x += 25;
+        if (_bindings != null) { DrawControls(c, x, y, _bindings); return; }
         Box Row(float top, float h = 32) => new(x, y + top, 390, h);
         c.Label(Row(18, 36), _game.World.Settings.Name, 23, t.Text, Face.Strong);
         c.Label(Row(20).End(114), Text("PAUSED", "已暂停"), 13, t.Accent, Face.Mono, TextAlign.Right);
@@ -153,8 +161,9 @@ internal sealed class GameMenu : IDisposable
             _status = Text("Settings saved", "设置已保存");
         }));
         c.Line(x, y + 529, x + 390, y + 529, t.Edge);
-        c.Button("exit", Row(546, 34).Left(120), Text("Exit", "退出"), _exit, flat: true);
-        c.Button("resume", Row(546, 34).End(238), Text("Resume     Esc", "继续游戏     Esc"), Resume, true);
+        c.Button("exit", Row(546, 34).Left(78), Text("Exit", "退出"), _exit, flat: true);
+        c.Button("controls", new(x + 88, y + 546, 126, 34), Text("Controls", "操作设置"), OpenControls);
+        c.Button("resume", Row(546, 34).End(166), Text("Resume     Esc", "继续游戏     Esc"), Resume, true);
     }
 
     public void Dispose()
