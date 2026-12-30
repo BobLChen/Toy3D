@@ -1,0 +1,67 @@
+using Microsoft.Win32.SafeHandles;
+using System.Numerics;
+using System.Runtime.InteropServices;
+
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+
+namespace Toy3D.Scenes;
+
+// The module owns all actor handles. No SDK handles or callback delegates enter scene files.
+internal static class PhysX
+{
+    private const string Library = "Toy3D.PhysX";
+    internal const uint Version = 0x05090100;
+    internal enum Motion { Static, Dynamic, Kinematic }
+    [Flags] internal enum Options { None = 0, Trigger = 1, DisableGravity = 2, Continuous = 4 }
+    [Flags] internal enum Notification { Enter = 1, Trigger = 2 }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal readonly record struct Pose(Vector3 Position, Quaternion Rotation);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal readonly record struct State(Pose Pose, Vector3 Linear, Vector3 Angular);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Forces
+    {
+        public Vector3 Force, Torque, Impulse, AngularImpulse;
+        public readonly bool Any => Force != default || Torque != default || Impulse != default || AngularImpulse != default;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal readonly record struct Definition(Vector3 Center, Vector3 Dimensions, float StaticFriction, float DynamicFriction,
+        float Restitution, float Mass, float LinearDamping, float AngularDamping, ColliderShape Shape, Motion Motion,
+        Options Flags, uint Layer, int Mask);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal readonly record struct Contact(uint First, uint Second, Notification Flags, Vector3 Point, Vector3 Normal);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal readonly record struct Hit(uint Id, float Distance, Vector3 Point, Vector3 Normal);
+
+    internal sealed class World : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        public World() : base(true) { }
+        protected override bool ReleaseHandle()
+        {
+            pxDestroy(handle);
+            return true;
+        }
+    }
+
+    [DllImport(Library)] internal static extern uint pxVersion();
+    [DllImport(Library)] internal static extern World pxCreate(in Vector3 gravity);
+    [DllImport(Library)] private static extern void pxDestroy(nint world);
+    [DllImport(Library)] internal static extern void pxGravity(World world, in Vector3 gravity);
+    [DllImport(Library)] internal static extern nint pxAdd(World world, uint id, in Definition definition, in State state);
+    [DllImport(Library)] internal static extern void pxRemove(nint actor);
+    [DllImport(Library)] internal static extern void pxMove(nint actor, in Pose pose, Motion motion);
+    [DllImport(Library)] internal static extern void pxWake(nint actor);
+    [DllImport(Library)] internal static extern void pxVelocity(nint actor, in State state);
+    [DllImport(Library)] internal static extern void pxApply(nint actor, in Forces forces);
+    [DllImport(Library)] internal static extern int pxStep(World world, float seconds);
+    [DllImport(Library)] internal static extern int pxRead(nint actor, out State state);
+    [DllImport(Library)] internal static extern void pxEvent(World world, int index, out Contact contact);
+    [DllImport(Library)] internal static extern int pxRaycast(World world, in Vector3 origin, in Vector3 direction,
+        float distance, int mask, out Hit hit);
+}

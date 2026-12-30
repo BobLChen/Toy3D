@@ -108,6 +108,8 @@ internal sealed partial class StudioInspector : StudioPanel
         Offer<Camera>();
         Offer<DirectionalLight>();
         Offer<Spin>();
+        Offer<Collider>();
+        Offer<RigidBody>();
         if (nodes.Length == 1)
         {
             Offer<Coast>();
@@ -149,7 +151,20 @@ internal sealed partial class StudioInspector : StudioPanel
             items.Add(Item(Words(typeof(T).Name), () => Studio.Edit(world =>
             {
                 foreach (var node in nodes)
-                    if (node.Get<T>() == null) world.Add<T>(node);
+                {
+                    if (node.Get<T>() != null) continue;
+                    if ((typeof(T) == typeof(Collider) || typeof(T) == typeof(RigidBody)) && node.Get<Collider>() == null)
+                    {
+                        var collider = world.Add<Collider>(node);
+                        if (node.Get<MeshFilter>()?.Shape == Primitive.Sphere) collider.Shape = ColliderShape.Sphere;
+                        if (node.Get<MeshFilter>()?.Shape == Primitive.Plane)
+                        {
+                            collider.Size = new(1, 0.1f, 1);
+                            collider.Center = new(0, -0.05f, 0);
+                        }
+                    }
+                    if (typeof(T) != typeof(Collider)) world.Add<T>(node);
+                }
             })));
         }
     }
@@ -162,6 +177,13 @@ internal sealed partial class StudioInspector : StudioPanel
             if (instance is Transform && property.Name == "Enabled" || property.Name == "Keywords") continue;
             if (instance is Coast && targets.Length == 1 && property.Name is "MeshShading" or "VariableRate" or "OcclusionCulling" or "Foliage" or "Grass" or "UsePvs") continue;
             if (instance is MeshFilter { Shape: not Primitive.Imported } && property.Name is "Mesh" or "Submesh") continue;
+            if (instance is Collider c && targets.Length == 1 && property.Name switch
+            {
+                nameof(Collider.Size) => c.Shape != ColliderShape.Box,
+                nameof(Collider.Radius) => c.Shape == ColliderShape.Box,
+                nameof(Collider.Height) => c.Shape != ColliderShape.Capsule,
+                _ => false,
+            }) continue;
             var value = property.GetValue(instance);
             var title = property.Name switch
             {

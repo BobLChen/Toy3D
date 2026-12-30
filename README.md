@@ -11,9 +11,15 @@ Toy3D 使用 C#、.NET 11 CoreCLR 和 Silk.NET 2.23.0 渲染 Vulkan 1.4 三维�
 | [Toy3D](Toy3D.csproj) | `dotnet run -c Release` | 海岬灯塔与[渲染控制面板](UI/README.md)，通过 Silk.NET 窗口和 Vulkan 交换链呈现 |
 | [Toy3D.Editor](Editor/Toy3D.Editor.csproj) | `dotnet run --project Editor/Toy3D.Editor.csproj -c Release` | Avalonia 桌面窗口，Scene 显示 Runtime 的离屏渲染结果 |
 
+Player 和 Editor 的场景模块会构建 [NVIDIA PhysX 5.9.1](Examples/Physics/README.md)。Windows x64 安装 Visual Studio 的 C++ 桌面开发工具和 CMake 工具，确保有 CMake 3.24 以上版本和 Ninja。首次构建需要联网获取校验过的 SDK 源码，后续复用 `Scene/obj/physx`。
+
 构建 Editor 和 AssetBuilder 还需要 C11 编译器来编译随仓库提供的 ufbx。Windows 可安装 Visual Studio 的 C++ 桌面开发工具或 clang。详见[资源导入要求](Assets/README.md)。
 
 Runtime 类库不依赖窗口框架。Player 可以独立构建和运行，无需安装或启动 Editor。两条路径都需要支持 `dynamicRendering`、`synchronization2`、`maintenance5`、`maintenance6` 和 `shaderDemoteToHelperInvocation`。Player 还需要 `VK_KHR_swapchain`。
+
+### PhysX 刚体碰撞
+
+在 Visual Studio 选择 **Toy3D (PhysX)** 或 **Toy3D.Editor (PhysX)**。运行 `dotnet run -c Release -- --physics` 可观察球撞击 25 个方块。**R** 重播，**空格** 暂停或继续，**.** 单步。Editor 中使用 **Add component → Rigid Body** 给选中的物体添加刚体和碰撞体。详见[场景示例、脚本接口与实机图](Examples/Physics/README.md)。
 
 ### 光追场景
 

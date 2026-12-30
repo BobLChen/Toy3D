@@ -10,6 +10,12 @@ using Toy3D.Scenes;
 using VulkanMemory;
 using static Tests;
 
+if (args is ["--physics"] or ["--physics", _])
+{
+    Measure("PhysX impact and Vulkan transform sync", () => SceneRenderingCases.Physics(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--ui"] or ["--ui", _])
 {
     Measure("UI widgets and input", UiCases.Widgets);

@@ -22,6 +22,8 @@ public sealed class SceneSchema
         Types.Register<Camera>();
         Types.Register<DirectionalLight>();
         Types.Register<Spin>();
+        Types.Register<Collider>();
+        Types.Register<RigidBody>();
         Types.Register<Coast>();
         Types.Register<SunAndSky>();
         Types.Register<CoastLighting>();
@@ -52,6 +54,7 @@ public sealed class SceneSettings : EngineObject
 {
     [EngineProperty] public Vector4 Background { get; set; } = new(0.035f, 0.047f, 0.07f, 1);
     [EngineProperty] public Camera? MainCamera { get; set; }
+    [EngineProperty] public Vector3 Gravity { get; set; } = new(0, -9.81f, 0);
     [EngineProperty] public bool PathTracing { get; set; }
     [EngineProperty(Minimum = 1, Maximum = 24)] public int MaxBounces { get; set; } = 8;
     [EngineProperty] public TraceView TraceView { get; set; }
@@ -68,6 +71,7 @@ public sealed class SceneWorld : IDisposable
     private readonly List<GameObject> _nodes = [];
     public SceneSchema Schema { get; }
     public SceneSettings Settings { get; }
+    public PhysicsWorld Physics { get; } = new();
     public IReadOnlyList<GameObject> Nodes => _nodes;
     public IEnumerable<Material> Materials => _store.Objects.OfType<Material>();
 
@@ -99,6 +103,7 @@ public sealed class SceneWorld : IDisposable
     {
         CheckParent(parent);
         var node = _store.Create<GameObject>(name);
+        node.Scene = this;
         node.Parent = parent;
         Add<Transform>(node);
         _nodes.Add(node);
@@ -122,17 +127,29 @@ public sealed class SceneWorld : IDisposable
         var type = Schema.Types.Get<T>();
         if (node.Get<T>() != null) throw new InvalidOperationException($"Duplicate {type.Name}.");
         var part = _store.Create<T>(type.Name);
-        node.Bind(part);
+        Bind(node, part);
         return part;
+    }
+
+    private void Bind(GameObject node, Component part)
+    {
+        node.Bind(part);
+        if (part is Collider collider) Physics.Register(collider);
+    }
+
+    private void Destroy(Component component)
+    {
+        if (component == Settings.MainCamera) Settings.MainCamera = null;
+        if (component is Collider collider) Physics.Unregister(collider);
+        _store.Destroy(component);
     }
 
     public void Remove(Component component)
     {
         Require(component);
         if (component is Transform) throw new InvalidOperationException("Every GameObject needs a transform.");
-        if (component == Settings.MainCamera) Settings.MainCamera = null;
         component.Node.Unbind(component);
-        _store.Destroy(component);
+        Destroy(component);
     }
 
     public void Delete(GameObject root)
@@ -141,11 +158,7 @@ public sealed class SceneWorld : IDisposable
         var removed = Subtree(root);
         foreach (var node in removed.AsEnumerable().Reverse())
         {
-            foreach (var component in node.Components)
-            {
-                if (component == Settings.MainCamera) Settings.MainCamera = null;
-                _store.Destroy(component);
-            }
+            foreach (var component in node.Components) Destroy(component);
             _store.Destroy(node);
         }
         _nodes.RemoveAll(node => !node.IsAlive);
@@ -255,8 +268,8 @@ public sealed class SceneWorld : IDisposable
         {
             switch (item)
             {
-                case GameObject node: _nodes.Add(node); break;
-                case Component part when part.Node != null: part.Node.Bind(part); break;
+                case GameObject node: node.Scene = this; _nodes.Add(node); break;
+                case Component part when part.Node != null: Bind(part.Node, part); break;
                 case Material or SceneSettings: break;
                 default: throw new InvalidDataException("Invalid scene entry.");
             }
@@ -299,6 +312,8 @@ public sealed class SceneWorld : IDisposable
             Depth(node);
             if (node.Transform == null) throw new InvalidDataException("Missing transform.");
             _ = node.Transform.Local.Matrix;
+            node.Get<Collider>()?.Validate();
+            node.Get<RigidBody>()?.Validate();
             if (node.Get<Camera>() is { } camera && camera.Near >= camera.Far)
                 throw new InvalidDataException("Expected camera near < far.");
             if (node.Get<MeshRenderer>()?.Material is { } material) Require(material);
@@ -354,5 +369,9 @@ public sealed class SceneWorld : IDisposable
         return scene;
     }
 
-    public void Dispose() => _store.Dispose();
+    public void Dispose()
+    {
+        Physics.Stop();
+        _store.Dispose();
+    }
 }

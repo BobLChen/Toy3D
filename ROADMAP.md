@@ -12,8 +12,9 @@
 | 6. 模型和纹理 | glTF、图像导入、UV、采样器、Mip、上传、贴图绑定、多个物体共享资源 |
 | 7. 编辑器 | 新建打开工程与配置、资源目录和依赖、层级拖放、选择与多选、反射检查器、撤销重做、相机与拾取、Gizmo 和坐标切换、游戏视图、材质编辑、播放与还原 |
 | 8. 渲染优化 | 队列排序、剔除批处理、管线缓存与异步预热、Render Graph、资源状态与复用、多帧并行、GPU 时间戳和内存分析 |
+| 9. 刚体物理 | [NVIDIA PhysX](Examples/Physics/README.md)、固定步长、碰撞体、动力学与运动学、触发器、射线查询、编辑和播放隔离 |
 
-渲染、地形、粒子和光线追踪的后续工作见[渲染功能实施与验收](Runtime/Rendering/PLAN.md)。物理、骨骼动画、音频和大规模 ECS 属于后续计划。每个阶段的可复现检查统一收录在 [testcase](testcase/README.md)。
+渲染、地形、粒子和光线追踪的后续工作见[渲染功能实施与验收](Runtime/Rendering/PLAN.md)。骨骼动画、音频和大规模 ECS 属于后续计划。每个阶段的可复现检查统一收录在 [testcase](testcase/README.md)。
 
 ## 验收入口
 
@@ -22,6 +23,7 @@
 - 阶段 4 使用 [Scene](testcase/Scene)，包含脚本、分层、预制体和可撤销编辑。
 - 阶段 5 与 8 使用 [Rendering](testcase/Rendering)，包含批处理、剔除、深度、glTF 子网格和 GPU 读回。显存与着色器分别由 [BufferMemory](testcase/BufferMemory) 和 [Shaders](testcase/Shaders) 回归。
 - 阶段 7 和第一里程碑使用 [Editor 实际窗口测试](testcase/Editor/SceneSmokeTest.cs) 与独立 Player。重现步骤见 [测试说明](testcase/README.md) 与 [操作指南](Editor/Studio/README.md)。
+- 阶段 9 使用 [Physics](testcase/Physics)、[Vulkan 撞击场景读回](testcase/Rendering/SceneRenderingCases.cs) 和 [Editor 播放测试](testcase/Editor/SceneSmokeTest.cs)。
 
 ## 空间约定
 

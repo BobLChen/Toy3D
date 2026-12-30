@@ -1,0 +1,6 @@
+{
+  "Name": "PhysX Impact",
+  "StartupScene": "Impact.toy3d",
+  "Version": 1,
+  "CacheMB": 64
+}

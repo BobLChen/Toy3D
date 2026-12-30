@@ -21,6 +21,8 @@
     <None Include="Properties/launchSettings.json" />
     <None Include="Examples/Headland/Assets/Headland.toy3d" Link="resources/Headland.toy3d"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="Examples/Physics/Assets/Impact.toy3d" Link="resources/Impact.toy3d"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="UI/Toy3D.UI.csproj" />
     <ProjectReference Include="Runtime/Toy3D.Runtime.csproj" />
     <PackageReference Include="Silk.NET.Input" Version="$(SilkNetVersion)" />

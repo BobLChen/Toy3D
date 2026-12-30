@@ -11,6 +11,7 @@ public sealed class GameObject : EngineObject
 {
     private readonly List<Component> _components = [];
     public IReadOnlyList<Component> Components => _components;
+    public SceneWorld Scene { get; internal set; } = null!;
     public Transform Transform { get; private set; } = null!;
     [EngineProperty(Hidden = true, ReadOnly = true)] public GameObject? Parent { get; internal set; }
     [EngineProperty] public bool Active { get; set; } = true;

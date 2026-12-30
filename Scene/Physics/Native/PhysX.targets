@@ -1,0 +1,24 @@
+<Project>
+  <PropertyGroup>
+    <PhysXDir>$(BaseIntermediateOutputPath)physx/</PhysXDir>
+    <PhysXLibrary Condition="$([MSBuild]::IsOSPlatform('Windows'))">Toy3D.PhysX.dll</PhysXLibrary>
+    <PhysXLibrary Condition="$([MSBuild]::IsOSPlatform('Linux'))">libToy3D.PhysX.so</PhysXLibrary>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(PhysXLibrary)' != ''">
+    <None Include="$(PhysXDir)$(PhysXLibrary)" Link="$(PhysXLibrary)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(PhysXDir)PhysX-LICENSE.txt;$(PhysXDir)NVIDIA-LICENSE.txt" Link="ThirdParty/%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="BuildPhysX" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true' and '$(PhysXLibrary)' != ''"
+          Inputs="Physics/Native/Bridge.cpp;Physics/Native/CMakeLists.txt;Physics/Native/Build.cmd;$(MSBuildThisFileFullPath)"
+          Outputs="$(PhysXDir)$(PhysXLibrary);$(PhysXDir)PhysX-LICENSE.txt;$(PhysXDir)NVIDIA-LICENSE.txt">
+    <MakeDir Directories="$(PhysXDir)" />
+    <Exec Condition="$([MSBuild]::IsOSPlatform('Windows'))" WorkingDirectory="$(PhysXDir)"
+          Command="&quot;$(MSBuildProjectDirectory)\Physics\Native\Build.cmd&quot;" />
+    <Exec Condition="$([MSBuild]::IsOSPlatform('Linux'))"
+          Command="cmake -G Ninja -S Physics/Native -B &quot;$(PhysXDir)&quot; -DCMAKE_BUILD_TYPE=release &amp;&amp; cmake --build &quot;$(PhysXDir)&quot; --target Toy3D.PhysX --parallel 12" />
+    <Touch Files="$(PhysXDir)$(PhysXLibrary);$(PhysXDir)PhysX-LICENSE.txt;$(PhysXDir)NVIDIA-LICENSE.txt" />
+  </Target>
+</Project>

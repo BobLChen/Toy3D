@@ -6,6 +6,8 @@
 
 [EditorTools](EditorTools/EditorToolSmokeTest.cs) 使用真实的 Editor 窗口和临时脚本目录，检查从菜单新建 C# 工具、更新按钮及回调、修改子目录中的辅助类、错误恢复、保留输入值、浮动、重新停靠和删除。运行 `dotnet run --project Editor -c Debug -- --smoke-test --tools`，需要 Vulkan 1.4 设备。
 
+[Physics](Physics/Program.cs) 用 `dotnet run --project testcase/Physics -c Release` 在 CPU 上运行真实 PhysX。检查刚体与碰撞体、运动学目标、连续碰撞、过滤与触发器、射线、脚本和层级、多个场景的生命周期，以及 128 个刚体连续模拟 600 步。用 `dotnet run --project testcase/Rendering -c Debug -- --physics` 验证撞击、重播、变换同步和 Vulkan 像素，末尾可追加新的空目录保存三张实机图。用 `dotnet run --project Editor -c Release -- --project (Resolve-Path Examples/Physics).Path --smoke-test` 检查 Inspector 添加组件、撤销、暂停、单步和还原。
+
 [Rendering](Rendering/Program.cs) 用 `dotnet run --project testcase/Rendering -c Debug` 检查渲染图、1,001 个对象的剔除和批处理、三角面拾取、Vulkan 浮点目标的像素、深度、纹理热更新、分配算法切换、变体预热与资源回收。[MeshStreamingCases](Rendering/MeshStreamingCases.cs) 用带外部材质的双子网格 glTF 验证按需预取、冻结、负坐标、快速折返、目录刷新、错误资源隔离和 24 份贴图的并发加载与回收。加 `-- --cpu` 只执行 CPU 检查。窗口缩放测试使用 `dotnet run -c Debug -- --demo --profile-frames 60 --exercise`。
 
 [UiCases](Rendering/UiCases.cs) 用 `dotnet run --project testcase/Rendering -c Debug -- --ui` 测试 UI 控件、光标和焦点、裁剪、缩放、世界空间投影与深度拾取。逐项点击 84 个开关和对应诊断按钮，核对场景、相机与 Vulkan 渲染状态，再修改并恢复灯塔场景的 95 个参数控件。[UiGpuCases](Rendering/UiGpuCases.cs) 覆盖 32 位索引、字体图集增量上传、图元像素、嵌套遮罩、透明合批顺序和四种分配算法切换。用 Release 构建测量静止面板 32 帧的 GPU 耗时和悬停上传量。末尾可追加一个新目录，保存 `ui-primitives.png`、`headland-ui.png` 和 `headland-world.png`。用 `dotnet run -c Release -- --showcase --profile-frames 60 --exercise` 检查 Player 在交换链重建后继续呈现。

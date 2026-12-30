@@ -24,8 +24,8 @@ internal sealed class CoastControls
         _sky = Find<SunAndSky>(scene);
         _film = Find<CoastFilm>(scene);
         _lighting = Find<CoastLighting>(scene);
-        Console.WriteLine("Headland · WASD/QE fly · arrows look · Home reset · F5 weather · F6 time · F7 shadows · " +
-            "F8 AO · G ray GI · F9 debug · F10 upscale · F11 frame generation · F12 pause");
+        Console.WriteLine($"{scene.Settings.Name} · WASD/QE fly · arrows look · Home reset · F5 weather · F6 time · F7 shadows · " +
+            "F8 AO · G ray GI · F9 debug · F10 upscale · F11 frame generation · F12 pause environment");
     }
 
     private static T? Find<T>(SceneWorld scene) where T : Component =>
@@ -61,7 +61,7 @@ internal sealed class CoastControls
         if (key == Key.F7 && _lighting != null) RenderingParameters.EnableSelection(_world, _lighting.Shadows);
         if (key == Key.F8 && _lighting != null) RenderingParameters.EnableSelection(_world, _lighting.Occlusion);
         if (key == Key.F10 && _film != null) RenderingParameters.EnableSelection(_world, _film.Reconstruction);
-        Console.WriteLine($"[Headland] {_sky?.Weather} at {_sky?.Hour:F2} · {_lighting?.Shadows} · {_lighting?.Occlusion} · Ray GI={_lighting?.RayGI} · " +
+        Console.WriteLine($"[{_world.Node.Scene.Settings.Name}] {_sky?.Weather} at {_sky?.Hour:F2} · {_lighting?.Shadows} · {_lighting?.Occlusion} · Ray GI={_lighting?.RayGI} · " +
             $"{_world.View} · requested {_film?.Reconstruction} · frame generation={_film?.FrameGeneration} · animate={_world.Animate}");
 
         return true;

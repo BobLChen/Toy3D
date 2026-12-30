@@ -17,6 +17,7 @@
     <Project Path="testcase/BufferMemory/BufferMemory.csproj" />
     <Project Path="testcase/Core/Toy3D.CoreTests.csproj" />
     <Project Path="testcase/HotReload/HotReload.csproj" />
+    <Project Path="testcase/Physics/Toy3D.PhysicsTests.csproj" />
     <Project Path="testcase/Rendering/Toy3D.RenderingTests.csproj" />
     <Project Path="testcase/Scene/Toy3D.SceneTests.csproj" />
     <Project Path="testcase/Shaders/Toy3D.ShaderTests.csproj" />

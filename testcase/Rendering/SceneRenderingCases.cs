@@ -10,6 +10,58 @@ using F = Toy3D.Scenes.RenderFeature;
 
 internal static class SceneRenderingCases
 {
+    public static void Physics(string? directory)
+    {
+        const int w = 1280, h = 720;
+        using var world = SceneWorld.Load("Examples/Physics/Assets/Impact.toy3d");
+        using var assets = new AssetManager();
+        using var frame = new SceneFrame(assets);
+        using var gpu = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
+        using var target = new FloatRenderTarget(gpu, w, h);
+        using var engine = new Toy3D.Core.EngineHost();
+        var blocks = world.Nodes.Where(n => n.Get<RigidBody>() != null && n.Get<Collider>()?.Shape == ColliderShape.Box)
+            .ToDictionary(n => n, n => n.Transform.Position);
+        var ball = world.Nodes.Single(n => n.Name == "Striker");
+        using var demo = new ImpactDemo(world, engine);
+        var start = ball.Transform.Position;
+        engine.Add(new SceneSimulation(world));
+        engine.Start();
+        Check(world.Physics.ActorCount == 27 && blocks.Count == 25);
+        Vector4[] Draw(string name)
+        {
+            frame.Build(world, (float)w / h);
+            demo.AddTo(frame, w, h);
+            var pixels = target.DrawScene(frame, 4).ToArray();
+            Check(pixels.All(p => float.IsFinite(p.LengthSquared()) && p.W == 1));
+            if (directory != null) VisibilityCases.Save(directory, name, pixels, w, h);
+            return pixels;
+        }
+        var before = Draw("ready");
+        demo.TogglePause();
+        engine.Tick(1);
+        Check(world.Physics.Steps == 0 && ball.Transform.Position == start);
+        demo.Step();
+        Check(world.Physics.Steps == 1 && ball.Transform.Position != start);
+        demo.TogglePause();
+        const int impactStep = 38;
+        for (int i = 1; i < impactStep; i++) engine.Tick(1.0 / 60);
+        var after = Draw("impact");
+        Check(demo.Hits > 0 && ball.Transform.Position.Z < 2);
+        int moving = blocks.Count(p => Vector3.Distance(p.Key.Transform.Position, p.Value) > 0.1f);
+        int changed = 0;
+        for (int i = 0; i < after.Length; i++)
+            if (Vector4.DistanceSquared(before[i], after[i]) > 0.02f) changed++;
+        Console.WriteLine($"[Physics] {gpu.DeviceName} · {demo.Hits} ball contacts · {moving} moved blocks · {changed} changed pixels");
+        Check(moving >= 8 && changed > w * h / 40);
+        for (int i = impactStep; i < 240; i++) engine.Tick(1.0 / 60);
+        Check(blocks.All(p => p.Key.Transform.Position.Y > 0.2f));
+        Draw("settled");
+        demo.Replay();
+        Check(demo.Hits == 0 && ball.Transform.Position == start && blocks.All(p => p.Key.Transform.Position == p.Value));
+        for (int i = 0; i < impactStep; i++) engine.Tick(1.0 / 60);
+        Check(demo.Hits > 0 && ball.Transform.Position.Z < 2);
+    }
+
     public static void RoundTrip()
     {
         using var scene = new SceneWorld();

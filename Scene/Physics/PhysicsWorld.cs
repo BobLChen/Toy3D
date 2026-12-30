@@ -1,0 +1,300 @@
+using System.Numerics;
+using Toy3D.Core;
+using Toy3D.Core.Geometry;
+using static Toy3D.Scenes.PhysX;
+
+namespace Toy3D.Scenes;
+
+/// <summary>One fixed-step simulation per playing scene. Queries see the last completed step.</summary>
+public sealed class PhysicsWorld
+{
+    private sealed class Actor(uint id, nint handle, Collider collider, RigidBody? body, Definition definition, State state)
+    {
+        public readonly uint Id = id;
+        public readonly nint Handle = handle;
+        public readonly Collider Collider = collider;
+        public readonly RigidBody? Body = body;
+        public readonly Definition Definition = definition;
+        public State Last = state;
+        public int Depth;
+    }
+
+    private readonly record struct Notice(Collider A, Collider B, bool Enter, bool Trigger, Vector3 Point, Vector3 Normal);
+
+    private readonly List<Collider> _sources = [];
+    private readonly Dictionary<Collider, Actor> _actors = [];
+    private readonly Dictionary<uint, Actor> _byId = [];
+    private readonly List<Actor> _dynamic = [];
+    private readonly Dictionary<(uint A, uint B), bool> _touching = [];
+    private readonly List<Notice> _notices = [];
+    private World? _native;
+    private EngineHost? _engine;
+    private Vector3 _gravity;
+    private uint _sequence;
+    private int _thread;
+    private bool _sort;
+    public int ActorCount => _actors.Count;
+    public bool Loaded => _native != null;
+    public long Steps { get; private set; }
+
+    internal PhysicsWorld() { }
+    internal void Register(Collider collider) => _sources.Add(collider);
+    internal void Unregister(Collider collider) => _sources.Remove(collider);
+
+    internal void Start(EngineHost engine, Vector3 gravity)
+    {
+        if (_engine != null) throw new InvalidOperationException("This scene is already playing.");
+        _engine = engine;
+        _thread = Environment.CurrentManagedThreadId;
+        Steps = 0;
+        try { Synchronize(gravity, false); }
+        catch { Stop(); throw; }
+    }
+
+    internal void Stop()
+    {
+        if (_engine == null) return;
+        CheckThread();
+        foreach (var actor in _actors.Values) actor.Body?.ResetSimulation();
+        _actors.Clear();
+        _byId.Clear();
+        _dynamic.Clear();
+        _touching.Clear();
+        _notices.Clear();
+        _native?.Dispose();
+        _native = null;
+        _engine = null;
+        _sequence = 0;
+    }
+
+    private void CheckThread()
+    {
+        if (_thread != Environment.CurrentManagedThreadId)
+            throw new InvalidOperationException("Access physics on the engine thread.");
+    }
+
+    private void Load(Vector3 gravity)
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux() || !Environment.Is64BitProcess)
+            throw new PlatformNotSupportedException("Toy3D PhysX requires a 64-bit Windows or Linux process.");
+        if (pxVersion() != PhysX.Version) throw new InvalidOperationException("Unexpected Toy3D.PhysX SDK version.");
+        _native = pxCreate(gravity);
+        if (_native.IsInvalid) throw new InvalidOperationException("Could not create the PhysX scene.");
+        _gravity = gravity;
+        _engine!.Log(LogSeverity.Info, "Physics", "NVIDIA PhysX 5.9.1 · CPU rigid bodies");
+    }
+
+    public bool Raycast(Vector3 origin, Vector3 direction, float distance, out RaycastHit hit, int layerMask = -1)
+    {
+        hit = default;
+        if (!float.IsFinite(origin.LengthSquared())) throw new ArgumentOutOfRangeException(nameof(origin));
+        float length = direction.Length();
+        if (!float.IsFinite(length) || length < 1e-10f) throw new ArgumentOutOfRangeException(nameof(direction));
+        if (!float.IsFinite(distance) || distance <= 0) throw new ArgumentOutOfRangeException(nameof(distance));
+        if (_native == null || layerMask == 0) return false;
+        CheckThread();
+        if (pxRaycast(_native, origin, direction / length, distance, layerMask, out var result) == 0 ||
+            !_byId.TryGetValue(result.Id, out var actor) || !Available(actor.Collider)) return false;
+        hit = new(actor.Collider, result.Distance, result.Point, result.Normal);
+        return true;
+    }
+
+    internal void Step(double seconds, Vector3 gravity)
+    {
+        if (_sources.Count == 0 && _native == null) return;
+        CheckThread();
+        float dt = (float)seconds;
+        if (!(dt > 0 && float.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(seconds));
+        Synchronize(gravity, true);
+        if (_native != null)
+        {
+            int count = pxStep(_native, dt);
+            if (count < 0) throw new InvalidOperationException("PhysX simulation or event collection failed.");
+            Steps++;
+            if (_sort)
+            {
+                // Parents must be written first even if a child was registered before its parent.
+                _dynamic.Sort(static (a, b) => a.Depth.CompareTo(b.Depth));
+                _sort = false;
+            }
+            foreach (var actor in _dynamic) ReadBack(actor);
+            for (int i = 0; i < count; i++)
+            {
+                pxEvent(_native, i, out var contact);
+                Collect(contact);
+            }
+        }
+        // User code may delete nodes or change components. No native enumeration is live at this point.
+        foreach (var e in _notices)
+        {
+            if (Available(e.A)) e.A.Notify(e.Enter, new(e.B, e.Trigger, e.Point, e.Normal));
+            if (Available(e.B)) e.B.Notify(e.Enter, new(e.A, e.Trigger, e.Point, -e.Normal));
+        }
+        _notices.Clear();
+    }
+
+    private static bool Available(Collider c) => c.IsAlive && c.Enabled && c.Node.ActiveInHierarchy;
+
+    private void Collect(Contact contact)
+    {
+        if (!_byId.TryGetValue(contact.First, out var a) || !_byId.TryGetValue(contact.Second, out var b)) return;
+        var key = a.Id < b.Id ? (a.Id, b.Id) : (b.Id, a.Id);
+        bool enter = (contact.Flags & Notification.Enter) != 0;
+        bool trigger = (contact.Flags & Notification.Trigger) != 0;
+        if (enter ? !_touching.TryAdd(key, trigger) : !_touching.Remove(key)) return;
+        _notices.Add(new(a.Collider, b.Collider, enter, trigger, contact.Point, contact.Normal));
+    }
+
+    private void Remove(Actor actor)
+    {
+        // PhysX can omit lost-pair reports for removed actors. Close their outstanding contacts here.
+        foreach (var (pair, trigger) in _touching)
+        {
+            if (pair.A != actor.Id && pair.B != actor.Id) continue;
+            _notices.Add(new(_byId[pair.A].Collider, _byId[pair.B].Collider, false, trigger, default, default));
+            _touching.Remove(pair);
+        }
+        pxRemove(actor.Handle);
+        _actors.Remove(actor.Collider);
+        _byId.Remove(actor.Id);
+        if (actor.Definition.Motion == Motion.Dynamic) _dynamic.Remove(actor);
+    }
+
+    private void Synchronize(Vector3 gravity, bool apply)
+    {
+        if (!float.IsFinite(gravity.LengthSquared())) throw new InvalidDataException("Invalid scene gravity.");
+        bool wake = _native != null && _gravity != gravity;
+        if (wake) { pxGravity(_native!, gravity); _gravity = gravity; }
+        foreach (var (collider, actor) in _actors)
+        {
+            if (Available(collider)) continue;
+            actor.Body?.ResetSimulation();
+            Remove(actor);
+        }
+        foreach (var collider in _sources)
+        {
+            if (!Available(collider)) continue;
+            var node = collider.Node;
+            var body = node.Get<RigidBody>() is { Enabled: true } rigid ? rigid : null;
+            var transform = WorldTransform(node, body is { IsKinematic: false }, out int depth);
+            var definition = Describe(collider, body, transform.Scale);
+            var state = new State(new(transform.Position, transform.Rotation), body?.LinearVelocity ?? default,
+                body?.AngularVelocity ?? default);
+            if (_actors.TryGetValue(collider, out var actor) && (actor.Definition != definition || actor.Body != body))
+            {
+                if (actor.Body != body || definition.Motion != Motion.Dynamic) actor.Body?.ResetSimulation();
+                Remove(actor);
+                actor = null;
+            }
+            if (actor == null)
+            {
+                if (_native == null) Load(gravity);
+                uint id = checked(++_sequence);
+                nint handle = pxAdd(_native!, id, definition, state);
+                if (handle == 0) throw new InvalidOperationException($"PhysX could not create '{node.Name}'.");
+                actor = new(id, handle, collider, body, definition, state);
+                _actors.Add(collider, actor);
+                _byId.Add(id, actor);
+                if (definition.Motion == Motion.Dynamic) { _dynamic.Add(actor); _sort = true; }
+            }
+            else
+            {
+                if (actor.Last.Pose != state.Pose) pxMove(actor.Handle, state.Pose, definition.Motion);
+                if (definition.Motion == Motion.Dynamic)
+                {
+                    if (wake && body!.UseGravity) pxWake(actor.Handle);
+                    if (actor.Last.Linear != state.Linear || actor.Last.Angular != state.Angular)
+                        pxVelocity(actor.Handle, state);
+                }
+                actor.Last = state;
+            }
+            if (definition.Motion != Motion.Dynamic) continue;
+            if (actor.Depth != depth) { actor.Depth = depth; _sort = true; }
+            if (apply && body!.Pending.Any)
+            {
+                pxApply(actor.Handle, body.Pending);
+                body.Pending = default;
+            }
+        }
+        if (_actors.Count == 0 && _native != null)
+        {
+            _native.Dispose();
+            _native = null;
+        }
+    }
+
+    private static Definition Describe(Collider c, RigidBody? body, Vector3 scale)
+    {
+        c.Validate();
+        body?.Validate();
+        var motion = body == null ? Motion.Static : body.IsKinematic ? Motion.Kinematic : Motion.Dynamic;
+        var flags = c.IsTrigger ? Options.Trigger : Options.None;
+        if (body is { UseGravity: false }) flags |= Options.DisableGravity;
+        if (body is { Continuous: true }) flags |= Options.Continuous;
+        var s = Vector3.Abs(scale);
+        var shape = c.Shape;
+        var dimensions = s * c.Size * 0.5f;
+        if (shape == ColliderShape.Sphere)
+            dimensions = new(c.Radius * Math.Max(s.X, Math.Max(s.Y, s.Z)), 0, 0);
+        if (shape == ColliderShape.Capsule)
+        {
+            float radius = c.Radius * Math.Max(s.X, s.Z);
+            float half = Math.Max(0, c.Height * s.Y * 0.5f - radius);
+            if (half == 0) shape = ColliderShape.Sphere;
+            dimensions = new(radius, half, 0);
+        }
+        var center = c.Center * scale;
+        if (!float.IsFinite(center.LengthSquared() + dimensions.LengthSquared()) || dimensions.X <= 0 ||
+            shape == ColliderShape.Box && (dimensions.Y <= 0 || dimensions.Z <= 0))
+            throw new InvalidDataException($"Invalid scaled collider on '{c.Node.Name}'.");
+        return new(center, dimensions, c.StaticFriction, c.DynamicFriction, c.Restitution, body?.Mass ?? 1,
+            body?.LinearDamping ?? 0, body?.AngularDamping ?? 0, shape, motion, flags, 1u << c.Layer, c.CollisionMask);
+    }
+
+    private static Transform3 WorldTransform(GameObject node, bool dynamic, out int depth)
+    {
+        depth = 0;
+        var value = node.Transform.Local;
+        _ = value.Matrix;
+        value = value with { Rotation = Quaternion.Normalize(value.Rotation) };
+        if (node.Parent == null) return value;
+        if (!dynamic) return Transform3.FromMatrix(node.World);
+        for (var parent = node.Parent; parent != null; parent = parent.Parent)
+        {
+            // A rotating body under non-uniform scale would require a sheared local transform.
+            var p = parent.Transform.Local;
+            if (p.Scale.X <= 0 || p.Scale.X != p.Scale.Y || p.Scale.X != p.Scale.Z)
+                throw new InvalidDataException($"Dynamic body '{node.Name}' needs positive uniform parent scales.");
+            value = new(Vector3.Transform(value.Position, p.Matrix),
+                Quaternion.Normalize(Quaternion.Normalize(p.Rotation) * value.Rotation), value.Scale * p.Scale.X);
+            depth++;
+        }
+        _ = value.Matrix;
+        return value;
+    }
+
+    private static void ReadBack(Actor actor)
+    {
+        var body = actor.Body!;
+        body.IsSleeping = pxRead(actor.Handle, out var state) != 0;
+        if (!float.IsFinite(state.Pose.Position.LengthSquared() + state.Pose.Rotation.LengthSquared() +
+            state.Linear.LengthSquared() + state.Angular.LengthSquared()) || state.Pose.Rotation.LengthSquared() < 1e-12f)
+            throw new InvalidDataException($"Invalid PhysX state for '{body.Node.Name}': {state}.");
+        body.LinearVelocity = state.Linear;
+        body.AngularVelocity = state.Angular;
+        var node = body.Node;
+        var pose = state.Pose;
+        if (node.Parent != null)
+        {
+            var parent = node.Parent.World;
+            var q = Transform3.FromMatrix(parent).Rotation;
+            pose = new(Vector3.Transform(pose.Position, Transform3.Inverse(parent)),
+                Quaternion.Normalize(Quaternion.Inverse(q) * pose.Rotation));
+        }
+        node.Transform.Position = pose.Position;
+        node.Transform.Rotation = Quaternion.Normalize(pose.Rotation);
+        // Compare against the exact round-trip representation so sleeping bodies are not woken by rounding.
+        var world = WorldTransform(node, true, out _);
+        actor.Last = state with { Pose = new(world.Position, world.Rotation) };
+    }
+}

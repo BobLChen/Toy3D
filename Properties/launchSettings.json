@@ -14,6 +14,11 @@
       "commandLineArgs": "--demo",
       "hotReloadEnabled": true
     },
+    "Toy3D (PhysX)": {
+      "commandName": "Project",
+      "commandLineArgs": "--physics",
+      "hotReloadEnabled": true
+    },
     "Toy3D (Bathroom RT)": {
       "commandName": "Project",
       "commandLineArgs": "--project Examples/Bathroom",

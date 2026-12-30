@@ -1,0 +1,86 @@
+using System.Numerics;
+using Toy3D.Core.Reflection;
+
+namespace Toy3D.Scenes;
+
+public enum ColliderShape { Box, Sphere, Capsule }
+
+/// <summary>Point and inward normal describe the first contact. Exits and triggers carry zero vectors.</summary>
+public readonly record struct Collision(Collider Other, bool IsTrigger, Vector3 Point, Vector3 Normal);
+public readonly record struct RaycastHit(Collider Collider, float Distance, Vector3 Point, Vector3 Normal);
+
+/// <summary>A shape is static unless the same node has an enabled rigid body. Dimensions are in local metres.</summary>
+[EngineType("Collider")]
+public sealed class Collider : Component
+{
+    [EngineProperty] public ColliderShape Shape { get; set; }
+    [EngineProperty] public Vector3 Center { get; set; }
+    [EngineProperty] public Vector3 Size { get; set; } = Vector3.One;
+    [EngineProperty(Minimum = 0.001, Step = 0.05)] public float Radius { get; set; } = 0.5f;
+    [EngineProperty(Minimum = 0.001, Step = 0.05)] public float Height { get; set; } = 2;
+    [EngineProperty(Minimum = 0, Step = 0.05)] public float StaticFriction { get; set; } = 0.6f;
+    [EngineProperty(Minimum = 0, Step = 0.05)] public float DynamicFriction { get; set; } = 0.5f;
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.05)] public float Restitution { get; set; } = 0.1f;
+    [EngineProperty] public bool IsTrigger { get; set; }
+    [EngineProperty(Minimum = 0, Maximum = 31)] public int Layer { get; set; }
+    [EngineProperty] public int CollisionMask { get; set; } = -1;
+
+    public event Action<Collision>? Entered;
+    public event Action<Collision>? Exited;
+
+    internal void Notify(bool enter, Collision collision)
+    {
+        if (enter) Entered?.Invoke(collision);
+        else Exited?.Invoke(collision);
+    }
+
+    internal void Validate()
+    {
+        if (!Enum.IsDefined(Shape) || !float.IsFinite(Center.LengthSquared() + Size.LengthSquared()) ||
+            !(Size.X > 0 && Size.Y > 0 && Size.Z > 0 && Radius >= 0.001f && Height >= 0.001f) ||
+            !(StaticFriction >= 0 && DynamicFriction >= 0 && Restitution is >= 0 and <= 1) ||
+            !float.IsFinite(Radius + Height + StaticFriction + DynamicFriction) || Layer is < 0 or > 31)
+            throw new InvalidDataException($"Invalid collider dimensions, layer or material on '{Node.Name}'.");
+    }
+}
+
+[EngineType("RigidBody")]
+public sealed class RigidBody : Component
+{
+    [EngineProperty(Minimum = 0.001, Step = 0.1)] public float Mass { get; set; } = 1;
+    [EngineProperty] public bool IsKinematic { get; set; }
+    [EngineProperty] public bool UseGravity { get; set; } = true;
+    [EngineProperty] public bool Continuous { get; set; }
+    [EngineProperty(Minimum = 0, Step = 0.01)] public float LinearDamping { get; set; }
+    [EngineProperty(Minimum = 0, Step = 0.01)] public float AngularDamping { get; set; } = 0.05f;
+    [EngineProperty] public Vector3 LinearVelocity { get; set; }
+    [EngineProperty] public Vector3 AngularVelocity { get; set; }
+    public bool IsSleeping { get; internal set; }
+    internal PhysX.Forces Pending;
+
+    public void AddForce(Vector3 newtons) => Accumulate(ref Pending.Force, newtons);
+    public void AddImpulse(Vector3 newtonSeconds) => Accumulate(ref Pending.Impulse, newtonSeconds);
+    public void AddTorque(Vector3 newtonMetres) => Accumulate(ref Pending.Torque, newtonMetres);
+    public void AddAngularImpulse(Vector3 impulse) => Accumulate(ref Pending.AngularImpulse, impulse);
+
+    private void Accumulate(ref Vector3 total, Vector3 value)
+    {
+        if (!IsAlive || !Enabled || IsKinematic || !Node.ActiveInHierarchy || Node.Get<Collider>() is not { Enabled: true })
+            throw new InvalidOperationException("Forces require an active dynamic body and collider.");
+        if (!float.IsFinite((total + value).LengthSquared())) throw new ArgumentOutOfRangeException(nameof(value));
+        total += value;
+    }
+
+    internal void Validate()
+    {
+        if (!(Mass >= 0.001f && LinearDamping >= 0 && AngularDamping >= 0) ||
+            !float.IsFinite(Mass + LinearDamping + AngularDamping + LinearVelocity.LengthSquared() + AngularVelocity.LengthSquared()))
+            throw new InvalidDataException($"Invalid mass, damping or velocity on '{Node.Name}'.");
+    }
+
+    internal void ResetSimulation()
+    {
+        Pending = default;
+        IsSleeping = false;
+    }
+}

@@ -1,0 +1,338 @@
+using System.Numerics;
+using Toy3D.Core;
+using Toy3D.Core.Reflection;
+using Toy3D.Scenes;
+using static Tests;
+
+const double Step = 1.0 / 60;
+
+static EngineHost Play(SceneWorld world, double step = Step)
+{
+    var engine = new EngineHost(step);
+    engine.Add(new SceneSimulation(world));
+    try { engine.Start(); }
+    catch { engine.Dispose(); throw; }
+    return engine;
+}
+
+static GameObject Shape(SceneWorld world, Vector3 position, ColliderShape shape = ColliderShape.Box, bool movable = true)
+{
+    var node = world.Create(shape.ToString());
+    node.Transform.Position = position;
+    var collider = world.Add<Collider>(node);
+    collider.Shape = shape;
+    collider.Restitution = 0;
+    if (movable) world.Add<RigidBody>(node);
+    return node;
+}
+
+static Collider Floor(SceneWorld world)
+{
+    var floor = Shape(world, new(0, -0.5f, 0), movable: false).Get<Collider>()!;
+    floor.Size = new(50, 1, 50);
+    return floor;
+}
+
+Measure("PhysX free fall, contacts, resting and raycasts", () =>
+{
+    using var world = new SceneWorld();
+    var floor = Floor(world);
+    floor.Layer = 2;
+    var sphere = Shape(world, new(0, 3, 0), ColliderShape.Sphere);
+    var body = sphere.Get<RigidBody>()!;
+    var collider = sphere.Get<Collider>()!;
+    int enter = 0, exit = 0, ground = 0;
+    collider.Entered += collision =>
+    {
+        Check(collision.Other == floor && !collision.IsTrigger);
+        Check(collision.Normal.Y > 0.99f && Math.Abs(collision.Point.Y) < 0.1f);
+        enter++;
+    };
+    floor.Entered += c => { Check(c.Normal.Y < -0.99f); ground++; };
+    floor.Exited += c => { Check(c.Other == collider); exit++; };
+    using var engine = Play(world);
+    Check(world.Physics is { Loaded: true, ActorCount: 2, Steps: 0 });
+    Check(world.Physics.Raycast(new(0, 5, 0), new(0, -2, 0), 20, out var hit));
+    Check(hit.Collider == collider && Math.Abs(hit.Distance - 1.5f) < 0.001f && hit.Normal.Y > 0.999f);
+    Check(world.Physics.Raycast(new(0, 5, 0), -Vector3.UnitY, 20, out hit, 1 << 2) && hit.Collider == floor);
+    Check(!world.Physics.Raycast(new(0, 5, 0), -Vector3.UnitY, 1, out _));
+    Check(!world.Physics.Raycast(new(0, 5, 0), -Vector3.UnitY, 10, out _, 0));
+    Reject<ArgumentOutOfRangeException>(() => world.Physics.Raycast(default, default, 1, out _));
+    engine.Tick(Step);
+    Check(Math.Abs(body.LinearVelocity.Y + 9.81f / 60) < 0.0001f);
+    Check(sphere.Transform.Position.Y < 3);
+    for (int i = 1; i < 180; i++) engine.Tick(Step);
+    Check(Math.Abs(sphere.Transform.Position.Y - 0.5f) < 0.005f && body.IsSleeping);
+    Check(ground == 1 && enter == 1 && exit == 0);
+    body.AddImpulse(new(0, 5, 0));
+    engine.Tick(Step * 3);
+    Check(!body.IsSleeping && exit == 1 && sphere.Transform.Position.Y > 0.7f);
+    engine.Dispose();
+    Check(world.Physics is { Loaded: false, ActorCount: 0 });
+});
+
+Measure("Kinematic targets, forces, mass and angular motion", () =>
+{
+    using var world = new SceneWorld();
+    world.Settings.Gravity = Vector3.Zero;
+    var ball = Shape(world, Vector3.Zero, ColliderShape.Sphere);
+    var b = ball.Get<RigidBody>()!;
+    b.Mass = 2;
+    var box = Shape(world, new(-3, 0, 0));
+    var k = box.Get<RigidBody>()!;
+    k.IsKinematic = true;
+    using var host = Play(world);
+    b.AddForce(new(12, 0, 0));
+    b.AddImpulse(new(0, 4, 0));
+    b.AddTorque(Vector3.UnitY);
+    b.AddAngularImpulse(Vector3.UnitZ);
+    host.Tick(Step);
+    Check(Vector3.Distance(b.LinearVelocity, new(0.1f, 2, 0)) < 0.0001f);
+    Check(b.AngularVelocity.Y > 0 && b.AngularVelocity.Z > 0 && ball.Transform.Rotation != Quaternion.Identity);
+    host.Tick(Step);
+    Check(Math.Abs(b.LinearVelocity.X - 0.1f) < 0.0001f);
+    b.LinearVelocity = Vector3.Zero;
+    Reject<InvalidOperationException>(() => k.AddForce(Vector3.One));
+    for (int i = 0; i < 20; i++)
+    {
+        box.Transform.Position += new Vector3(0.13f, 0, 0);
+        host.Tick(Step);
+    }
+    Check(b.LinearVelocity.X > 1 && ball.Transform.Position.X > 0.4f);
+    Check(Math.Abs(box.Transform.Position.X + 0.4f) < 0.001f);
+    // Isolate the gravity delta from the previous contact's tangential impulse.
+    ball.Transform.Position = new(0, 4, 0);
+    var previous = b.LinearVelocity;
+    world.Settings.Gravity = new(0, -20, 0);
+    host.Tick(Step);
+    Check(Vector3.Distance(b.LinearVelocity, previous + new Vector3(0, -20f / 60, 0)) < 0.0001f,
+        $"Gravity velocity {previous} -> {b.LinearVelocity}");
+    b.UseGravity = false;
+    b.LinearVelocity = Vector3.Zero;
+    host.Tick(Step);
+    Check(Math.Abs(b.LinearVelocity.Y) < 0.01f);
+});
+
+Measure("Triggers, layer filtering and removal in a callback", () =>
+{
+    using var world = new SceneWorld();
+    world.Settings.Gravity = Vector3.Zero;
+    var sensor = Shape(world, default, movable: false).Get<Collider>()!;
+    sensor.IsTrigger = true;
+    sensor.Layer = 1;
+    sensor.CollisionMask = 1 << 2;
+    var pass = Shape(world, new(-2, 0, 0));
+    pass.Get<Collider>()!.Layer = 2;
+    pass.Get<RigidBody>()!.LinearVelocity = new(4, 0, 0);
+    var skip = Shape(world, new(-2, 0, 0));
+    skip.Get<Collider>()!.CollisionMask = 1 << 1;
+    skip.Get<RigidBody>()!.LinearVelocity = new(4, 0, 0);
+    int enter = 0, exit = 0;
+    sensor.Entered += c => { Check(c.IsTrigger && c.Other.Node == pass); enter++; };
+    sensor.Exited += c => { Check(c.IsTrigger && c.Other.Node == pass); exit++; };
+    using var host = Play(world);
+    for (int i = 0; i < 60; i++) host.Tick(Step);
+    Check(enter == 1 && exit == 1 && pass.Transform.Position.X > 1.95f);
+    Check(Math.Abs(skip.Transform.Position.X - pass.Transform.Position.X) < 0.001f);
+    pass.Transform.Position = default;
+    sensor.Entered += c => world.Delete(c.Other.Node);
+    host.Tick(Step);
+    Check(!pass.IsAlive && enter == 2);
+    host.Tick(Step);
+    Check(exit == 2 && world.Physics.ActorCount == 2);
+});
+
+Measure("Lifecycle, CCD, gravity wake and collision geometry", () =>
+{
+    using var world = new SceneWorld();
+    using var engine = Play(world);
+    Check(world.Physics is { ActorCount: 0, Loaded: false });
+    var floor = Floor(world);
+    floor.Size = new(8, 0.05f, 8);
+    floor.Node.Transform.Position = new(0, -0.025f, 0);
+    var fast = Shape(world, new(0, 2, 0), ColliderShape.Sphere);
+    fast.Transform.Scale = new(0.2f);
+    var body = fast.Get<RigidBody>()!;
+    body.Continuous = true;
+    body.LinearVelocity = new(0, -300, 0);
+    engine.Tick(Step);
+    Check(world.Physics.ActorCount == 2 && fast.Transform.Position.Y >= 0.09f);
+    for (int i = 0; i < 150; i++) engine.Tick(Step);
+    Check(body.IsSleeping);
+    world.Settings.Gravity = new(0, 4, 0);
+    engine.Tick(2 * Step);
+    Check(!body.IsSleeping && body.LinearVelocity.Y > 0);
+    world.Settings.Gravity = new(0, -9.81f, 0);
+    fast.Active = false;
+    engine.Tick(Step);
+    Check(world.Physics.ActorCount == 1);
+    fast.Active = true;
+    world.Remove(body);
+    fast.Transform.Position = new(2, 1, 0);
+    engine.Tick(Step);
+    Check(world.Physics.ActorCount == 2 && fast.Transform.Position.Y == 1);
+    var shape = fast.Get<Collider>()!;
+    shape.Enabled = false;
+    engine.Tick(Step);
+    Check(world.Physics.ActorCount == 1);
+    shape.Enabled = true;
+    fast.Transform.Scale = new(1, 2, 1);
+    shape.Shape = ColliderShape.Capsule;
+    shape.Height = 1.5f;
+    shape.Radius = 0.3f;
+    shape.Center = new(0, 0.1f, 0);
+    world.Add<RigidBody>(fast);
+    fast.Transform.Position = new(0, 4, 0);
+    for (int i = 0; i < 120; i++) engine.Tick(Step);
+    Check(Math.Abs(fast.Transform.Position.Y - 1.3f) < 0.01f);
+    Check(world.Physics.Raycast(new(0, 6, 0), -Vector3.UnitY, 10, out var top) && Math.Abs(top.Point.Y - 3) < 0.01f);
+    world.Remove(shape);
+    world.Delete(floor.Node);
+    engine.Tick(Step);
+    Check(world.Physics is { ActorCount: 0, Loaded: false });
+    var fresh = Shape(world, Vector3.One);
+    engine.Tick(Step);
+    Check(world.Physics.ActorCount == 1 && fresh.Transform.Position.Y < 1);
+});
+
+Measure("Fixed scripts, hierarchy and independent scenes", () =>
+{
+    var schema = new SceneSchema();
+    schema.Types.Register<Kick>();
+    using var world = new SceneWorld(schema);
+    world.Settings.Gravity = default;
+    var child = Shape(world, new(0, 1, 0));
+    var parent = Shape(world, new(4, 1, -2));
+    parent.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.7f);
+    parent.Transform.Scale = new(2);
+    parent.Get<RigidBody>()!.LinearVelocity = Vector3.UnitX * 4;
+    parent.Get<Collider>()!.CollisionMask = 0;
+    world.Reparent(child, parent, false);
+    var script = world.Add<Kick>(child);
+    var initial = child.World.Translation;
+    using var main = Play(world, 0.01);
+    using var second = new SceneWorld();
+    var other = Shape(second, Vector3.Zero);
+    using var parallel = Play(second);
+    main.Tick(0.005);
+    Check(world.Physics.Steps == 0 && script.Tick == 0);
+    main.Tick(0.005);
+    Check(script.Tick == 1 && script.Moved && world.Physics.Steps == 1);
+    for (int i = 1; i < 100; i++) main.Tick(0.01);
+    Check(Vector3.Distance(child.World.Translation, initial + Vector3.UnitZ * 2) < 0.0001f);
+    Check(Math.Abs(parent.Transform.Position.X - 8) < 0.0001f);
+    Check(child.Transform.Scale == Vector3.One && other.Transform.Position == Vector3.Zero);
+    parallel.Tick(Step);
+    Check(other.Transform.Position.Y < 0);
+    parallel.Dispose();
+    child.Transform.Position = new(3, 0, 0);
+    main.Tick(0.01);
+    Check(child.World.Translation.X > 13.99f);
+    parent.Active = false;
+    main.Tick(0.01);
+    Check(world.Physics.ActorCount == 0);
+    parent.Active = true;
+    world.Reparent(child, null);
+    main.Tick(0.01);
+    Check(world.Physics.ActorCount == 2);
+});
+
+Measure("Scene, prefab, play, pause, step and restore", () =>
+{
+    using var temp = new TestDirectory();
+    using var doc = new SceneDocument(new SceneWorld());
+    var source = Shape(doc.World, new(0, 4, 0), ColliderShape.Sphere);
+    source.Get<RigidBody>()!.Mass = 2.5f;
+    doc.Edit(w => w.Settings.Gravity = new(0, -12, 0));
+    doc.Undo();
+    Check(doc.World.Settings.Gravity.Y == -9.81f);
+    doc.Redo();
+    Check(doc.World.Settings.Gravity.Y == -12);
+    var node = doc.World.Find<GameObject>(source.Id)!;
+    var path = Path.Combine(temp.Root, "body.prefab");
+    doc.World.SavePrefab(node, path);
+    var instance = doc.World.Instantiate(path);
+    instance.Transform.Position += Vector3.UnitX * 2;
+    var copy = doc.World.Duplicate(instance);
+    copy.Transform.Position += Vector3.UnitX * 2;
+    Check(instance.Get<Collider>()?.Shape == ColliderShape.Sphere && copy.Get<RigidBody>()?.Mass == 2.5f);
+    var before = doc.World.Serialize();
+    for (int run = 0; run < 5; run++)
+    {
+        doc.Play();
+        var sim = doc.World;
+        Check(sim.Physics.ActorCount == 3 && !doc.EditWorld.Physics.Loaded);
+        doc.Paused = true;
+        doc.Tick(1);
+        Check(sim.Physics.Steps == 0);
+        doc.Step();
+        Check(sim.Physics.Steps == 1 && sim.Find<GameObject>(node.Id)!.Transform.Position.Y < 4);
+        Check(node.Transform.Position.Y == 4);
+        doc.Stop();
+        Check(!sim.Physics.Loaded && doc.World.Serialize().SequenceEqual(before));
+    }
+});
+
+Measure("Validation and failed startup rollback", () =>
+{
+    using var scene = new SceneWorld();
+    var node = Shape(scene, default);
+    var collider = node.Get<Collider>()!;
+    var body = node.Get<RigidBody>()!;
+    Reject<ArgumentOutOfRangeException>(() => body.AddImpulse(new(float.NaN, 0, 0)));
+    collider.Size = new(-1, 1, 1);
+    Reject<InvalidDataException>(() => scene.Serialize());
+    collider.Size = Vector3.One;
+    body.Mass = 0;
+    Reject<InvalidDataException>(() => Play(scene));
+    body.Mass = 1;
+    var root = scene.Create("Scaled parent");
+    root.Transform.Scale = new(2, 1, 1);
+    var child = Shape(scene, Vector3.One);
+    scene.Reparent(child, root, false);
+    Reject<InvalidDataException>(() => Play(scene));
+    Check(!scene.Physics.Loaded && scene.Physics.ActorCount == 0);
+    scene.Delete(root);
+    using var engine = Play(scene);
+    Reject<InvalidOperationException>(() => Play(scene));
+    engine.Tick(Step);
+    Check(scene.Physics.ActorCount == 1 && node.Transform.Position.Y < 0);
+});
+
+Measure("128 falling bodies over 600 steps", () =>
+{
+    using var world = new SceneWorld();
+    Floor(world);
+    var blocks = new List<GameObject>();
+    for (int i = 0; i < 128; i++)
+        blocks.Add(Shape(world, new((i % 16 - 8) * 1.5f, 2 + i % 5, (i / 16 - 4) * 1.5f),
+            (ColliderShape)(i % 3)));
+    using var host = Play(world);
+    for (int i = 0; i < 600; i++) host.Tick(Step);
+    Check(world.Physics.ActorCount == 129 && world.Physics.Steps == 600);
+    foreach (var b in blocks)
+    {
+        var y = b.Get<Collider>()!.Shape == ColliderShape.Capsule ? 1 : 0.5f;
+        Check(Math.Abs(b.Transform.Position.Y - y) < 0.01f);
+        Check(b.Get<RigidBody>()!.IsSleeping);
+    }
+});
+
+[EngineType("Kick")]
+public sealed class Kick : ScriptComponent
+{
+    public int Tick;
+    public bool Moved;
+    private Vector3 _start;
+    public override void FixedUpdate(in FrameTime time)
+    {
+        if (++Tick != 1) return;
+        _start = Node.World.Translation;
+        Node.Get<RigidBody>()!.AddImpulse(Vector3.UnitZ * 2);
+    }
+
+    public override void Update(in FrameTime time)
+    {
+        if (Tick == 1) Moved = Node.World.Translation.Z > _start.Z;
+    }
+}

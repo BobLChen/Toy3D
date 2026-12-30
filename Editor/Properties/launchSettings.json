@@ -9,6 +9,11 @@
       "commandLineArgs": "--demo",
       "hotReloadEnabled": true
     },
+    "Toy3D.Editor (PhysX)": {
+      "commandName": "Project",
+      "commandLineArgs": "--project ../Examples/Physics",
+      "hotReloadEnabled": true
+    },
     "Toy3D.Editor (Bathroom RT)": {
       "commandName": "Project",
       "commandLineArgs": "--project ../Examples/Bathroom",

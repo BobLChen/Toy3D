@@ -11,6 +11,10 @@
 5. **Ctrl+S** 保存到当前工程的 `Assets` 内。新场景需要在 Project 选中它，点击 **Set as startup**。点击场景空白处或 **File → Project settings** 可以设置启动场景、工程名、缓存预算、默认背景、主相机和分配器。分配器为当前会话的选项。
 6. 在 Game 检查主相机画面，关闭 Editor。独立 Player 用 `dotnet run -c Release -- --project "工程目录"` 读取最后成功构建的启动场景。部署时保留 `Project.toyproject` 与 `Library`。直接传 `--scene` 读取源文件时还需要对应的场景文件。
 
+## 刚体与碰撞
+
+在 Inspector 点 **Add component → Collider** 创建静态碰撞体。选 **Rigid Body** 可添加刚体，并在缺少碰撞体时自动补上。球体默认使用球形，平面使用上表面与网格对齐的薄盒。用 **Is Kinematic** 让脚本通过 Transform 控制运动，勾选 **Is Trigger** 可检测穿过而不阻挡。清空选择后在 **Scene settings → Gravity** 设置重力。播放、暂停和单步都在场景副本中执行，停止后恢复编辑状态。可直接打开 [PhysX 示例](../../Examples/Physics/README.md)。
+
 ## 操作
 
 | 操作 | 鼠标或按键 |

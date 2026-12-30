@@ -22,10 +22,11 @@ try
     ProjectPaths? project = null;
     bool threeD = false;
     bool showcase = args.Length == 0 || args[0] is "--showcase" or "--no-ui";
-    if (args is ["--showcase" or "--triangle", ..]) args = args[1..];
-    if (showcase)
+    bool physics = args is ["--physics", ..];
+    if (args is ["--showcase" or "--triangle" or "--physics", ..]) args = args[1..];
+    if (showcase || physics)
     {
-        documentPath = Path.Combine(AppContext.BaseDirectory, "resources", "Headland.toy3d");
+        documentPath = Path.Combine(AppContext.BaseDirectory, "resources", physics ? "Impact.toy3d" : "Headland.toy3d");
         threeD = true;
     }
     else if (args is ["--project", var root, ..])
@@ -34,14 +35,14 @@ try
         threeD = true;
         args = args[2..];
     }
-    if (args is ["--scene", var path, ..])
+    if (!physics && args is ["--scene", var path, ..])
     {
         documentPath = project == null ? path : ProjectPaths.Resolve(project.Sources, path);
         threeD = !SceneLoading.IsTriangle(documentPath);
         if (threeD) project ??= SceneLoading.FindProject(documentPath);
         args = args[2..];
     }
-    else if (project == null && args is ["--demo", ..])
+    else if (!physics && project == null && args is ["--demo", ..])
     {
         threeD = true;
         args = args[1..];
@@ -70,7 +71,7 @@ try
     var capture = CaptureRun.Parse(args);
     using var session = new ProfileSession();
     Run(capture, new FrameProfiler(session.Profiler), strategy, keywords, documentPath, threeD, project,
-        !hideUI && (capture == null || showcase));
+        !hideUI && (capture == null || showcase || physics), physics);
     return 0;
 }
 catch (Exception exception)
@@ -80,7 +81,7 @@ catch (Exception exception)
 }
 
 static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy strategy,
-    IReadOnlyCollection<string> keywords, string? documentPath, bool threeD, ProjectPaths? project, bool showUI)
+    IReadOnlyCollection<string> keywords, string? documentPath, bool threeD, ProjectPaths? project, bool showUI, bool physics)
 {
     using var document = threeD ? null : new TriangleDocument();
     using var assets = threeD ? new AssetManager(project) : null;
@@ -113,7 +114,10 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     var surface = window.VkSurface ?? throw new InvalidOperationException("The window has no Vulkan surface provider.");
     using var renderer = document == null ? null : TriangleRenderer.CreateForWindow(surface, frames, strategy, document.Variant);
     using var scene = world == null ? null : SceneRenderer.CreateForWindow(surface, frames, strategy);
-    using var panel = showUI && coast != null ? new RenderPanel(world!, coast.Controls, scene!.IsCanvasPointVisible) : null;
+    using var engine = new EngineHost(log: entry =>
+        (entry.Severity == LogSeverity.Error ? Console.Error : Console.Out).WriteLine($"[{entry.Category}] {entry.Message}"));
+    using var demo = physics ? new ImpactDemo(world!, engine) : null;
+    using var panel = showUI && !physics && coast != null ? new RenderPanel(world!, coast.Controls, scene!.IsCanvasPointVisible) : null;
     bool nextVariant = false;
     using var input = window.CreateInput();
     if (panel != null) PanelInput.Connect(panel, input, window);
@@ -121,6 +125,12 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     {
         keyboard.KeyDown += (device, key, _) =>
         {
+            if (demo != null && capture == null)
+            {
+                if (key == Key.R) demo.Replay();
+                if (key == Key.Space) demo.TogglePause();
+                if (key == Key.Period) demo.Step();
+            }
             if (panel != null && PanelInput.HandleKey(panel, device, key)) return;
             if (capture == null && coast?.Press(key) == true) panel?.Canvas.Invalidate();
             if (key == Key.V) nextVariant = true;
@@ -134,11 +144,10 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
             };
         };
     }
-    using var engine = new EngineHost(log: entry =>
-        (entry.Severity == LogSeverity.Error ? Console.Error : Console.Out).WriteLine($"[{entry.Category}] {entry.Message}"));
     if (world != null) engine.Add(new SceneSimulation(world));
     else engine.Add(new PlayerScene(document!, renderer!));
     engine.Start();
+    if (demo != null) Console.WriteLine("[Physics] R replay · Space pause/resume · Period step");
     double previous = 0;
     window.Render += _ =>
     {
@@ -172,6 +181,7 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
                 using var scope = frames.Profiler.Begin("BuildUI");
                 panel.AddTo(frame, size.X, size.Y, scene.ActiveCoast, (float)size.X / Math.Max(1, window.Size.X));
             }
+            if (showUI) demo?.AddTo(frame, size.X, size.Y);
             scene.Render(frame, size.X, size.Y);
         }
     };
@@ -217,9 +227,10 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         }
     });
     frameError?.Throw();
-    if (coast != null && scene != null)
-        Console.WriteLine($"[Headland] {scene.ResidentPages} pages · {scene.OccludedInstances} occluded · " +
+    if (!physics && coast != null && scene != null)
+        Console.WriteLine($"[{world!.Settings.Name}] {scene.ResidentPages} pages · {scene.OccludedInstances} occluded · " +
             $"{scene.GrassClusters} grass tufts · {scene.Impostors} impostors · DLSS={scene.DlssActive} · {scene.GeneratedFrames} generated");
+    if (demo != null) Console.WriteLine($"[Physics] {world!.Physics.ActorCount} actors · {world.Physics.Steps} steps · {demo.Hits} ball contacts");
     if (scene != null) Console.WriteLine($"[Scene] {scene.FramesPresented} frames · {scene.Statistics}");
 }
 

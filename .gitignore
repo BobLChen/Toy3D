@@ -7,3 +7,4 @@ resources/*.variants
 *.suo
 /Examples/Bathroom/Library/
 /Examples/Headland/Library/
+/Examples/Physics/Library/

@@ -10,4 +10,6 @@
     <ProjectReference Include="../Core/Toy3D.Core.csproj" />
   </ItemGroup>
 
+  <Import Project="Physics/Native/PhysX.targets" />
+
 </Project>

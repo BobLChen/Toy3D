@@ -23,6 +23,12 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(window.GetVisualDescendants().OfType<StudioProject>().Any(), "Project");
         var inspector = window.GetVisualDescendants().OfType<StudioInspector>().Single();
         Check(inspector.GetVisualDescendants().OfType<TextBox>().Any(), "Inspector");
+        if (studio.World.Settings.Name == "PhysX · Impact")
+        {
+            await PhysicsPreview(studio, inspector);
+            window.Close();
+            return;
+        }
         if (studio.World.Nodes.Any(n => n.Get<Coast>() != null) && studio.Game)
         {
             await CoastPreview(studio);
@@ -173,6 +179,48 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(host.Error == null && host.Messages.All(m => m.Level != LogLevel.Error), "Editor error log");
         host.Log($"3D smoke passed  ·  {host.Frames} frames  ·  {host.Metrics}", LogLevel.Ready);
         window.Close();
+    }
+
+    private async Task PhysicsPreview(StudioSession studio, StudioInspector inspector)
+    {
+        var original = studio.World.Serialize();
+        Check(!studio.World.Physics.Loaded, "Edit mode initialized PhysX");
+        studio.Create("Sphere");
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        var menu = inspector.GetVisualDescendants().OfType<Button>().Where(b => b.ContextMenu != null)
+            .SelectMany(b => b.ContextMenu!.Items.OfType<MenuItem>()).ToArray();
+        Check(menu.Any(i => i.Header as string == "Collider"), "Collider menu");
+        menu.Single(i => i.Header as string == "Rigid Body").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        var test = studio.Document.Selected.Single();
+        Check(test.Get<RigidBody>() != null && test.Get<Collider>()?.Shape == ColliderShape.Sphere, "Sphere body");
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        var labels = inspector.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToArray();
+        Check(labels.Contains("Mass") && labels.Contains("Radius") && labels.Contains("Restitution"), "Physics properties");
+        studio.Undo();
+        studio.Undo();
+        Check(original.SequenceEqual(studio.World.Serialize()), "Undo physics edits");
+
+        var id = studio.World.Nodes.Single(n => n.Name == "Striker").Id;
+        var start = studio.World.Find<GameObject>(id)!.Transform.Position;
+        host.TogglePreview();
+        host.TogglePause();
+        Check(studio.Document.Paused && studio.World.Physics.ActorCount == 27, "Pause PhysX");
+        var playing = studio.World;
+        var ball = playing.Find<GameObject>(id)!;
+        studio.Document.Tick(1);
+        Check(ball.Transform.Position == start && playing.Physics.Steps == 0, "Pause moved the ball");
+        long pausedFrame = host.Frames;
+        host.Step();
+        await Frame(pausedFrame);
+        Check(playing.Physics.Steps == 1 && ball.Transform.Position.Z < start.Z, "Single physics step");
+        host.TogglePause();
+        for (int i = 0; i < 150 && playing.Physics.Steps < 45; i++) await Task.Delay(20);
+        Check(playing.Physics.Steps >= 45 && ball.Transform.Position.Z < 2, "Play physics");
+        host.TogglePreview();
+        await Frame(host.Frames);
+        Check(!playing.Physics.Loaded && original.SequenceEqual(studio.World.Serialize()), "Restore physics scene");
+        Check(host.Error == null && host.Messages.All(m => m.Level != LogLevel.Error), "Physics editor log");
+        Console.WriteLine($"[PhysX smoke] Inspector, undo, play, pause, step, restore · {playing.Physics.Steps} steps");
     }
 
     private async Task CoastPreview(StudioSession studio)

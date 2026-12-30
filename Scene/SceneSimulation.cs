@@ -9,13 +9,21 @@ public sealed class SceneSimulation(SceneWorld world) : IEngineModule
     private readonly List<ScriptComponent> _pending = [];
     private readonly HashSet<ScriptComponent> _started = [];
 
-    public void Start(EngineHost engine) => Synchronize();
+    private bool _startedPhysics;
+
+    public void Start(EngineHost engine)
+    {
+        world.Physics.Start(engine, world.Settings.Gravity);
+        _startedPhysics = true;
+        Synchronize();
+    }
 
     public void FixedUpdate(in FrameTime time)
     {
         Synchronize();
         foreach (var script in _active)
             if (Enabled(script)) script.FixedUpdate(time);
+        world.Physics.Step(time.FixedDeltaSeconds, world.Settings.Gravity);
     }
 
     public void Update(in FrameTime time)
@@ -62,6 +70,9 @@ public sealed class SceneSimulation(SceneWorld world) : IEngineModule
             catch (Exception error) { (failures ??= []).Add(error); }
         _active.Clear();
         _started.Clear();
+        _pending.Clear();
+        if (_startedPhysics) world.Physics.Stop();
+        _startedPhysics = false;
         if (failures != null) throw new AggregateException(failures);
     }
 }
