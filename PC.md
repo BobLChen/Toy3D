@@ -13,7 +13,7 @@
 | [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、[Recast 多边形导航](#多边形导航)、局部避让、视野、听觉、巡逻、追踪、C# 行为树、可视化编排、逐节点执行状态、[共享黑板](Scene/Blackboard.cs)、路径调试、[跨区寻路和跳跃连接](#跨区寻路和跳跃连接)。还缺自动寻找跳点和动态局部重烘焙 |
 | [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | TCP 主机、专服、客户端、[TLS 邀请](Scene/Multiplayer.Security.cs)、[私有房间配对与中继](Examples/Relay/README.md#私有房间)、受限输入、变换和激活同步、平滑、重连、动态预制体、角色输入预测和校正。缺个人账户、公共排队匹配和完整世界回滚 |
 | 编辑器 | 场景层级、Inspector、撤销、预制体、运行快照、热重载 | C# Inspector 配置组件、动作映射、动画预览和音频试听、模拟统计、路径显示、发布、[多轨时间轴](Editor/Studio/README.md#多轨时间轴)、[音频与动作片段](Scene/TimelineTrack.Clips.cs)、[镜头切换](Scene/Timeline.Cameras.cs)、[分段贝塞尔曲线](Scene/TimelineTrack.Easing.cs)、[逐通道曲线编辑](Editor/Studio/README.md#逐通道曲线)、[Profiler](Editor/Studio/README.md#性能分析)、[托管调用栈火焰图](Editor/Studio/README.md#托管调用栈火焰图)。时间轴各通道共享关键帧时间点，原生栈和逐对象分配仍使用独立工具 |
-| [构建发布](https://dev.epicgames.com/documentation/en-us/unreal-engine/packaging-your-project) | 需用户单独指定工程 | Windows 自包含发布、依赖裁剪、自动启动、校验清单、ZIP、文件级差分更新、MSIX、可选证书签名与签名校验。未实测受信任签名安装与商店分发 |
+| [构建发布](https://dev.epicgames.com/documentation/en-us/unreal-engine/packaging-your-project) | 需用户单独指定工程 | Windows 自包含发布、依赖裁剪、自动启动、[按名称启动包内场景](#选择发布包内的场景)、校验清单、ZIP、文件级差分更新、MSIX、可选证书签名与签名校验。未实测受信任签名安装与商店分发 |
 
 ## 导出 Windows 游戏
 
@@ -25,6 +25,15 @@ dotnet run --project Tools/AssetBuilder -c Release -- --publish Examples/Physics
 ```
 
 发布机需要本工程的构建工具链。分发整个输出目录，玩家需要兼容 Vulkan 的驱动。导出收集所有场景、预制体、材质和它们的依赖，排除未引用文件和已编译的 shader include。运行时通过路径动态查找且未被这些入口引用的资源不会自动打包。工具在独立目录完成构建和校验后才将结果移至目标目录。测试见 [资源用例](testcase/Assets/Program.cs)。
+
+### 选择发布包内的场景
+
+```powershell
+.\bin\ImpactGame\Toy3D.exe --list-scenes
+.\bin\ImpactGame\Toy3D.exe --scene Pennant.toy3d
+```
+
+列表中带星号的是默认启动场景。传入列表中的项目相对路径，可直接运行[旗帜样例](Examples/Physics/README.md#导入网格布料)等非默认场景。子目录也可用，例如 `Levels/Start.toy3d`。发布包只读取资源目录中登记的场景。选定场景作为本次进程的入口，重开关卡、设置和存档跟随其资产 ID。退出后项目配置不变。运行 `dotnet run --project testcase/Assets -c Release -- --launch` 可检查路径校验、存档隔离和重启。
 
 ### 校验与差分发布
 

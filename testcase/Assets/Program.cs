@@ -79,6 +79,13 @@ if (args is ["--opus"])
     Measure("Opus pages", OpusCases.Run);
     return;
 }
+if (args is ["--launch"])
+{
+    Measure("Packaged startup selection and profiles", SaveCases.Launch);
+    Measure("Scene switching, scoped saves and rollback", Saves);
+    Measure("Cooked game content", Cook);
+    return;
+}
 if (args is ["--upgrade-from", var installed])
 {
     Measure("Upgrade Signal Run from a previous release", () => SaveCases.Relay(installed));
@@ -110,6 +117,7 @@ Measure("TLS prefab replication, late join, churn and revision checks", NetworkC
 Measure("Windows release verification, ZIP and content patch", ReleaseCases.Run);
 Measure("Scene switching, scoped saves and rollback", Saves);
 Measure("Versioned saves, checksums, opt-in transfer and incompatible parents", SaveCases.Upgrade);
+Measure("Packaged startup selection and profiles", SaveCases.Launch);
 Measure("Spatial audio, resampling, buses and release", Sound);
 Measure("Surround panning, bass sends and format changes", SurroundCases.Run);
 Measure("Multichannel WAV, Opus, page boundaries and downmix", SurroundImportCases.Run);

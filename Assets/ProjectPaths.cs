@@ -42,6 +42,16 @@ public sealed class ProjectPaths
         return project;
     }
 
+    /// <summary>Select an entry from the cooked catalog for this run only. The on-disk settings stay unchanged.</summary>
+    public ProjectPaths WithStartupScene(string path)
+    {
+        var entry = AssetCatalog.Open(this)[path];
+        if (entry.Kind != AssetKind.Scene) throw new InvalidDataException("Expected a game scene.");
+        var session = (ProjectPaths)MemberwiseClone();
+        session.Settings = Settings with { StartupScene = entry.Path };
+        return session;
+    }
+
     public void Configure(ProjectSettings settings)
     {
         Validate(settings);

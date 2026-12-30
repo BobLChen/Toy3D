@@ -20,7 +20,8 @@ try
 #endif
     if (args is ["--relay", ..]) return DedicatedServer.Relay(args);
     string content = Path.Combine(AppContext.BaseDirectory, "Content");
-    if (File.Exists(Path.Combine(content, ProjectPaths.SettingsFile)))
+    bool packaged = File.Exists(Path.Combine(content, ProjectPaths.SettingsFile));
+    if (packaged)
         args = ["--project", content, .. args];
     string? documentPath = null;
     ProjectPaths? project = null;
@@ -39,11 +40,26 @@ try
         threeD = true;
         args = args[2..];
     }
+    if (project != null && args is ["--list-scenes"])
+    {
+        foreach (var entry in AssetCatalog.Open(project).Entries.Where(e => e.Kind == AssetKind.Scene)
+            .OrderBy(e => e.Path, StringComparer.OrdinalIgnoreCase))
+        {
+            bool startup = string.Equals(entry.Path, project.Settings.StartupScene, StringComparison.OrdinalIgnoreCase);
+            Console.WriteLine($"{(startup ? "*" : " ")} {entry.Path}");
+        }
+        return 0;
+    }
     if (!physics && args is ["--scene", var path, ..])
     {
-        documentPath = project == null ? path : ProjectPaths.Resolve(project.Sources, path);
-        threeD = !SceneLoading.IsTriangle(documentPath);
-        if (threeD) project ??= SceneLoading.FindProject(documentPath);
+        if (project != null && (packaged || !Directory.Exists(project.Sources)))
+            project = project.WithStartupScene(path);
+        else
+        {
+            documentPath = project == null ? path : ProjectPaths.Resolve(project.Sources, path);
+            threeD = !SceneLoading.IsTriangle(documentPath);
+            if (threeD) project ??= SceneLoading.FindProject(documentPath);
+        }
         args = args[2..];
     }
     else if (!physics && project == null && args is ["--demo", ..])

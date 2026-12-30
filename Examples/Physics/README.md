@@ -37,7 +37,7 @@ dotnet run -c Release -- --scene Examples/Physics/Assets/Fabric.toy3d
 
 ## 导入网格布料
 
-打开 [Pennant.toy3d](Assets/Pennant.toy3d) 并选中 **Sun pennant**。播放后按 **Cut center**，中间的共享边断开，两片旗面各自下落。**Reset cloth** 恢复初始网格。首次从命令行运行时先构建工程资源。
+打开 [Pennant.toy3d](Assets/Pennant.toy3d) 并选中 **Sun pennant**。播放后按 **Cut center**，中间的共享边断开，两片旗面各自下落。**Reset cloth** 恢复初始网格。在[发布包](../../PC.md#选择发布包内的场景)中可运行 `.\Toy3D.exe --scene Pennant.toy3d`。首次从源码运行时先构建工程资源。
 
 ```powershell
 dotnet run --project Tools/AssetBuilder -c Release -- Examples/Physics

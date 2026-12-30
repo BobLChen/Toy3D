@@ -10,6 +10,45 @@ using static Tests;
 
 internal static class SaveCases
 {
+    public static void Launch()
+    {
+        using var temp = new TestDirectory();
+        var source = StarterProject.Create(Path.Combine(temp.Root, "Source"));
+        var levels = Directory.CreateDirectory(Path.Combine(source.Sources, "Levels"));
+        using (var next = new SceneWorld())
+        {
+            next.Settings.Name = "Alternate";
+            next.Create("Treasure");
+            next.Save(Path.Combine(levels.FullName, "Start.toy3d"));
+        }
+        string game = Path.Combine(temp.Root, "Cooked");
+        new ProjectBuilder(source).Cook(game);
+        var original = new ProjectPaths(game);
+        string settings = Path.Combine(game, ProjectPaths.SettingsFile);
+        var before = File.ReadAllBytes(settings);
+        var selected = original.WithStartupScene("levels\\START.toy3d");
+        Check(!Directory.Exists(original.Sources) && selected.Settings.StartupScene == "Levels/Start.toy3d");
+        Check(original.Settings.StartupScene == source.Settings.StartupScene);
+        foreach (var invalid in new[] { "", "../Start.toy3d", "Levels/../Start.toy3d", settings, "Missing.toy3d", "Cube.prefab" })
+            Reject<InvalidDataException>(() => original.WithStartupScene(invalid));
+        using var assets = new AssetManager(selected);
+        using var data = assets.Acquire(assets.Catalog[selected.Settings.StartupScene!].Id);
+        using var world = SceneWorld.Deserialize(data.Value);
+        using var host = new EngineHost();
+        var session = new GameSession(world, assets, selected, temp.Root);
+        host.Add(session);
+        host.Start();
+        session.Save(1);
+        Check(session.HasSave(1) && !new GameSession(world, assets, original, temp.Root).HasSave(1));
+        session.OpenScene(original.Settings.StartupScene!);
+        host.Tick(0);
+        Check(session.ScenePath == original.Settings.StartupScene);
+        session.Restart();
+        host.Tick(0);
+        Check(session.World.Settings.Name == "Alternate" && session.ScenePath == selected.Settings.StartupScene);
+        Check(before.SequenceEqual(File.ReadAllBytes(settings)));
+    }
+
     public static void Upgrade()
     {
         using var temp = new TestDirectory();
