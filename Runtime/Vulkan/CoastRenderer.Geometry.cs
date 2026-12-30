@@ -180,7 +180,7 @@ internal sealed unsafe partial class CoastRenderer
         _vk.CmdBeginRendering(_cmd, &info);
         Viewport(_display, 0);
         _vk.CmdBindPipeline(_cmd, PipelineBindPoint.Graphics, Program("Output"));
-        Push(GeneratedFrame ? 1u : 0u);
+        Push(GeneratedFrame ? 1u : 0u, DlssActive ? 1u : 0u);
         _vk.CmdDraw(_cmd, 3, 1, 0, 0);
         _vk.CmdEndRendering(_cmd);
         Draws++;

@@ -205,5 +205,6 @@ void main()
     }
     else if (enabled(F_OIT)) s.rgb=mix(sum.rgb/max(sum.a,0.00001),s.rgb,transmittance);
     else s.rgb=sum.rgb+s.rgb*transmittance;
+    if (!debug) s.rgb=clamp(s.rgb,0.0,enabled(F_HDR) ? 60000.0 : 1.0);
     imageStore(surfaceColor,p,s);
 }

@@ -16,6 +16,13 @@ if (args is ["--gallery", var directory])
     return;
 }
 
+if (args is ["--film"] or ["--film", _])
+{
+    Measure("Color LUT parsing and sampling", FilmCases.Tables);
+    Measure("Reconstruction and film readback", () => FilmCases.Gpu(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--particles"] or ["--particles", _])
 {
     Measure("Particle and trail sampling", ParticleCases.Cpu);

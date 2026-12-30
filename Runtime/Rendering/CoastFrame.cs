@@ -11,6 +11,10 @@ internal sealed record CoastFrame(Coast World, Camera? Lens, SunAndSky Sky, Coas
 {
     public bool On(RenderFeature feature) => World.IsEnabled(feature);
     public bool Beauty => World.View == CoastView.Beauty && World.DebugFeature == RenderFeature.None;
+    public bool FilmView => Beauty || World.DebugFeature is >= RenderFeature.TAA and <= RenderFeature.FrameGeneration
+        or >= RenderFeature.HDR and <= RenderFeature.Outline;
+    public bool Interpolate => (Film.FrameGeneration || World.DebugFeature == RenderFeature.FrameGeneration) &&
+        On(RenderFeature.FrameGeneration) && (Beauty || World.DebugFeature == RenderFeature.FrameGeneration);
     public bool GpuDriven => On(RenderFeature.GPUDriven);
     public bool HiZ => On(RenderFeature.HiZ);
     public bool Cull => World.OcclusionCulling && On(RenderFeature.OcclusionCulling) && GpuDriven;
@@ -64,16 +68,29 @@ internal sealed record CoastFrame(Coast World, Camera? Lens, SunAndSky Sky, Coas
         };
     }
 
-    public Reconstruction Reconstruction => Film.Reconstruction switch
+    public Reconstruction Requested => World.DebugFeature switch
+    {
+        RenderFeature.TAA => Reconstruction.TAA,
+        RenderFeature.TAAU => Reconstruction.TAAU,
+        RenderFeature.DLSS => Reconstruction.DLSS,
+        _ => Film.Reconstruction,
+    };
+
+    public Reconstruction Reconstruction => Requested switch
     {
         Reconstruction.TAA when !On(RenderFeature.TAA) => Reconstruction.Native,
         Reconstruction.TAAU when !On(RenderFeature.TAAU) => Reconstruction.Native,
         Reconstruction.DLSS when !On(RenderFeature.DLSS) => On(RenderFeature.TAAU) ? Reconstruction.TAAU : Reconstruction.Native,
-        _ => Film.Reconstruction,
+        _ => Requested,
     };
 
     private static readonly SunAndSky DefaultSky = new();
     private static readonly CoastLighting DefaultLight = new();
+    public Reconstruction ActiveReconstruction(bool dlssActive) =>
+        Reconstruction == Reconstruction.DLSS && !dlssActive
+            ? On(RenderFeature.TAAU) ? Reconstruction.TAAU : Reconstruction.Spatial
+            : Reconstruction;
+
     private static readonly CoastFilm DefaultFilm = new();
 
     public static CoastFrame? Read(SceneWorld world, Camera? lens)

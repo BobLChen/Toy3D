@@ -107,6 +107,34 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Coast Landscape() => studio.World.Nodes.Select(n => n.Get<Coast>()).Single(c => c != null)!;
         studio.Select(Landscape().Node.Id);
         await Task.Delay(180);
+        ComboBox Groups() => inspector.GetVisualDescendants().OfType<ComboBox>().Single(x => x.Tag as string == "Rendering groups");
+        var seen = new HashSet<RenderFeature>();
+        int count = Groups().ItemCount;
+        for (int i = 0; i < count; i++)
+        {
+            Groups().SelectedIndex = i;
+            await Task.Delay(70);
+            var controls = inspector.GetVisualDescendants().OfType<Button>().Where(b => b.Tag is RenderFeature).ToArray();
+            var toggles = controls.OfType<CheckBox>().Select(b => (RenderFeature)b.Tag!).ToArray();
+            var diagnostics = controls.Where(b => b is not CheckBox).Select(b => (RenderFeature)b.Tag!).ToArray();
+            Check(toggles.Length > 0 && toggles.SequenceEqual(diagnostics) && toggles.All(seen.Add), $"Rendering group {i}");
+        }
+        Check(seen.SetEquals(Enum.GetValues<RenderFeature>().Where(f => f != RenderFeature.None)), "Missing render controls");
+        Console.WriteLine($"[Coast controls] {count} groups · {seen.Count} switches and diagnostics");
+        var outline = inspector.GetVisualDescendants().OfType<CheckBox>().Single(b => b.Tag is RenderFeature.Outline);
+        CoastFilm Film() => studio.World.Nodes.Select(n => n.Get<CoastFilm>()).Single(c => c != null)!;
+        Check(outline.IsChecked == (Film().Outline > 0 && Landscape().IsEnabled(RenderFeature.Outline)), "Outline initial state");
+        if (Film().Outline == 0)
+        {
+            outline.IsChecked = true;
+            await Frame(host.Frames);
+            Check(Film().Outline > 0 && Landscape().IsEnabled(RenderFeature.Outline), "Enable zero-strength outline");
+            studio.Undo();
+            await Task.Delay(100);
+            Check(original.SequenceEqual(studio.World.Serialize()), "Undo outline settings");
+        }
+        Groups().SelectedIndex = 0;
+        await Task.Delay(100);
         var debug = inspector.GetVisualDescendants().OfType<Button>().Single(b => b.Tag is RenderFeature.HiZ && b is not CheckBox);
         debug.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Frame(host.Frames);

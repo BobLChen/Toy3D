@@ -10,7 +10,7 @@ void main()
 {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(p,ivec2(scene.size.zw)))) return;
-    if (scene.options.x==0.0)
+    if (scene.options.x==0.0 && cmd.value.x==0u)
     {
         // Native rendering is a one-to-one copy. Even tiny fractional weights contaminate ID and coverage views.
         vec4 value = imageLoad(surfaceColor,p);
@@ -26,34 +26,49 @@ void main()
     vec4 s = imageLoad(surfaceColor,clamp(center,ivec2(0),limit));
     vec3 lo = vec3(65504), hi = vec3(-65504);
     vec3 sum = vec3(0);
+    vec3 firstMoment=vec3(0),secondMoment=vec3(0);
+    ivec2 nearest=clamp(center,ivec2(0),limit);
+    float nearestDepth=s.a;
     float total = 0.0;
     for (int y=-1;y<=1;y++)
     for (int x=-1;x<=1;x++)
     {
         ivec2 q = center + ivec2(x,y);
-        vec3 tap = imageLoad(surfaceColor,clamp(q,ivec2(0),limit)).rgb;
-        lo = min(lo,ycocg(tap));
-        hi = max(hi,ycocg(tap));
-        vec2 d = abs(pos-vec2(q));
+        q=clamp(q,ivec2(0),limit);
+        vec4 sampleValue=imageLoad(surfaceColor,q);
+        vec3 tap=sampleValue.rgb;
+        vec3 yc=ycocg(tap);
+        firstMoment+=yc;
+        secondMoment+=yc*yc;
+        lo=min(lo,yc);
+        hi=max(hi,yc);
+        if (sampleValue.a<nearestDepth) { nearestDepth=sampleValue.a; nearest=q; }
+        vec2 d = abs(pos-vec2(center+ivec2(x,y)));
         float w = max(0.0,1.0-d.x)*max(0.0,1.0-d.y);
         sum += tap*w;
         total += w;
     }
     vec3 resolved = sum/max(total,0.001);
-    vec2 v = textureLod(motionMap,uv,0).xy;
+    vec3 mu=firstMoment/9.0;
+    vec3 sigma=sqrt(max(secondMoment/9.0-mu*mu,vec3(0)));
+    lo=max(lo,mu-1.4*sigma);
+    hi=min(hi,mu+1.4*sigma);
+    vec2 v=texelFetch(motionMap,nearest,0).xy;
     if (s.a > 4500.0 || readZ(uv)==1.0)
         v = velocity(scene.eyeTime.xyz+rayAt(uv)*s.a,uv);
     vec2 oldUV = uv+v;
-    if (scene.options.x>0.0 && scene.jitter.w==0.0 && all(greaterThanEqual(oldUV,vec2(0))) && all(lessThanEqual(oldUV,vec2(1))))
+    if (cmd.value.x==0u && scene.jitter.w==0.0 && all(greaterThanEqual(oldUV,vec2(0))) && all(lessThanEqual(oldUV,vec2(1))))
     {
         vec4 old = sampleHistory(oldUV,!evenFrame());
         float similar = 1.0-smoothstep(0.015,0.1,abs(s.a-old.a)/max(0.01,s.a));
         vec3 clipped = rgb(clamp(ycocg(old.rgb),lo,hi));
-        float mixWeight = mix(0.9,0.46,saturate(length(v)*55.0))*similar;
+        float residual=abs(dot(old.rgb-resolved,LUMA))/max(0.05,dot(old.rgb+resolved,LUMA));
+        float mixWeight=mix(0.92,0.48,saturate(length(v*scene.size.zw)*0.095))*similar;
+        mixWeight*=1.0-0.65*smoothstep(0.2,0.95,residual);
         resolved = mix(resolved,clipped,mixWeight);
     }
     if (any(isnan(resolved)) || any(isinf(resolved))) resolved = vec3(0);
-    vec4 outPixel = vec4(clamp(resolved,0.0,2000.0),s.a);
+    vec4 outPixel = vec4(clamp(resolved,0.0,enabled(F_HDR) ? 60000.0 : 1.0),s.a);
     if (evenFrame()) imageStore(historyA,p,outPixel);
     else imageStore(historyB,p,outPixel);
 }

@@ -30,6 +30,8 @@ layout(std430, binding = 0) readonly buffer Parameters
     vec4 emitter;
     vec4 particles;
     vec4 simulation;
+    vec4 film;
+    vec4 grading;
     uvec4 passes[32];
 } scene;
 

@@ -43,7 +43,7 @@ internal sealed unsafe class DlssSession : IDisposable
                 Failure = $"DLSS bridge unavailable ({ex.GetType().Name}).";
             }
         }
-        if (Failure != null) Console.WriteLine($"[DLSS] {Failure} Using TAAU.");
+        if (Failure != null) Console.WriteLine($"[DLSS] {Failure}");
     }
 
     public bool Resolve(CommandBuffer command, ImageTarget[] targets, int output, Vector2 jitter, float dt, bool reset)
@@ -58,7 +58,7 @@ internal sealed unsafe class DlssSession : IDisposable
         uint result = DlssResolve(_session, command.Handle, views, jitter.X, jitter.Y, Math.Max(1, dt * 1000), reset ? 1 : 0);
         if (result == 1) return true;
         Failure = $"NGX evaluation failed (0x{result:X8}).";
-        Console.WriteLine($"[DLSS] {Failure} Using TAAU.");
+        Console.WriteLine($"[DLSS] {Failure}");
         return false;
     }
 

@@ -72,6 +72,8 @@
 - [CPU 粒子](CoastParticles.cs) 支持配置发射器位置、数量（最多 128）、条带宽度和轨迹寿命。[轨迹](ParticleTrail.cs) 保存最多 9 个世界位置，按时间和距离更新，跳跃超过 3 米时断开。[带状几何](../../resources/coast/ribbon.glsl) 以共用端点构成每段的两个三角形，在计算着色器内投影并做透视校正的 UV 插值。
 - [GPU 粒子](../../resources/coast/emit.comp.glsl) 容纳 1,024 个浪花和 7,168 个降水粒子。计算模拟关闭时按当前时刻解析求解。16 帧图集支持空间和帧间插值。64×64 流动贴图和 16³ 周期向量场分别用于平面流动和三维速度采样。[烟雾](../../resources/coast/fluid.comp.glsl) 使用 128×128 网格平流速度、密度和温度，32 次 Jacobi 迭代求压力，投影速度并封闭边界。
 - [透明合成](../../resources/coast/particles.comp.glsl) 使用 16×16 像素分箱，每格 298 个 32 位字，含两级位图和计数。9,216 个候选图元全部可寻址，按稳定 ID 遍历。用深度差软化交界。场景材质勾选 Transparent 可加入加权混合 OIT，与粒子和烟雾合成。网格通过深度检查，复用已消费完的水面和反照率附件累加颜色、权重与光学厚度，不写入不透明深度。关闭 OIT 后改用普通预乘透明混合。加权混合是近似解，无法重现多层折射，透明材质暂不参与光追和阴影。
-- [TAA/TAAU](../../resources/coast/temporal.comp.glsl) 使用 Halton 抖动、运动矢量、深度拒绝、YCoCg 邻域裁剪和双历史缓冲。也可启用 [NVIDIA DLSS 超分辨率](../../Tools/Dlss/README.md)。[插帧](../../resources/coast/interpolate.glsl) 对前后两帧做运动补偿，在局部搜索降低亮度误差，先显示中间帧再显示后一个真实帧。会增加显示延迟，快速转动和透明物体附近可能残影。插帧不增加模拟频率。
-- 曝光从 GPU 对数平均亮度随时间适应。泛光采用四分之一宽高的亮部提取和分离模糊。[合成](../../resources/coast/post.glsl) 包含景深、运动模糊、色差、锐化、镜头光晕、暗角、色调映射、可调 17³ LUT、饱和度、颗粒、抖动与深度描边。HDR 指内部浮点渲染，最终输出为 SDR。
+- [TAA/TAAU](../../resources/coast/temporal.comp.glsl) 使用 Halton 抖动、邻域最近表面的运动矢量、深度拒绝、YCoCg 方差裁剪和双历史缓冲。TAA 维持显示分辨率，TAAU 和 [DLSS 超分辨率](../../Tools/Dlss/README.md) 采用 Scale。NGX 不可用时回退到 TAAU，若 TAAU 被禁用则仅作空间重采样。切换视图、相机跳跃、投影改变或时间倒退会重置历史。
+- [插帧](../../resources/coast/interpolate.glsl) 重投影相邻两个 HDR 帧，利用深度和局部搜索合成中间帧。先显示中间帧，下次呈现输出后一真实帧。增加一次呈现延迟，不增加模拟频率。快速转动、透明物体和反射附近仍可能有残影。此处采用引擎内插值，NGX 仅用于超分辨率。
+- [曝光](../../resources/coast/exposure.comp.glsl) 在 64×64 个样点上统计 256 档亮度，剔除两端各 82 个样点，再按对数均值和模拟时长调整。曝光速度单位为每秒。泛光采用软阈值、四级降采样与帐篷滤波重建。[合成](../../resources/coast/post.glsl) 包含焦平面景深、速度模糊、径向色差、局部极值限制锐化、光晕、暗角、色调映射、调色、颗粒、sRGB 抖动与法线及深度描边。HDR 指内部线性浮点渲染，最终输出为 SDR。
+- [LUT](ColorLut.cs) 将标准三维 `.cube` 文件放入工程 Assets 下并构建资源，在 CoastFilm 的 Lut Path 中填写相对 Assets 的目录项名称。支持红色变化最快、边长 2 至 65 的三维表及 DOMAIN_MIN 和 DOMAIN_MAX，文件上限 16 MB。加载时重采样到 17³，按 Lut Strength 混合。留空时根据 Lift 和 Gain 生成。无效资源会输出诊断并回退到 Lift 和 Gain。
 - `RenderStatistics` 的场景实例、剔除和三角形计数从已完成帧的间接命令读回，统计主视图提交量。VMA 容量包括分页、特效、历史和加速结构，未计入驱动或 NGX 内部资源。

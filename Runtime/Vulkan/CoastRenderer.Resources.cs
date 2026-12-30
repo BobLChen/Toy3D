@@ -142,7 +142,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         Buffer(4, (ulong)(_beacon.Length * sizeof(BeaconMesh.Point)));
         Buffer(5, _pyramid[^1].End * 4UL);
         Buffer(6, 3 * WaveSide * WaveSide * 16);
-        Buffer(7, 16 * (131072UL + 2UL * ((_display.Width + 3) / 4) * ((_display.Height + 3) / 4)));
+        Buffer(7, 16 * (131088UL + 2UL * ((_display.Width + 3) / 4) * ((_display.Height + 3) / 4)));
         Buffer(8, 512 * 1024);
         Buffer(9, 4096);
         const ImageUsageFlags color = ImageUsageFlags.ColorAttachmentBit | SampledBit;

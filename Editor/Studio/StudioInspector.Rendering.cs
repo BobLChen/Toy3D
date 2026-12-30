@@ -23,17 +23,22 @@ internal sealed partial class StudioInspector
         ("Ocean", [FFTOcean, GerstnerWave, Foam, Underwater]),
         ("Particles & trails", [CPUParticle, GPUParticle, ComputeParticles, Ribbon, Trail, SoftParticle, Flipbook, OIT]),
         ("Effects & fields", [Distortion, Dissolve, FlowMap, Noise, FluidSimulation, VectorField]),
+        ("Reconstruction", [TAA, TAAU, DLSS, FrameGeneration]),
+        ("Color & exposure", [HDR, ToneMapping, AutoExposure, ColorGrading, LUT, Dithering]),
+        ("Lens & detail", [Bloom, DepthOfField, MotionBlur, LensFlare, ChromaticAberration, Vignette, FilmGrain, Sharpen, Outline]),
     ];
 
     private void Rendering(StackPanel body, Coast world)
     {
         var group = Group(body, "Rendering", "Renderer", IconButton("Reset", "Return to beauty", () => Inspect(None)));
         var active = world.DebugFeature;
-        group.Children.Add(Choice(FeatureGroups.Select(g => g.Name).ToArray(), _renderGroup, index =>
+        var selector = Choice(FeatureGroups.Select(g => g.Name).ToArray(), _renderGroup, index =>
         {
             _renderGroup = index;
             Rebuild();
-        }));
+        });
+        selector.Tag = "Rendering groups";
+        group.Children.Add(selector);
         if (active != None)
         {
             var back = ActionButton("Exit debug  ·  " + Title(active), () => Inspect(None), "Close", true);
@@ -48,6 +53,9 @@ internal sealed partial class StudioInspector
             .FirstOrDefault(o => o is { Enabled: true });
         var effects = Studio.World.Nodes.Where(n => n.ActiveInHierarchy).Select(n => n.Get<CoastEffects>())
             .FirstOrDefault(e => e is { Enabled: true });
+        var settings = Studio.World.Nodes.Where(n => n.ActiveInHierarchy).Select(n => n.Get<CoastFilm>())
+            .FirstOrDefault(o => o is { Enabled: true });
+        var film = settings ?? new CoastFilm();
         foreach (var feature in FeatureGroups[_renderGroup].Features)
         {
             bool enabled = world.IsEnabled(feature) && (feature switch
@@ -58,6 +66,25 @@ internal sealed partial class StudioInspector
                 OcclusionCulling => world.OcclusionCulling,
                 Foliage => world.Foliage,
                 Grass => world.Grass,
+                TAA => film.Reconstruction == Reconstruction.TAA,
+                TAAU => film.Reconstruction == Reconstruction.TAAU,
+                DLSS => film.Reconstruction == Reconstruction.DLSS,
+                FrameGeneration => film.FrameGeneration,
+                AutoExposure => film.AutoExposure,
+                Dithering => film.Dither,
+                ColorGrading => film.Grade,
+                LUT => film.LutStrength > 0,
+                Bloom => film.Bloom > 0,
+                DepthOfField => Studio.World.Settings.MainCamera?.ApertureRadius > 0,
+                MotionBlur => film.MotionBlur > 0,
+                LensFlare => film.LensFlare > 0,
+                ChromaticAberration => film.ChromaticAberration > 0,
+                Vignette => film.Vignette > 0,
+                FilmGrain => film.FilmGrain > 0,
+                Sharpen => film.Sharpen > 0,
+                Outline => film.Outline > 0,
+                Distortion => effects?.Distortion > 0,
+                Dissolve => effects?.Dissolve > 0,
                 CPUParticle => effects?.Embers == true,
                 Trail => effects?.Trails == true,
                 FluidSimulation => effects?.Smoke == true,
@@ -81,10 +108,50 @@ internal sealed partial class StudioInspector
             var toggle = Flag(Title(feature), enabled, on => Studio.Edit(scene =>
             {
                 world.SetFeature(feature, on);
-                if (feature is CPUParticle or Trail or FluidSimulation)
+                if (feature is TAA or TAAU or DLSS or FrameGeneration or AutoExposure or Dithering or ColorGrading)
+                {
+                    settings ??= world.Node.Get<CoastFilm>() ?? scene.Add<CoastFilm>(world.Node);
+                    settings.Enabled = true;
+                    switch (feature)
+                    {
+                        case TAA or TAAU or DLSS:
+                            settings.Reconstruction = !on ? Reconstruction.Native : feature switch
+                            {
+                                TAA => Reconstruction.TAA, TAAU => Reconstruction.TAAU, _ => Reconstruction.DLSS,
+                            };
+                            break;
+                        case FrameGeneration: settings.FrameGeneration = on; break;
+                        case AutoExposure: settings.AutoExposure = on; break;
+                        case Dithering: settings.Dither = on; break;
+                        case ColorGrading: settings.Grade = on; break;
+                    }
+                }
+                if (on && feature is >= Bloom and <= Outline && feature != DepthOfField)
+                {
+                    settings ??= world.Node.Get<CoastFilm>() ?? scene.Add<CoastFilm>(world.Node);
+                    settings.Enabled = true;
+                    // A zero intensity means initially off. Preserve any authored positive value across toggles.
+                    switch (feature)
+                    {
+                        case LUT when settings.LutStrength == 0: settings.LutStrength = 1; break;
+                        case Bloom when settings.Bloom == 0: settings.Bloom = 0.11f; break;
+                        case MotionBlur when settings.MotionBlur == 0: settings.MotionBlur = 0.12f; break;
+                        case LensFlare when settings.LensFlare == 0: settings.LensFlare = 0.22f; break;
+                        case ChromaticAberration when settings.ChromaticAberration == 0: settings.ChromaticAberration = 0.08f; break;
+                        case Vignette when settings.Vignette == 0: settings.Vignette = 0.25f; break;
+                        case FilmGrain when settings.FilmGrain == 0: settings.FilmGrain = 0.035f; break;
+                        case Sharpen when settings.Sharpen == 0: settings.Sharpen = 0.2f; break;
+                        case Outline when settings.Outline == 0: settings.Outline = 0.6f; break;
+                    }
+                }
+                if (on && feature == DepthOfField && scene.Settings.MainCamera is { ApertureRadius: 0 } camera)
+                    camera.ApertureRadius = 0.01f;
+                if (feature is CPUParticle or Trail or FluidSimulation or Distortion or Dissolve)
                 {
                     effects ??= world.Node.Get<CoastEffects>() ?? scene.Add<CoastEffects>(world.Node);
                     effects.Enabled = true;
+                    if (on && feature == Distortion && effects.Distortion == 0) effects.Distortion = 0.25f;
+                    if (on && feature == Dissolve && effects.Dissolve == 0) effects.Dissolve = 0.4f;
                     if (feature == CPUParticle) effects.Embers = on;
                     if (feature == Trail) effects.Trails = on;
                     if (feature == FluidSimulation) effects.Smoke = on;
@@ -132,6 +199,8 @@ internal sealed partial class StudioInspector
                     case Grass: world.Grass = on; break;
                 }
             }));
+            if (feature == DepthOfField && Studio.World.Settings.MainCamera == null)
+                toggle.IsEnabled = false;
             toggle.Tag = feature;
             var inspect = ActionButton(active == feature ? "Hide" : "Debug",
                 () => Inspect(active == feature ? None : feature), primary: active == feature);
@@ -140,6 +209,10 @@ internal sealed partial class StudioInspector
             Grid.SetColumn(inspect, 1);
             group.Children.Add(new Grid { ColumnDefinitions = new("*,Auto"), Children = { toggle, inspect } });
         }
+        if (_renderGroup == 10)
+            group.Children.Add(Note("Choose TAA, TAAU or DLSS. Clear the selection for native resolution. Frame generation adds one presentation of latency."));
+        if (_renderGroup == 12)
+            group.Children.Add(Note("Depth of field uses the main camera aperture and focus in Game view."));
         if (_renderGroup is 4 or 5)
             group.Children.Add(Note("Select one method. Debug previews a method without changing the selection."));
         if (_renderGroup is 3 or 4 or 5 && !world.IsEnabled(RayTracing))
@@ -227,6 +300,25 @@ internal sealed partial class StudioInspector
         FluidSimulation => "Red and green show projected velocity. Blue is smoke density.",
         VectorField => "A moving slice of the 3D velocity field. RGB encode the three components.",
         OIT => "Red accumulated opacity, green weighted coverage, blue tile occupancy relative to 96 sprites.",
+        TAA => "Red depth rejection, green correction, blue motion. A cut rejects all history.",
+        TAAU => "Left source resolution. Right depth rejection, temporal correction and motion.",
+        DLSS => "Left input, right output. Green bar for NGX, orange for fallback.",
+        FrameGeneration => "Green real frame, orange midpoint. Bright areas differ from the next real frame.",
+        HDR => "Red counts stops above white. Green is base luminance. Blue marks shadows.",
+        ToneMapping => "Mapped linear color before grading. The lower ramp spans input values 0 to 4.",
+        Bloom => "Isolated bright-pass pyramid. Use Bloom Threshold on Coast Film.",
+        DepthOfField => "Red near blur, blue far blur. Set the aperture and focus distance on the camera.",
+        MotionBlur => "Shutter displacement in pixels. Red horizontal, green vertical, blue speed. Move the camera.",
+        ColorGrading => "Absolute change from contrast and saturation, amplified eight times.",
+        LUT => "Change from the 3D lookup table. The strip samples an RGB ramp with blue fixed at 0.5.",
+        AutoExposure => "Log luminance histogram with a marker at the trimmed geometric mean.",
+        LensFlare => "Visible ghosts and glare. The sun must be on screen and unobstructed.",
+        ChromaticAberration => "Red and blue show the horizontal and vertical offsets from the image center.",
+        Vignette => "Amount of radial light loss before tone mapping.",
+        FilmGrain => "Signed grain centered on 0.5. Adjust Film Grain to change the amplitude.",
+        Sharpen => "Absolute high-frequency correction, amplified ten times.",
+        Dithering => "Noise added in sRGB code values, centered on 0.5.",
+        Outline => "Depth and normal discontinuities. Adjust Outline and Outline Width on Coast Film.",
         _ => "Green marks the selected geometry.",
     };
 }

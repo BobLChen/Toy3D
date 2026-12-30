@@ -8,7 +8,7 @@ public enum CoastView { Beauty, Albedo, Normal, Roughness, Depth, Motion, HiZ, C
 public enum ShadowFilter { PCF, PCSS, Variance, RayTraced, Hard }
 public enum AmbientOcclusion { Off, SSAO, HBAO, GTAO, RayTraced }
 public enum Weather { Clear, Rain, Snow }
-public enum Reconstruction { Native, TAA, TAAU, DLSS }
+public enum Reconstruction { Native, TAA, TAAU, DLSS, Spatial }
 
 [EngineType("Coast")]
 public sealed partial class Coast : ScriptComponent
@@ -131,6 +131,12 @@ public sealed class CoastFilm : Component
     [EngineProperty(Minimum = 0.5, Maximum = 1, Step = 0.05)] public float Scale { get; set; } = 0.67f;
     [EngineProperty] public bool FrameGeneration { get; set; }
     [EngineProperty] public bool AutoExposure { get; set; } = true;
+    [EngineProperty(Minimum = 0.1, Maximum = 12, Step = 0.1)] public float ExposureSpeed { get; set; } = 2;
+    [EngineProperty(Minimum = 0, Maximum = 16, Step = 0.05)] public float BloomThreshold { get; set; } = 1.05f;
+    [EngineProperty(Minimum = 1, Maximum = 6)] public int OutlineWidth { get; set; } = 1;
+    [EngineProperty(Minimum = 0.1, Maximum = 2, Step = 0.01)] public float Contrast { get; set; } = 1;
+    [EngineProperty] public string LutPath { get; set; } = "";
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float LutStrength { get; set; } = 1;
     [EngineProperty(Minimum = -6, Maximum = 6, Step = 0.05)] public float ExposureEV { get; set; }
     [EngineProperty(Minimum = 0, Maximum = 2, Step = 0.01)] public float Bloom { get; set; } = 0.11f;
     [EngineProperty(Minimum = 0, Maximum = 2, Step = 0.01)] public float LensFlare { get; set; } = 0.22f;
