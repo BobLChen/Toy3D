@@ -36,7 +36,7 @@ internal sealed class TraceGeometry
             float power = Vector3.Dot(emission, new(0.2126f, 0.7152f, 0.0722f));
             Materials[m] = new(instance.Tint, new(emission, (int)obj.Surface),
                 new(obj.Roughness, obj.Ior, obj.BumpScale, MapIndex(obj.Color, obj.Sampler)),
-                new(MapIndex(obj.Height), MapIndex(obj.Opacity), power, MapIndex(obj.Normal)));
+                new(MapIndex(obj.Height), MapIndex(obj.Opacity), power, MapIndex(obj.Normal) + (obj.Normal?.Format == TextureFormat.BC5 ? MapLimit : 0)));
             int first = vertex;
             foreach (var v in obj.Mesh.Vertices)
             {

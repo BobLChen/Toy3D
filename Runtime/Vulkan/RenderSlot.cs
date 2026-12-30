@@ -46,6 +46,8 @@ internal sealed unsafe class ImageTarget : IDisposable
                 SType = StructureType.ImageViewCreateInfo,
                 Image = Image, ViewType = ImageViewType.Type2D, Format = format, SubresourceRange = Range,
             };
+            if (format == Format.BC4UnormBlock)
+                create.Components = new(ComponentSwizzle.R, ComponentSwizzle.R, ComponentSwizzle.R, ComponentSwizzle.One);
             Check(context.Api.CreateImageView(context.Device, &create, null, out var view), "vkCreateImageView");
             View = view;
         }

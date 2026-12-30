@@ -173,7 +173,7 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
             if (Coast != null && renderer.StreamWithWorld &&
                 !_stream.Include(node.Id, transform.Translation, filter, renderer, Coast.Rays)) continue;
             var mesh = filter.Shape == Primitive.Imported
-                ? _models.Get(filter.Mesh, _generation, assets, static (a, id) => a.Acquire(id, MeshData.Decode))
+                ? _models.Get(filter.Mesh, _generation, assets, static (a, id) => a.AcquireMesh(id))
                 : Primitives.Get(filter.Shape);
             if (filter.Submesh >= mesh.Parts.Length || filter.Submesh < -1)
                 throw new InvalidDataException("Submesh outside model.");
@@ -251,7 +251,7 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
         bool useModelTexture = imported && id == Guid.Empty && renderer.TextureOverride == null;
         if (useModelTexture) id = part.Texture;
         var texture = id != Guid.Empty
-            ? _textures.Get(id, _generation, assets, static (a, id) => a.Acquire(id, TextureData.Decode))
+            ? _textures.Get(id, _generation, assets, static (a, id) => a.AcquireTexture(id))
             : useModelTexture && part.Embedded >= 0 ? mesh.Images[part.Embedded] : White;
         var key = new Key(shader, texture, useModelTexture ? part.Sampler : default, mesh, index);
         var color = renderer.TintOverride ?? material?.Tint ?? Vector4.One;
@@ -288,7 +288,7 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
     }
 
     private TextureData? Map(Guid? id) => id is { } key && key != Guid.Empty
-        ? _textures.Get(key, _generation, assets, static (a, value) => a.Acquire(value, TextureData.Decode))
+        ? _textures.Get(key, _generation, assets, static (a, value) => a.AcquireTexture(value))
         : null;
 
     public bool TryGetMesh(Guid id, out MeshData mesh) => _models.TryGet(id, out mesh);

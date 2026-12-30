@@ -5,9 +5,20 @@ using Toy3D.Shaders;
 
 namespace Toy3D.Assets;
 
-public enum AssetKind { Binary, Shader, Texture, Model, Material, Scene, Prefab, Include }
-public sealed record ImportSettings(Guid Id, bool Srgb = true, bool GenerateMips = true);
-public sealed record AssetRecord(Guid Id, string Path, AssetKind Kind, string Revision, string Blob, int Length, Guid[] Dependencies);
+// Persisted numeric tags. Append new kinds without reusing IDs.
+public enum AssetKind : ushort
+{
+    Binary = 0, Shader = 1, Texture = 2, Model = 3, Material = 4, Scene = 5, Prefab = 6, Include = 7,
+    ModelScene = 8, Animation = 9, ModelMaterial = 10, Skeleton = 11, Skin = 12, Morph = 13,
+    Camera = 14, Light = 15, Pose = 16, Constraint = 17, Geometry = 18, Metadata = 19, Media = 20,
+    ImportIndex = 21,
+}
+
+public enum AssetStorage { Legacy, Library, Imported }
+public sealed record ImportSettings(Guid Id, bool Srgb = true, bool GenerateMips = true,
+    TextureUsage Usage = TextureUsage.Auto, TextureFormat Format = TextureFormat.Auto);
+public sealed record AssetRecord(Guid Id, string Path, AssetKind Kind, string Revision, string Blob, int Length, Guid[] Dependencies,
+    AssetStorage Storage = AssetStorage.Legacy);
 public sealed record AssetManifest(int Version, AssetRecord[] Entries);
 
 public sealed class AssetCatalog
@@ -31,7 +42,7 @@ public sealed class AssetCatalog
         if (manifest.Version != 1 || manifest.Entries == null) throw new InvalidDataException("Unsupported asset catalog.");
         foreach (var item in manifest.Entries)
         {
-            if (item == null || item.Id == Guid.Empty || item.Dependencies == null || !Enum.IsDefined(item.Kind) ||
+            if (item == null || item.Id == Guid.Empty || item.Dependencies == null || !Enum.IsDefined(item.Kind) || !Enum.IsDefined(item.Storage) ||
                 item.Length is < 0 or > ProjectPaths.MaxFile || !ValidDigest(item.Revision) || !ValidDigest(item.Blob) ||
                 !_byId.TryAdd(item.Id, item) || !_byPath.TryAdd(ProjectPaths.Normalize(item.Path), item))
                 throw new InvalidDataException("Invalid or duplicate asset.");
@@ -56,7 +67,7 @@ public sealed class AssetCatalog
 }
 
 /// <summary>Readers hold a lease for as long as they need a particular revision. Old revisions survive a reload.</summary>
-public sealed class AssetManager : IDisposable
+public sealed partial class AssetManager : IDisposable
 {
     private readonly ProjectPaths? _paths;
     private readonly ResourceCache _cache;
@@ -68,6 +79,7 @@ public sealed class AssetManager : IDisposable
     public AssetManager(ProjectPaths? paths = null, long? budgetBytes = null)
     {
         _paths = paths;
+        _store = paths == null ? null : new ProjectAssetStore(paths);
         _catalog = paths == null ? new(new(1, [])) : AssetCatalog.Open(paths);
         _cache = new(budgetBytes ?? (long)(paths?.Settings.CacheMB ?? 0) * 1024 * 1024);
     }
@@ -103,7 +115,8 @@ public sealed class AssetManager : IDisposable
     {
         var record = Catalog[id];
         if (record.Kind != AssetKind.Shader) throw new InvalidDataException("Expected a shader.");
-        string stem = ProjectPaths.Resolve(_paths!.Library, record.Blob + "/program");
+        if (_paths == null) throw new NotSupportedException("Shader variants require a project shader location.");
+        string stem = ProjectPaths.Resolve(_paths.Library, record.Blob + "/program");
         return LoadShader(Prefix(record), stem, keywords);
     }
 
@@ -129,13 +142,13 @@ public sealed class AssetManager : IDisposable
     private byte[] Read(AssetRecord record)
     {
         if (record.Kind == AssetKind.Shader) throw new InvalidOperationException("Use Shader to select a variant.");
-        var path = ProjectPaths.Resolve(_paths!.Library, record.Blob + ".br");
-        using var file = File.OpenRead(path);
-        using var source = new BrotliStream(file, CompressionMode.Decompress);
+        using var file = _store!.OpenRead(record);
+        using var source = record.Storage == AssetStorage.Legacy ? new BrotliStream(file, CompressionMode.Decompress, true) : null;
+        Stream input = source ?? file;
         var result = new byte[record.Length];
-        try { source.ReadExactly(result); }
+        try { input.ReadExactly(result); }
         catch (EndOfStreamException error) { throw new InvalidDataException("Truncated asset.", error); }
-        if (source.ReadByte() != -1 || Convert.ToHexString(SHA256.HashData(result)) != record.Blob)
+        if (input.ReadByte() != -1 || Convert.ToHexString(SHA256.HashData(result)) != record.Blob)
             throw new InvalidDataException("Damaged asset.");
         return result;
     }

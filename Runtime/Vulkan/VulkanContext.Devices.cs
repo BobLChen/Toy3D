@@ -157,6 +157,10 @@ internal sealed unsafe partial class VulkanContext
             VulkanFeatureChain.Get(&features, feature) = true;
         }
 
+        // Compressed textures are optional. A device without BC uses the CPU fallback at upload time.
+        Api.GetPhysicalDeviceFeatures(_physicalDevice, out var supported);
+        SupportsBC = supported.TextureCompressionBC;
+        features.Core.Features.TextureCompressionBC = SupportsBC;
         var extensions = profile.Extensions.ToArray();
         if (profile.Features.Contains(VulkanFeature.PushDescriptor) && OperatingSystem.IsWindows() &&
             File.Exists(Path.Combine(AppContext.BaseDirectory, "Toy3DNGX.dll")))

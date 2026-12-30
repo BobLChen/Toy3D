@@ -15,7 +15,7 @@ public readonly record struct MeshPart(int FirstIndex, int IndexCount, Vector4 T
     int Embedded = -1, Sampling Sampler = default);
 
 /// <summary>One indexed triangle list. All parts share vertex and index buffers.</summary>
-public sealed class MeshData
+public sealed partial class MeshData
 {
     public Vertex[] Vertices { get; }
     public uint[] Indices { get; }
@@ -60,41 +60,14 @@ public sealed class MeshData
         if (cursor != indices.Length) throw new InvalidDataException("Unassigned indices.");
     }
 
-    public byte[] Encode()
-    {
-        using var stream = new MemoryStream();
-        using var writer = new BinaryWriter(stream);
-        writer.Write("T3DM"u8);
-        writer.Write(1);
-        writer.Write(Vertices.Length);
-        writer.Write(MemoryMarshal.AsBytes(Vertices.AsSpan()));
-        writer.Write(Indices.Length);
-        writer.Write(MemoryMarshal.AsBytes(Indices.AsSpan()));
-        writer.Write(Parts.Length);
-        foreach (var p in Parts)
-        {
-            writer.Write(p.FirstIndex);
-            writer.Write(p.IndexCount);
-            writer.Write(p.Tint.X);
-            writer.Write(p.Tint.Y);
-            writer.Write(p.Tint.Z);
-            writer.Write(p.Tint.W);
-            writer.Write(p.Texture.ToByteArray());
-            writer.Write(p.Embedded);
-            writer.Write((int)p.Sampler.U);
-            writer.Write((int)p.Sampler.V);
-            writer.Write(p.Sampler.Nearest);
-            writer.Write(p.Sampler.NearestMin);
-            writer.Write(p.Sampler.NearestMip);
-            writer.Write(p.Sampler.DisableMips);
-        }
-        writer.Write(Images.Length);
-        foreach (var image in Images) image.Write(writer);
-        return stream.ToArray();
-    }
-
     public static (MeshData, long) Decode(byte[] bytes)
     {
+        if (bytes.AsSpan().StartsWith("T3DA"u8))
+        {
+            using var input = new MemoryStream(bytes, false);
+            var data = Load(AssetFile.Open(input, AssetKind.Model));
+            return (data, data.Size);
+        }
         using var stream = new MemoryStream(bytes, false);
         using var reader = new BinaryReader(stream);
         if (!reader.ReadBytes(4).AsSpan().SequenceEqual("T3DM"u8) || reader.ReadInt32() != 1)
@@ -130,50 +103,9 @@ public sealed class MeshData
     }
 }
 
-/// <summary>RGBA8 mip levels, largest first, tightly packed.</summary>
-public sealed class TextureData
+public sealed partial class TextureData
 {
-    public int Width { get; }
-    public int Height { get; }
-    public int Levels { get; }
-    public bool Srgb { get; }
-    public byte[] Pixels { get; }
-
-    public TextureData(int width, int height, int levels, bool srgb, byte[] pixels)
-    {
-        if (pixels.Length != ByteCount(width, height, levels)) throw new InvalidDataException("Invalid pixel count.");
-        (Width, Height, Levels, Srgb, Pixels) = (width, height, levels, srgb, pixels);
-    }
-
-    public static int ByteCount(int width, int height, int levels)
-    {
-        if (width is <= 0 or > 16384 || height is <= 0 or > 16384 ||
-            levels < 1 || levels > 1 + BitOperations.Log2((uint)Math.Max(width, height)))
-            throw new InvalidDataException("Invalid texture dimensions.");
-        long bytes = 0;
-        for (int i = 0; i < levels; i++) bytes += 4L * Math.Max(1, width >> i) * Math.Max(1, height >> i);
-        return bytes <= ProjectPaths.MaxFile ? (int)bytes : throw new InvalidDataException("Texture is too large.");
-    }
-
-    public byte[] Encode()
-    {
-        using var stream = new MemoryStream();
-        using var writer = new BinaryWriter(stream);
-        Write(writer);
-        return stream.ToArray();
-    }
-
-    internal void Write(BinaryWriter writer)
-    {
-        writer.Write("T3DT"u8);
-        writer.Write(1);
-        writer.Write(Width);
-        writer.Write(Height);
-        writer.Write(Levels);
-        writer.Write(Srgb);
-        writer.Write(Pixels);
-    }
-
+    // T3DT v1 remains readable both by itself and inside older glTF assets.
     internal static TextureData Read(BinaryReader reader)
     {
         if (!reader.ReadBytes(4).AsSpan().SequenceEqual("T3DT"u8) || reader.ReadInt32() != 1)
@@ -188,6 +120,11 @@ public sealed class TextureData
     public static (TextureData, long) Decode(byte[] bytes)
     {
         using var stream = new MemoryStream(bytes, false);
+        if (bytes.AsSpan().StartsWith("T3DA"u8))
+        {
+            var data = Load(AssetFile.Open(stream, AssetKind.Texture));
+            return (data, data.Pixels.Length);
+        }
         using var reader = new BinaryReader(stream);
         var texture = Read(reader);
         if (stream.Position != stream.Length) throw new InvalidDataException("Trailing texture bytes.");

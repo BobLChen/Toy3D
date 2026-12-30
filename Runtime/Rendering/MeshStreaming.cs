@@ -137,8 +137,8 @@ internal sealed class MeshStreaming(AssetManager assets)
     {
         if (assets.Catalog[id].Kind != kind) throw new InvalidDataException($"Expected a {kind} asset.");
         if (kind == AssetKind.Model)
-            return await assets.AcquireAsync(id, MeshData.Decode, token).ConfigureAwait(false);
-        return await assets.AcquireAsync(id, TextureData.Decode, token).ConfigureAwait(false);
+            return await assets.AcquireMeshAsync(id, token).ConfigureAwait(false);
+        return await assets.AcquireTextureAsync(id, token).ConfigureAwait(false);
     }
 
     private static void Finish(Key key, Request request)

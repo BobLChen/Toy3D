@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Toy3D.Core.Geometry;
 
@@ -7,13 +8,16 @@ namespace Toy3D.Assets.Build;
 public sealed class GltfImporter : IAssetImporter
 {
     public AssetKind Kind => AssetKind.Model;
-    public string Version => "gltf-static-1";
+    public string Version => "gltf-static-bc-2";
 
     public IEnumerable<string> Dependencies(string file) =>
         Parse(file, doc => doc.Dependencies().Distinct(StringComparer.Ordinal).ToArray());
 
     public byte[] Import(string file, ImportSettings settings, Func<string, Guid> resolve) =>
-        Parse(file, doc => new Importer(doc, settings, resolve).Build().Encode());
+        Load(file, settings, resolve).Encode();
+
+    internal MeshData Load(string file, ImportSettings settings, Func<string, Guid> resolve) =>
+        Parse(file, doc => new Importer(doc, settings, resolve).Build());
 
     private static T Parse<T>(string file, Func<GltfDocument, T> read)
     {
@@ -174,7 +178,10 @@ public sealed class GltfImporter : IAssetImporter
             {
                 ReadOnlyMemory<byte> bytes = image.TryGetProperty("bufferView", out var view)
                     ? doc.View(view.GetInt32(), resolve, out _) : GltfDocument.DataUri(image);
-                var decoded = TextureImporter.Decode(bytes.Span, settings);
+                using var stream = MemoryMarshal.TryGetArray(bytes, out var segment)
+                    ? new MemoryStream(segment.Array!, segment.Offset, segment.Count, false)
+                    : new MemoryStream(bytes.ToArray(), false);
+                var decoded = TextureImporter.Compile(stream, "baseColor", settings);
                 if ((_size += decoded.Pixels.Length) > ProjectPaths.MaxFile || _images.Count >= 4096)
                     throw new InvalidDataException("Embedded images exceed model size limit.");
                 _embedded.Add(key, index = _images.Count);

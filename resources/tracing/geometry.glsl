@@ -139,7 +139,10 @@ Surface shading(Hit hit, vec3 position, vec3 direction, float footprint)
         vec3 tangent = (e1 * d2.y - e2 * d1.y) / det;
         tangent = normalize(tangent - n * dot(n, tangent));
         vec3 bitangent = cross(n, tangent) * (entering ? sign(det) : -sign(det));
-        vec3 mapped = texel(int(m.maps.w), uv, lod) * 2.0 - 1.0;
+        // The upper half of the normal-map selector denotes two-channel BC5 input.
+        int normalIndex = int(m.maps.w);
+        vec3 mapped = texel(normalIndex & 15, uv, lod) * 2.0 - 1.0;
+        if (normalIndex >= 16) mapped.z = sqrt(max(0.0, 1.0 - dot(mapped.xy, mapped.xy)));
         n = normalize(mat3(tangent, bitangent, n) * mapped);
     }
     if (dot(n, direction) >= 0.0) n = geometric;

@@ -194,7 +194,7 @@ internal sealed partial class StudioInspector : StudioPanel
                 if (t is MeshFilter { Shape: Primitive.Imported } filter)
                 {
                     if (field.Name == "Mesh") filter.Submesh = -1;
-                    using var model = Studio.Assets.Acquire(filter.Mesh, MeshData.Decode);
+                    using var model = Studio.Assets.AcquireMesh(filter.Mesh);
                     if (filter.Submesh >= model.Value.Parts.Length) throw new InvalidDataException("Invalid submesh.");
                 }
             }

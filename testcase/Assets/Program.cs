@@ -5,6 +5,9 @@ using Toy3D.Assets.Build;
 using Toy3D.Scenes;
 using static Tests;
 
+Measure("Tagged assets and legacy readers", ArchiveCases.Format);
+Measure("Block compression and channel mapping", ArchiveCases.Textures);
+Measure("VFS range reads and lease budget", ArchiveCases.Vfs);
 Measure("cache", Cache);
 Measure("project", Project);
 Measure("PNG, JPEG and mipmaps", GraphicsCases.Texture);

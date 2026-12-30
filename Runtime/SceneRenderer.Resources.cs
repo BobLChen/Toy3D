@@ -27,7 +27,7 @@ public sealed unsafe partial class SceneRenderer
     private readonly Dictionary<TextureData, Texture> _textures = [];
     private readonly Dictionary<Sampling, Sampler> _samplers = [];
     private readonly List<(BufferSlice Source, BufferSlice Target, ulong Relative)> _copies = [];
-    private readonly List<(BufferSlice Source, ImageTarget Target, int Levels)> _transfers = [];
+    private readonly List<(BufferSlice Source, ImageTarget Target, TextureInfo Info)> _transfers = [];
     private readonly List<ImageTarget> _newImages = [];
     private ulong _imageBytes;
 
@@ -130,12 +130,25 @@ public sealed unsafe partial class SceneRenderer
     {
         if (!_textures.TryGetValue(image, out var texture))
         {
-            var target = new ImageTarget(_context, new((uint)image.Width, (uint)image.Height),
-                image.Srgb ? Format.R8G8B8A8Srgb : Format.R8G8B8A8Unorm, (uint)image.Levels, false);
+            var data = _context.SupportsBC ? image : BlockCompression.Expand(image);
+            var format = data.Format switch
+            {
+                TextureFormat.BC1 => data.Srgb ? Format.BC1RgbSrgbBlock : Format.BC1RgbUnormBlock,
+                TextureFormat.BC2 => data.Srgb ? Format.BC2SrgbBlock : Format.BC2UnormBlock,
+                TextureFormat.BC3 => data.Srgb ? Format.BC3SrgbBlock : Format.BC3UnormBlock,
+                TextureFormat.BC4 => Format.BC4UnormBlock,
+                TextureFormat.BC5 => Format.BC5UnormBlock,
+                TextureFormat.BC6H => Format.BC6HUfloatBlock,
+                TextureFormat.BC7 => data.Srgb ? Format.BC7SrgbBlock : Format.BC7UnormBlock,
+                TextureFormat.Rgba16Float => Format.R16G16B16A16Sfloat,
+                TextureFormat.Rgba8 => data.Srgb ? Format.R8G8B8A8Srgb : Format.R8G8B8A8Unorm,
+                _ => throw new InvalidDataException("Unsupported texture format."),
+            };
+            var target = new ImageTarget(_context, new((uint)data.Width, (uint)data.Height), format, (uint)data.Levels, false);
             _textures.Add(image, texture = new(target));
             _newImages.Add(target);
             _imageBytes += target.Bytes;
-            _transfers.Add((StageUpload(image.Pixels), target, image.Levels));
+            _transfers.Add((StageUpload(data.Pixels), target, data.Info));
         }
         texture.LastUse = _serial;
         return texture.Target;
@@ -156,11 +169,11 @@ public sealed unsafe partial class SceneRenderer
             var copy = new BufferCopy(source.Offset, target.Offset + relative, source.Size);
             _vk.CmdCopyBuffer(command, source.Buffer, target.Buffer, 1, &copy);
         }
-        foreach (var (source, target, levels) in _transfers)
+        foreach (var (source, target, info) in _transfers)
         {
             uint w = target.Extent.Width, h = target.Extent.Height;
             ulong position = source.Offset;
-            for (uint i = 0; i < levels; i++)
+            for (uint i = 0; i < info.Levels; i++)
             {
                 var copy = new BufferImageCopy
                 {
@@ -169,7 +182,7 @@ public sealed unsafe partial class SceneRenderer
                     ImageExtent = new(w, h, 1),
                 };
                 _vk.CmdCopyBufferToImage(command, source.Buffer, target.Image, ImageLayout.TransferDstOptimal, 1, &copy);
-                position += 4UL * w * h;
+                position += (ulong)info.MipSize((int)i);
                 w = Math.Max(1u, w / 2);
                 h = Math.Max(1u, h / 2);
             }

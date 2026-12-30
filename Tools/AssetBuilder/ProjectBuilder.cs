@@ -16,7 +16,7 @@ public interface IAssetImporter
 public sealed record BuildResult(AssetCatalog Catalog, int Built, int Reused);
 
 /// <summary>Content-addressed outputs. Only a successful build publishes a new catalog.</summary>
-public sealed class ProjectBuilder(ProjectPaths paths, params IAssetImporter[] importers)
+public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImporter[] importers)
 {
     private sealed record Source(string Path, string File, ImportSettings Settings, AssetKind Kind, string Hash);
     private readonly Dictionary<AssetKind, IAssetImporter> _importers = Defaults(importers);
@@ -35,7 +35,7 @@ public sealed class ProjectBuilder(ProjectPaths paths, params IAssetImporter[] i
     {
         ".shader" => AssetKind.Shader,
         ".glsl" or ".inc" => AssetKind.Include,
-        ".png" or ".jpg" or ".jpeg" => AssetKind.Texture,
+        ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp" or ".webp" or ".hdr" => AssetKind.Texture,
         ".gltf" or ".glb" => AssetKind.Model,
         ".material" => AssetKind.Material,
         ".prefab" => AssetKind.Prefab,
@@ -117,6 +117,7 @@ public sealed class ProjectBuilder(ProjectPaths paths, params IAssetImporter[] i
             var revision = Digest(JsonSerializer.SerializeToUtf8Bytes(new
             {
                 Importer = importer?.Version ?? "1", source.Kind, source.Hash, source.Settings.Srgb, source.Settings.GenerateMips,
+                source.Settings.Usage, source.Settings.Format,
                 Inputs = dependencies.Select(d => new { d.Id, d.Revision }),
             }));
             AssetRecord record;
@@ -132,6 +133,16 @@ public sealed class ProjectBuilder(ProjectPaths paths, params IAssetImporter[] i
                 {
                     blob = revision;
                     length = CompileShader(source.File, blob);
+                }
+                else if (importer is TextureImporter)
+                {
+                    var texture = TextureImporter.Load(source.File, source.Settings);
+                    (blob, length) = ArtifactWriter.Save(paths.Library, texture.Save);
+                }
+                else if (importer is GltfImporter gltf)
+                {
+                    var mesh = gltf.Load(source.File, source.Settings, file => Lookup(file).Settings.Id);
+                    (blob, length) = ArtifactWriter.Save(paths.Library, mesh.Save);
                 }
                 else
                 {
@@ -150,7 +161,8 @@ public sealed class ProjectBuilder(ProjectPaths paths, params IAssetImporter[] i
                     }
                 }
                 changed++;
-                record = new(id, source.Path, source.Kind, revision, blob, length, dependencies.Select(d => d.Id).ToArray());
+                record = new(id, source.Path, source.Kind, revision, blob, length, dependencies.Select(d => d.Id).ToArray(),
+                    importer is TextureImporter or GltfImporter ? AssetStorage.Library : AssetStorage.Legacy);
             }
             pending.Remove(id);
             built.Add(id, record);
@@ -197,7 +209,7 @@ public sealed class ProjectBuilder(ProjectPaths paths, params IAssetImporter[] i
 
     private bool Exists(AssetRecord asset) => asset.Kind == AssetKind.Shader
         ? Suffixes.All(s => File.Exists(ProjectPaths.Resolve(paths.Library, asset.Blob + "/program" + s)))
-        : File.Exists(ProjectPaths.Resolve(paths.Library, asset.Blob + ".br"));
+        : File.Exists(new ProjectAssetStore(paths).Location(asset));
 
     private int CompileShader(string file, string revision)
     {

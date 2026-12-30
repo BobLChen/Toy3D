@@ -17,6 +17,7 @@ public sealed class ProjectPaths
 
     public string Root { get; }
     public string Sources => Resolve(Root, "Assets");
+    public string Imported => Resolve(Root, "Imported");
     public string Library => Resolve(Root, "Library");
     public string Manifest => Resolve(Library, "catalog.json");
     public ProjectSettings Settings { get; private set; }
