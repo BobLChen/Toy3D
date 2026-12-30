@@ -105,7 +105,7 @@ dotnet run -c Release -- --scene ./Triangle.toy3d
 
 ## Runtime 与 Player
 
-[用 C# 编写渲染管线](Runtime/Rendering/SRP.md) 介绍每相机设置、RenderGraph、自定义全屏通道、临时纹理复用和逐通道计时。Editor 与 Player 共用 [ProjectRenderPipeline](Scripts/Scene/ProjectRenderPipeline.cs)。
+[用 C# 编写渲染管线](Runtime/Rendering/SRP.md) 介绍每相机设置、RenderGraph、自定义全屏通道、临时纹理复用和逐通道计时。Editor 与 Player 共用 [ProjectRenderPipeline](Scripts/Scene/ProjectRenderPipeline.cs)。[84 项性能报告](Runtime/Rendering/PROFILES.md) 列出开关与回退、GPU 时间、内存和画面验收。
 
 ### 切换 Buffer 分配算法
 

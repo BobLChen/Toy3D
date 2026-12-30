@@ -203,7 +203,9 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         await Ready(() => Inspector<CheckBox>().Any(b => b.Tag is RenderFeature.HiZ), "Hi-Z control");
         var debug = Inspector<Button>().Single(b => b.Tag is RenderFeature.HiZ && b is not CheckBox);
         debug.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await Frame(host.Frames);
+        Check(Landscape().DebugFeature == RenderFeature.HiZ, "Hi-Z diagnostic selection");
+        // A frame submitted before the click may finish presenting while the new view is queued.
+        await Frame(host.Frames, "HiZ");
         Check(Landscape().DebugFeature == RenderFeature.HiZ && host.Metrics.Contains("HiZ"), "Hi-Z diagnostic");
         await Task.Delay(150);
         var toggle = Inspector<CheckBox>().Single(b => b.Tag is RenderFeature.HiZ);
@@ -378,15 +380,16 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         view.RaiseEvent(new PointerReleasedEventArgs(view, pointer, window, to, 2, released, KeyModifiers.None, MouseButton.Left));
     }
 
-    private async Task Frame(long previous)
+    private async Task Frame(long previous, string? expectedMetric = null)
     {
         for (int i = 0; i < 350; i++)
         {
             if (host.Error != null) throw new InvalidOperationException(host.Error);
-            if (host.Frames > previous && host.Metrics.Length > 0) return;
+            if (host.Frames > previous && host.Metrics.Length > 0 &&
+                (expectedMetric == null || host.Metrics.Contains(expectedMetric, StringComparison.Ordinal))) return;
             await Task.Delay(40);
         }
-        throw new TimeoutException($"Expected a frame after {previous}, got {host.Frames}.");
+        throw new TimeoutException($"Expected a frame after {previous} with '{expectedMetric}', got {host.Frames} · {host.Metrics}.");
     }
 
     private static void Check(bool ok, string name)
