@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using Silk.NET.Vulkan;
+using Toy3D.Rendering;
 using Toy3D.Assets;
 using VulkanMemory;
 using static Toy3D.Vulkan.VulkanApi;
@@ -64,7 +66,12 @@ internal sealed unsafe class RenderSlot : IDisposable
     private readonly Vk _vk;
     private readonly Device _device;
     private readonly CommandPool _pool;
-    private readonly QueryPool _queries;
+    private QueryPool _queries;
+    private const int PassLimit = 256;
+    private RenderPassTiming[] _timings = [];
+    private bool _profile;
+    private int _count;
+    public ReadOnlySpan<RenderPassTiming> Timings => _timings.AsSpan(0, _count);
     private readonly uint _validBits;
     private readonly float _period;
     private DescriptorPool _descriptors;
@@ -110,14 +117,42 @@ internal sealed unsafe class RenderSlot : IDisposable
             {
                 _vk.GetPhysicalDeviceProperties(context.PhysicalDevice, out var properties);
                 _period = properties.Limits.TimestampPeriod;
-                var create = new QueryPoolCreateInfo
-                {
-                    SType = StructureType.QueryPoolCreateInfo, QueryType = QueryType.Timestamp, QueryCount = 2,
-                };
-                Check(_vk.CreateQueryPool(_device, &create, null, out _queries), "vkCreateQueryPool");
+                _queries = CreateQueries(2);
             }
         }
         catch { Dispose(); throw; }
+    }
+
+    private QueryPool CreateQueries(uint count)
+    {
+        var create = new QueryPoolCreateInfo
+        {
+            SType = StructureType.QueryPoolCreateInfo, QueryType = QueryType.Timestamp, QueryCount = count,
+        };
+        Check(_vk.CreateQueryPool(_device, &create, null, out var pool), "vkCreateQueryPool");
+        return pool;
+    }
+
+    public readonly struct Sample(RenderSlot? owner, int index, long start) : IDisposable
+    {
+        public void Dispose() => owner?.Finish(index, start);
+    }
+
+    public Sample Measure(string name)
+    {
+        if (!_profile) return default;
+        if (_count == PassLimit) throw new InvalidOperationException("Too many timestamp samples in this frame.");
+        int index = _count++;
+        _timings[index] = new(name, 0, null);
+        if (_validBits != 0) _vk.CmdWriteTimestamp2(Command, PipelineStageFlags2.AllCommandsBit, _queries, (uint)(2 + index * 2));
+        return new(this, index, Stopwatch.GetTimestamp());
+    }
+
+    private void Finish(int index, long start)
+    {
+        var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        if (_validBits != 0) _vk.CmdWriteTimestamp2(Command, PipelineStageFlags2.AllCommandsBit, _queries, (uint)(3 + index * 2));
+        _timings[index] = _timings[index] with { CpuMilliseconds = elapsed };
     }
 
     public ImageTarget Depth(int slot, Extent2D extent)
@@ -140,15 +175,32 @@ internal sealed unsafe class RenderSlot : IDisposable
         var fence = Fence;
         Check(_vk.WaitForFences(_device, 1, &fence, true, ulong.MaxValue), "vkWaitForFences");
         if (_queries.Handle == 0) return null;
-        var time = new NativePair<ulong>();
-        Check(_vk.GetQueryPoolResults(_device, _queries, 0, 2, (nuint)sizeof(NativePair<ulong>), &time, sizeof(ulong),
+        uint count = (uint)(2 + _count * 2);
+        ulong* time = stackalloc ulong[(int)count];
+        Check(_vk.GetQueryPoolResults(_device, _queries, 0, count, count * sizeof(ulong), time, sizeof(ulong),
             QueryResultFlags.Result64Bit | QueryResultFlags.ResultWaitBit), "vkGetQueryPoolResults");
-        ulong ticks = (time.Second - time.First) & (ulong.MaxValue >> (64 - (int)_validBits));
-        return ticks * (double)_period / 1_000_000;
+        for (int i = 0; i < _count; i++)
+            _timings[i] = _timings[i] with { GpuMilliseconds = Elapsed(time[2 + i * 2], time[3 + i * 2]) };
+        return Elapsed(time[0], time[1]);
     }
 
-    public void Begin(int batches)
+    private double Elapsed(ulong start, ulong end) =>
+        (unchecked(end - start) & (ulong.MaxValue >> (64 - (int)_validBits))) * (double)_period / 1_000_000;
+
+    public void Begin(int batches, bool profile)
     {
+        _profile = profile;
+        _count = 0;
+        if (profile && _timings.Length == 0)
+        {
+            if (_validBits != 0)
+            {
+                var pool = CreateQueries(2 + 2 * PassLimit);
+                _vk.DestroyQueryPool(_device, _queries, null);
+                _queries = pool;
+            }
+            _timings = new RenderPassTiming[PassLimit];
+        }
         _sets.Clear();
         if (_capacity < batches)
         {
@@ -172,7 +224,7 @@ internal sealed unsafe class RenderSlot : IDisposable
         };
         Check(_vk.BeginCommandBuffer(Command, &begin), "vkBeginCommandBuffer");
         if (_queries.Handle == 0) return;
-        _vk.CmdResetQueryPool(Command, _queries, 0, 2);
+        _vk.CmdResetQueryPool(Command, _queries, 0, profile ? 2 + 2 * PassLimit : 2u);
         _vk.CmdWriteTimestamp2(Command, PipelineStageFlags2.TopOfPipeBit, _queries, 0);
     }
 

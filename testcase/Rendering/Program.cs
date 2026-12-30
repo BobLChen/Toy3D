@@ -16,6 +16,12 @@ if (args is ["--gallery", var directory])
     return;
 }
 
+if (args is ["--profile-features", var results])
+{
+    Measure("Render feature profiles", () => FeatureProfileCases.Run(results));
+    return;
+}
+
 if (args is ["--travel"])
 {
     Measure("World streaming under camera motion", LoadCases.Travel);

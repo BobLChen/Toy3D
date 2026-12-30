@@ -48,6 +48,12 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
     private readonly List<Task<MeshPipelines.Program>> _programs = [];
     private ulong _serial, _completed;
     private double? _gpuTime;
+    private RenderPassTiming[] _timings = [];
+    private int _timingCount;
+    /// <summary>Opt in to timestamp pairs. Disable this for representative whole-frame measurements.</summary>
+    public bool ProfilePasses { get; set; }
+    /// <summary>Available until the next completed frame. GPU times are null on queues without timestamps.</summary>
+    public ReadOnlySpan<RenderPassTiming> LastPassTimings => _timings.AsSpan(0, _timingCount);
     private bool _disposed;
     private bool _faulted;
 
@@ -202,6 +208,9 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         if (slot.Submission <= _completed) return;
         using var measure = _frames.Profiler.Begin("WaitForFences");
         _gpuTime = slot.Wait();
+        _timingCount = slot.Timings.Length;
+        if (_timings.Length < _timingCount) Array.Resize(ref _timings, _timingCount);
+        slot.Timings.CopyTo(_timings);
         _coast?.Complete(slot);
         if (_coast != null) Statistics = Statistics with
         {
@@ -240,12 +249,14 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
             }
             foreach (var batch in frame.Batches) _programs.Add(_pipelines.Request(batch.Shader, format, _serial));
         }
-        slot.Begin(trace ? 0 : frame.UploadBatches.Count);
+        slot.Begin(trace ? 0 : frame.UploadBatches.Count, ProfilePasses);
         Prepare(slot, frame, trace, extent, format);
         ImageTarget? depth = null;
         foreach (var pass in _graph)
         {
-            using var stage = _frames.Profiler.Begin(trace && pass.Name == "Forward" ? "PathTrace" : pass.Name);
+            var name = trace && pass.Name == "Forward" ? "PathTrace" : pass.Name;
+            using var stage = _frames.Profiler.Begin(name);
+            using var timing = _coast != null && name == "Forward" ? default : slot.Measure(name);
             foreach (var barrier in pass.Transitions)
             {
                 switch (barrier.Name)

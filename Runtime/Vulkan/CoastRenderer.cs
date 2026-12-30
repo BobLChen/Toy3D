@@ -98,6 +98,7 @@ internal sealed unsafe partial class CoastRenderer
         if (_pending && interpolate && !_cut && coast.Reconstruction == _lastMode && coast.World.DisabledMask == _disabled &&
             coast.World.View == _lastView && _debug == coast.World.DebugFeature)
         {
+            using var timing = slot.Measure("Composite");
             _pending = false;
             Bind();
             Composite(target);
@@ -114,6 +115,7 @@ internal sealed unsafe partial class CoastRenderer
         foreach (var pass in _graph.Steps)
         {
             using var measure = profiler.Profiler.Begin(pass.Name);
+            using var timing = slot.Measure(pass.Name);
             if (pass.Before != 0 && pass.After != 0)
                 TraceScene.Barrier(_vk, _cmd, pass.Before, Access.MemoryWriteBit, pass.After, Access.MemoryReadBit | Access.MemoryWriteBit);
             switch (pass.Name)
