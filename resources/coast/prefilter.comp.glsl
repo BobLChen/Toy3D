@@ -29,9 +29,43 @@ vec2 integrateBrdf(float nv, float roughness)
     return df/256.0;
 }
 
+// Integrate all sky texels into small solid-angle cells before the cosine convolution.
+// This preserves energy from a narrow solar lobe even for normals close to the horizon.
+const ivec2 radianceBase=ivec2(128,160);
+const ivec2 directionBase=ivec2(192,160);
+void reduceSky(ivec2 p)
+{
+    vec4 cell=vec4(0);
+    for (int y=0;y<4;y++)
+    {
+        float solid=sin((float(4*p.y+y)+0.5)*(PI/128.0));
+        for (int x=0;x<4;x++)
+            cell+=vec4(imageLoad(environmentMap,p*4+ivec2(x,y)).rgb,1)*solid;
+    }
+    vec2 a=((vec2(p)+0.5)/vec2(64,32)-vec2(0.5,0))*vec2(2.0*PI,PI);
+    vec3 n=vec3(sin(a.x)*sin(a.y),cos(a.y),-cos(a.x)*sin(a.y));
+    imageStore(environmentMap,radianceBase+p,vec4(cell.rgb/cell.a,cell.a));
+    imageStore(environmentMap,directionBase+p,vec4(n,1));
+}
+
+vec3 diffuseIrradiance(vec3 n)
+{
+    vec4 sum=vec4(0);
+    for (int y=0;y<32;y++)
+    for (int x=0;x<64;x++)
+    {
+        ivec2 q=ivec2(x,y);
+        vec4 cell=imageLoad(environmentMap,radianceBase+q);
+        vec3 l=imageLoad(environmentMap,directionBase+q).xyz;
+        sum+=vec4(cell.rgb,1)*(cell.a*max(0.0,dot(n,l)));
+    }
+    return sum.rgb/sum.a;
+}
+
 void main()
 {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (cmd.value.x==2u) { reduceSky(p); return; }
     // The split-sum DFG is independent of the sky. Compute once for this atlas.
     if (p.x>=64)
     {
@@ -46,22 +80,21 @@ void main()
     float roughness = float(index)*0.2;
     vec2 angles = ((vec2(p.x,p.y%32)+0.5)/vec2(64,32)-vec2(0.5,0))*vec2(2.0*PI,PI);
     vec3 n = vec3(sin(angles.x)*sin(angles.y),cos(angles.y),-cos(angles.x)*sin(angles.y));
+    if (index==0)
+    {
+        imageStore(environmentMap,p+ivec2(0,128),vec4(diffuseIrradiance(n),1));
+        return;
+    }
     vec3 t = normalize(cross(abs(n.y)<0.999 ? vec3(0,1,0) : vec3(1,0,0),n));
     mat3 basis = mat3(t,cross(n,t),n);
     vec3 c = vec3(0);
     float total = 0;
-    uint samples=index==0 ? 512u : 128u;
+    const uint samples=128u;
     for (uint i=0u; i<samples; i++)
     {
         vec2 uv = sequence(i,samples);
-        vec3 l;
-        if (index==0)
-        {
-            vec2 disk = vec2(cos(uv.x*2.0*PI),sin(uv.x*2.0*PI))*sqrt(uv.y);
-            l = vec3(disk,sqrt(1.0-uv.y));
-        }
-        else l = reflect(vec3(0,0,-1),ggxHalf(uv,roughness*roughness));
-        float w = index==0 ? 1.0 : max(l.z,0.0);
+        vec3 l = reflect(vec3(0,0,-1),ggxHalf(uv,roughness*roughness));
+        float w = max(l.z,0.0);
         c += skyLookup(basis*l)*w;
         total += w;
     }

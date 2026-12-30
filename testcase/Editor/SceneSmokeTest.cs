@@ -24,7 +24,7 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(inspector.GetVisualDescendants().OfType<TextBox>().Any(), "Inspector");
         if (studio.World.Nodes.Any(n => n.Get<Coast>() != null) && studio.Game)
         {
-            await CoastPreview(studio, inspector);
+            await CoastPreview(studio);
             window.Close();
             return;
         }
@@ -101,27 +101,39 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         window.Close();
     }
 
-    private async Task CoastPreview(StudioSession studio, StudioInspector inspector)
+    private async Task CoastPreview(StudioSession studio)
     {
+        IEnumerable<T> Inspector<T>() => window.GetVisualDescendants().OfType<StudioInspector>()
+            .SelectMany(view => view.GetVisualDescendants().OfType<T>());
+        async Task Ready(Func<bool> visible, string name)
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                if (host.Error != null) throw new InvalidOperationException(host.Error);
+                if (visible()) return;
+                await Task.Delay(30);
+            }
+            throw new TimeoutException($"Inspector did not show {name}.");
+        }
         var original = studio.World.Serialize();
         Coast Landscape() => studio.World.Nodes.Select(n => n.Get<Coast>()).Single(c => c != null)!;
         studio.Select(Landscape().Node.Id);
-        await Task.Delay(180);
-        ComboBox Groups() => inspector.GetVisualDescendants().OfType<ComboBox>().Single(x => x.Tag as string == "Rendering groups");
+        await Ready(() => Inspector<ComboBox>().Any(x => x.Tag as string == "Rendering groups"), "Rendering groups");
+        ComboBox Groups() => Inspector<ComboBox>().Single(x => x.Tag as string == "Rendering groups");
         var seen = new HashSet<RenderFeature>();
         int count = Groups().ItemCount;
         for (int i = 0; i < count; i++)
         {
             Groups().SelectedIndex = i;
-            await Task.Delay(70);
-            var controls = inspector.GetVisualDescendants().OfType<Button>().Where(b => b.Tag is RenderFeature).ToArray();
+            await Ready(() => Inspector<CheckBox>().Any(b => b.Tag is RenderFeature f && !seen.Contains(f)), $"rendering group {i}");
+            var controls = Inspector<Button>().Where(b => b.Tag is RenderFeature).ToArray();
             var toggles = controls.OfType<CheckBox>().Select(b => (RenderFeature)b.Tag!).ToArray();
             var diagnostics = controls.Where(b => b is not CheckBox).Select(b => (RenderFeature)b.Tag!).ToArray();
             Check(toggles.Length > 0 && toggles.SequenceEqual(diagnostics) && toggles.All(seen.Add), $"Rendering group {i}");
         }
         Check(seen.SetEquals(Enum.GetValues<RenderFeature>().Where(f => f != RenderFeature.None)), "Missing render controls");
         Console.WriteLine($"[Coast controls] {count} groups · {seen.Count} switches and diagnostics");
-        var outline = inspector.GetVisualDescendants().OfType<CheckBox>().Single(b => b.Tag is RenderFeature.Outline);
+        var outline = Inspector<CheckBox>().Single(b => b.Tag is RenderFeature.Outline);
         CoastFilm Film() => studio.World.Nodes.Select(n => n.Get<CoastFilm>()).Single(c => c != null)!;
         Check(outline.IsChecked == (Film().Outline > 0 && Landscape().IsEnabled(RenderFeature.Outline)), "Outline initial state");
         if (Film().Outline == 0)
@@ -134,13 +146,13 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
             Check(original.SequenceEqual(studio.World.Serialize()), "Undo outline settings");
         }
         Groups().SelectedIndex = 0;
-        await Task.Delay(100);
-        var debug = inspector.GetVisualDescendants().OfType<Button>().Single(b => b.Tag is RenderFeature.HiZ && b is not CheckBox);
+        await Ready(() => Inspector<CheckBox>().Any(b => b.Tag is RenderFeature.HiZ), "Hi-Z control");
+        var debug = Inspector<Button>().Single(b => b.Tag is RenderFeature.HiZ && b is not CheckBox);
         debug.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Frame(host.Frames);
         Check(Landscape().DebugFeature == RenderFeature.HiZ && host.Metrics.Contains("HiZ"), "Hi-Z diagnostic");
         await Task.Delay(150);
-        var toggle = inspector.GetVisualDescendants().OfType<CheckBox>().Single(b => b.Tag is RenderFeature.HiZ);
+        var toggle = Inspector<CheckBox>().Single(b => b.Tag is RenderFeature.HiZ);
         toggle.IsChecked = false;
         await Frame(host.Frames);
         Check(!Landscape().IsEnabled(RenderFeature.HiZ), "Independent Hi-Z switch");
@@ -150,8 +162,8 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(original.SequenceEqual(studio.World.Serialize()), "Undo debug selection");
         var node = studio.World.Nodes.Single(n => n.Get<CoastFilm>() != null);
         studio.Select(node.Id);
-        await Task.Delay(180);
-        Check(inspector.GetVisualDescendants().OfType<ComboBox>().Any(), "Reconstruction options");
+        await Ready(() => Inspector<ComboBox>().Any(box => box.ItemsSource is string[] choices &&
+            choices.SequenceEqual(Enum.GetNames<Reconstruction>())), "reconstruction options");
         var previous = host.Resolution;
         window.Width += 11;
         window.Height += 7;

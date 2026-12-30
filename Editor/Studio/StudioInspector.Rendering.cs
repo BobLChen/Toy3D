@@ -277,7 +277,7 @@ internal sealed partial class StudioInspector
         AtmosphericScattering => "Combined sky scattering. Rayleigh and Mie views isolate each contribution.",
         Rayleigh => "Radiance scattered by molecules along the viewing direction.",
         Mie => "Aerosol scattering. Adjust Haze to control its density.",
-        VolumetricCloud => "Cloud opacity from the camera to the first surface.",
+        VolumetricCloud => "Red cloud opacity, green sunlit coverage, blue shadowed coverage.",
         HeightFog => "Opacity of the exponential height layer.",
         VolumetricFog => "Red total opacity, green sunlit fog, blue shadowed fog.",
         RayMarching => "Red cloud steps, green fog steps relative to 96 samples, blue accumulated opacity.",

@@ -46,7 +46,8 @@ internal sealed unsafe partial class CoastRenderer
     private int _settleFrames;
     private DlssSession? _dlss;
     private Vector2 _jitter;
-    private (Vector4 Sun, Vector4 Haze, float Altitude, UInt128 Mask, RenderFeature Debug)? _skyKey;
+    private (Vector4 Sun, Vector4 Haze, float Altitude, UInt128 Mask, RenderFeature Debug, bool Multiple)? _skyKey;
+    private (float Haze, bool Rayleigh, bool Mie)? _scatterKey;
     private (AmbientOcclusion AO, ShadowFilter Shadow, bool GI, bool ScreenGI, bool IBL, bool SSR,
         float Radius, float SunRadius, float Filter, int Bounces) _lastLight;
     private bool _refreshSky, _dfgReady, _iblReady;
@@ -133,11 +134,24 @@ internal sealed unsafe partial class CoastRenderer
                 case "Sky":
                     if (_refreshSky)
                     {
+                        var key = (coast.Sky.Haze, coast.On(RenderFeature.Rayleigh), coast.On(RenderFeature.Mie));
+                        if (coast.Sky.MultipleScattering && coast.On(RenderFeature.AtmosphericScattering) &&
+                            coast.On(RenderFeature.RayMarching) && key != _scatterKey)
+                        {
+                            Push(1);
+                            Screen("sky", new(32, 32));
+                            ComputeBarrier();
+                            _scatterKey = key;
+                        }
+                        Push();
                         Screen("sky", new(256, 128));
                         _iblReady = false;
                     }
                     if (coast.Ibl && !_iblReady)
                     {
+                        ComputeBarrier();
+                        Push(2);
+                        Screen("prefilter", new(64, 32));
                         ComputeBarrier();
                         Push(_dfgReady ? 0u : 1u);
                         Screen("prefilter", new(128, 192));
@@ -438,7 +452,7 @@ internal sealed unsafe partial class CoastRenderer
             Sky = new(sky.CloudCover, sky.Haze, sky.HeightFog, rainSnow.X + rainSnow.Y),
             Precipitation = new(rainSnow, 0, 0),
             Atmosphere = new(Math.Clamp(sky.VolumeDensity, 0, 5), Math.Clamp(sky.CloudSteps, 4, 96),
-                Math.Clamp(sky.FogSteps, 4, 96), 0),
+                Math.Clamp(sky.FogSteps, 4, 96), sky.MultipleScattering ? 1 : 0),
             WaveParameters = new(Math.Clamp(ocean?.WaveSteepness ?? 1, 0, 2), 0, 0, 0),
             Lighting = new((int)ao, (int)shadows, coast.ScreenGI ? 1 : 0,
                 (coast.Reflections ? 1 : 0) + (coast.Ibl ? 2 : 0) + (hardware && coast.RayGI ? 4 : 0)),
@@ -478,7 +492,7 @@ internal sealed unsafe partial class CoastRenderer
                 Math.Clamp(lighting.DiffuseBounces, 1, 4), Math.Clamp(lighting.FilterRadius, 0.25f, 9)),
             Streaming = new(_world.Resident, _world.Changes.Count, _world.Loading ? 1 : 0, _world.HiddenCells),
         };
-        var skyKey = (parameters.Sun, parameters.Sky, localEye.Y, _disabled, _debug);
+        var skyKey = (parameters.Sun, parameters.Sky, localEye.Y, _disabled, _debug, sky.MultipleScattering);
         _refreshSky = _skyKey != skyKey;
         _skyKey = skyKey;
         _previous = vp;

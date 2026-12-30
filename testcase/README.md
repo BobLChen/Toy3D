@@ -16,7 +16,7 @@
 
 [OceanCases](Rendering/OceanCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --ocean` 检查频谱共轭性、直接离散傅里叶求和、Gerstner 位移与坡度、泡沫平流与衰减、界面吸收和全反射。可追加空目录导出画面。
 
-[AtmosphereCases](Rendering/AtmosphereCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --atmosphere` 验证昼夜周期、暂停、天气交叉过渡、散射分量、水平高度雾和云雾采样误差。可追加空目录导出画面。
+[AtmosphereCases](Rendering/AtmosphereCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --atmosphere` 验证昼夜周期、暂停、天气交叉过渡、大气单次散射独立积分、多次散射稳定性、水平高度雾、均匀云层透射和云雾采样误差。可追加空目录导出画面。
 
 [LightingCases](Rendering/LightingCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --lighting` 核对 GPU 材质参数、网格运动、GGX 响应、天空预积分、滤波半径、光追反弹及镜头外遮挡物。可追加空目录导出调试图。没有硬件支持时跳过光追读回。
 

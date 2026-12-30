@@ -18,16 +18,21 @@ float density(vec3 p)
     if (h<=0.0 || h>=1.0) return 0.0;
     p.xz -= scene.wind.xy*scene.eyeTime.w*2.0;
     p *= vec3(0.00158,0.00232,0.00158);
-    float n = noise3(p)*0.51 + noise3(p*2.17)*0.25 + noise3(p*4.7)*0.13 + noise3(p*11.4)*0.07;
-    n += noise3(p*21.73)*0.04;
     float weather = min(1.0,scene.sky.w)*0.19;
     float threshold = 0.86-scene.sky.x*0.73-weather;
+    // Skip remaining octaves only if even their maximum cannot reach the threshold.
+    float n = noise3(p)*0.51 + noise3(p*2.17)*0.25;
+    if (n+0.24<=threshold) return 0.0;
+    n+=noise3(p*4.7)*0.13;
+    if (n+0.11<=threshold) return 0.0;
+    n+=noise3(p*11.4)*0.07 + noise3(p*21.73)*0.04;
     return saturate((n-threshold)*6.0)*smoothstep(0.0,0.22,h)*(1.0-smoothstep(0.36,1.0,h));
 }
 
-vec3 clouds(vec3 eye,vec3 ray,vec3 light,vec3 background,float dither,float limit,out float opacityTotal,out float samples)
+vec3 clouds(vec3 eye,vec3 ray,vec3 light,vec3 background,float dither,float limit,out float opacityTotal,out float samples,out float sunlit)
 {
     opacityTotal=0.0;
+    sunlit=0.0;
     samples=0.0;
     if (!enabled(F_RayMarching) || !enabled(F_VolumetricCloud) || scene.sky.x==0.0) return background;
     if (abs(ray.y)<1e-5 && (eye.y<640.0 || eye.y>1050.0)) return background;
@@ -51,15 +56,25 @@ vec3 clouds(vec3 eye,vec3 ray,vec3 light,vec3 background,float dither,float limi
         float d = density(p);
         if (d<0.004) continue;
         float opacity = 1.0-exp(-0.024*d*stepLength);
-        float optical = 0.0;
-        for (int k=0;k<4;k++) optical += density(p+light*(31.0+55.0*k));
-        float sunlight = 0.12+exp(-optical*1.14);
+        float shadowLength=min(1200.0,max(0.0,1050.0-p.y)/max(light.y,0.001));
+        float optical=0.0;
+        for (int k=0;k<6;k++)
+        {
+            float a=float(k)/6.0, b=float(k+1)/6.0;
+            float width=shadowLength*(b*b-a*a);
+            optical+=density(p+light*(a*a*shadowLength+width*0.5))*width;
+            if (optical>230.0) break;
+        }
+        float direct=exp(-optical*0.024);
+        sunlit+=direct*opacity*transmission;
+        float sunlight=0.12+0.88*direct;
         vec3 incoming = ambient + keyLight()*scattering*sunlight;
         sum += incoming*opacity*transmission;
         transmission *= 1.0-opacity;
         if (transmission<0.01) break;
     }
     float fade=eye.y>=640.0 && eye.y<=1050.0 ? 1.0 : smoothstep(0.05,0.28,abs(ray.y));
+    sunlit*=fade;
     opacityTotal=fade*(1.0-transmission);
     return mix(background,sum+background*transmission,fade);
 }
@@ -121,8 +136,8 @@ void main()
     else if (eye.y>scene.sea.x)
     {
         float dither=debug ? 0.5 : hash(vec2(p)+(scene.options.x==0.0 ? 0.0 : scene.jitter.z));
-        float cloudOpacity, cloudSteps;
-        s.rgb=clouds(eye+scene.origin.xyz,dir,light,s.rgb,dither,s.a,cloudOpacity,cloudSteps);
+        float cloudOpacity, cloudSteps, cloudSun;
+        s.rgb=clouds(eye+scene.origin.xyz,dir,light,s.rgb,dither,s.a,cloudOpacity,cloudSteps,cloudSun);
         float distance=min(1400.0,s.a);
         float mist=enabled(F_HeightFog) ? 0.00185*scene.sky.z+0.0018*scene.sky.w : 0.0;
         float heightDepth=mist*columnDensity(eye.y,dir.y,distance,1.0/0.028);
@@ -160,7 +175,7 @@ void main()
         s.rgb=s.rgb*totalT+haze*(1.0-totalT)+keyLight()*(0.022+0.06*phase)*
             (sunlight*heightT+0.55*(1.0-heightT));
         if (densityScale>0.0) s.rgb+=beaconLight(eye,dir,s.a);
-        if (inspecting(F_VolumetricCloud)) s.rgb=vec3(cloudOpacity);
+        if (inspecting(F_VolumetricCloud)) s.rgb=vec3(cloudOpacity,cloudSun,max(0.0,cloudOpacity-cloudSun));
         if (inspecting(F_HeightFog)) s.rgb=vec3(1.0-heightT);
         if (inspecting(F_VolumetricFog)) s.rgb=vec3(1.0-transmittance,sunlight,1.0-transmittance-sunlight);
         if (inspecting(F_RayMarching)) s.rgb=vec3(cloudSteps/96.0,samples/96.0,(cloudOpacity+1.0-transmittance)*0.5);

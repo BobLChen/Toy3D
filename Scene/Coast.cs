@@ -43,6 +43,7 @@ public sealed class SunAndSky : Component
     [EngineProperty(Minimum = 0, Maximum = 3600, Step = 0.1)] public float DayLengthSeconds { get; set; }
     [EngineProperty(Minimum = -180, Maximum = 180)] public float Azimuth { get; set; } = 23;
     [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float CloudCover { get; set; } = 0.46f;
+    [EngineProperty] public bool MultipleScattering { get; set; } = true;
     [EngineProperty(Minimum = 0, Maximum = 5, Step = 0.01)] public float Haze { get; set; } = 0.6f;
     [EngineProperty(Minimum = 0, Maximum = 5, Step = 0.01)] public float HeightFog { get; set; } = 0.65f;
     [EngineProperty(Minimum = 0, Maximum = 5, Step = 0.01)] public float VolumeDensity { get; set; } = 0.7f;
