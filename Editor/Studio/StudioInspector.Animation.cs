@@ -28,6 +28,21 @@ internal sealed partial class StudioInspector
             }), "Plus");
             create.IsEnabled = clips.Length > 0;
             group.Children.Add(create);
+            var pad = ActionButton("Create 2D blend tree", () => Studio.Edit(_ =>
+            {
+                var motion = new[] { player.Clip, player.MovingClip }.Concat(clips.Select(c => c.Id))
+                    .Where(id => id != Guid.Empty).Distinct().ToArray();
+                player.BlendPoints = [new(0, 0), new(1, 0), new(0, 1), new(-1, 0), new(0, -1)];
+                player.BlendClips = player.BlendPoints.Select((_, i) => motion[i % motion.Length]).ToArray();
+            }), "Plus");
+            pad.Tag = "Create 2D blend tree";
+            pad.IsEnabled = clips.Length > 0;
+            group.Children.Add(pad);
+            return;
+        }
+        if (player.TwoDimensional)
+        {
+            BlendPad(group, player, clips);
             return;
         }
 
@@ -82,6 +97,7 @@ internal sealed partial class StudioInspector
 
     private Action PreviewBlend(StackPanel group, AnimationPlayer player)
     {
+        if (player.TwoDimensional) return PreviewPad(group, player);
         var session = Studio;
         var thresholds = player.Thresholds;
         var weights = new Weights(thresholds);

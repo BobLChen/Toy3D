@@ -230,8 +230,13 @@ internal sealed partial class StudioInspector : StudioPanel
         var instance = targets[0];
         foreach (var property in Studio.World.Schema.Types.Get(instance.GetType()).InspectorProperties)
         {
-            if (instance is AnimationPlayer player && (player.BlendClips.Length == 0
-                ? property.Name is "Parameter" or "Driver" : property.Name is "Clip" or "MovingClip")) continue;
+            if (instance is AnimationPlayer player && (property.Name switch
+            {
+                "ParameterY" or "DriverY" => !player.TwoDimensional,
+                "Parameter" or "Driver" => player.BlendClips.Length == 0,
+                "Clip" or "MovingClip" => player.BlendClips.Length != 0,
+                _ => false,
+            })) continue;
             if (instance is Transform && property.Name == "Enabled" || property.Name == "Keywords") continue;
             if (instance is Coast && targets.Length == 1 && property.Name is "MeshShading" or "VariableRate" or "OcclusionCulling" or "Foliage" or "Grass" or "UsePvs") continue;
             if (instance is MeshFilter { Shape: not Primitive.Imported } && property.Name is "Mesh" or "Submesh") continue;

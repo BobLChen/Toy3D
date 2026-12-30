@@ -6,6 +6,12 @@ using Toy3D.Assets.Build;
 using Toy3D.Scenes;
 using static Tests;
 
+if (args is ["--blend"])
+{
+    Measure("2D blend space geometry", BlendCases.Geometry);
+    Measure("Phase-synced blend trees", BlendCases.Run);
+    return;
+}
 if (args is ["--realtime-audio"])
 {
     Measure("Real-time audio pages", RealtimeAudioCases.Run);
@@ -58,6 +64,7 @@ Measure("Streamed PCM, page boundaries, occlusion and reverb", StreamedSound);
 Measure("Non-blocking PCM and Opus paging, pitch, loops, starvation and stop", RealtimeAudioCases.Run);
 Measure("Paged Opus, rate conversion, seeking, quality and malformed packets", OpusCases.Run);
 Measure("Clip events, blending, leases and skinning", Animation);
+Measure("2D blend space geometry", BlendCases.Geometry);
 Measure("Phase-synced blend trees and on-demand clip residency", BlendCases.Run);
 Measure("shader imports", Shader);
 Measure("live reload", () => Watch().GetAwaiter().GetResult());

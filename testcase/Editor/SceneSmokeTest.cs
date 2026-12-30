@@ -215,6 +215,9 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(original.SequenceEqual(studio.World.Serialize()), "Undo blend tree");
         var id = studio.World.Nodes.First(n => n.Name == "Pulse" && n.Get<AnimationPlayer>() != null).Id;
         studio.Select(id);
+        await VerifyBlendPad(studio, inspector, id);
+        Check(original.SequenceEqual(studio.World.Serialize()), "Undo 2D blend tree");
+        studio.Select(id);
         await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
         var orbit = inspector.GetVisualDescendants().OfType<Button>().Where(b => b.ContextMenu != null)
             .SelectMany(b => b.ContextMenu!.Items.OfType<MenuItem>()).Single(m => m.Header as string == "Orbit Camera");
@@ -261,6 +264,49 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         await Frame(host.Frames);
         Check(!play.Audio.Active && !play.Physics.Loaded && original.SequenceEqual(studio.World.Serialize()), "Isolated preview");
         Check(host.Error == null && host.Messages.All(m => m.Level != LogLevel.Error), "Game editor log");
+    }
+
+    private async Task VerifyBlendPad(StudioSession studio, StudioInspector inspector, Guid id)
+    {
+        async Task Refresh()
+        {
+            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+            window.UpdateLayout();
+        }
+        Control Find(string tag) => inspector.GetVisualDescendants().OfType<Control>().Single(c => c.Tag as string == tag);
+        await Refresh();
+        Find("Create 2D blend tree").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Refresh();
+        var author = studio.World.Find<GameObject>(id)!.Get<AnimationPlayer>()!;
+        var edit = Find("Blend points");
+        var center = new Point(edit.Bounds.Width / 2, edit.Bounds.Height / 2);
+        Drag(edit, center, center + new Avalonia.Vector(14, -8));
+        Check(author.BlendPoints[0].X > 0 && author.BlendPoints[0].Y > 0, "Edit 2D blend point");
+        await Refresh();
+        Find("Add blend point").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(author.BlendPoints.Length == 6, "Add 2D blend point");
+        studio.Undo();
+        await Refresh();
+        host.TogglePreview();
+        host.TogglePause();
+        await Refresh();
+        var preview = Find("Blend pad");
+        var player = studio.World.Find<GameObject>(id)!.Get<AnimationPlayer>()!;
+        Drag(preview, center, center + new Avalonia.Vector(43, -20));
+        Check(player.TwoDimensional && player.Blending && player.CurrentPoint.X > player.BlendPoints[0].X &&
+            player.CurrentPoint.Y > player.BlendPoints[0].Y && player.ThirdClip != Guid.Empty, "Preview all three weighted clips");
+        if (Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } directory)
+        {
+            using var image = new Avalonia.Media.Imaging.RenderTargetBitmap(new((int)preview.Bounds.Width, (int)preview.Bounds.Height));
+            image.Render(preview);
+            using var stream = new FileStream(Path.Combine(directory, "Blend.png"), FileMode.CreateNew, FileAccess.Write);
+            image.Save(stream, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        }
+        host.TogglePreview();
+        studio.Undo();
+        studio.Undo();
+        await Refresh();
+        Console.WriteLine("[Blend] 2D edit, add, preview, blend and undo");
     }
 
     private async Task VerifyBehavior(StudioSession studio, StudioInspector inspector)

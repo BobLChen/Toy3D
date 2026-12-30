@@ -7,7 +7,7 @@
 | 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | [C# 游戏脚本](Scripts/Gameplay/README.md)、第三人称相机、发布包预制体与材质实例、场景切换、[分区预制体流送](Scene/SceneStreaming.cs)、初始化失败回退、存档槽、指定版本迁移与 PC 偏好设置。还缺多用户分区协作和大规模实体调度 |
 | 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 点光、聚光和网格粒子，Inspector 可配置和试发射。尚缺材质图、粒子节点图、局部光阴影和渲染调试器 |
 | [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色、五种关节、网格碰撞、四轮车、[风吹布料与冲量破碎](Examples/Physics/README.md#布料和破碎)。对照 [UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)，尚缺布料自碰撞、任意网格切割和破坏层级 |
-| 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、CPU 蒙皮、渐进形态动画、双骨骼 IK、Editor 拖动和[一维混合树](Scene/AnimationPlayer.Blend.cs)。还缺二维混合、重定向和 GPU 蒙皮 |
+| 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、CPU 蒙皮、渐进形态动画、双骨骼 IK、Editor 拖动、[一维混合树](Scene/AnimationPlayer.Blend.cs)、[二维混合空间](Scene/BlendSpace2D.cs)。还缺重定向和 GPU 蒙皮 |
 | [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | WAV、48 kHz 立体声、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、可选 Opus 压缩、异步流式解码、设备选择和重连。缺多声道环绕输出和独立的音频混音线程 |
 | [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 四套本地动作映射、独立手柄轴与按键、重绑定、Game 视图键鼠。缺手柄实机回归和分屏视口 |
 | [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、局部避让、视野、听觉、巡逻、追踪、C# 行为树、可视化编排、逐节点执行状态和路径调试。缺多边形导航网格与共享黑板 |
@@ -95,6 +95,12 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 
 ## 角色动画
 
+在单片段 Animation Player 上点击 **Create 2D blend tree**，给每个点选择动画。可以拖动点或输入 X 和 Y，Add point 在现有三角形内增加一点。Driver 和 Driver Y 可分别选参数、手柄或键盘轴、地面速度、角色本地横向或前向速度。Play 时在 Animation preview 的图中拖动采样位置，下面显示片段名和权重，Use animation drivers 恢复自动控制。脚本可用 SetPoint 更新参数，OverridePoint 临时覆盖自动驱动。
+
+![二维混合图中的采样位置](Editor/Studio/Blend.png)
+
+每个混合空间支持 3 至 32 个互异且不全共线的点。点位变化时构建 Delaunay 三角网，采样时使用重心坐标，范围外投影到最近边界。只持有当前参与混合的最多三个片段，同一片段的权重合并。各片段按归一化进度同步，由主导片段触发动画事件。[用例](testcase/Assets/BlendCases.cs) 检查权重、边界、停播释放、切换失败回退和连续采样开销。
+
 - FBX 的 BlendShapeChannel 保留每段形态的权重。播放器按 DeformPercent 曲线在相邻形态之间插值，先叠加稀疏顶点和法线偏移，再做骨骼蒙皮。权重限制在已导入的关键形态范围。手动调用 [MorphChannel.Override](Scene/MorphChannel.cs) 或在 Play 模式的 Blend shapes 面板调整权重，Reset 或 Use clip weight 恢复曲线。导入器版本已更新，旧工程需重新导入原始 FBX 才有形态通道数据。
 - [TwoBoneIK](Scene/TwoBoneIK.cs) 加在手或脚，父节点是肘或膝，祖父节点是肩或髋。指定链外的 Target 作为目标，Pole 指定弯曲方向，Weight 混合姿势，Rotation Weight 控制末端朝向。上级使用均匀缩放。每帧在动画采样后、蒙皮前求解，无法触达时保持骨长。
 - [FBX 测试](testcase/Assets/ModelFixture.cs) 包含两个材质槽、一个移动骨骼和两个中间权重。运行 Rendering 的 `--imports` 检查每个顶点和实际绘制面积，附加输出目录可保存起始、中间、结束和手动控制帧。
@@ -123,6 +129,7 @@ Project 中选择 .prefab，点击 Add as streaming cell，或者在物体上添
 dotnet build Toy3D.slnx -c Release
 dotnet run --project testcase/Assets -c Release
 dotnet run --project testcase/Assets -c Release -- --realtime-audio
+dotnet run --project testcase/Assets -c Release -- --blend
 dotnet run --project testcase/Scene -c Release
 dotnet run --project testcase/Physics -c Release
 dotnet run --project testcase/Rendering -c Debug -- --imports

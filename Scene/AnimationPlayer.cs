@@ -19,7 +19,8 @@ public sealed partial class AnimationPlayer : ScriptComponent
     public bool Playing { get; private set; }
     public double Time { get; private set; }
     public double Duration => _upper == null ? _current?.Value.Duration ?? 0 :
-        double.Lerp(_current!.Value.Duration, _upper.Value.Duration, UpperWeight);
+        _third == null ? double.Lerp(_current!.Value.Duration, _upper.Value.Duration, UpperWeight) :
+        _current!.Value.Duration * PrimaryWeight + _upper.Value.Duration * UpperWeight + _third.Value.Duration * ThirdWeight;
     public Guid ActiveClip { get; private set; }
     public event Action<string>? Cue;
     public event Action? Finished;
@@ -31,7 +32,7 @@ public sealed partial class AnimationPlayer : ScriptComponent
     {
         public readonly Transform Transform = transform;
         public readonly Transform3 Rest = transform.Local;
-        public Transform3 Pose, Upper, Previous;
+        public Transform3 Pose, Upper, Third, Previous;
         public Channels Current, Fading, Sampled;
     }
 
@@ -119,7 +120,7 @@ public sealed partial class AnimationPlayer : ScriptComponent
     public override void Update(in FrameTime time)
     {
         if (!Playing || _current == null) return;
-        if (Blending) SelectPair(Input());
+        if (Blending) SelectBlend(Input());
         else if (MovingClip != Guid.Empty && Clip != Guid.Empty && Node.Get<CharacterMotor>() is { } motor)
         {
             var clip = (motor.Velocity with { Y = 0 }).LengthSquared() > 0.01f ? MovingClip : Clip;
@@ -127,7 +128,8 @@ public sealed partial class AnimationPlayer : ScriptComponent
         }
         if (Speed is < 0 or > 16 || !float.IsFinite(Speed)) throw new InvalidDataException("Invalid animation speed.");
         var current = _current;
-        var data = UpperWeight >= 0.5f ? _upper!.Value : current.Value;
+        var data = ThirdWeight > Math.Max(UpperWeight, PrimaryWeight) ? _third!.Value :
+            UpperWeight >= PrimaryWeight ? _upper!.Value : current.Value;
         double duration = Duration;
         double start = Time;
         double end = Time + time.DeltaSeconds * Speed;
@@ -150,7 +152,7 @@ public sealed partial class AnimationPlayer : ScriptComponent
         if (done) Finished?.Invoke();
     }
 
-    private void Sample(ModelAnimation data, double t, bool upper)
+    private void Sample(ModelAnimation data, double t, int slot)
     {
         foreach (var track in data.Tracks)
         {
@@ -160,7 +162,8 @@ public sealed partial class AnimationPlayer : ScriptComponent
                 if (track.Property == "DeformPercent" && _morphs.TryGetValue(track.Element, out var channel))
                 {
                     float value = ModelAnimation.Sample(track, t).X * 0.01f;
-                    if (upper) channel.Upper = value;
+                    if (slot == 2) channel.Third = value;
+                    else if (slot == 1) channel.Upper = value;
                     else channel.Target = value;
                 }
                 continue;
@@ -171,7 +174,7 @@ public sealed partial class AnimationPlayer : ScriptComponent
             {
                 TrackType.Position => Channels.Position, TrackType.Scale => Channels.Scale, _ => Channels.Rotation,
             };
-            ref var pose = ref (upper ? ref binding.Upper : ref binding.Pose);
+            ref var pose = ref (slot == 2 ? ref binding.Third : ref slot == 1 ? ref binding.Upper : ref binding.Pose);
             pose = track.Type switch
             {
                 TrackType.Position => pose with { Position = new(v.X, v.Y, v.Z) },
@@ -186,26 +189,26 @@ public sealed partial class AnimationPlayer : ScriptComponent
         if (_current == null) return;
         foreach (var binding in _nodes.Values)
         {
-            binding.Pose = binding.Upper = binding.Rest;
+            binding.Pose = binding.Upper = binding.Third = binding.Rest;
             binding.Sampled = default;
         }
-        foreach (var channel in _morphs.Values) channel.Target = channel.Upper = channel.Default;
+        foreach (var channel in _morphs.Values) channel.Target = channel.Upper = channel.Third = channel.Default;
         double phase = Duration > 0 ? Time / Duration : 0;
         var first = _current.Value;
-        Sample(first, first.Start + (_upper == null ? Time : phase * first.Duration), false);
-        if (_upper != null) Sample(_upper.Value, _upper.Value.Start + phase * _upper.Value.Duration, true);
+        Sample(first, first.Start + (_upper == null ? Time : phase * first.Duration), 0);
+        if (_upper != null) Sample(_upper.Value, _upper.Value.Start + phase * _upper.Value.Duration, 1);
+        if (_third != null) Sample(_third.Value, _third.Value.Start + phase * _third.Value.Duration, 2);
+        float pair = _third == null ? UpperWeight : UpperWeight / (PrimaryWeight + UpperWeight);
         float blend = _remaining > 0 ? (float)(1 - _remaining / _fade) : 1;
         foreach (var channel in _morphs.Values)
-            channel.Animated = float.Lerp(channel.Previous, float.Lerp(channel.Target, channel.Upper, UpperWeight), blend);
+            channel.Animated = float.Lerp(channel.Previous, float.Lerp(float.Lerp(channel.Target, channel.Upper, pair), channel.Third, ThirdWeight), blend);
         foreach (var b in _nodes.Values)
         {
             var mask = b.Current | b.Fading | b.Sampled;
             b.Current = b.Sampled;
             if (mask == 0 || !b.Transform.IsAlive) continue;
-            var target = _upper == null ? b.Pose : new Transform3(
-                Vector3.Lerp(b.Pose.Position, b.Upper.Position, UpperWeight),
-                Quaternion.Slerp(b.Pose.Rotation, b.Upper.Rotation, UpperWeight),
-                Vector3.Lerp(b.Pose.Scale, b.Upper.Scale, UpperWeight));
+            var target = _upper == null ? b.Pose : Interpolate(b.Pose, b.Upper, pair);
+            if (_third != null) target = Interpolate(target, b.Third, ThirdWeight);
             // Leave channels controlled by gameplay untouched. Restore a departing track only once.
             var now = b.Transform.Local;
             b.Transform.Local = new(
@@ -215,6 +218,10 @@ public sealed partial class AnimationPlayer : ScriptComponent
             if (blend >= 1) b.Fading = default;
         }
     }
+
+    private static Transform3 Interpolate(Transform3 a, Transform3 b, float weight) =>
+        new(Vector3.Lerp(a.Position, b.Position, weight), Quaternion.Slerp(a.Rotation, b.Rotation, weight),
+            Vector3.Lerp(a.Scale, b.Scale, weight));
 
     public void ApplySkin()
     {
