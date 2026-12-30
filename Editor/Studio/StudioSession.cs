@@ -124,7 +124,12 @@ internal sealed partial class StudioSession : IAsyncDisposable
 
     public void Refresh(bool changed = false)
     {
-        if (changed) Dirty = !_saved.AsSpan().SequenceEqual(Document.EditWorld.Serialize());
+        if (changed)
+        {
+            var current = Document.EditWorld.Serialize();
+            Dirty = !_saved.AsSpan().SequenceEqual(current);
+            LiveEdit(current);
+        }
         Changed?.Invoke();
         Redraw();
     }
@@ -336,6 +341,7 @@ internal sealed partial class StudioSession : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
+        await LeaveAsync();
         if (_watcher != null) await _watcher.DisposeAsync();
         Frame.Dispose();
         Assets.Dispose();

@@ -11,9 +11,21 @@
 5. **Ctrl+S** 保存到当前工程的 `Assets` 内。新场景需要在 Project 选中它，点击 **Set as startup**。点击场景空白处或 **File → Project settings** 可以设置启动场景、工程名、缓存预算、默认背景、主相机和分配器。分配器为当前会话的选项。
 6. 在 Game 检查主相机画面，关闭 Editor。独立 Player 用 `dotnet run -c Release -- --project "工程目录"` 读取最后成功构建的启动场景。部署时保留 `Project.toyproject` 与 `Library`。直接传 `--scene` 读取源文件时还需要对应的场景文件。
 
+## 实时协作
+
+参考 [Unreal 多人编辑](https://dev.epicgames.com/documentation/en-us/unreal-engine/multi-user-editing-overview-for-unreal-engine)。Toy3D 的 [Live 会话](../../Tools/AssetBuilder/LiveScene.cs) 面向在 Windows 上编辑同一场景或预制体的团队。先让所有人取得相同的资产、代码和场景起点。使用可信的共享目录，需要支持独占创建和同目录原子替换。仅向协作者授予读写权限，避免使用多端异步同步盘。
+
+1. 打开已保存的文档，点 **Live → Start shared session…**，在工程资源目录之外新建 `.toylive` 文件。会话包含当前编辑，包括尚未写入源文件的变动。
+2. 同事在自己的 Editor 打开同一文档，点 **Live → Join shared session…** 选择该文件。允许同一初始版本或刚保存的会话最新版本。标题栏显示 Live 和版本号。点 **Frame last shared selection** 可定位上次提交选中的对象。
+3. 每 400 ms 在后台检查一次。完成编辑操作后合入各自的修改。拖动、编辑输入框、打开对话框以及 Play 期间暂缓接收。退出 Play 后接收期间的更改。Undo 和 Redo 会把自己的操作合到现有状态上。如果同事改了同一字段，撤销会被阻止。
+4. 出现 **Conflict** 时打开 **Live → Review conflicts…** 逐项裁决。点 **Apply to session** 后仍会检查更新的版本。取消会保留两边的修改。**Offline** 表示目录或文档不可用，恢复访问后自动重试，新会话或回退的旧版本需要重新加入。
+5. 等到 **Live pending** 变为新版本号再点 **Leave session**。离开保留本地编辑，其他人能继续协作。某位成员用 Ctrl+S 将确认后的结果写入自己的场景，走下方的磁盘合并流程。共享会话不会自动保存到工程、同步外部资产或提交版本控制。
+
+会话每次写入一个完整文档，最多 16 MB。空闲时只检查固定长度的文件头。只记录最近一笔修改的选择，未传输实时光标、音视频或脚本源码。请只打开可信的会话文件。使用 [并发测试](../../testcase/Assets/LiveCases.cs) 和 [双进程 Editor 测试](../../testcase/Editor/LiveSmoke.cs) 核对写入竞争、冲突、撤销和断线恢复。
+
 ## 多人分区编辑和合并
 
-参考 [Unreal 的独立对象文件](https://dev.epicgames.com/documentation/en-us/unreal-engine/one-file-per-actor-in-unreal-engine)和 [Unity 的场景与预制体合并](https://docs.unity3d.com/6000.0/Documentation/Manual/SmartMerge.html)。在 Toy3D 里可以把一条街道、一栋建筑等[流送分区](../../PC.md#分区预制体)分别保存为独立预制体。把 `.prefab` 和旁边的 `.meta` 一起交给版本控制，主场景引用它的资产 ID。此工作流通过文件交换变更，不提供在线光标或实时编辑会话。
+参考 [Unreal 的独立对象文件](https://dev.epicgames.com/documentation/en-us/unreal-engine/one-file-per-actor-in-unreal-engine)和 [Unity 的场景与预制体合并](https://docs.unity3d.com/6000.0/Documentation/Manual/SmartMerge.html)。在 Toy3D 里可以把一条街道、一栋建筑等[流送分区](../../PC.md#分区预制体)分别保存为独立预制体。把 `.prefab` 和旁边的 `.meta` 一起交给版本控制，主场景引用它的资产 ID。分区可独立合并，同一文档的未保存修改也可通过[实时协作](#实时协作)交换。
 
 1. 在 Project 单击预制体，点 **Edit prefab**。也可以从 **File → Open scene…** 选择 `.prefab`。保存时保留原有对象 ID。预制体只允许一个根对象。双击资源依然创建独立实例，已实例化的副本不跟随源文件变化。
 2. 保存当前文档时，Editor 比较打开或上次保存的版本、内存里的编辑、磁盘上的最新内容。不同对象或同一组件的不同字段可自动合并。向量按整体处理。同一组件内的列表作为一组，避免把两次编辑的时间和关键帧数据错配。

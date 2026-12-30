@@ -5,7 +5,8 @@ namespace Toy3D.Scenes;
 /// <summary>Owns the editable graph. Play runs on a separate graph with matching IDs.</summary>
 public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? assets = null, Toy3D.Assets.ProjectPaths? project = null) : IDisposable
 {
-    private sealed record Snapshot(byte[] Content, Guid[] Selection);
+    private sealed record Snapshot(byte[] Content, Guid[] Selection, byte[]? Expected = null);
+    private Func<ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, byte[]>? _rebase;
     private readonly List<Snapshot> _undo = [], _redo = [];
     private Snapshot? _before;
     private SceneWorld? _play;
@@ -78,8 +79,15 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
     private void Move(List<Snapshot> from, List<Snapshot> to)
     {
         var current = Capture();
-        Restore(from[^1]);
+        var item = from[^1];
+        if (item.Expected != null)
+        {
+            byte[] result = _rebase!(item.Expected, item.Content, current.Content);
+            Restore(item with { Content = result });
+        }
+        else Restore(item);
         from.RemoveAt(from.Count - 1);
+        if (item.Expected != null) Remember(from, item.Content);
         Push(to, current);
     }
 
@@ -88,7 +96,12 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
     private static void Push(List<Snapshot> stack, Snapshot snapshot)
     {
         stack.Add(snapshot);
-        while (stack.Count > 64 || stack.Sum(s => (long)s.Content.Length) > 64L * 1024 * 1024)
+        Trim(stack);
+    }
+
+    private static void Trim(List<Snapshot> stack)
+    {
+        while (stack.Count > 64 || stack.Sum(s => (long)s.Content.Length + (s.Expected?.Length ?? 0)) > 64L * 1024 * 1024)
             stack.RemoveAt(0);
     }
 
@@ -112,6 +125,27 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
         EditWorld = next;
         Select(_selection);
         previous.Dispose();
+    }
+
+    // Only the boundary between local edits and a remote revision needs a second snapshot.
+    // Undo/redo replays one inverse edit on demand, without rewriting the full history on every update.
+    private static void Remember(List<Snapshot> history, byte[] expected)
+    {
+        if (history.Count == 0 || history[^1].Expected != null) return;
+        history[^1] = history[^1] with { Expected = expected };
+        Trim(history);
+    }
+
+    public void Rebase(ReadOnlyMemory<byte> merged,
+        Func<ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, byte[]> transform)
+    {
+        if (Playing || Editing) throw new InvalidOperationException("End the current operation first.");
+        ArgumentNullException.ThrowIfNull(transform);
+        var before = EditWorld.Serialize();
+        Restore(new(merged.ToArray(), _selection));
+        _rebase = transform;
+        Remember(_undo, before);
+        Remember(_redo, before);
     }
 
     public void Play()

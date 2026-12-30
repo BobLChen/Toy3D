@@ -58,12 +58,14 @@ internal sealed partial class StudioSession
         }
         else
         {
+            if (Sharing) throw new InvalidOperationException("Leave the live session before saving as a different asset.");
             if (review != null) throw new InvalidOperationException("The document changed during review.");
             if (prefab) SceneMerge.CheckRoot(World);
             World.Save(file);
         }
         FileName = file;
         _saved = World.Serialize();
+        LiveEdit(_saved);
         Dirty = false;
         Refresh();
         Rebuild();

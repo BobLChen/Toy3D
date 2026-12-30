@@ -31,7 +31,7 @@ public sealed partial class Workspace : ObservableObject
     internal EngineTypeInfo TriangleSchema => _document.Schema;
     internal ShaderVariant TriangleVariant => _document.Variant;
     internal StudioSession? Studio { get; private set; }
-    public string SceneName => Studio is { } studio ? studio.Name + (studio.Dirty ? " *" : "") : "Main Scene";
+    public string SceneName => Studio is { } studio ? studio.Name + (studio.Dirty ? " *" : "") + studio.LiveLabel : "Main Scene";
     public int ViewRevision { get; private set; }
     [ObservableProperty] public partial string Metrics { get; set; } = "";
 
@@ -58,7 +58,7 @@ public sealed partial class Workspace : ObservableObject
         Log($"Opened {SceneName}", LogLevel.Ready);
     }
 
-    private void UpdateSceneName() => OnPropertyChanged(nameof(SceneName));
+    internal void UpdateSceneName() => OnPropertyChanged(nameof(SceneName));
 
     internal WorkspaceFactory DockFactory => _factory;
     private readonly HashSet<IAsyncDisposable> _viewports = [];

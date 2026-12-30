@@ -11,6 +11,11 @@ if (args is ["--merge-project", var mergeDirectory])
     MergeCases.Create(mergeDirectory);
     return;
 }
+if (args is ["--live"])
+{
+    Measure("Concurrent live scene and prefab exchange", LiveCases.Run);
+    return;
+}
 if (args is ["--merge"])
 {
     Measure("Shared scene and prefab revisions, conflicts and stale saves", MergeCases.Run);
@@ -149,6 +154,7 @@ Measure("TLS prefab replication, late join, churn and revision checks", NetworkC
 Measure("Windows release verification, ZIP and content patch", ReleaseCases.Run);
 Measure("Scene switching, scoped saves and rollback", Saves);
 Measure("Versioned saves, checksums, opt-in transfer and incompatible parents", SaveCases.Upgrade);
+Measure("Concurrent live scene and prefab exchange", LiveCases.Run);
 Measure("Shared scene and prefab revisions, conflicts and stale saves", MergeCases.Run);
 Measure("Packaged startup selection and profiles", SaveCases.Launch);
 Measure("Spatial audio, resampling, buses and release", Sound);

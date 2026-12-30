@@ -160,6 +160,7 @@ public sealed partial class MainWindow
                         Item("Profiler", () => _workspace.DockFactory.SetActiveDockable(_workspace.DockFactory.Profiler!)),
                     },
                 },
+                LiveMenu(studio),
                 ToolsMenu,
             },
         };

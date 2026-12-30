@@ -8,6 +8,8 @@
 
 [实体调度](Core/EntityCases.cs) 用 `dotnet run --project testcase/Core -c Release -- entities` 比较 262,144 个实体逐行的串行和并行结果、线程分配、列迁移和异常恢复。为减少即时编译影响，可对编译好的测试程序设置 `DOTNET_TieredCompilation=0`。用 `dotnet run --project testcase/Rendering -c Debug -- --entities` 检查实例渲染、材质、剔除和实体拾取，可追加空目录保存图片。[Editor 测试](Editor/SceneSmokeTest.cs) 使用 `--scene (Resolve-Path Examples/Physics/Assets/Field.toy3d).Path --smoke-test`。
 
+[实时协作](Assets/LiveCases.cs) 用 `dotnet run --project testcase/Assets -c Release -- --live` 检查并发写入、过期版本、预制体根和 64 步撤销重做。[双进程测试](Editor/LiveSmoke.cs) 用下方的 `--merge-project` 生成测试工程，在两个终端将 `TOY3D_TEST_LIVE` 设为同一个新的 .toylive 绝对路径。先运行 `dotnet run --project Editor -c Release -- --project 测试工程绝对路径 --smoke-test --live-host`，文件出现后在另一个终端用 `--live-guest` 代替 `--live-host` 启动。只对新生成的测试工程运行。
+
 [场景合并](Assets/MergeCases.cs) 用 `dotnet run --project testcase/Assets -c Release -- --merge` 检查对象和字段合并、分区预制体、冲突选择、引用校验、并发保存和撤销。用 `--merge-project 新目录` 生成 Editor 测试项目。在环境变量 `TOY3D_TEST_OUTPUT` 指向空目录时，通过 `--project 测试项目 --smoke-test` 检查冲突 UI，测试会编辑生成的场景和预制体。
 
 [实体破碎](Assets/SolidCases.cs) 用 `dotnet run --project testcase/Assets -c Release -- --prism` 检查多材质 glTF 切割、封口、质量、PhysX 碰撞、存档与预计算。用 `dotnet run --project testcase/Rendering -c Debug -- --prism` 检查拾取、撞击、读档重建与复原，可追加空目录导出四张实机图。Editor 运行 `--scene (Resolve-Path Examples/Physics/Assets/Prism.toy3d).Path --smoke-test` 验证暂停时的破碎和复原。

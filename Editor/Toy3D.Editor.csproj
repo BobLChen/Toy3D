@@ -10,6 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../testcase/Editor/LiveSmoke.cs" Link="LiveSmoke.cs" />
     <Compile Include="../testcase/Editor/SceneSmokeTest.cs" Link="SceneSmokeTest.cs" />
     <Compile Include="../testcase/EditorTools/EditorToolSmokeTest.cs" Link="EditorToolSmokeTest.cs" />
     <Compile Include="../Scripts/SceneScript.cs" Link="Scripts/SceneScript.cs" />

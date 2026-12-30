@@ -17,7 +17,7 @@ internal sealed class MergeWindow : Window
     private readonly TextBlock _count = Caption("", Muted);
     private readonly Button _save;
 
-    public MergeWindow(string name, SceneMerge review)
+    public MergeWindow(string name, SceneMerge review, bool live = false)
     {
         Title = $"Review changes    ·    {name}";
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -32,7 +32,7 @@ internal sealed class MergeWindow : Window
         _choices = new MergeChoice[conflicts.Count];
         _local = new Button[conflicts.Count];
         _disk = new Button[conflicts.Count];
-        _save = ActionButton("Merge and save", () => Close(_choices), primary: true);
+        _save = ActionButton(live ? "Apply to session" : "Merge and save", () => Close(_choices), primary: true);
         _save.IsEnabled = false;
         var heading = new StackPanel
         {
@@ -49,7 +49,7 @@ internal sealed class MergeWindow : Window
             Children =
             {
                 Column("Your changes", Highlight, () => All(MergeChoice.Local), 0),
-                Column("On disk", Green, () => All(MergeChoice.Incoming), 1),
+                Column(live ? "Shared session" : "On disk", Green, () => All(MergeChoice.Incoming), 1),
             },
         };
         var items = new StackPanel { Margin = new(18, 1, 14, 12) };

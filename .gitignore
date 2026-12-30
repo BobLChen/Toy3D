@@ -7,6 +7,7 @@ resources/*.variants
 *.suo
 *.toyinvite
 *.rdc
+*.toylive
 /Examples/Bathroom/Library/
 /Examples/Headland/Library/
 /Examples/Physics/Library/

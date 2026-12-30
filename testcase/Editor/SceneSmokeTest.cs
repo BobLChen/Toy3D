@@ -12,7 +12,7 @@ using Toy3D.Scenes;
 
 namespace Toy3D.Editor;
 
-internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
+internal sealed partial class SceneSmokeTest(MainWindow window, Workspace host)
 {
     public async Task RunAsync(bool saveCopy)
     {
@@ -23,6 +23,13 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(window.GetVisualDescendants().OfType<StudioProject>().Any(), "Project");
         var inspector = window.GetVisualDescendants().OfType<StudioInspector>().Single();
         Check(inspector.GetVisualDescendants().OfType<TextBox>().Any(), "Inspector");
+        if (studio.Project?.Settings.Name == "Scene merge smoke test" &&
+            Environment.GetEnvironmentVariable("TOY3D_TEST_LIVE") is { } live)
+        {
+            await VerifyLive(studio, live, Environment.GetCommandLineArgs().Contains("--live-host"));
+            window.Close();
+            return;
+        }
         if (studio.Project?.Settings.Name == "Scene merge smoke test" &&
             Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } mergeOutput)
         {
