@@ -370,6 +370,56 @@ internal static class SceneRenderingCases
         Check(demo.Hits > 0 && ball.Transform.Position.Z < 2);
     }
 
+    public static void Prism(string? directory)
+    {
+        const int w = 1536, h = 864;
+        var project = new ProjectPaths("Examples/Physics");
+        new Toy3D.Assets.Build.ProjectBuilder(project).Build();
+        using var assets = new AssetManager(project);
+        using var world = SceneWorld.Load(Path.Combine(project.Sources, "Prism.toy3d"));
+        using var frame = new SceneFrame(assets);
+        using var gpu = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
+        using var target = new FloatRenderTarget(gpu, w, h);
+        using var engine = new Toy3D.Core.EngineHost();
+        world.Nodes.Single(n => n.Get<CoastFilm>() != null).Get<CoastFilm>()!.Reconstruction = Reconstruction.Native;
+        var prism = world.Nodes.Single(n => n.Get<Breakable>() != null).Get<Breakable>()!;
+        Vector4[] Draw(SceneWorld scene, string name)
+        {
+            frame.Build(scene, (float)w / h);
+            var pixels = target.DrawScene(frame, 4).ToArray();
+            Check(pixels.All(p => float.IsFinite(p.LengthSquared()) && p.W == 1));
+            if (directory != null) VisibilityCases.Save(directory, name, pixels, w, h);
+            return pixels;
+        }
+        engine.Add(new SceneSimulation(world, assets));
+        engine.Start();
+        var intact = Draw(world, "prism");
+        Check(frame.Pick(new(0.5f, 0.5f)) == prism.Node.Id);
+        for (int i = 0; i < 60 && !prism.Broken; i++) engine.Tick(1.0 / 60);
+        Check(prism.Broken);
+        for (int i = 0; i < 10; i++) engine.Tick(1.0 / 60);
+        var shattered = Draw(world, "shattered");
+        Check(world.Physics.CollisionMeshCount == 18);
+        using var copy = SceneWorld.Deserialize(world.Serialize());
+        using var playback = new Toy3D.Core.EngineHost();
+        playback.Add(new SceneSimulation(copy, assets));
+        playback.Start();
+        var loaded = Draw(copy, "loaded");
+        prism.Repair();
+        var fixedMesh = Draw(world, "repaired");
+        Check(frame.Pick(new(0.5f, 0.5f)) == prism.Node.Id);
+        static int Changes(Vector4[] a, Vector4[] b)
+        {
+            int count = 0;
+            for (int i = 0; i < a.Length; i++)
+                if (Vector4.DistanceSquared(a[i], b[i]) > 0.03f) count++;
+            return count;
+        }
+        int changed = Changes(intact, shattered), error = Changes(shattered, loaded), repaired = Changes(shattered, fixedMesh);
+        Console.WriteLine($"[Prism] {gpu.DeviceName} · {changed} changed pixels · {error} on reload · {repaired} on repair");
+        Check(changed > 20000 && repaired > 20000 && error < w * h / 100);
+    }
+
     public static void Pennant(string? directory)
     {
         const int w = 1080, h = 864;

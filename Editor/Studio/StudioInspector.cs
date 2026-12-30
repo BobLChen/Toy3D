@@ -158,9 +158,16 @@ internal sealed partial class StudioInspector : StudioPanel
         Offer<Joint>();
         offered.Add(typeof(Cloth));
         offered.Add(typeof(Breakable));
-        if (nodes.All(n => n.Get<MeshFilter>()?.Shape is null or Primitive.Quad or Primitive.Imported)) Offer<Cloth>();
-        if (nodes.All(n => n.Get<MeshFilter>()?.Shape is null or Primitive.Cube &&
-            n.Get<Collider>() is null or { Shape: ColliderShape.Box, IsTrigger: false, Enabled: true })) Offer<Breakable>();
+        if (nodes.All(n => n.Get<Breakable>() == null && n.Get<MeshFilter>()?.Shape is null or Primitive.Quad or Primitive.Imported))
+            Offer<Cloth>();
+        if (nodes.All(n => n.Get<Cloth>() == null && (n.Get<MeshFilter>() switch
+        {
+            { Shape: Primitive.Imported, Submesh: -1 } => n.Get<Collider>() is null or
+                { Shape: ColliderShape.ConvexHull or ColliderShape.TriangleMesh, IsTrigger: false, Enabled: true },
+            null or { Shape: Primitive.Cube } => n.Get<Collider>() is null or
+                { Shape: ColliderShape.Box, IsTrigger: false, Enabled: true },
+            _ => false,
+        }))) Offer<Breakable>();
         Offer<CharacterMotor>();
         Offer<Vehicle>();
         Offer<VehicleWheel>();
@@ -249,7 +256,9 @@ internal sealed partial class StudioInspector : StudioPanel
                         bool cloth = typeof(T) == typeof(Cloth);
                         if (node.Get<MeshFilter>() == null) world.Add<MeshFilter>(node).Shape = cloth ? Primitive.Quad : Primitive.Cube;
                         if (node.Get<MeshRenderer>() == null) world.Add<MeshRenderer>(node).Material = world.CreateMaterial(cloth ? "Cloth" : "Debris");
-                        if (!cloth && node.Get<Collider>() == null) world.Add<Collider>(node);
+                        if (!cloth && node.Get<Collider>() == null)
+                            world.Add<Collider>(node).Shape = node.Get<MeshFilter>()!.Shape == Primitive.Imported
+                                ? ColliderShape.ConvexHull : ColliderShape.Box;
                     }
                     if (typeof(T) == typeof(ParticleEmitter))
                     {
@@ -284,6 +293,9 @@ internal sealed partial class StudioInspector : StudioPanel
             })) continue;
             if (instance is Cloth fabric && (fabric.Node.Get<MeshFilter>()?.Shape == Primitive.Imported
                 ? property.Name is "Columns" or "Rows" : property.Name is "PinBand" or "WeldSeams")) continue;
+            if (instance is Breakable solid && (solid.Imported
+                ? property.Name is "Columns" or "Rows" or "Layers"
+                : property.Name is "MeshPieces" or "FractureSeed" or "InteriorTint" or "Precompute")) continue;
             if (instance is Breakable { FractureLevels: 1 } && property.Name == "ChildThresholdScale") continue;
             if (instance is SplitScreen split && targets.Length == 1 && (property.Name switch
             {

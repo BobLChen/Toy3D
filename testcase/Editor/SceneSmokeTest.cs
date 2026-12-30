@@ -49,6 +49,32 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
             window.Close();
             return;
         }
+        if (studio.World.Settings.Name == "Prism fracture")
+        {
+            var prismScene = studio.World.Serialize();
+            var id = studio.World.Nodes.Single(n => n.Get<Breakable>() != null).Id;
+            studio.Select(id);
+            host.TogglePreview();
+            host.TogglePause();
+            await Frame(host.Frames);
+            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+            window.UpdateLayout();
+            var prism = studio.World.Find<GameObject>(id)!.Get<Breakable>()!;
+            void Action(string name) => inspector.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == name)
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Action("Fracture");
+            await Frame(host.Frames);
+            Check(prism.Broken && studio.World.Nodes.Count(n => n.Get<MeshFilter>()?.Deformed != null) == 18, "Prism fragments");
+            Action("Repair");
+            await Frame(host.Frames);
+            Check(!prism.Broken && prism.Debris == null && prism.Node.Get<MeshRenderer>()!.Enabled, "Restore the prism");
+            host.TogglePreview();
+            await Frame(host.Frames);
+            Check(prismScene.SequenceEqual(studio.World.Serialize()), "Original model after simulation");
+            Console.WriteLine("[Prism] Paused editor fracture, 18 mesh fragments, repair and exit play mode");
+            window.Close();
+            return;
+        }
         if (studio.World.Settings.Name is "Fabric and fracture" or "Sun pennant")
         {
             var fabricScene = studio.World.Serialize();

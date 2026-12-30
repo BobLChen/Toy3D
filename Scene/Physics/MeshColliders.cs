@@ -7,7 +7,7 @@ namespace Toy3D.Scenes;
 
 public sealed partial class PhysicsWorld
 {
-    private readonly record struct MeshKey(Guid Asset, string Revision, ColliderShape Shape);
+    private readonly record struct MeshKey(Guid Asset, string Revision, ColliderShape Shape, MeshData? Fragment = null);
     private readonly Dictionary<MeshKey, (nint Handle, int References, Bounds Bounds)> _meshes = [];
     private AssetManager? _assets;
     public int CollisionMeshCount => _meshes.Count;
@@ -19,6 +19,12 @@ public sealed partial class PhysicsWorld
         if (id == Guid.Empty && collider.Node.Get<MeshFilter>() is { Shape: Primitive.Imported } filter) id = filter.Mesh;
         if (id == Guid.Empty || _assets == null || !_assets.Catalog.TryGet(id, out var record) || record.Kind != AssetKind.Model)
             throw new InvalidDataException($"Missing collision mesh for '{collider.Node.Name}'.");
+        if (collider.Node.Get<MeshFragment>() is { } fragment)
+        {
+            if (collider.Shape != ColliderShape.ConvexHull || collider.Mesh != Guid.Empty || collider.Center != default)
+                throw new InvalidDataException("Fragments require their own centered convex hull.");
+            return new(id, record.Revision, collider.Shape, fragment.Resolve(_assets));
+        }
         return new(id, record.Revision, collider.Shape);
     }
 
@@ -30,8 +36,8 @@ public sealed partial class PhysicsWorld
             _meshes[key] = existing;
             return existing.Handle;
         }
-        using var lease = _assets!.AcquireMesh(key.Asset);
-        var mesh = lease.Value;
+        using var lease = key.Fragment == null ? _assets!.AcquireMesh(key.Asset) : null;
+        var mesh = key.Fragment ?? lease!.Value;
         nint handle = pxCook(_native!, key.Shape, mesh.Vertices, mesh.Vertices.Length, Marshal.SizeOf<Vertex>(),
             mesh.Indices, mesh.Indices.Length);
         if (handle == 0) throw new InvalidDataException($"PhysX could not cook {key.Shape} for {key.Asset}.");

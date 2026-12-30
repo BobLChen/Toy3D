@@ -19,6 +19,7 @@ public sealed class SceneSchema
         Types.Register<GameObject>();
         Types.Register<Transform>();
         Types.Register<MeshFilter>();
+        Types.Register<MeshFragment>();
         Types.Register<MeshRenderer>();
         Types.Register<Material>();
         Types.Register<Camera>();

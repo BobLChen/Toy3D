@@ -47,6 +47,12 @@ if (args is ["--relay"] or ["--relay", _])
     return;
 }
 
+if (args is ["--prism"] or ["--prism", _])
+{
+    Measure("Solid mesh collision, interiors and rebuilt fragments", () => SceneRenderingCases.Prism(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--pennant"] or ["--pennant", _])
 {
     Measure("Imported cloth, UV seams and topology changes", () => SceneRenderingCases.Pennant(args.Length == 2 ? args[1] : null));

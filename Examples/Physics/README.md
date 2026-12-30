@@ -31,9 +31,30 @@ dotnet run -c Release -- --scene Examples/Physics/Assets/Fabric.toy3d
 
 ![两端固定的幕布从中心剪开后各自随风运动](Torn.png)
 
-- 给空对象或带实心 Box 碰撞体的 Cube 添加 [Breakable](../../Scene/Physics/Breakable.cs)。首次接触时 Collision.Impulse 返回作用在本物体上的法向冲量向量和，单位为 N·s。Threshold 控制门槛，Impact Layers 过滤撞击来源。每次分出 Columns × Rows × Layers 块碎片，范围为 2 至 128。碎片均分动态物体质量或 Static Mass，每片至少 1 g。Debris Seconds 为 0 时保留碎片，调用 `Repair()` 复原。读档可恢复碎片、速度和剩余存活时间。目前按盒子规则分块，不适用于任意三角网格。
+- 给空对象或带实心 Box 碰撞体的 Cube 添加 [Breakable](../../Scene/Physics/Breakable.cs)。首次接触时 Collision.Impulse 返回作用在本物体上的法向冲量向量和，单位为 N·s。Threshold 控制门槛，Impact Layers 过滤撞击来源。每次分出 Columns × Rows × Layers 块碎片，范围为 2 至 128。碎片均分动态物体质量或 Static Mass，每片至少 1 g。Debris Seconds 为 0 时保留碎片，调用 `Repair()` 复原。读档可恢复碎片、速度和剩余存活时间。对导入模型使用下方的[实体网格破碎](#实体网格破碎)。
 - **Fracture Levels** 选择 1 到 4 级。设为 3 并按 2×2×1 分块时，物体先分成 4 块，每块可以再独立碎裂两次，最终最多 64 块。Child Threshold Scale 将上一级的冲量阈值按比例传给碎片。整个物体完全破碎后最多 256 块。子碎片继承材质、碰撞层、角速度和接触位置处的线速度。单独修复某一块只回收它的子碎片，主物体过期或修复时收回整组。[分级破碎测试](../../testcase/Physics/FractureCases.cs) 还包含 PhysX 自由落地导致的二次撞碎。
 - `dotnet run --project testcase/Physics -c Release` 检查冲量、质量、碰撞、固定点、读档和回收。`dotnet run --project testcase/Rendering -c Debug -- --physics` 在 GPU 上检查开场、布料变化、墙板碎裂和原版撞击示例。
+
+## 实体网格破碎
+
+在 [Prism.toy3d](Assets/Prism.toy3d) 中，红球会把五种材质的[棱柱](Assets/Prism.gltf)撞成 18 块，断面呈橙色。也可以在 Editor 中选中 **Azure prism**，播放并暂停，在 Live simulation 中按 **Fracture** 或 **Repair**。发布包用 `Toy3D.exe --scene Prism.toy3d`。
+
+| 撞击前 | 破碎后第 10 步 |
+| --- | --- |
+| ![蓝色棱柱和红球](Prism.png) | ![保留金色边带的碎片和橙色断面](Shattered.png) |
+
+```powershell
+dotnet run --project Tools/AssetBuilder -c Release -- Examples/Physics
+dotnet run -c Release -- --scene Examples/Physics/Assets/Prism.toy3d
+```
+
+给使用完整 Imported 网格的物体添加 **Breakable**。Editor 缺省添加 Convex Hull。原物体也可使用静态 Triangle Mesh，碰撞体偏移须为零。**Mesh Pieces** 每级 2 到 64 块，**Fracture Seed** 确定切面方向和偏移。按体积从大到小切割，按体积分配质量，以各自的体积质心为轴，沿用分级破碎的总量和质量限制。生成的刚体使用单个凸包，凹口处会有碰撞近似。为分离相邻碎片，生成时围绕各自质心缩小 1.5%。
+
+[切割器](../../Scene/Physics/MeshSlicer.cs) 插值边界顶点的 UV 与法线，保留原来的材质分区。断面采用平面 UV 和 **Interior Tint**，显示颜色受 Use Model Materials 和材质覆盖影响。脚本调用 `solid.Slice(Vector3.UnitY, 0.25f)` 在本地 Y = 0.25 处切成两块。也可直接调用 `MeshSlicer.Slice(mesh, normal, distance, tint)` 得到两个网格、各自质心和体积。存档保留各碎片的切割路径，重新加载时由同一版模型恢复。
+
+- 源网格须为单个静态、封闭、无退化面、绕向一致的连通实体。按空间位置匹配共享边，允许材质和 UV 接缝。请避免自交网格。单个输入或中间网格最多 16,384 个三角形、49,152 个顶点、256 个材质区。单次切割支持一条最多 2,048 条边的简单闭合轮廓，包括凹多边形。带孔或多轮廓截面、蒙皮和布料不适用。单次破碎的结果合计最多 65,536 个三角形，每条路径最多 24 刀。
+- **Precompute** 默认关闭，打开后在开始播放时准备当前一级，重复破碎时复用。也可在播放中主动调用 `PrepareFracture()` 和 `ReleasePrepared()`。Live simulation 显示缓存的顶点和索引字节数。自定义平面每次现场切割。PhysX 在下次物理同步时创建凸包。
+- [资源与物理测试](../../testcase/Assets/SolidCases.cs) 使用 `--prism` 核对封口、体积、冲量、质量、多级破碎、回收和读档，并比较现场切割与预计算的耗时和分配。[Vulkan 测试](../../testcase/Rendering/SceneRenderingCases.cs) 使用相同参数，在原生分辨率下对照读档前后的画面。
 
 ## 导入网格布料
 

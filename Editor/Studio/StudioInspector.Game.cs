@@ -181,6 +181,19 @@ internal sealed partial class StudioInspector
                 session.Redraw();
             })));
         }
+        var solid = node?.Get<Breakable>();
+        if (solid is { Enabled: true })
+        {
+            rows.Children.Add(Views.EditorUI.Row(6, ActionButton("Fracture", () => session.Guard(() =>
+            {
+                solid.Fracture();
+                session.Redraw();
+            })), ActionButton("Repair", () => session.Guard(() =>
+            {
+                solid.Repair();
+                session.Redraw();
+            }))));
+        }
         if (node?.Get<Cloth>() is { Enabled: true } curtain)
         {
             rows.Children.Add(Views.EditorUI.Row(6, ActionButton("Cut center", () => session.Guard(() =>
@@ -240,6 +253,11 @@ internal sealed partial class StudioInspector
             if (scene.Streaming.Count > 0)
                 info.Text += $"\n{scene.Streaming.Loaded} / {scene.Streaming.Count} cells    ·    {scene.Streaming.Pending} pending";
             if (cell != null) info.Text += $"\n{cell.State}    ·    {cell.Error ?? cell.Instance?.Name ?? "Streaming cell"}";
+            if (solid != null)
+                info.Text += solid.Broken ? $"\nFractured    ·    {scene.Physics.CollisionMeshCount} collision meshes in scene"
+                    : $"\n{(solid.Imported ? "Solid mesh" : "Box")}    ·    {solid.Threshold:F1} N·s threshold";
+            if (solid is { PreparedBytes: > 0 })
+                info.Text += $"\nPrepared mesh buffers    ·    {solid.PreparedBytes / 1024.0:F1} KB";
             if (node?.Get<Cloth>() is { } cloth)
             {
                 info.Text += $"\nCloth    ·    {cloth.Positions.Length} points    ·    {cloth.TornEdges} torn edges";
