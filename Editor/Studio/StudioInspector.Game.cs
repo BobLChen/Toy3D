@@ -202,6 +202,8 @@ internal sealed partial class StudioInspector
             if (session.World != scene) return;
             info.Text = $"Step {scene.Physics.Steps:N0}    ·    {scene.Physics.ActorCount} bodies    ·    {scene.Physics.JointCount} joints\n" +
                 $"{scene.Audio.Voices} voices    ·    {session.Assets.ResidentBytes / 1048576.0:F2} MB assets";
+            if (scene.Audio.MixerThreadId != 0)
+                info.Text += $"\nAudio thread {scene.Audio.MixerThreadId}    ·    {scene.Audio.MixedFrames / (double)AudioMixer.SampleRate:F1} s mixed";
             if (scene.Streaming.Count > 0)
                 info.Text += $"\n{scene.Streaming.Loaded} / {scene.Streaming.Count} cells    ·    {scene.Streaming.Pending} pending";
             if (cell != null) info.Text += $"\n{cell.State}    ·    {cell.Error ?? cell.Instance?.Name ?? "Streaming cell"}";

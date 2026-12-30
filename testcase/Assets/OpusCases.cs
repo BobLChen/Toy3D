@@ -44,6 +44,39 @@ internal static class OpusCases
         engine.Start();
         engine.Tick(0.02);
         Check(mixer.DeviceOpen && mixer.ActiveOutput == "");
+        Check(mixer.MixerThreadId > 0 && mixer.MixerThreadId != Environment.CurrentManagedThreadId);
+        long start = mixer.MixedFrames;
+        // The four queued buffers total 4096 frames. Hold back simulation for at least three times that.
+        Check(SpinWait.SpinUntil(() => mixer.MixedFrames >= start + 12288 && voice.Time > 0, 3000));
+        Console.WriteLine($"[Audio] Worker {mixer.MixerThreadId} mixed {mixer.MixedFrames - start} frames without a game tick");
+        mixer.SetPaused(true);
+        long paused = mixer.MixedFrames;
+        double position = voice.Time;
+        Thread.Sleep(150);
+        Check(mixer.MixedFrames == paused && voice.Time == position);
+        voice.Seek(0.125);
+        Check(voice.Time == 0.125);
+        mixer.SetPaused(false);
+        Check(SpinWait.SpinUntil(() => mixer.MixedFrames > paused && voice.Time != 0.125, 3000));
+        for (int i = 0; i < 120; i++)
+        {
+            if (i % 9 == 0) { voice.Stop(); voice.Play(); }
+            voice.Seek((i % 18) * 0.01);
+            voice.Pitch = 0.25f + i % 4;
+            voice.Paused = i % 7 == 0;
+            voice.Node.Transform.Position = new(i % 4, 1, -3);
+            voice.OcclusionLayers = -1;
+            engine.Tick(0.01);
+            Check(mixer.Voices == 1 && voice.Playing && mixer.DeviceOpen);
+            Thread.Sleep(1);
+        }
+        mixer.OutputEnabled = false;
+        Check(!mixer.DeviceOpen && mixer.MixerThreadId == 0 && voice.Playing);
+        mixer.OutputEnabled = true;
+        voice.Paused = false;
+        voice.Pitch = 1;
+        engine.Tick(0.01);
+        Check(mixer.DeviceOpen && mixer.MixerThreadId > 0);
         int supported = 0;
         foreach (string name in names)
         {
@@ -61,8 +94,17 @@ internal static class OpusCases
         mixer.SelectOutput("");
         engine.Tick(0.02);
         Check(mixer.DeviceOpen && mixer.ActiveOutput == "");
+        voice.Stop();
+        voice.Loop = false;
+        voice.Play();
+        engine.Tick(0.01);
+        Check(SpinWait.SpinUntil(() => voice.Time == voice.Duration, 3000));
+        engine.Tick(0.01);
+        Check(!voice.Playing && voice.BufferedBytes == 0 && mixer.Voices == 0);
+        voice.Play();
+        engine.Tick(0.01);
         engine.Dispose();
-        Check(!mixer.DeviceOpen && !voice.Playing);
+        Check(!mixer.DeviceOpen && !voice.Playing && mixer.MixerThreadId == 0);
     }
 
     public static void Run()

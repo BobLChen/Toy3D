@@ -52,7 +52,15 @@ internal sealed class WaveDevice : IDisposable
     private readonly float[] _mix = new float[2048];
     private readonly short[] _pcm = new short[2048];
     private readonly nint[] _headers = new nint[4];
+    private const uint CallbackEvent = 0x00050000;
+    private readonly AutoResetEvent _ready;
+    private readonly Lock _submit = new();
+    private Thread? _thread;
+    private volatile bool _closing;
+    private bool _paused;
     private nint _device;
+    public volatile Exception? Failure;
+    public int ThreadId => _thread?.ManagedThreadId ?? 0;
     private int _next, _prepared;
 
     public static Dictionary<string, uint> Outputs()
@@ -73,16 +81,19 @@ internal sealed class WaveDevice : IDisposable
 
     public string Output { get; } = "";
 
-    public WaveDevice(string preferred)
+    public WaveDevice(string preferred, AudioMixer mixer, bool paused)
     {
         if (!OperatingSystem.IsWindows()) throw new IOException("Windows audio output unavailable.");
         WaveFormat format = new() { Tag = 1, Channels = 2, Bits = 16, Alignment = 4,
             Rate = AudioMixer.SampleRate, BytesPerSecond = AudioMixer.SampleRate * 4 };
-        if (preferred.Length != 0 && Outputs().TryGetValue(preferred, out uint index) &&
-            waveOutOpen(out _device, index, format, 0, 0, 0) == 0) Output = preferred;
-        else Check(waveOutOpen(out _device, uint.MaxValue, format, 0, 0, 0));
+        _ready = new(false);
         try
         {
+            // Keep the event alive until waveOutClose. Completion signals may coalesce.
+            nint signal = _ready.SafeWaitHandle.DangerousGetHandle();
+            if (preferred.Length != 0 && Outputs().TryGetValue(preferred, out uint index) &&
+                waveOutOpen(out _device, index, format, signal, 0, CallbackEvent) == 0) Output = preferred;
+            else Check(waveOutOpen(out _device, uint.MaxValue, format, signal, 0, CallbackEvent));
             for (int i = 0; i < _headers.Length; i++)
             {
                 int bytes = _pcm.Length * sizeof(short);
@@ -91,17 +102,37 @@ internal sealed class WaveDevice : IDisposable
                 Check(waveOutPrepareHeader(_device, header, HeaderSize));
                 _prepared++;
             }
+            _paused = paused;
+            var thread = new Thread(() => Run(mixer)) { IsBackground = true, Name = "Toy3D Audio" };
+            thread.Start();
+            _thread = thread;
         }
         catch { Dispose(); throw; }
     }
 
-    public void Fill(AudioMixer mixer)
+    public void Wake() => _ready.Set();
+
+    private void Run(AudioMixer mixer)
+    {
+        try
+        {
+            while (!_closing)
+            {
+                _ready.WaitOne();
+                lock (_submit)
+                    if (!_closing && !_paused) Fill(mixer);
+            }
+        }
+        catch (Exception error) { Failure = error; }
+    }
+
+    private void Fill(AudioMixer mixer)
     {
         for (int i = 0; i < _headers.Length; i++)
         {
             nint header = _headers[_next];
             if ((Marshal.ReadInt32(header, FlagsOffset) & 0x10) != 0) break; // WHDR_INQUEUE
-            mixer.MixRealtime(_mix);
+            if (!mixer.MixOutput(_mix)) break;
             for (int j = 0; j < _mix.Length; j++) _pcm[j] = (short)(_mix[j] * short.MaxValue);
             Marshal.Copy(_pcm, 0, header + HeaderSize, _pcm.Length);
             Check(waveOutWrite(_device, header, HeaderSize));
@@ -109,7 +140,16 @@ internal sealed class WaveDevice : IDisposable
         }
     }
 
-    public void Pause(bool paused) => Check(paused ? waveOutPause(_device) : waveOutRestart(_device));
+    public void Pause(bool paused)
+    {
+        lock (_submit)
+        {
+            if (paused == _paused) return;
+            Check(paused ? waveOutPause(_device) : waveOutRestart(_device));
+            _paused = paused;
+            if (!paused) Wake();
+        }
+    }
 
     private static void Check(uint result)
     {
@@ -118,7 +158,12 @@ internal sealed class WaveDevice : IDisposable
 
     public void Dispose()
     {
-        if (_device == 0) return;
+        if (_closing) return;
+        _closing = true;
+        Wake();
+        _thread?.Join();
+        _thread = null;
+        if (_device == 0) { _ready.Dispose(); return; }
         waveOutReset(_device);
         for (int i = 0; i < _headers.Length; i++)
         {
@@ -127,6 +172,7 @@ internal sealed class WaveDevice : IDisposable
                 Marshal.FreeHGlobal(_headers[i]);
         }
         waveOutClose(_device);
+        _ready.Dispose();
         _device = 0;
     }
 }

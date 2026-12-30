@@ -36,10 +36,14 @@ public sealed class AudioSource : ScriptComponent
     public bool Paused { get; set; }
     public bool Playing => Lease != null || Stream != null;
     public bool Occluded { get; internal set; }
-    public long StarvedFrames { get; internal set; }
+    public long StarvedFrames => Interlocked.Read(ref Starved);
+    internal long Starved;
+    internal MixParameters Parameters;
+    internal volatile bool Completed;
+    internal string? PlaybackError;
     public int BufferedBytes => Stream?.BufferedBytes ?? Lease?.Value.Samples.Length * sizeof(float) ?? 0;
     public double Duration => Lease?.Value.Duration ?? (Stream != null ? (double)Stream.Frames / Stream.SampleRate : 0);
-    public double Time => Playing ? Cursor / (Stream?.SampleRate ?? Lease!.Value.SampleRate) : 0;
+    public double Time => Playing ? Volatile.Read(ref Cursor) / (Stream?.SampleRate ?? Lease!.Value.SampleRate) : 0;
     internal float LowPass;
     internal AudioStream? Stream;
     internal AssetLease<AudioClip>? Lease;
@@ -61,7 +65,10 @@ public sealed class AudioSource : ScriptComponent
         Stop();
         Stream = stream;
         Lease = next;
-        StarvedFrames = 0;
+        Starved = 0;
+        Parameters = default;
+        Completed = false;
+        PlaybackError = null;
         if (scene.Audio.OutputEnabled) stream?.PrepareWindow(0, Loop);
         scene.Audio.Register(this);
         if (NoiseRadius > 0)
@@ -81,10 +88,16 @@ public sealed class AudioSource : ScriptComponent
             if (!Loop) { Stop(); return; }
             seconds = 0;
         }
-        int frames = Stream?.Frames ?? Lease!.Value.Frames;
-        Cursor = Math.Min(double.BitDecrement(frames), seconds * (Stream?.SampleRate ?? Lease!.Value.SampleRate));
-        if (Node.Scene.Audio.OutputEnabled) Stream?.PrepareWindow((int)Cursor, Loop);
-        LowPass = 0;
+        var mixer = Node.Scene.Audio;
+        lock (mixer.Gate)
+        {
+            int frames = Stream?.Frames ?? Lease!.Value.Frames;
+            Cursor = Math.Min(double.BitDecrement(frames), seconds * (Stream?.SampleRate ?? Lease!.Value.SampleRate));
+            if (mixer.OutputEnabled) Stream?.PrepareWindow((int)Cursor, Loop);
+            Completed = false;
+            PlaybackError = null;
+            LowPass = 0;
+        }
     }
 
     internal void Validate()
@@ -109,15 +122,25 @@ public sealed class AudioSource : ScriptComponent
     }
 }
 
+internal readonly record struct MixParameters(bool Active, bool Loop, bool Spatial, bool Occluded,
+    float Left, float Right, float ReverbSend, double Step);
+
 public sealed class AudioMixer
 {
     public const int SampleRate = 48000;
     private readonly float[] _gain = [1, 1, 1, 1];
     private readonly List<AudioSource> _voices = [];
+    // Never acquire a device lock while holding Gate. The worker serializes one block at a time.
+    internal readonly Lock Gate = new();
     private WaveDevice? _device;
+    private float _outputGain = 1;
+    private bool _paused;
+    private long _mixedFrames;
+    public long MixedFrames => Interlocked.Read(ref _mixedFrames);
+    public int MixerThreadId => _device?.ThreadId ?? 0;
     private double _retry;
     private RoomReverb? _room;
-    public bool ReverbActive => _room?.Active == true;
+    public bool ReverbActive { get { lock (Gate) return _room?.Active == true; } }
     private EngineHost? _engine;
     private SceneWorld? _world;
     internal AudioListener? Listener;
@@ -125,7 +148,16 @@ public sealed class AudioMixer
     public int Voices => _voices.Count;
     public bool Active => _engine != null;
     public bool DeviceOpen => _device != null;
-    public bool OutputEnabled { get; set; }
+    public bool OutputEnabled
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            if (!value) ResetOutput();
+        }
+    }
     public string PreferredOutput { get; private set; } = "";
     public string? ActiveOutput => _device?.Output;
     public static string[] Outputs() => WaveDevice.Outputs().Keys.ToArray();
@@ -156,85 +188,50 @@ public sealed class AudioMixer
         _world = world;
         _engine = engine;
         _retry = 0;
+        _mixedFrames = 0;
+        _paused = false;
     }
 
     internal void Register(AudioSource source)
     {
         if (_voices.Count >= 128) _voices[0].Stop();
-        _voices.Add(source);
+        lock (Gate) _voices.Add(source);
     }
 
-    internal void Unregister(AudioSource source) => _voices.Remove(source);
-
-    internal void Pump(double seconds)
+    internal void Unregister(AudioSource source)
     {
-        if (!OutputEnabled || (_voices.Count == 0 && !ReverbActive)) return;
-        _retry -= seconds;
-        if (_retry <= 0)
+        lock (Gate) _voices.Remove(source);
+    }
+
+    // Only the simulation thread removes sources, releases asset leases and emits engine logs.
+    private void Retire()
+    {
+        for (int i = _voices.Count - 1; i >= 0; i--)
         {
-            try
-            {
-                if (_device == null)
-                {
-                    _device = new WaveDevice(PreferredOutput);
-                    _engine!.Log(LogSeverity.Info, "Audio", "Windows PCM · 48 kHz stereo");
-                }
-                _device.Fill(this);
-                return;
-            }
-            catch (IOException error)
-            {
-                _device?.Dispose();
-                _device = null;
-                _retry = 3;
-                _engine!.Log(LogSeverity.Warning, "Audio", error.Message);
-            }
-        }
-        // A missing device must not keep non-looping voices resident forever.
-        Span<float> silent = stackalloc float[1024];
-        int frames = (int)(Math.Min(seconds, 1) * SampleRate);
-        while (frames > 0 && (Voices > 0 || ReverbActive))
-        {
-            int count = Math.Min(frames, silent.Length / 2);
-            MixRealtime(silent[..(count * 2)]);
-            frames -= count;
+            var voice = _voices[i];
+            if (!voice.Completed) continue;
+            string? message = voice.PlaybackError;
+            voice.Stop();
+            if (message != null) _engine?.Log(LogSeverity.Warning, "Audio", $"Stopped damaged stream: {message}");
         }
     }
 
-    /// <summary>Deterministic offline mix. May wait for a requested stream page.</summary>
-    public void Mix(Span<float> stereo) => Mix(stereo, realtime: false);
-
-    /// <summary>Keep other voices running if a page is late. Resume the delayed voice from the missing frame.</summary>
-    public void MixRealtime(Span<float> stereo) => Mix(stereo, realtime: true);
-
-    private void Mix(Span<float> stereo, bool realtime)
+    // Evaluate the scene graph and PhysX only on the simulation thread. Publish one coherent block.
+    private void Publish()
     {
-        if (stereo.Length % 2 != 0 || !(Master is >= 0 and <= 2)) throw new ArgumentException("Invalid stereo buffer or volume.");
-        while (stereo.Length > 0)
-        {
-            int length = Math.Min(stereo.Length, 2048);
-            MixBlock(stereo[..length], realtime);
-            stereo = stereo[length..];
-        }
-    }
-
-    private void MixBlock(Span<float> stereo, bool realtime)
-    {
-        stereo.Clear();
-        Span<float> send = stackalloc float[stereo.Length / 2];
-        send.Clear();
+        if (!(Master is >= 0 and <= 2)) throw new ArgumentException("Invalid master gain.");
+        Span<MixParameters> states = stackalloc MixParameters[_voices.Count];
+        states.Clear();
         var ear = Listener?.Node ?? _world?.Settings.MainCamera?.Node;
         var listener = ear?.World ?? Matrix4x4.Identity;
         var right = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitX, listener));
         for (int v = _voices.Count - 1; v >= 0; v--)
         {
             var voice = _voices[v];
-            if (voice.Paused || !voice.IsAlive || !voice.Enabled || !voice.Node.ActiveInHierarchy) continue;
+            if (voice.Completed || voice.Paused || !voice.IsAlive || !voice.Enabled || !voice.Node.ActiveInHierarchy) continue;
             voice.Validate();
             var clip = voice.Lease?.Value;
             var stream = voice.Stream;
-            int channels = stream?.Channels ?? clip!.Channels;
-            int frames = stream?.Frames ?? clip!.Frames;
             int rate = stream?.SampleRate ?? clip!.SampleRate;
             float leftGain = voice.Volume * _gain[(int)voice.Bus], rightGain = leftGain;
             voice.Occluded = false;
@@ -260,55 +257,160 @@ public sealed class AudioMixer
                 rightGain *= gain * MathF.Sqrt((1 + pan) / 2);
             }
             double step = (double)rate * voice.Pitch / SampleRate;
-            if (voice.ReverbSend > 0) _room ??= new();
+            states[v] = new(true, voice.Loop, voice.Spatial, voice.Occluded, leftGain, rightGain, voice.ReverbSend, step);
+        }
+        lock (Gate)
+        {
+            for (int i = 0; i < states.Length; i++) _voices[i].Parameters = states[i];
+            _outputGain = Master;
+        }
+    }
+
+    internal void Pump(double seconds)
+    {
+        Retire();
+        if (!OutputEnabled || (_voices.Count == 0 && !ReverbActive && _device?.Failure == null)) return;
+        Publish();
+        _retry -= seconds;
+        if (_retry <= 0)
+        {
+            try
+            {
+                if (_device == null)
+                {
+                    _device = new WaveDevice(PreferredOutput, this, _paused);
+                    _engine!.Log(LogSeverity.Info, "Audio", "Windows PCM · 48 kHz stereo");
+                }
+                if (_device.Failure is { } failure)
+                    throw new IOException("Audio worker stopped: " + failure.Message, failure);
+                _device.Wake();
+                return;
+            }
+            catch (IOException error)
+            {
+                _device?.Dispose();
+                _device = null;
+                _retry = 3;
+                _engine!.Log(LogSeverity.Warning, "Audio", error.Message);
+            }
+        }
+        if (_paused) return;
+        // A missing device must not keep non-looping voices resident forever.
+        Span<float> silent = stackalloc float[1024];
+        int frames = (int)(Math.Min(seconds, 1) * SampleRate);
+        while (frames > 0 && (Voices > 0 || ReverbActive))
+        {
+            int count = Math.Min(frames, silent.Length / 2);
+            if (!MixOutput(silent[..(count * 2)])) break;
+            frames -= count;
+        }
+        Retire();
+    }
+
+    /// <summary>Deterministic offline mix. May wait for a requested stream page.</summary>
+    public void Mix(Span<float> stereo) => Mix(stereo, realtime: false);
+
+    /// <summary>Keep other voices running if a page is late. Resume the delayed voice from the missing frame.</summary>
+    public void MixRealtime(Span<float> stereo) => Mix(stereo, realtime: true);
+
+    private void Mix(Span<float> stereo, bool realtime)
+    {
+        if (stereo.Length % 2 != 0) throw new ArgumentException("Invalid stereo buffer.");
+        Retire();
+        Publish();
+        lock (Gate)
+        {
+            while (stereo.Length > 0)
+            {
+                int length = Math.Min(stereo.Length, 2048);
+                MixBlock(stereo[..length], realtime);
+                stereo = stereo[length..];
+            }
+        }
+        Retire();
+    }
+
+    internal bool MixOutput(Span<float> stereo)
+    {
+        lock (Gate)
+        {
+            if (!MixBlock(stereo, true)) return false;
+            Interlocked.Add(ref _mixedFrames, stereo.Length / 2);
+            return true;
+        }
+    }
+
+    private bool MixBlock(Span<float> stereo, bool realtime)
+    {
+        stereo.Clear();
+        Span<float> send = stackalloc float[stereo.Length / 2];
+        send.Clear();
+        bool active = _room?.Active == true;
+        for (int v = _voices.Count - 1; v >= 0; v--)
+        {
+            var voice = _voices[v];
+            var parameters = voice.Parameters;
+            if (!parameters.Active || voice.Completed) continue;
+            active = true;
+            var clip = voice.Lease?.Value;
+            var stream = voice.Stream;
+            int channels = stream?.Channels ?? clip!.Channels;
+            int frames = stream?.Frames ?? clip!.Frames;
+            float leftGain = parameters.Left, rightGain = parameters.Right;
+            double step = parameters.Step;
+            if (parameters.ReverbSend > 0) _room ??= new();
+            double cursor = voice.Cursor;
             int ready = realtime && stream != null ? 0 : frames;
             for (int i = 0; i < stereo.Length; i += 2)
             {
-                int a = (int)voice.Cursor;
+                int a = (int)cursor;
                 if (a >= ready)
                 {
-                    try { ready = stream!.PrepareWindow(a, voice.Loop); }
+                    try { ready = stream!.PrepareWindow(a, parameters.Loop); }
                     catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
                     {
-                        voice.Stop();
-                        _engine?.Log(LogSeverity.Warning, "Audio", $"Stopped damaged stream: {error.Message}");
+                        voice.PlaybackError = error.Message;
+                        voice.Completed = true;
                         break;
                     }
                     if (a >= ready)
                     {
-                        voice.StarvedFrames += (stereo.Length - i) / 2;
+                        Interlocked.Add(ref voice.Starved, (stereo.Length - i) / 2);
                         break;
                     }
                 }
-                int b = a + 1 < frames ? a + 1 : voice.Loop ? 0 : a;
-                float t = (float)(voice.Cursor - a);
+                int b = a + 1 < frames ? a + 1 : parameters.Loop ? 0 : a;
+                float t = (float)(cursor - a);
                 float left = Sample(0);
                 float rightSample = channels == 1 ? left : Sample(1);
-                if (voice.Spatial)
+                if (parameters.Spatial)
                 {
                     float mono = (left + rightSample) / 2;
-                    voice.LowPass += (mono - voice.LowPass) * (voice.Occluded ? 0.12f : 1);
+                    voice.LowPass += (mono - voice.LowPass) * (parameters.Occluded ? 0.12f : 1);
                     left = rightSample = voice.LowPass;
                 }
-                send[i / 2] += (left * leftGain + rightSample * rightGain) * 0.5f * voice.ReverbSend;
+                send[i / 2] += (left * leftGain + rightSample * rightGain) * 0.5f * parameters.ReverbSend;
                 stereo[i] += left * leftGain;
                 stereo[i + 1] += rightSample * rightGain;
-                voice.Cursor += step;
-                if (voice.Cursor < frames) continue;
-                if (!voice.Loop) { voice.Stop(); break; }
-                voice.Cursor %= frames;
+                cursor += step;
+                if (cursor < frames) continue;
+                if (!parameters.Loop) { cursor = frames; voice.Completed = true; break; }
+                cursor %= frames;
                 if (realtime && stream != null) ready = 0;
 
                 float Sample(int channel) => float.Lerp(Read(a * channels + channel), Read(b * channels + channel), t);
                 float Read(int index) => stream == null ? clip!.Samples[index] : stream.Sample(index);
             }
+            Volatile.Write(ref voice.Cursor, cursor);
         }
         _room?.Mix(send, stereo);
-        for (int i = 0; i < stereo.Length; i++) stereo[i] = Math.Clamp(stereo[i] * Master, -1, 1);
+        for (int i = 0; i < stereo.Length; i++) stereo[i] = Math.Clamp(stereo[i] * _outputGain, -1, 1);
+        return active;
     }
 
     public void SetPaused(bool paused)
     {
+        _paused = paused;
         try { _device?.Pause(paused); }
         catch (IOException error)
         {
@@ -326,8 +428,8 @@ public sealed class AudioMixer
 
     internal void Stop()
     {
-        while (_voices.Count != 0) _voices[^1].Stop();
         ResetOutput();
+        while (_voices.Count != 0) _voices[^1].Stop();
         _room = null;
         Listener = null;
         _world = null;
