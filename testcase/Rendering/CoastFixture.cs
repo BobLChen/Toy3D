@@ -26,7 +26,8 @@ internal sealed class CoastFixture : IDisposable
     public Coast World => Coast.World;
     public Transform Camera => Coast.Lens!.Node.Transform;
 
-    public CoastFixture(string? directory, int width = 513, int height = 289, string? profile = null)
+    public CoastFixture(string? directory, int width = 513, int height = 289, string? profile = null,
+        RenderPipelineAsset? pipeline = null)
     {
         W = width;
         H = height;
@@ -35,7 +36,7 @@ internal sealed class CoastFixture : IDisposable
         _ = new ProjectBuilder(project).Build();
         _assets = new(project);
         Scene = SceneLoading.Startup(project, _assets);
-        Frame = new(_assets);
+        Frame = new(_assets, pipeline);
         Device = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf, profile);
         _target = new(Device, width, height);
         Frame.Build(Scene, (float)W / H);

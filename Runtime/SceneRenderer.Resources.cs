@@ -31,7 +31,7 @@ public sealed unsafe partial class SceneRenderer
     private readonly List<ImageTarget> _newImages = [];
     private ulong _imageBytes;
 
-    private void Prepare(RenderSlot slot, SceneFrame frame, bool trace, Extent2D extent, Format format)
+    private void Prepare(RenderSlot slot, SceneFrame frame, bool trace, Extent2D extent, Format format, bool drawScene)
     {
         _copies.Clear();
         _transfers.Clear();
@@ -80,7 +80,7 @@ public sealed unsafe partial class SceneRenderer
                 _tracer.Dispose();
                 _tracer = null;
             }
-            PrepareMeshes(slot, frame);
+            if (drawScene) PrepareMeshes(slot, frame);
         }
         foreach (var (key, mesh) in _meshes)
         {

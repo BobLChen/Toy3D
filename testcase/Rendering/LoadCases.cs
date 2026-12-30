@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
+using SkiaSharp;
 using Toy3D.Scenes;
 using static Tests;
 using F = Toy3D.Scenes.RenderFeature;
@@ -47,6 +48,39 @@ internal static class LoadCases
         var recovered = f.Draw();
         Check(f.Device.ActiveCoast is { GpuDriven: true, Deferred: true } && f.Device.ResidentPages == Toy3D.Rendering.CoastTerrain.Capacity);
         Check(recovered.Any(p => p.X>0.5f) && recovered.Any(p => p.Z<0.3f));
+    }
+
+    public static void Compare(string expected, string actual)
+    {
+        var names = Enum.GetValues<F>().Where(id => id != F.None).Select(id => $"Debug-{(int)id:00}-{id}")
+            .Concat(["Motion-720-TAA", "Motion-1080-TAAU", "Motion-1080-TAA"]);
+        int identical = 0;
+        foreach (var name in names)
+        {
+            using var a = SKBitmap.Decode(Path.Combine(expected, name + ".png"));
+            using var b = SKBitmap.Decode(Path.Combine(actual, name + ".png"));
+            Check(a != null && b != null && a.Width == b.Width && a.Height == b.Height, name);
+            var left = a!.Pixels;
+            var right = b!.Pixels;
+            int changed = 0, max = 0, outliers = 0;
+            long sum = 0;
+            for (int i = 0; i < left.Length; i++)
+            {
+                int r = Math.Abs(left[i].Red - right[i].Red), g = Math.Abs(left[i].Green - right[i].Green);
+                int blue = Math.Abs(left[i].Blue - right[i].Blue);
+                int error = Math.Max(r, Math.Max(g, blue));
+                if (error != 0) changed++;
+                if (error > 8) outliers++;
+                sum += r + g + blue;
+                max = Math.Max(max, error);
+            }
+            if (changed == 0) { identical++; continue; }
+            double mae = sum / (3.0 * left.Length);
+            Console.WriteLine($"[Compare] {name} MAE {mae:F5}/255 max {max} changed {changed} outliers {outliers}/{left.Length}");
+            // Changes in graph topology change the dependency chart by construction.
+            if (name != "Debug-05-RenderGraph") Check(mae <= 0.5 && outliers <= left.Length * 0.005, name);
+        }
+        Console.WriteLine($"[Check] {identical}/87 pixel-identical");
     }
 
     public static void Travel()

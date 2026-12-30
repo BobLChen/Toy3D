@@ -104,9 +104,10 @@ internal sealed partial class CoastTerrain : IDisposable
         Update(eye, new(TerrainLayout.At(eye, true, true), new(seed, true, true, true, null), true),
             new(foliage, grass, pvs, true, true, true, 1, 1), null, false);
 
-    public bool Update(Vector3 eye, Coast world, AssetManager assets, bool asynchronous = true)
+    public bool Update(Vector3 eye, Coast world, AssetManager assets, bool asynchronous = true,
+        CameraPipelineSettings? settingsOverride = null)
     {
-        bool On(RenderFeature feature) => world.IsEnabled(feature);
+        bool On(RenderFeature feature) => settingsOverride?.IsEnabled(feature) ?? world.IsEnabled(feature);
         var layout = TerrainLayout.At(eye, On(RenderFeature.TerrainLOD), On(RenderFeature.GeometryClipmap));
         if (!On(RenderFeature.WorldStreaming) && _resident is { } last)
             layout = layout with { X = last.Layout.X, Z = last.Layout.Z };

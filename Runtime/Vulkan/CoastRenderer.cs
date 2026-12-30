@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using RuntimeProfiling;
 using Silk.NET.Vulkan;
 using Toy3D.Rendering;
 using Toy3D.Scenes;
@@ -15,7 +14,7 @@ internal sealed unsafe partial class CoastRenderer
     internal delegate void DrawObjects(RenderSlot slot, IReadOnlyList<DrawBatch> batches, PipelineLayout layout, DescriptorSetLayout material,
         IndirectMeshes indirect = default);
     internal delegate BufferSlice StageData(ReadOnlySpan<byte> bytes);
-    private CoastGraph _graph;
+    private CompiledCameraGraph _graph;
     private CommandBuffer _cmd;
     private const ulong DebugMapStart = (256 + 12 * CoastTerrain.MaxObjects + CoastTerrain.Capacity) * 4;
     private const ulong ParticleBinsStart = DebugMapStart + 4 * 65536;
@@ -73,184 +72,8 @@ internal sealed unsafe partial class CoastRenderer
 
     public static Extent2D InternalSize(CoastFrame frame, Extent2D display)
     {
-        float scale = frame.Reconstruction is Reconstruction.TAAU or Reconstruction.DLSS or Reconstruction.Spatial ? Math.Clamp(frame.Film.Scale, 0.5f, 1) : 1;
+        float scale = frame.Reconstruction is Reconstruction.TAAU or Reconstruction.DLSS or Reconstruction.Spatial ? Math.Clamp(frame.Settings.ResolutionScale, 0.5f, 1) : 1;
         return new(Math.Max(1, (uint)MathF.Round(display.Width * scale)), Math.Max(1, (uint)MathF.Round(display.Height * scale)));
-    }
-
-    public void Draw(RenderSlot slot, SceneFrame frame, ImageView target, StageData stage, FrameProfiler profiler,
-        DrawObjects drawObjects, Action waitForSlots, ulong serial)
-    {
-        var command = slot.Command;
-        _cmd = command;
-        Draws = 0;
-        _streamingMeshes = frame.StreamStatus.Loading;
-        var coast = frame.Coast!;
-        MeshActive = _terrain && _mesh != null && coast.World.MeshShading && coast.On(RenderFeature.MeshShader);
-        RateActive = _terrain && _vrs && coast.World.VariableRate && coast.On(RenderFeature.VRS);
-        Barrier();
-        GeneratedFrame = false;
-        bool interpolate = coast.Interpolate;
-        var pose = frame.Camera.World;
-        _cut = !_initialized || frame.StreamRevision != _meshRevision || frame.Camera.Projection != _lastProjection ||
-            Vector3.DistanceSquared(pose.Translation, _lastPose.Translation) > 36 ||
-            Vector3.Dot(new(pose.M31, pose.M32, pose.M33), new(_lastPose.M31, _lastPose.M32, _lastPose.M33)) < 0.82f ||
-            Vector3.Dot(new(pose.M21, pose.M22, pose.M23), new(_lastPose.M21, _lastPose.M22, _lastPose.M23)) < 0.82f;
-        if (_pending && interpolate && !_cut && coast.Reconstruction == _lastMode && coast.World.DisabledMask == _disabled &&
-            coast.World.View == _lastView && _debug == coast.World.DebugFeature)
-        {
-            using var timing = slot.Measure("Composite");
-            _pending = false;
-            Bind();
-            Composite(target);
-            return;
-        }
-        _pending = false;
-        _meshRevision = frame.StreamRevision;
-        _lastPose = pose;
-        _lastProjection = frame.Camera.Projection;
-        var features = CoastFeatures.From(frame, _context.SupportsPathTracing);
-        if (_graph.Features != features) Configure(CoastGraph.Get(features), waitForSlots);
-        ReserveMeshes(features.GpuDriven ? frame.OpaqueCount : 0, waitForSlots);
-        if (!_initialized) Initialize();
-        foreach (var pass in _graph.Steps)
-        {
-            using var measure = profiler.Profiler.Begin(pass.Name);
-            using var timing = slot.Measure(pass.Name);
-            if (pass.Before != 0 && pass.After != 0)
-                TraceScene.Barrier(_vk, _cmd, pass.Before, Access.MemoryWriteBit, pass.After, Access.MemoryReadBit | Access.MemoryWriteBit);
-            switch (pass.Name)
-            {
-                case "Stream":
-                    Stream(frame, coast, stage);
-                    if (_meshCount > 0) UploadMeshes(slot, frame, stage);
-                    break;
-                case "Acceleration": UpdateAcceleration(frame, stage, waitForSlots, serial); break;
-                case "VirtualTexture":
-                    if (_terrain && _treeNoise != coast.On(RenderFeature.Noise) && coast.World.Foliage && coast.On(RenderFeature.Foliage) && coast.On(RenderFeature.Impostor))
-                    {
-                        Dispatch("impostor", 6, 12 * 8);
-                        _treeNoise = coast.On(RenderFeature.Noise);
-                        ComputeBarrier();
-                    }
-                    if (_world.BakeCount > 0) Dispatch("bake", (uint)_world.BakeCount, 1);
-                    break;
-                case "Cull" when !features.GpuDriven: break;
-                case "Cull":
-                case "CullDetail":
-                    if (_meshCount > 0 && pass.Name == "CullDetail")
-                        TraceScene.Barrier(_vk, _cmd, Stage.VertexInputBit | Stage.DrawIndirectBit,
-                            Access.VertexAttributeReadBit | Access.IndirectCommandReadBit, Stage.ComputeShaderBit, Access.ShaderStorageWriteBit);
-                    Push(pass.Name == "CullDetail" ? 2u : features.Occlusion ? 1u : 0u,
-                        (uint)_meshCount, (uint)(_meshStart / 4), (uint)sizeof(InstanceData) / 4);
-                    uint jobs = (uint)(_world.Items.Count + _meshCount);
-                    if (jobs != 0) Dispatch("cull", (jobs + 63) / 64, 1);
-                    break;
-                case "CSM": Geometry(GeometryPass.Shadows, slot, frame, drawObjects); break;
-                case "Moments": Screen("variance", _targets[14].Extent); break;
-                case "Occluders": Geometry(GeometryPass.Occluders, slot, frame, drawObjects); break;
-                case "GBuffer":
-                    Geometry(features.Occlusion ? GeometryPass.Detail : GeometryPass.All, slot, frame, drawObjects);
-                    break;
-                case "EarlyHiZ":
-                case "HiZ": Pyramid(); break;
-                case "Sky":
-                    if (_refreshSky)
-                    {
-                        var key = (coast.Sky.Haze, coast.On(RenderFeature.Rayleigh), coast.On(RenderFeature.Mie));
-                        if (coast.Sky.MultipleScattering && coast.On(RenderFeature.AtmosphericScattering) &&
-                            coast.On(RenderFeature.RayMarching) && key != _scatterKey)
-                        {
-                            Push(1);
-                            Screen("sky", new(32, 32));
-                            ComputeBarrier();
-                            _scatterKey = key;
-                        }
-                        Push();
-                        Screen("sky", new(256, 128));
-                        _iblReady = false;
-                    }
-                    if (coast.Ibl && !_iblReady)
-                    {
-                        ComputeBarrier();
-                        Push(2);
-                        Screen("prefilter", new(64, 32));
-                        ComputeBarrier();
-                        Push(_dfgReady ? 0u : 1u);
-                        Screen("prefilter", new(128, 192));
-                        _dfgReady = _iblReady = true;
-                    }
-                    break;
-                case "RayQueries": Screen("rays", _size); break;
-                case "Lighting": Screen("lighting", _size); break;
-                case "ScreenSpace":
-                    // Ray visibility is consumed at the same pixel before reusing the fog image for the bilateral pass.
-                    Screen("indirect", _size);
-                    ComputeBarrier();
-                    Screen("screen", _size);
-                    break;
-                case "Spectrum":
-                    Push(0);
-                    Dispatch("fft", WaveSide, 1);
-                    ComputeBarrier();
-                    Push(1);
-                    Dispatch("fft", WaveSide, 1);
-                    break;
-                case "Ocean":
-                    if (coast.Foam)
-                    {
-                        float dt = _lastTime - _lastWaveTime;
-                        Push(_foamReady && dt is >= 0 and <= 0.5f ? 0u : 1u, BitConverter.SingleToUInt32Bits(dt));
-                        Screen("foam", new(WaveSide, WaveSide));
-                        ComputeBarrier();
-                    }
-                    _lastWaveTime = _lastTime;
-                    _foamReady = coast.Foam;
-                    Screen("ocean", _size);
-                    break;
-                case "Atmosphere": Screen("atmosphere", _size); break;
-                case "Transparency":
-                    if (frame.TransparentBatches.Count != 0) Transparency(slot, frame, drawObjects);
-                    break;
-                case "Fluid":
-                    if (_simulateSmoke) Fluid();
-                    break;
-                case "Emit":
-                    var bins = _buffers[3];
-                    _vk.CmdFillBuffer(command, bins.Buffer, bins.Offset + ParticleBinsStart, _meshStart - ParticleBinsStart, 0);
-                    Barrier();
-                    Dispatch("emit", 128 + (_cpuSegments + 63) / 64, 1);
-                    break;
-                case "Particles": Screen("particles", _size); break;
-                case "Exposure": Dispatch("exposure", 1, 1); break;
-                case "Temporal":
-                    Resolve(coast);
-                    GeneratedFrame = interpolate && !_reset;
-                    if (GeneratedFrame)
-                    {
-                        _pending = true;
-                        GeneratedCount++;
-                    }
-                    break;
-                case "Bloom":
-                    for (uint passIndex = 0; passIndex < 7; passIndex++)
-                    {
-                        uint level = passIndex <= 3 ? passIndex : 6 - passIndex;
-                        uint factor = 4u << (int)level;
-                        Push(passIndex, level);
-                        Screen("bloom", new((_display.Width + factor - 1) / factor, (_display.Height + factor - 1) / factor));
-                        if (passIndex != 6) ComputeBarrier();
-                    }
-                    break;
-                case "Composite": Composite(target); break;
-                default: throw new InvalidOperationException($"Unknown render pass '{pass.Name}'.");
-            }
-        }
-        var active = coast.ActiveReconstruction(DlssActive);
-        Status = new(coast.Requested, active, interpolate, _rays != null, features.GpuDriven,
-            features.Deferred, MeshActive, RateActive, _debug, _disabled, coast.SelectShadow(features.Rays), coast.SelectOcclusion(features.Rays));
-        CopyCounters(slot);
-        _initialized = true;
-        _frame++;
     }
 
     private const int FeedbackStart = 112, CounterCount = 128;
@@ -355,7 +178,7 @@ internal sealed unsafe partial class CoastRenderer
         var lens = coast.Lens;
         var pose = frame.Camera.World;
         var eye = pose.Translation;
-        bool changed = _world.Update(eye, world, frame.Assets);
+        bool changed = _world.Update(eye, world, frame.Assets, settingsOverride: coast.Settings);
         _worldChanged = _world.GeometryChanged;
         if (changed)
         {
@@ -443,7 +266,7 @@ internal sealed unsafe partial class CoastRenderer
             lighting.OcclusionRadius, lighting.SunRadius, lighting.FilterRadius, lighting.DiffuseBounces,
             lighting.OcclusionSamples, lighting.ReflectionThickness, lighting.DenoiseIndirect);
         _reset = _materialsChanged || lightKey != _lastLight || _cut || _worldChanged || time < _lastTime || coast.Reconstruction != _lastMode ||
-            world.View != _lastView || weather != _weather || world.DebugFeature != _debug || world.DisabledMask != _disabled;
+            world.View != _lastView || weather != _weather || world.DebugFeature != _debug || coast.Settings.Disabled != _disabled;
         var effectKey = (gpu, coast.On(RenderFeature.ComputeParticles), fx?.Spray == true, fx?.SprayCount ?? 0,
             coast.On(RenderFeature.FlowMap), coast.On(RenderFeature.VectorField), fx?.FieldStrength ?? 0, fx?.Wind ?? default,
             fx?.SprayCenter ?? default, fx?.SprayRadius ?? 0);
@@ -455,7 +278,7 @@ internal sealed unsafe partial class CoastRenderer
         _effectKey = effectKey;
         _lastLight = lightKey;
         _debug = world.DebugFeature;
-        _disabled = world.DisabledMask;
+        _disabled = coast.Settings.Disabled;
         _settleFrames = _reset || vp != _previous ? 1 : Math.Min(_settleFrames + 1, 16);
         _weather = weather;
         _lastMode = coast.Reconstruction;
@@ -522,7 +345,7 @@ internal sealed unsafe partial class CoastRenderer
             Low = (uint)_disabled, Mid = (uint)(_disabled >> 32), High = (uint)(_disabled >> 64),
             Debug = (uint)_debug, Mip = (uint)Math.Clamp(world.DepthMip, 0, _pyramid.Length - 1),
             Paths = (MeshActive ? 1u : 0u) | (RateActive ? 2u : 0u) | (hardware ? 4u : 0u) | (world.Beacon ? 8u : 0u),
-            Passes = (uint)_graph.Steps.Length,
+            Passes = (uint)Math.Min(64, _graph.Steps.Length),
             LightParameters = new(Math.Clamp(lighting.OcclusionRadius, 0.05f, 6), Math.Clamp(lighting.SunRadius, 0.001f, 0.1f),
                 Math.Clamp(lighting.DiffuseBounces, 1, 4), Math.Clamp(lighting.FilterRadius, 0.25f, 9)),
             Streaming = new(_world.Resident, _world.Changes.Count, _world.Loading ? 1 : 0, _world.HiddenCells),
@@ -635,7 +458,7 @@ internal sealed unsafe partial class CoastRenderer
         }
     }
 
-    private void Pyramid()
+    internal void Pyramid()
     {
         for (int i = 0; i < _pyramid.Length; i++)
         {

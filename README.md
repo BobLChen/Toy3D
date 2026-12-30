@@ -105,6 +105,8 @@ dotnet run -c Release -- --scene ./Triangle.toy3d
 
 ## Runtime 与 Player
 
+[用 C# 编写渲染管线](Runtime/Rendering/SRP.md) 介绍每相机设置、RenderGraph、自定义全屏通道、临时纹理复用和逐通道计时。Editor 与 Player 共用 [ProjectRenderPipeline](Scripts/Scene/ProjectRenderPipeline.cs)。
+
 ### 切换 Buffer 分配算法
 
 Runtime 使用 AMD VMA 创建顶点、索引和上传 Buffer 以及三维场景中的纹理和深度图。Player 运行时按 **F1** 选择 TLSF（默认），**F2** 选择 First Fit，**F3** 选择 Linear，**F4** 选择 Buddy。窗口标题显示当前算法。切换时 Runtime 重新上传顶点，等 GPU 完成使用后回收旧区间。[单文件 Triangle 示例](Examples/Triangle/Triangle.cs) 保持独立。

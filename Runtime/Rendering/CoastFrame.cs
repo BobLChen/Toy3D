@@ -9,16 +9,17 @@ public readonly record struct CoastStatus(Reconstruction Requested, Reconstructi
 internal sealed record CoastFrame(Coast World, Camera? Lens, SunAndSky Sky, CoastLighting Lighting,
     Ocean? Ocean, CoastFilm Film, CoastEffects? Effects)
 {
-    public bool On(RenderFeature feature) => World.IsEnabled(feature);
+    public CameraPipelineSettings Settings;
+    public bool On(RenderFeature feature) => Settings.IsEnabled(feature);
     public bool Beauty => World.View == CoastView.Beauty && World.DebugFeature == RenderFeature.None;
     public bool FilmView => Beauty || World.DebugFeature is >= RenderFeature.TAA and <= RenderFeature.FrameGeneration
         or >= RenderFeature.HDR and <= RenderFeature.Outline;
-    public bool Interpolate => (Film.FrameGeneration || World.DebugFeature == RenderFeature.FrameGeneration) &&
+    public bool Interpolate => (Settings.FrameGeneration || World.DebugFeature == RenderFeature.FrameGeneration) &&
         On(RenderFeature.FrameGeneration) && (Beauty || World.DebugFeature == RenderFeature.FrameGeneration);
     public bool GpuDriven => On(RenderFeature.GPUDriven);
     public bool HiZ => On(RenderFeature.HiZ);
     public bool Cull => World.OcclusionCulling && On(RenderFeature.OcclusionCulling) && GpuDriven;
-    public bool RayGI => (Lighting.RayGI || World.DebugFeature is RenderFeature.GI or RenderFeature.RayTracing) && On(RenderFeature.GI);
+    public bool RayGI => (Settings.RayGI || World.DebugFeature is RenderFeature.GI or RenderFeature.RayTracing) && On(RenderFeature.GI);
     public bool Ibl => (Lighting.EnvironmentLight || World.DebugFeature == RenderFeature.IBL) && On(RenderFeature.IBL);
     public bool ScreenGI => (Lighting.ScreenGI || World.DebugFeature == RenderFeature.SSGI) && On(RenderFeature.SSGI);
     public bool Reflections => (Lighting.Reflections || World.DebugFeature == RenderFeature.SSR) && On(RenderFeature.SSR);
@@ -36,7 +37,7 @@ internal sealed record CoastFrame(Coast World, Camera? Lens, SunAndSky Sky, Coas
             RenderFeature.PCSS => ShadowFilter.PCSS,
             RenderFeature.VSM => ShadowFilter.Variance,
             RenderFeature.RayTracedShadow or RenderFeature.RayTracing => ShadowFilter.RayTraced,
-            _ => Lighting.Shadows,
+            _ => Settings.Shadows,
         };
         if (choice == ShadowFilter.RayTraced && (!hardware || !On(RenderFeature.RayTracing) ||
             !On(RenderFeature.Deferred) || !On(RenderFeature.RayTracedShadow))) choice = ShadowFilter.PCSS;
@@ -55,7 +56,7 @@ internal sealed record CoastFrame(Coast World, Camera? Lens, SunAndSky Sky, Coas
             RenderFeature.HBAO => AmbientOcclusion.HBAO,
             RenderFeature.GTAO => AmbientOcclusion.GTAO,
             RenderFeature.RTAO or RenderFeature.RayTracing => AmbientOcclusion.RayTraced,
-            _ => Lighting.Occlusion,
+            _ => Settings.Occlusion,
         };
         if (choice == AmbientOcclusion.RayTraced && (!hardware || !On(RenderFeature.RayTracing) || !On(RenderFeature.RTAO)))
             choice = AmbientOcclusion.GTAO;
@@ -73,7 +74,7 @@ internal sealed record CoastFrame(Coast World, Camera? Lens, SunAndSky Sky, Coas
         RenderFeature.TAA => Reconstruction.TAA,
         RenderFeature.TAAU => Reconstruction.TAAU,
         RenderFeature.DLSS => Reconstruction.DLSS,
-        _ => Film.Reconstruction,
+        _ => Settings.Reconstruction,
     };
 
     public Reconstruction Reconstruction => Requested switch
@@ -93,11 +94,19 @@ internal sealed record CoastFrame(Coast World, Camera? Lens, SunAndSky Sky, Coas
 
     private static readonly CoastFilm DefaultFilm = new();
 
-    public static CoastFrame? Read(SceneWorld world, Camera? lens)
+    public static CoastFrame? Read(SceneWorld world, Camera? lens, CoastFrame? previous, Coast? fallback = null)
     {
-        var coast = Find<Coast>();
-        return coast == null ? null : new(coast, lens, Find<SunAndSky>() ?? DefaultSky,
-            Find<CoastLighting>() ?? DefaultLight, Find<Ocean>(), Find<CoastFilm>() ?? DefaultFilm, Find<CoastEffects>());
+        var coast = Find<Coast>() ?? fallback;
+        if (coast == null) return null;
+        var sky = Find<SunAndSky>() ?? DefaultSky;
+        var lighting = Find<CoastLighting>() ?? DefaultLight;
+        var ocean = Find<Ocean>();
+        var film = Find<CoastFilm>() ?? DefaultFilm;
+        var effects = Find<CoastEffects>();
+        if (previous != null && previous.World == coast && previous.Lens == lens && previous.Sky == sky &&
+            previous.Lighting == lighting && previous.Ocean == ocean && previous.Film == film && previous.Effects == effects)
+            return previous;
+        return new(coast, lens, sky, lighting, ocean, film, effects);
 
         T? Find<T>() where T : Component
         {

@@ -37,6 +37,9 @@ public sealed class RenderGraph
         _resources.Add(name, new(allocationType, ResourceState.Undefined));
     }
 
+    // The camera's last color version is backed by the caller's output image instead of the transient pool.
+    internal void Export(string name) => _resources[name] = _resources[name] with { Type = null };
+
     public void Add(string name, params ResourceUse[] uses)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -97,6 +100,9 @@ public sealed class RenderGraph
             indices[order[i]] = i;
             foreach (var use in _passes[order[i]].Uses) last[use.Name] = i;
         }
+        // Exported versions outlive all commands in the compiled graph.
+        foreach (var output in outputs) last[output] = order.Count;
+        Dictionary<string, List<int>> readers = [];
         List<(string Type, int End, string Name)> slots = [];
         Dictionary<string, int> assigned = [];
         var states = _resources.ToDictionary(p => p.Key, p => p.Value.Initial);
@@ -111,6 +117,11 @@ public sealed class RenderGraph
                 var name = use.Name;
                 if (!Writes(use.State) && producers.TryGetValue(name, out int producer))
                     dependencies.Add(indices[producer]);
+                if (_resources[name].Type != null && !Writes(use.State))
+                {
+                    if (!readers.TryGetValue(name, out var uses)) readers.Add(name, uses = []);
+                    uses.Add(i);
+                }
                 int slot = -1;
                 if (_resources[name].Type is { } type && !assigned.TryGetValue(name, out slot))
                 {
@@ -123,7 +134,9 @@ public sealed class RenderGraph
                     else
                     {
                         var previous = slots[slot];
-                        dependencies.Add(previous.End);
+                        // Independent readers can still overlap on the GPU. Reuse waits on all of them.
+                        if (readers.TryGetValue(previous.Name, out var readersOfSlot)) dependencies.UnionWith(readersOfSlot);
+                        else dependencies.Add(previous.End);
                         states[name] = states[previous.Name];
                         slots[slot] = (type, last[name], name);
                     }

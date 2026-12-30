@@ -9,7 +9,7 @@ vec3 graphView(vec2 uv)
     if (cell.x==cell.y)
         return row.y==0u ? vec3(0.6) : row.y==1u ? vec3(0.18,0.82,0.38) :
                row.y==2u ? vec3(0.12,0.47,1) : vec3(1,0.45,0.09);
-    if ((row.x & (1u << cell.x)) != 0u) return vec3(0.12,0.8,0.91);
+    if (((cell.x < 32u ? row.x : row.w) & (1u << (cell.x & 31u))) != 0u) return vec3(0.12,0.8,0.91);
     return vec3(0.009,0.017,0.031);
 }
 

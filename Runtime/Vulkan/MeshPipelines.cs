@@ -11,7 +11,7 @@ internal sealed class MeshPipelines : IDisposable
 {
     internal const Format DepthFormat = Format.D32Sfloat;
     internal sealed record Program(Pipeline Pipeline, VulkanShaderLayout Layout);
-    private readonly record struct Key(Format Format, string Vertex, string Fragment);
+    private readonly record struct Key(Format Format, string Vertex, string Fragment, bool Fullscreen);
     private sealed class Entry(Task<Program> build)
     {
         public Task<Program> Build => build;
@@ -31,13 +31,13 @@ internal sealed class MeshPipelines : IDisposable
         Check(context.Api.CreatePipelineCache(context.Device, &info, null, out _cache), "vkCreatePipelineCache");
     }
 
-    public Task<Program> Request(ShaderVariant variant, Format format, ulong submission)
+    public Task<Program> Request(ShaderVariant variant, Format format, ulong submission, bool fullscreen = false)
     {
         var shader = variant.Interface;
-        var key = new Key(format, shader.Vertex.CodeHash, shader.Fragment.CodeHash);
+        var key = new Key(format, shader.Vertex.CodeHash, shader.Fragment.CodeHash, fullscreen);
         if (!_entries.TryGetValue(key, out var entry))
         {
-            var attributes = Validate(shader);
+            var attributes = fullscreen ? ValidateFullscreen(shader) : Validate(shader);
             entry = new(Task.Run(async () =>
             {
                 await _workers.WaitAsync().ConfigureAwait(false);
@@ -47,7 +47,7 @@ internal sealed class MeshPipelines : IDisposable
                     try
                     {
                         var pipeline = VulkanPipeline.Create(_context, variant, format, layout.Pipeline,
-                            attributes, Bindings, DepthFormat, _cache);
+                            attributes, fullscreen ? [] : Bindings, fullscreen ? Format.Undefined : DepthFormat, _cache);
                         return new Program(pipeline, layout);
                     }
                     catch { layout.Dispose(); throw; }
@@ -76,6 +76,18 @@ internal sealed class MeshPipelines : IDisposable
         new() { Binding = 0, Stride = (uint)Marshal.SizeOf<Vertex>(), InputRate = VertexInputRate.Vertex },
         new() { Binding = 1, Stride = (uint)Marshal.SizeOf<InstanceData>(), InputRate = VertexInputRate.Instance },
     ];
+
+    private static VertexInputAttributeDescription[] ValidateFullscreen(ShaderInterface shader)
+    {
+        if (shader.Vertex.Inputs is not [] ||
+            shader.Bindings is not [{ Set: 0, Binding: 0, Count: 1, Type: DescriptorType.CombinedImageSampler,
+                Stages: ShaderStageFlags.FragmentBit }] ||
+            shader.PushConstants is not [{ Offset: 0, Size: 16, Stages: ShaderStageFlags.FragmentBit,
+                Fields: [{ Offset: 0, Type: "vec4" }] }] ||
+            shader.Fragment.Outputs is not [{ Location: 0, Format: Format.R32G32B32A32Sfloat }])
+            throw new InvalidDataException("Fullscreen passes require one source sampler, a fragment vec4 and one color output.");
+        return [];
+    }
 
     internal static VertexInputAttributeDescription[] Validate(ShaderInterface shader)
     {

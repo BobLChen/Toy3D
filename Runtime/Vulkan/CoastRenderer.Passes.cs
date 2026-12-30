@@ -1,0 +1,221 @@
+using System.Numerics;
+using Silk.NET.Vulkan;
+using Toy3D.Rendering;
+using Toy3D.Scenes;
+using Access = Silk.NET.Vulkan.AccessFlags2;
+using Stage = Silk.NET.Vulkan.PipelineStageFlags2;
+using Execution = Toy3D.SceneRenderer.Execution;
+
+namespace Toy3D.Vulkan;
+
+/// <summary>Vulkan recorders. The camera graph owns scheduling, dependencies and profiling.</summary>
+internal sealed unsafe partial class CoastRenderer
+{
+    private bool CameraCut(SceneFrame frame)
+    {
+        var pose = frame.Camera.World;
+        return !_initialized || frame.StreamRevision != _meshRevision || frame.Camera.Projection != _lastProjection ||
+            Vector3.DistanceSquared(pose.Translation, _lastPose.Translation) > 36 ||
+            Vector3.Dot(new(pose.M31, pose.M32, pose.M33), new(_lastPose.M31, _lastPose.M32, _lastPose.M33)) < 0.82f ||
+            Vector3.Dot(new(pose.M21, pose.M22, pose.M23), new(_lastPose.M21, _lastPose.M22, _lastPose.M23)) < 0.82f;
+    }
+
+    internal bool CanPresentHistory(SceneFrame frame, CompiledCameraGraph graph)
+    {
+        var coast = frame.Coast!;
+        return _pending && graph == _graph && coast.Interpolate && !CameraCut(frame) &&
+            coast.Reconstruction == _lastMode && coast.Settings.Disabled == _disabled &&
+            coast.World.View == _lastView && _debug == coast.World.DebugFeature;
+    }
+
+    private void Begin(Execution c)
+    {
+        _cmd = c.Slot.Command;
+        Draws = 0;
+        _streamingMeshes = c.Frame.StreamStatus.Loading;
+        GeneratedFrame = _pending = false;
+        Barrier();
+    }
+
+    internal void PresentHistory(Execution c)
+    {
+        Begin(c);
+        Bind();
+        Composite(c.Target);
+    }
+
+    internal void StreamScene(Execution c)
+    {
+        Begin(c);
+        var frame = c.Frame;
+        var coast = frame.Coast!;
+        MeshActive = _terrain && _mesh != null && coast.World.MeshShading && coast.On(RenderFeature.MeshShader);
+        RateActive = _terrain && _vrs && coast.World.VariableRate && coast.On(RenderFeature.VRS);
+        _cut = CameraCut(frame);
+        _meshRevision = frame.StreamRevision;
+        _lastPose = frame.Camera.World;
+        _lastProjection = frame.Camera.Projection;
+        if (_graph != c.Graph) Configure(c.Graph, c.WaitForSlots);
+        ReserveMeshes(_graph.Features.GpuDriven ? frame.OpaqueCount : 0, c.WaitForSlots);
+        if (!_initialized) Initialize();
+        Stream(frame, coast, c.Stage);
+        if (_meshCount > 0) UploadMeshes(c.Slot, frame, c.Stage);
+    }
+
+    internal void Acceleration(Execution c) => UpdateAcceleration(c.Frame, c.Stage, c.WaitForSlots, c.Serial);
+
+    internal void VirtualTexture(Execution c)
+    {
+        var coast = c.Frame.Coast!;
+        if (_terrain && _treeNoise != coast.On(RenderFeature.Noise) && coast.World.Foliage && coast.On(RenderFeature.Foliage) && coast.On(RenderFeature.Impostor))
+        {
+            Dispatch("impostor", 6, 12 * 8);
+            _treeNoise = coast.On(RenderFeature.Noise);
+            ComputeBarrier();
+        }
+        if (_world.BakeCount > 0) Dispatch("bake", (uint)_world.BakeCount, 1);
+    }
+
+    internal void Cull(bool detail)
+    {
+        if (!_graph.Features.GpuDriven) return;
+        if (_meshCount > 0 && detail)
+            TraceScene.Barrier(_vk, _cmd, Stage.VertexInputBit | Stage.DrawIndirectBit,
+                Access.VertexAttributeReadBit | Access.IndirectCommandReadBit, Stage.ComputeShaderBit, Access.ShaderStorageWriteBit);
+        Push(detail ? 2u : _graph.Features.Occlusion ? 1u : 0u,
+            (uint)_meshCount, (uint)(_meshStart / 4), (uint)sizeof(InstanceData) / 4);
+        uint jobs = (uint)(_world.Items.Count + _meshCount);
+        if (jobs != 0) Dispatch("cull", (jobs + 63) / 64, 1);
+    }
+
+    internal void Shadows(Execution c) => Geometry(GeometryPass.Shadows, c.Slot, c.Frame, c.DrawObjects);
+    internal void Moments() => Screen("variance", _targets[14].Extent);
+    internal void Occluders(Execution c) => Geometry(GeometryPass.Occluders, c.Slot, c.Frame, c.DrawObjects);
+    internal void GBuffer(Execution c) =>
+        Geometry(_graph.Features.Occlusion ? GeometryPass.Detail : GeometryPass.All, c.Slot, c.Frame, c.DrawObjects);
+
+    internal void Sky(Execution c)
+    {
+        var coast = c.Frame.Coast!;
+        if (_refreshSky)
+        {
+            var key = (coast.Sky.Haze, coast.On(RenderFeature.Rayleigh), coast.On(RenderFeature.Mie));
+            if (coast.Sky.MultipleScattering && coast.On(RenderFeature.AtmosphericScattering) &&
+                coast.On(RenderFeature.RayMarching) && key != _scatterKey)
+            {
+                Push(1);
+                Screen("sky", new(32, 32));
+                ComputeBarrier();
+                _scatterKey = key;
+            }
+            Push();
+            Screen("sky", new(256, 128));
+            _iblReady = false;
+        }
+        if (coast.Ibl && !_iblReady)
+        {
+            ComputeBarrier();
+            Push(2);
+            Screen("prefilter", new(64, 32));
+            ComputeBarrier();
+            Push(_dfgReady ? 0u : 1u);
+            Screen("prefilter", new(128, 192));
+            _dfgReady = _iblReady = true;
+        }
+    }
+
+    internal void RayQueries() => Screen("rays", _size);
+    internal void Lighting() => Screen("lighting", _size);
+
+    internal void ScreenSpace()
+    {
+        // Ray visibility is consumed at the same pixel before reusing the fog image for the bilateral pass.
+        Screen("indirect", _size);
+        ComputeBarrier();
+        Screen("screen", _size);
+    }
+
+    internal void Spectrum()
+    {
+        Push(0);
+        Dispatch("fft", WaveSide, 1);
+        ComputeBarrier();
+        Push(1);
+        Dispatch("fft", WaveSide, 1);
+    }
+
+    internal void Ocean(Execution c)
+    {
+        var coast = c.Frame.Coast!;
+        if (coast.Foam)
+        {
+            float dt = _lastTime - _lastWaveTime;
+            Push(_foamReady && dt is >= 0 and <= 0.5f ? 0u : 1u, BitConverter.SingleToUInt32Bits(dt));
+            Screen("foam", new(WaveSide, WaveSide));
+            ComputeBarrier();
+        }
+        _lastWaveTime = _lastTime;
+        _foamReady = coast.Foam;
+        Screen("ocean", _size);
+    }
+
+    internal void Atmosphere() => Screen("atmosphere", _size);
+
+    internal void Transparent(Execution c)
+    {
+        if (c.Frame.TransparentBatches.Count != 0) Transparency(c.Slot, c.Frame, c.DrawObjects);
+    }
+
+    internal void SimulateFluid()
+    {
+        if (_simulateSmoke) Fluid();
+    }
+
+    internal void Emit()
+    {
+        var bins = _buffers[3];
+        _vk.CmdFillBuffer(_cmd, bins.Buffer, bins.Offset + ParticleBinsStart, _meshStart - ParticleBinsStart, 0);
+        Barrier();
+        Dispatch("emit", 128 + (_cpuSegments + 63) / 64, 1);
+    }
+
+    internal void Particles() => Screen("particles", _size);
+    internal void Exposure() => Dispatch("exposure", 1, 1);
+
+    internal void Temporal(Execution c)
+    {
+        var coast = c.Frame.Coast!;
+        Resolve(coast);
+        GeneratedFrame = coast.Interpolate && !_reset;
+        if (GeneratedFrame)
+        {
+            _pending = true;
+            GeneratedCount++;
+        }
+    }
+
+    internal void Bloom()
+    {
+        for (uint passIndex = 0; passIndex < 7; passIndex++)
+        {
+            uint level = passIndex <= 3 ? passIndex : 6 - passIndex;
+            uint factor = 4u << (int)level;
+            Push(passIndex, level);
+            Screen("bloom", new((_display.Width + factor - 1) / factor, (_display.Height + factor - 1) / factor));
+            if (passIndex != 6) ComputeBarrier();
+        }
+    }
+
+    internal void Present(Execution c)
+    {
+        Composite(c.Target);
+        var coast = c.Frame.Coast!;
+        var features = _graph.Features;
+        var active = coast.ActiveReconstruction(DlssActive);
+        Status = new(coast.Requested, active, coast.Interpolate, _rays != null, features.GpuDriven,
+            features.Deferred, MeshActive, RateActive, _debug, _disabled, coast.SelectShadow(features.Rays), coast.SelectOcclusion(features.Rays));
+        CopyCounters(c.Slot);
+        _initialized = true;
+        _frame++;
+    }
+}

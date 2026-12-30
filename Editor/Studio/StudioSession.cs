@@ -7,6 +7,7 @@ using Toy3D.Core.Geometry;
 using Toy3D.Editor.ViewModels;
 using Toy3D.Rendering;
 using Toy3D.Scenes;
+using Toy3D.Scripts;
 
 namespace Toy3D.Editor.Studio;
 
@@ -55,7 +56,7 @@ internal sealed partial class StudioSession : IAsyncDisposable
         }
         FileName = file;
         Assets = new(project);
-        Frame = new(Assets);
+        Frame = new(Assets, ProjectRenderPipeline.Asset);
         try
         {
             var scene = file != null ? SceneWorld.Load(file) : SceneWorld.Demo();

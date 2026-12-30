@@ -70,9 +70,10 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
     public bool RateActive { get; private set; }
     public int Pages => _world.Resident;
 
-    public CoastRenderer(VulkanContext context, Format format, Extent2D display, Extent2D size, AllocationStrategy strategy, SceneFrame frame)
+    public CoastRenderer(VulkanContext context, Format format, Extent2D display, Extent2D size, AllocationStrategy strategy, SceneFrame frame,
+        CompiledCameraGraph graph)
     {
-        _graph = CoastGraph.Get(CoastFeatures.From(frame, context.SupportsPathTracing));
+        _graph = graph;
         _terrain = frame.Coast!.World.Terrain;
         _beacon = frame.Coast.World.Beacon ? BeaconMesh.Generate() : [];
         _context = context;
@@ -143,7 +144,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         if (limits.MaxPerStageDescriptorStorageBuffers < FirstTexture + (_context.SupportsPathTracing ? 1 : 0) ||
             limits.MaxPerStageDescriptorStorageImages < BindingCount - FirstStorage)
             throw new NotSupportedException("Coast exceeds the per-stage storage buffer or image limit.");
-        Buffer(0, 2048);
+        Buffer(0, (ulong)sizeof(Uniforms) + 64 * 16);
         Buffer(1, (ulong)((_terrain ? CoastTerrain.MaxObjects : 1) * sizeof(CoastTerrain.Item)));
         Buffer(2, _terrain ? (TreeBase + TreeTexels) * 16UL : 16);
         _drawLimit = limits.MaxStorageBufferRange;
@@ -186,10 +187,10 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         }
     }
 
-    private static Extent2D MomentSize(CoastGraph graph) =>
+    private static Extent2D MomentSize(CompiledCameraGraph graph) =>
         graph.Features.Variance ? new(ShadowSide * AtlasCount, ShadowSide) : new(1, 1);
 
-    private void Configure(CoastGraph graph, Action waitForSlots)
+    private void Configure(CompiledCameraGraph graph, Action waitForSlots)
     {
         bool moments = graph.Features.Variance != _graph.Features.Variance;
         bool water = graph.ReuseLighting != _graph.ReuseLighting;

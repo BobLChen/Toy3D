@@ -22,7 +22,8 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
     private readonly BufferPool _uploads;
     private readonly MeshPipelines _pipelines;
     private readonly List<RenderSlot> _slots = [];
-    private readonly IReadOnlyList<RenderPassPlan> _graph;
+    private readonly Execution _execution;
+    public IReadOnlyList<RenderPassPlan> LastGraph => _execution.Graph?.Plan ?? [];
     private CoastRenderer? _coast;
     public CoastStatus? ActiveCoast => _coast?.Status;
     internal CoastRenderer? Landscape => _coast;
@@ -98,24 +99,10 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
                 BufferUsageFlags.TransferSrcBit | BufferUsageFlags.VertexBufferBit, BufferAccess.Upload, strategy);
             _pipelines = new(_context);
             for (int i = 0; i < (surface != null ? 2 : 1); i++) _slots.Add(new(_context, surface != null));
-            _graph = Plan(surface != null ? ResourceState.Present :
+            _execution = new(this, surface != null ? ResourceState.Present :
                 adapter != null ? ResourceState.External : ResourceState.TransferSource);
         }
         catch { Dispose(); throw; }
-    }
-
-    private static IReadOnlyList<RenderPassPlan> Plan(ResourceState output)
-    {
-        var graph = new RenderGraph();
-        graph.Import("geometry");
-        graph.Import("textures");
-        graph.Import("color");
-        graph.Temporary("depth", "D32");
-        graph.Add("Upload", new("geometry", ResourceState.TransferDestination), new("textures", ResourceState.TransferDestination));
-        graph.Add("Forward", new("geometry", ResourceState.VertexIndex), new("textures", ResourceState.Sampled),
-            new("color", ResourceState.Color), new("depth", ResourceState.Depth));
-        graph.Add("Output", new ResourceUse("color", output));
-        return graph.Compile();
     }
 
     public void SwitchStrategy(AllocationStrategy strategy)
@@ -229,18 +216,19 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         _faulted = true;
         _serial++;
         _programs.Clear();
-        bool trace = frame.Coast == null && frame.TraceObjects.Count > 0 && SupportsPathTracing;
-        if (frame.Coast != null)
+        var plan = _execution.Select(frame, extent, format);
+        bool trace = plan.UsesScene && plan.Layout.Path == RenderPath.PathTracing;
+        if (plan.UsesScene && frame.Coast != null)
         {
             var size = CoastRenderer.InternalSize(frame.Coast, extent);
             if (_coast?.Matches(format, extent, size, Strategy, frame.Coast.World) != true)
             {
                 ReleaseCoast();
-                _coast = new(_context, format, extent, size, Strategy, frame);
+                _coast = new(_context, format, extent, size, Strategy, frame, plan);
             }
         }
         else ReleaseCoast();
-        if (!trace && _coast == null)
+        if (plan.UsesScene && !trace && _coast == null)
         {
             if (frame.Trace != null && !SupportsPathTracing && !_warned)
             {
@@ -249,44 +237,9 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
             }
             foreach (var batch in frame.Batches) _programs.Add(_pipelines.Request(batch.Shader, format, _serial));
         }
-        slot.Begin(trace ? 0 : frame.UploadBatches.Count, ProfilePasses);
-        Prepare(slot, frame, trace, extent, format);
-        ImageTarget? depth = null;
-        foreach (var pass in _graph)
-        {
-            var name = trace && pass.Name == "Forward" ? "PathTrace" : pass.Name;
-            using var stage = _frames.Profiler.Begin(name);
-            using var timing = _coast != null && name == "Forward" ? default : slot.Measure(name);
-            foreach (var barrier in pass.Transitions)
-            {
-                switch (barrier.Name)
-                {
-                    case "depth" when !trace && _coast == null:
-                        depth = slot.Depth(barrier.Slot, extent);
-                        Barrier(slot.Command, depth.Image, depth.Range, barrier);
-                        break;
-                    case "color":
-                        Barrier(slot.Command, image, VulkanSwapchain.ColorRange, barrier);
-                        break;
-                    case "textures":
-                        foreach (var target in _newImages) Barrier(slot.Command, target.Image, target.Range, barrier);
-                        break;
-                    case "geometry" when !trace && barrier.To == ResourceState.VertexIndex && _copies.Count != 0:
-                        VertexBarrier(slot.Command);
-                        break;
-                }
-            }
-            switch (pass.Name)
-            {
-                case "Upload": Upload(slot.Command); break;
-                case "Forward" when _coast != null:
-                    _coast.Draw(slot, frame, view, StageUpload, _frames, DrawCoastObjects, WaitForSlots, _serial);
-                    break;
-                case "Forward" when trace: _tracer!.Draw(slot.Command, frame, view, extent, _serial); break;
-                case "Forward": Forward(slot, frame, view, depth!.View, extent); break;
-                case "Output": readback?.Invoke(slot.Command); break;
-            }
-        }
+        slot.Begin((trace || !plan.UsesScene ? 0 : frame.UploadBatches.Count) + plan.Blits, ProfilePasses);
+        Prepare(slot, frame, trace, extent, format, plan.UsesScene);
+        _execution.Run(slot, frame, image, view, extent, readback);
         using (_frames.Profiler.Begin("QueueSubmit2")) slot.Submit(wait, signal, _serial);
         _faulted = false;
         ulong images = _imageBytes;
@@ -309,6 +262,9 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
                 Pipelines = _coast.Pipelines,
                 BufferCapacity = Statistics.BufferCapacity + _coast.BufferBytes, ImageBytes = images + _coast.ImageBytes,
             };
+        if (plan.Blits != 0 || !plan.UsesScene)
+            Statistics = Statistics with { DrawCalls = (plan.UsesScene ? Statistics.DrawCalls : 0) + plan.Blits,
+                Triangles = (plan.UsesScene ? Statistics.Triangles : 0) + plan.Blits };
         if (_frames.Profiler.IsEnabled && _frames.FrameId % 30 == 0) _context.ReportMemoryBudget();
     }
 

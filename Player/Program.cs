@@ -76,7 +76,7 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     using var assets = threeD ? new AssetManager(project) : null;
     using var world = !threeD ? null : documentPath != null ? SceneWorld.Load(documentPath) :
         project != null ? SceneLoading.Startup(project, assets!) : SceneWorld.Demo();
-    using var frame = threeD ? new SceneFrame(assets!) : null;
+    using var frame = threeD ? new SceneFrame(assets!, ProjectRenderPipeline.Asset) : null;
     if (documentPath != null) document?.Load(documentPath);
     if (keywords.Count > 0)
     {

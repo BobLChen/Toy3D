@@ -35,7 +35,7 @@ layout(std430, binding = 0) readonly buffer Parameters
     vec4 distortion;
     vec4 fieldParameters;
     vec4 raySettings;
-    uvec4 passes[32];
+    uvec4 passes[64];
 } scene;
 
 #include "features.glsl"

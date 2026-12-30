@@ -78,6 +78,7 @@ internal sealed unsafe class RenderSlot : IDisposable
     private uint _capacity;
     private readonly Dictionary<(TextureData, Sampling), DescriptorSet> _sets = [];
     private readonly Dictionary<int, ImageTarget> _targets = [];
+    private readonly Dictionary<int, ImageTarget> _colors = [];
 
     public readonly CommandBuffer Command;
     public readonly Semaphore Available;
@@ -154,6 +155,35 @@ internal sealed unsafe class RenderSlot : IDisposable
         if (_validBits != 0) _vk.CmdWriteTimestamp2(Command, PipelineStageFlags2.AllCommandsBit, _queries, (uint)(3 + index * 2));
         _timings[index] = _timings[index] with { CpuMilliseconds = elapsed };
     }
+
+    public void ReserveColors(ReadOnlySpan<int> slots, Extent2D extent, Format format, bool needsDepth)
+    {
+        foreach (var (key, item) in _colors)
+        {
+            if (slots.Contains(key) && item.Format == format && item.Extent.Width == extent.Width && item.Extent.Height == extent.Height)
+                continue;
+            _colors.Remove(key);
+            ImageBytes -= item.Bytes;
+            item.Dispose();
+        }
+        foreach (int key in slots)
+        {
+            if (_colors.ContainsKey(key)) continue;
+            var color = new ImageTarget(_context, extent, format, 1, false,
+                ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.SampledBit);
+            ImageBytes += color.Bytes;
+            _colors.Add(key, color);
+        }
+        if (needsDepth || _targets.Count == 0) return;
+        foreach (var item in _targets.Values)
+        {
+            ImageBytes -= item.Bytes;
+            item.Dispose();
+        }
+        _targets.Clear();
+    }
+
+    public ImageTarget Color(int slot) => _colors[slot];
 
     public ImageTarget Depth(int slot, Extent2D extent)
     {
@@ -232,12 +262,19 @@ internal sealed unsafe class RenderSlot : IDisposable
         ImageView view, Sampler sampler)
     {
         if (_sets.TryGetValue((texture, sampling), out var set)) return set;
+        set = Descriptor(layout, view, sampler);
+        _sets.Add((texture, sampling), set);
+        return set;
+    }
+
+    public DescriptorSet Descriptor(DescriptorSetLayout layout, ImageView view, Sampler sampler)
+    {
         var info = new DescriptorSetAllocateInfo
         {
             SType = StructureType.DescriptorSetAllocateInfo, DescriptorPool = _descriptors,
             DescriptorSetCount = 1, PSetLayouts = &layout,
         };
-        Check(_vk.AllocateDescriptorSets(_device, &info, out set), "vkAllocateDescriptorSets");
+        Check(_vk.AllocateDescriptorSets(_device, &info, out var set), "vkAllocateDescriptorSets");
         var image = new DescriptorImageInfo(sampler, view, ImageLayout.ShaderReadOnlyOptimal);
         var write = new WriteDescriptorSet
         {
@@ -245,7 +282,6 @@ internal sealed unsafe class RenderSlot : IDisposable
             DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &image,
         };
         _vk.UpdateDescriptorSets(_device, 1, &write, 0, null);
-        _sets.Add((texture, sampling), set);
         return set;
     }
 
@@ -278,6 +314,7 @@ internal sealed unsafe class RenderSlot : IDisposable
     public void Dispose()
     {
         foreach (var target in _targets.Values) target.Dispose();
+        foreach (var target in _colors.Values) target.Dispose();
         if (_descriptors.Handle != 0) _vk.DestroyDescriptorPool(_device, _descriptors, null);
         if (_queries.Handle != 0) _vk.DestroyQueryPool(_device, _queries, null);
         if (Available.Handle != 0) _vk.DestroySemaphore(_device, Available, null);

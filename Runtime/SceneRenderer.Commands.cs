@@ -24,7 +24,8 @@ public sealed unsafe partial class SceneRenderer
         _vk.CmdPipelineBarrier2(command, &dependency);
     }
 
-    private void Barrier(CommandBuffer command, Image image, ImageSubresourceRange range, Transition transition)
+    private void Barrier(CommandBuffer command, Image image, ImageSubresourceRange range, Transition transition,
+        bool output = false)
     {
         var (before, source, current) = AccessFor(transition.From);
         var (after, target, next) = AccessFor(transition.To);
@@ -35,7 +36,7 @@ public sealed unsafe partial class SceneRenderer
             OldLayout = current, NewLayout = next,
             SrcQueueFamilyIndex = Vk.QueueFamilyIgnored, DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
         };
-        if (transition.To == ResourceState.Color && _shared is { Submitted: true })
+        if (output && transition.To == ResourceState.Color && _shared is { Submitted: true })
         {
             barrier.SrcQueueFamilyIndex = Vk.QueueFamilyExternal;
             barrier.DstQueueFamilyIndex = _context.GraphicsFamily;

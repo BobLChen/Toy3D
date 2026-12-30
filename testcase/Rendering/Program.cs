@@ -16,6 +16,19 @@ if (args is ["--gallery", var directory])
     return;
 }
 
+if (args is ["--compare-frames", var expected, var actual])
+{
+    Measure("Reference frame comparison", () => LoadCases.Compare(expected, actual));
+    return;
+}
+
+if (args is ["--srp"])
+{
+    Measure("Scriptable pipeline recording and lifetimes", PipelineCases.Graph);
+    Measure("Scriptable camera and GPU post-processing", PipelineCases.Render);
+    return;
+}
+
 if (args is ["--profile-features", var results])
 {
     Measure("Render feature profiles", () => FeatureProfileCases.Run(results));

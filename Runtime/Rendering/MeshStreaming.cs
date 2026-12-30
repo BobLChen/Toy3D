@@ -30,7 +30,7 @@ internal sealed class MeshStreaming(AssetManager assets)
     private int _cellSize, _busy, _active;
     private float _distance;
     private long _prefetch;
-    private bool _partition, _deferred;
+    private bool _partition, _deferred, _streaming;
 
     public void Begin(CoastFrame? frame, Vector3 eye)
     {
@@ -46,7 +46,8 @@ internal sealed class MeshStreaming(AssetManager assets)
         }
         if (frame != null)
         {
-            if (_world != frame.World || frame.On(RenderFeature.WorldStreaming)) _eye = new(eye.X, eye.Z);
+            _streaming = frame.On(RenderFeature.WorldStreaming);
+            if (_world != frame.World || _streaming) _eye = new(eye.X, eye.Z);
             _partition = frame.On(RenderFeature.WorldPartition);
             _cellSize = Math.Clamp(frame.World.MeshCellSize, 1, 1024);
             _distance = Math.Clamp(frame.World.MeshDistance, 1, 32000);
@@ -198,7 +199,7 @@ internal sealed class MeshStreaming(AssetManager assets)
     {
         if (!streamed) return new(0.18f, 0.36f, 0.68f);
         if (_world!.DebugFeature == RenderFeature.WorldStreaming)
-            return _world.IsEnabled(RenderFeature.WorldStreaming) ? new(0.07f, 0.78f, 0.53f) : new(0.46f);
+            return _streaming ? new(0.07f, 0.78f, 0.53f) : new(0.46f);
         if (!_partition) return new(0.3f, 0.53f, 0.73f);
         var cell = Cell(pivot);
         uint h = CoastTerrain.Hash((int)cell.X, (int)cell.Y, _world.Seed);

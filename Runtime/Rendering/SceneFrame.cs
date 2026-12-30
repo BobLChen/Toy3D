@@ -40,8 +40,12 @@ internal readonly record struct TraceSettings(int Bounces, float Aspect, float A
     TraceView View, bool Denoise, float Exposure, Vector3 Sky, Vector3 Sun, float Fog, float Bloom);
 
 /// <summary>Reusable, backend-independent camera queue. A frame retains only the assets it references.</summary>
-public sealed class SceneFrame(AssetManager assets) : IDisposable
+public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipeline = null) : IDisposable
 {
+    public RenderPipeline Pipeline { get; } = pipeline == null ? new() :
+        pipeline.CreatePipeline() ?? throw new InvalidOperationException("The asset returned no pipeline.");
+    private Coast? _fallbackWorld;
+
     private readonly record struct Key(ShaderVariant Shader, TextureData Texture, Sampling Sampler, MeshData Mesh, int Part);
     private readonly record struct Item(int Group, Guid Node, InstanceData Data, Bounds Bounds);
     private readonly Dictionary<Key, int> _groups = [];
@@ -127,10 +131,20 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
         var settings = world.Settings;
         var lens = camera == null && settings.MainCamera is { Enabled: true } main && main.Node.ActiveInHierarchy
             ? main : null;
-        Coast = CoastFrame.Read(world, lens);
-        Trace = Coast == null && settings.PathTracing ? new(settings.MaxBounces, lens?.AspectRatio ?? 0,
+        var previous = Coast;
+        Coast = CoastFrame.Read(world, lens, previous);
+        var options = new CameraPipelineSettings(Coast, settings.PathTracing, settings.Background);
+        Pipeline.ConfigureCamera(world, ref options);
+        options.Validate();
+        if (options.Path == RenderPath.Realtime)
+        {
+            Coast ??= CoastFrame.Read(world, lens, previous, _fallbackWorld ??= new())!;
+            Coast.Settings = options;
+        }
+        else Coast = null;
+        Trace = options.Path == RenderPath.PathTracing ? new(settings.MaxBounces, lens?.AspectRatio ?? 0,
             lens?.ApertureRadius ?? 0, lens?.FocusDistance ?? 1, settings.TraceView, settings.Denoise,
-            MathF.Pow(2, settings.ExposureEV), new(settings.Background.X, settings.Background.Y, settings.Background.Z),
+            MathF.Pow(2, settings.ExposureEV), new(options.Background.X, options.Background.Y, options.Background.Z),
             default, settings.FogDensity, settings.Bloom) : null;
         Camera = camera ?? GameCamera(world, Trace is { Aspect: > 0 } trace ? trace.Aspect : aspect);
         if (Coast != null)
@@ -139,7 +153,7 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
             _relativeFrustum = new(Camera.ViewRelativeTo(_eye) * Camera.Projection);
         }
         _stream.Begin(Coast, _eye);
-        ClearColor = TransparentBackground ? default : world.Settings.Background;
+        ClearColor = TransparentBackground ? default : options.Background;
         Vector3 direction = Vector3.Normalize(new Vector3(1, 2, 1)), radiance = Vector3.One;
         bool hasLight = false;
         for (int i = 0; i < world.Nodes.Count; i++)
@@ -325,8 +339,10 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
         Release();
         _disposed = true;
+        Pipeline.Dispose();
         _groups.Clear();
         _keys.Clear();
         _programs.Clear();

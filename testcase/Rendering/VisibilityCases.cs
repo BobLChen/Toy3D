@@ -50,9 +50,10 @@ internal static class VisibilityCases
         {
             bool Has(int bit) => (mask & (1 << bit)) != 0;
             var flags = new CoastFeatures(Has(0), Has(1), Has(2), Has(3), Has(4), Has(5), Has(6), Has(7), Has(8), Has(9));
-            var graph = CoastGraph.Get(flags);
+            var graph = new CameraLayout(RenderPath.Realtime, flags, 257, 129, Format.R16G16B16A16Sfloat,
+                State.TransferSource, false, 0).Record(new RenderPipeline());
             var names = graph.Steps.ToArray().Select(p => p.Name).ToArray();
-            Check(names[0] == "Stream" && names[^1] == "Composite" && names.Distinct().Count() == names.Length);
+            Check(names[0] == "Upload" && names[1] == "Stream" && names[^2] == "Composite" && names[^1] == "Output" && names.Distinct().Count() == names.Length);
             Check(names.Contains("Moments") == flags.Variance && names.Contains("Spectrum") == flags.Spectrum &&
                   names.Contains("RayQueries") == flags.Rays && names.Contains("Bloom") == flags.Bloom &&
                   names.Contains("HiZ") == flags.HiZ && names.Contains("EarlyHiZ") == (flags.HiZ && flags.Occlusion) &&
