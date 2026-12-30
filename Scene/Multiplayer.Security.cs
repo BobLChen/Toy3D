@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.AccessControl;
@@ -6,6 +7,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Toy3D.Assets;
 
 namespace Toy3D.Scenes;
@@ -17,7 +19,10 @@ public sealed partial class Multiplayer
     {
         private const string Name = "session.toy3d.invalid";
         private const SslProtocols Protocols = SslProtocols.Tls12 | SslProtocols.Tls13;
-        private sealed record Invitation(int Version, byte[] Certificate, byte[] Ticket);
+        private sealed record Invitation(int Version, byte[] Certificate, byte[] Ticket,
+            [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Relay = null);
+        public IPEndPoint? Relay { get; private init; }
+        public byte[] Room => SHA256.HashData(_certificate.RawDataMemory.Span);
         private readonly X509Certificate2 _certificate;
         private readonly byte[] _ticket;
         private readonly SslStreamCertificateContext? _context;
@@ -55,19 +60,20 @@ public sealed partial class Multiplayer
             }
         }
 
-        public static SessionIdentity Open(string path, bool host)
+        public static SessionIdentity Open(string path, bool host, bool room = false, IPEndPoint? relay = null)
         {
             if (!path.EndsWith(".toyinvite", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("An invitation file must end in .toyinvite.");
             if (host)
             {
+                if (room && !ValidRelay(relay)) throw new ArgumentException("Choose a reachable game relay IP:port.");
                 var certificate = CreateCertificate();
                 byte[] ticket = RandomNumberGenerator.GetBytes(32);
                 try
                 {
-                    var identity = new SessionIdentity(certificate, ticket, true);
+                    var identity = new SessionIdentity(certificate, ticket, true) { Relay = relay };
                     using var output = CreatePrivateFile(path);
-                    JsonSerializer.Serialize(output, new Invitation(1, certificate.RawData, ticket));
+                    JsonSerializer.Serialize(output, new Invitation(room ? 2 : 1, certificate.RawData, ticket, relay?.ToString()));
                     return identity;
                 }
                 catch
@@ -81,21 +87,34 @@ public sealed partial class Multiplayer
             try
             {
                 var data = JsonSerializer.Deserialize<Invitation>(bytes, ProjectPaths.Json);
-                if (data is not { Version: 1, Ticket.Length: 32, Certificate.Length: > 0 and <= 4096 })
-                    throw new InvalidDataException("Invalid invitation.");
+                if (data is not { Ticket.Length: 32, Certificate.Length: > 0 and <= 4096 } ||
+                    data.Version != (room ? 2 : 1) || !room && data.Relay != null)
+                    throw new InvalidDataException("Invalid invitation or incorrect connection mode.");
+                if (room && (data.Relay == null || !IPEndPoint.TryParse(data.Relay, out relay) ||
+                    !ValidRelay(relay) || data.Relay != relay.ToString()))
+                    throw new InvalidDataException("Invalid game relay address.");
                 var certificate = X509CertificateLoader.LoadCertificate(data.Certificate);
                 if (certificate.NotAfter.ToUniversalTime() < DateTime.UtcNow || certificate.NotBefore.ToUniversalTime() > DateTime.UtcNow)
                 {
                     certificate.Dispose();
                     throw new InvalidDataException("Invitation is outside its validity period.");
                 }
-                return new(certificate, data.Ticket, false);
+                return new(certificate, data.Ticket, false) { Relay = relay };
             }
             catch (Exception ex) when (ex is JsonException or CryptographicException)
             {
                 throw new InvalidDataException("Invalid invitation.");
             }
             finally { CryptographicOperations.ZeroMemory(bytes); }
+        }
+
+        private static bool ValidRelay(IPEndPoint? endpoint)
+        {
+            if (endpoint == null || endpoint.Port == 0) return false;
+            var ip = endpoint.Address;
+            if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+            return ip.AddressFamily == AddressFamily.InterNetwork ? ip.GetAddressBytes()[0] is > 0 and < 224 :
+                !ip.Equals(IPAddress.IPv6Any) && !ip.IsIPv6Multicast;
         }
 
         private static FileStream CreatePrivateFile(string path)

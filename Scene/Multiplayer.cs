@@ -129,7 +129,7 @@ public sealed partial class Multiplayer : IDisposable
     public bool Secure => _identity != null;
     private double _next;
     private bool _disposed;
-    public bool Server => _listener != null;
+    public bool Server => _listener != null || _room != null;
     public int LocalSlot { get; private set; }
     public int Connections => _peers.Count(p => p.Ready && !p.Dead);
     public IPEndPoint Endpoint { get; }
@@ -140,7 +140,7 @@ public sealed partial class Multiplayer : IDisposable
     public static Multiplayer Host(SceneWorld world, IPEndPoint endpoint, string? invite) => new(world, endpoint, true, invite);
     public static Multiplayer Connect(SceneWorld world, IPEndPoint endpoint, string? invite) => new(world, endpoint, false, invite);
 
-    private Multiplayer(SceneWorld world, IPEndPoint endpoint, bool host, string? invite)
+    private Multiplayer(SceneWorld world, IPEndPoint? endpoint, bool host, string? invite, bool room = false)
     {
         _world = world;
         _items = world.Nodes.Select(n => n.Get<NetworkTransform>()).OfType<NetworkTransform>()
@@ -163,9 +163,28 @@ public sealed partial class Multiplayer : IDisposable
         if (_controls.Count == 0) throw new InvalidDataException("Assign at least one remote player slot.");
         _layout = layout.GetHashAndReset();
         _process = host ? ReceiveCommand : ReceiveSnapshot;
-        var socket = new Socket(endpoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        Socket? socket = null;
         try
         {
+            if (room)
+            {
+                ArgumentNullException.ThrowIfNull(invite);
+                _identity = SessionIdentity.Open(invite, host, true, endpoint);
+                Endpoint = _identity.Relay!;
+                if (host) _room = new(_identity);
+                else
+                {
+                    try { socket = RoomRelay.Register(Endpoint, _identity.Room, false, default).GetAwaiter().GetResult(); }
+                    catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException)
+                    {
+                        throw new IOException("Could not reach a host. Check the relay and room invitation.", ex);
+                    }
+                    _peers.Add(new(socket, _snapshotSize, CommandSize, _identity));
+                }
+                return;
+            }
+            ArgumentNullException.ThrowIfNull(endpoint);
+            socket = new Socket(endpoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
             if (host)
             {
                 socket.Bind(endpoint);
@@ -185,7 +204,7 @@ public sealed partial class Multiplayer : IDisposable
                 Endpoint = endpoint;
             }
         }
-        catch { socket.Dispose(); _identity?.Dispose(); throw; }
+        catch { socket?.Dispose(); _identity?.Dispose(); throw; }
     }
 
     private int FreeSlot() => _controls.Keys.Order().FirstOrDefault(id => !_peers.Exists(p => p.Slot == id));
@@ -193,11 +212,12 @@ public sealed partial class Multiplayer : IDisposable
     internal void BeforeStep()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_listener != null)
+        if (Server)
         {
-            for (int i = 0; i < 4 && _listener.Poll(0, SelectMode.SelectRead); i++)
+            for (int i = 0; i < 4; i++)
             {
-                var socket = _listener.Accept();
+                var socket = _listener?.Poll(0, SelectMode.SelectRead) == true ? _listener.Accept() : _room?.Poll();
+                if (socket == null) break;
                 int slot = Secure ? 0 : FreeSlot();
                 if (Secure ? _peers.Count(p => p.Slot == 0) >= 8 : slot == 0) { socket.Dispose(); continue; }
                 try
@@ -401,6 +421,7 @@ public sealed partial class Multiplayer : IDisposable
         foreach (var peer in _peers) peer.Dispose();
         _peers.Clear();
         _listener?.Dispose();
+        _room?.Dispose();
         _identity?.Dispose();
         if (_world.Network == this) Stop();
     }

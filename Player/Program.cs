@@ -18,6 +18,7 @@ try
 #if DEBUG
     if (Toy3D.HotReload.DevelopmentSession.Run(args) is int exitCode) return exitCode;
 #endif
+    if (args is ["--relay", ..]) return DedicatedServer.Relay(args);
     string content = Path.Combine(AppContext.BaseDirectory, "Content");
     if (File.Exists(Path.Combine(content, ProjectPaths.SettingsFile)))
         args = ["--project", content, .. args];
@@ -52,7 +53,14 @@ try
     }
     string? mode = null, invite = null;
     System.Net.IPEndPoint? endpoint = null;
-    if (args is ["--host" or "--join" or "--server", var address, ..])
+    if (args is ["--join-room", var invitation, ..])
+    {
+        if (!threeD) throw new ArgumentException("Choose a 3D project.");
+        mode = args[0];
+        invite = invitation;
+        args = args[2..];
+    }
+    else if (args is ["--host" or "--join" or "--server" or "--host-room" or "--server-room", var address, ..])
     {
         if (!threeD || !System.Net.IPEndPoint.TryParse(address, out endpoint) || endpoint.Port == 0)
             throw new ArgumentException("Choose a 3D project and IP:port.");
@@ -63,10 +71,12 @@ try
             invite = file;
             args = args[2..];
         }
-        if (mode == "--server")
+        bool room = mode is "--host-room" or "--server-room";
+        if (room && invite == null) throw new ArgumentException("A room requires --invite new.toyinvite.");
+        if (mode is "--server" or "--server-room")
         {
             if (project == null || documentPath != null) throw new ArgumentException("Dedicated server requires a startup project.");
-            return DedicatedServer.Run(project, endpoint, args, invite);
+            return DedicatedServer.Run(project, endpoint, args, invite, room);
         }
     }
     SplitLayout? split = null;
@@ -131,6 +141,8 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     {
         "--host" => Multiplayer.Host(world!, endpoint!, invite),
         "--join" => Multiplayer.Connect(world!, endpoint!, invite),
+        "--host-room" => Multiplayer.HostRoom(world!, endpoint!, invite!),
+        "--join-room" => Multiplayer.JoinRoom(world!, invite!),
         _ => null,
     };
     if (network != null) Console.WriteLine($"[Network] {mode} {network.Endpoint} · {(network.Secure ? "TLS invitation" : "trusted LAN")}");

@@ -7,21 +7,47 @@ using Toy3D.Scenes;
 
 internal static class DedicatedServer
 {
-    public static int Run(ProjectPaths project, IPEndPoint endpoint, string[] args, string? invite)
+    public static int Relay(string[] args)
+    {
+        if (args.Length < 2 || !IPEndPoint.TryParse(args[1], out var endpoint) || endpoint.Port == 0)
+            throw new ArgumentException("Choose a game relay IP:port.");
+        int seconds = args switch
+        {
+            [_, _] => 0,
+            [_, _, "--seconds", var n] when int.TryParse(n, out var value) && value is > 0 and <= 86400 => value,
+            _ => throw new ArgumentException("Use --relay IP:port [--seconds N]."),
+        };
+        using var relay = new RoomRelay(endpoint);
+        using var quit = new CancellationTokenSource();
+        void Cancel(object? sender, ConsoleCancelEventArgs e) { e.Cancel = true; quit.Cancel(); }
+        Console.CancelKeyPress += Cancel;
+        try
+        {
+            Console.WriteLine($"[Relay] Listening on {relay.Endpoint}");
+            if (seconds > 0) quit.CancelAfter(TimeSpan.FromSeconds(seconds));
+            try { relay.Completion.WaitAsync(quit.Token).GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) when (quit.IsCancellationRequested) { }
+            Console.WriteLine($"[Relay] {relay.Matches} matches");
+            return 0;
+        }
+        finally { Console.CancelKeyPress -= Cancel; }
+    }
+
+    public static int Run(ProjectPaths project, IPEndPoint endpoint, string[] args, string? invite, bool room)
     {
         long limit = args switch
         {
             [] => long.MaxValue,
             ["--ticks", var n] when long.TryParse(n, out var count) && count > 0 => count,
-            _ => throw new ArgumentException("Use --server IP:port [--invite new.toyinvite] [--ticks N]."),
+            _ => throw new ArgumentException("Use --server IP:port [--invite new.toyinvite] [--ticks N] or --server-room IP:port --invite new.toyinvite [--ticks N]."),
         };
         using var assets = new AssetManager(project);
         using var world = SceneLoading.Startup(project, assets);
-        using var network = Multiplayer.Host(world, endpoint, invite);
+        using var network = room ? Multiplayer.HostRoom(world, endpoint, invite!) : Multiplayer.Host(world, endpoint, invite);
         using var host = new EngineHost();
         host.Add(new SceneSimulation(world, assets, network));
         host.Start();
-        Console.WriteLine($"[Server] {project.Settings.Name} · {network.Endpoint} · {(network.Secure ? "TLS invitation" : "trusted LAN")}");
+        Console.WriteLine($"[Server] {project.Settings.Name} · {network.Endpoint} · {(room ? "TLS room" : network.Secure ? "TLS invitation" : "trusted LAN")}");
         using var quit = new CancellationTokenSource();
         void Cancel(object? sender, ConsoleCancelEventArgs e) { e.Cancel = true; quit.Cancel(); }
         Console.CancelKeyPress += Cancel;
