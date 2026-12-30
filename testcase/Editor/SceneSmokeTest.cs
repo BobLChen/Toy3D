@@ -704,6 +704,8 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         speakers.SelectedIndex = 1;
         Check(studio.World.Audio.PreferredLayout == SpeakerLayout.Surround51, "Preview surround output");
         speakers.SelectedIndex = 3;
+        Check(studio.World.Audio.PreferredLayout == SpeakerLayout.Surround714 && !studio.World.Audio.Headphones, "Preview height output");
+        speakers.SelectedIndex = 4;
         Check(studio.World.Audio.Headphones && studio.World.Audio.PreferredLayout == SpeakerLayout.Stereo, "Preview headphones");
         speakers.SelectedIndex = 0;
         Check(!studio.World.Audio.Headphones && studio.World.Audio.PreferredLayout == SpeakerLayout.Stereo, "Restore stereo");

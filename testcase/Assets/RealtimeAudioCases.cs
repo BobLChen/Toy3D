@@ -52,7 +52,8 @@ internal static class RealtimeAudioCases
     {
         foreach (var (codec, channels, rate) in new[] { (AudioCodec.Pcm, 2, 192000), (AudioCodec.Opus, 2, 48000),
             (AudioCodec.Pcm, 1, 44100), (AudioCodec.Opus, 1, 48000),
-            (AudioCodec.Pcm, 6, 48000), (AudioCodec.Opus, 8, 48000) })
+            (AudioCodec.Pcm, 6, 48000), (AudioCodec.Opus, 8, 48000),
+            (AudioCodec.Pcm, 12, 48000), (AudioCodec.Opus, 12, 48000) })
         {
             int count = (codec == AudioCodec.Opus ? 30720 : 32768) / channels * channels * 3 + channels;
             var audio = new float[count];

@@ -233,7 +233,7 @@ internal sealed partial class StudioInspector
         output.Tag = "Audio output";
         buses.Children.Add(Field("Output", output));
         var layouts = Enum.GetValues<SpeakerLayout>();
-        var speakers = Choice(["Stereo", "5.1 surround", "7.1 surround", "Headphones (HRTF)"],
+        var speakers = Choice(["Stereo", "5.1 surround", "7.1 surround", "7.1.4 height", "Headphones (HRTF)"],
             scene.Audio.Headphones ? layouts.Length : Array.IndexOf(layouts, scene.Audio.PreferredLayout),
             i => scene.Audio.SelectOutput(scene.Audio.PreferredOutput,
                 i == layouts.Length ? SpeakerLayout.Stereo : layouts[i], i == layouts.Length));

@@ -117,11 +117,19 @@ internal sealed class WaveDevice : IDisposable
         catch { Dispose(); throw; }
     }
 
+    private static readonly SpeakerLayout[] Formats =
+        [SpeakerLayout.Surround714, SpeakerLayout.Surround71, SpeakerLayout.Surround51, SpeakerLayout.Stereo];
+
+    internal static ReadOnlySpan<SpeakerLayout> Candidates(SpeakerLayout requested) =>
+        Formats.AsSpan(Array.IndexOf(Formats, requested));
+
     private uint Open(uint index, SpeakerLayout layout, nint signal, out SpeakerLayout selected)
     {
+        uint status = 1;
         selected = layout;
-        while (true)
+        foreach (var candidate in Candidates(layout))
         {
+            selected = candidate;
             bool surround = selected != SpeakerLayout.Stereo;
             ushort frame = (ushort)((int)selected * sizeof(short));
             WaveFormat format = new()
@@ -129,14 +137,17 @@ internal sealed class WaveDevice : IDisposable
                 Tag = (ushort)(surround ? 0xFFFE : 1), Channels = (ushort)selected, Bits = 16,
                 Alignment = frame, Rate = AudioMixer.SampleRate, BytesPerSecond = (uint)(AudioMixer.SampleRate * frame),
                 Extra = (ushort)(surround ? 22 : 0), ValidBits = 16,
-                ChannelMask = selected switch { SpeakerLayout.Surround71 => 0x63F, SpeakerLayout.Surround51 => 0x60F, _ => 3 },
+                ChannelMask = selected switch
+                {
+                    SpeakerLayout.Surround714 => Assets.AudioClip.Surround714Mask,
+                    SpeakerLayout.Surround71 => 0x63F, SpeakerLayout.Surround51 => 0x60F, _ => 3,
+                },
                 SubFormat = new("00000001-0000-0010-8000-00aa00389b71"),
             };
-            uint status = waveOutOpen(out var handle, index, format, signal, 0, CallbackEvent);
+            status = waveOutOpen(out var handle, index, format, signal, 0, CallbackEvent);
             if (status == 0) { _device = handle; return 0; }
-            if (!surround) return status;
-            selected = selected == SpeakerLayout.Surround71 ? SpeakerLayout.Surround51 : SpeakerLayout.Stereo;
         }
+        return status;
     }
 
     public void Wake() => _ready.Set();

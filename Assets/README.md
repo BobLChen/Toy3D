@@ -59,9 +59,9 @@ dotnet run --project Editor -c Release -- --project D:\ToyProject
 
 [AssetFile](AssetFile.cs) 使用小端 T3DA 格式。文件头包含主版本、次版本、资源类型、字段数。每个字段记录稳定的编号、必需标记、解码与存储长度、CRC32。每 128 KB 独立压缩，压缩不节省空间时写原块。新增可选字段使用新编号，旧读者跳过未知可选字段，遇到未知必需字段或不同主版本时拒绝读取。原有 T3DT、T3DM 和 Brotli 资源仍有兼容读者。单个源文件、单个产物和其解码字段总量各限 256 MB，贴图最长边 16,384，目录索引限 16 MB。
 
-[WAV 导入器](AudioClip.cs) 接收单声道、立体声和带扬声器掩码的 5.1 或 7.1。多声道文件须使用 [WAVEFORMATEXTENSIBLE](https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible)。支持 0x3F（后环绕）、0x60F（侧环绕）和 0x63F（7.1）。声道按掩码从低位到高位排列，未知布局或声道数量不一致会拒绝导入。
+[WAV 导入器](AudioClip.cs) 接收单声道、立体声和带扬声器掩码的 5.1、7.1 或 7.1.4。多声道文件须使用 [WAVEFORMATEXTENSIBLE](https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible)。支持 0x3F（后环绕）、0x60F（侧环绕）、0x63F（7.1）和 0x2D63F（7.1.4）。声道按掩码从低位到高位排列，未知布局或声道数量不一致会拒绝导入。
 
-[音频分页](AudioStream.cs) 的旧版 PCM 和 Opus 次版本仍为 0、1。多声道使用次版本 2、3，在原有音频头后追加 32 位扬声器掩码。PCM 每页按完整帧截断到不超过 128 KB，六声道每页最多 5,461 帧。[Opus](OpusPages.cs) 每页最多 30,720 个解码样本，多声道按顺序写入各声道的独立单声道包组，每组开头有自己的解码跳过帧数。读取后恢复交错顺序。每个播放实例最多缓存两个采样页，解码器状态和临时缓冲区另计。详见[环绕声播放与路由](../PC.md#环绕声)。
+[音频分页](AudioStream.cs) 的旧版 PCM 和 Opus 次版本仍为 0、1。多声道使用次版本 2、3，在原有音频头后追加 32 位扬声器掩码。PCM 每页按完整帧截断到不超过 128 KB，六声道每页最多 5,461 帧，十二声道每页最多 2,730 帧。[Opus](OpusPages.cs) 每页最多 30,720 个解码样本，多声道按顺序写入各声道的独立单声道包组，每组开头有自己的解码跳过帧数。读取后恢复交错顺序。每个播放实例最多缓存两个采样页，解码器状态和临时缓冲区另计。详见[环绕声播放与路由](../PC.md#环绕声)。
 
 [IAssetStore](AssetStore.cs) 接收资源记录并返回可定位的有界流。可以用文件、内存或未来 VFS 的文件切片实现。读取从流当前位置开始，仅扫描字段头，请求的字段完成解码后校验 CRC。大块直达目标缓冲区，临时块使用池化数组。
 

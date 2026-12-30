@@ -6,9 +6,10 @@ public sealed record AudioClip(int SampleRate, int Channels, float[] Samples)
 {
     /// <summary>WAVEFORMATEXTENSIBLE speaker bits in ascending interleaved order.</summary>
     public uint ChannelMask { get; init; } = DefaultMask(Channels);
+    public const uint Surround714Mask = 0x2D63F;
     internal static uint DefaultMask(int count) => count switch
     {
-        1 => 0x4, 2 => 0x3, 6 => 0x60F, 8 => 0x63F, _ => 0,
+        1 => 0x4, 2 => 0x3, 6 => 0x60F, 8 => 0x63F, 12 => Surround714Mask, _ => 0,
     };
 
     internal static bool Supported(int count, uint mask) =>
@@ -60,7 +61,7 @@ public sealed record AudioClip(int SampleRate, int Channels, float[] Samples)
         if (rate is < 8000 or > 192000 || !Supported(channels, mask) ||
             !(type == 1 && bits is 8 or 16 or 24 or 32 || type == 3 && bits == 32) ||
             align != bits / 8 * channels || data.Length % align != 0 || data.Length / (bits / 8) > ProjectPaths.MaxFile / 4)
-            throw new InvalidDataException("Expected mono, stereo, 5.1 or 7.1 PCM or float WAV.");
+            throw new InvalidDataException("Expected mono, stereo, 5.1, 7.1 or 7.1.4 PCM or float WAV.");
         var samples = new float[data.Length / (bits / 8)];
         for (int i = 0; i < samples.Length; i++, data = data[(bits / 8)..])
         {

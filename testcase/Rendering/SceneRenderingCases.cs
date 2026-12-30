@@ -278,6 +278,15 @@ internal static class SceneRenderingCases
         Click("back");
         Click("layout/3");
         Click("apply");
+        Check(applied is { Speakers: SpeakerLayout.Surround714, Headphones: false } &&
+            world.Audio.PreferredLayout == SpeakerLayout.Surround714);
+        SpeakerLayout[] fallback = [SpeakerLayout.Surround714, SpeakerLayout.Surround71,
+            SpeakerLayout.Surround51, SpeakerLayout.Stereo];
+        for (int i = 0; i < fallback.Length; i++)
+            Check(WaveDevice.Candidates(fallback[i]).SequenceEqual(fallback.AsSpan(i)));
+        Draw("heights");
+        Click("layout/4");
+        Click("apply");
         Check(applied is { Headphones: true, Speakers: SpeakerLayout.Stereo } && world.Audio.Headphones);
         Draw("headphones");
         Click("layout/2");

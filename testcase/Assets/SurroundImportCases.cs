@@ -9,7 +9,7 @@ using static Tests;
 internal static class SurroundImportCases
 {
     private const int Rate = 48000;
-    private static readonly (int Channels, uint Mask)[] Layouts = [(6, 0x3F), (6, 0x60F), (8, 0x63F)];
+    private static readonly (int Channels, uint Mask)[] Layouts = [(6, 0x3F), (6, 0x60F), (8, 0x63F), (12, 0x2D63F)];
 
     public static void Run()
     {
@@ -25,7 +25,8 @@ internal static class SurroundImportCases
             Routing(channels, mask);
             Invalid(pcm);
         }
-        Project();
+        Project(8, 0x63F);
+        Project(12, 0x2D63F);
     }
 
     private static float Tone(int frame, int channel, int rate)
@@ -74,6 +75,8 @@ internal static class SurroundImportCases
         Reject<InvalidDataException>(() => AudioClip.Decode(bytes.AsSpan(0, bytes.Length - 1)));
         Reject<InvalidDataException>(() => AudioClip.Decode(Wave(6, 0, Rate, 16, 9)));
         Reject<InvalidDataException>(() => AudioClip.Decode(Wave(4, 0x33, Rate, 32, 12)));
+        Reject<InvalidDataException>(() => AudioClip.Decode(Wave(12, 0x2E63F, Rate, 16, 12)));
+        Reject<InvalidDataException>(() => AudioClip.Decode(Wave(8, 0x2D63F, Rate, 16, 12)));
     }
 
     private static void Pages(AudioClip clip, AudioCodec codec)
@@ -159,9 +162,11 @@ internal static class SurroundImportCases
                     float expect = input == target ? 1 : 0;
                     if (stride == 2 && input > 1)
                         expect = input == 2 ? 0.70710678f : input == 3 || input % 2 != target ? 0 : channels == 6 ? 0.70710678f : 0.5f;
-                    else if (stride == 6 && channels == 8 && input >= 4)
+                    else if (input >= 8 && stride < 12)
+                        expect = target == (input < 10 ? input - 8 : input - 6) ? 0.70710678f : 0;
+                    else if (stride == 6 && channels >= 8 && input >= 4)
                         expect = target == 4 + input % 2 ? 0.70710678f : 0;
-                    else if (stride == 8 && mask == 0x60F && input >= 4) expect = target == input + 2 ? 1 : 0;
+                    else if (stride >= 8 && mask == 0x60F && input >= 4) expect = target == input + 2 ? 1 : 0;
                     Check(Math.Abs(output[input * stride + target] - 0.25f * expect) < 1e-6f);
                 }
                 mixer.MixRealtime(output, layout);
@@ -185,12 +190,12 @@ internal static class SurroundImportCases
         Check(voice.BufferedBytes == 0 && mixer.Voices == 0);
     }
 
-    private static void Project()
+    private static void Project(int channels, uint mask)
     {
         using var temp = new TestDirectory();
         var project = ProjectPaths.Create(temp.Root, "Surround");
         var file = Path.Combine(project.Sources, "Score.wav");
-        File.WriteAllBytes(file, Wave(8, 0x63F, 44100, 16, 11025));
+        File.WriteAllBytes(file, Wave(channels, mask, 44100, 16, 11025));
         var builder = new ProjectBuilder(project);
         var sound = builder.Build().Catalog["Score.wav"];
         ProjectPaths.WriteAtomic(file + ".meta", JsonSerializer.SerializeToUtf8Bytes(
@@ -199,13 +204,13 @@ internal static class SurroundImportCases
         Check(result.Built == 1 && result.Catalog[sound.Id].Revision != sound.Revision && builder.Build().Reused == 1);
         using var assets = new AssetManager(project);
         using var stream = assets.StreamAudio(sound.Id);
-        Check(stream.ChannelMask == 0x63F && stream.SampleRate == Rate && stream.Frames == 12000);
+        Check(stream.ChannelMask == mask && stream.SampleRate == Rate && stream.Frames == 12000);
         using var lease = assets.AcquireAudio(sound.Id);
-        for (int c = 0; c < 8; c++)
+        for (int c = 0; c < channels; c++)
         {
             double error = 0;
             for (int frame = 0; frame < stream.Frames; frame++)
-                error += Math.Pow(lease.Value.Samples[8 * frame + c] - Tone(frame, c, Rate), 2);
+                error += Math.Pow(lease.Value.Samples[channels * frame + c] - Tone(frame, c, Rate), 2);
             Check(Math.Sqrt(error / stream.Frames) < 0.08);
         }
     }

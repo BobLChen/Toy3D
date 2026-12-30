@@ -88,7 +88,7 @@ internal static class OpusCases
         }
         Console.WriteLine($"[Audio] {names.Length} outputs · {supported} accepted 48 kHz stereo");
         Check(supported > 0);
-        foreach (var layout in new[] { SpeakerLayout.Surround51, SpeakerLayout.Surround71, SpeakerLayout.Stereo })
+        foreach (var layout in new[] { SpeakerLayout.Surround51, SpeakerLayout.Surround71, SpeakerLayout.Surround714, SpeakerLayout.Stereo })
         {
             mixer.SelectOutput("", layout);
             Check(!mixer.DeviceOpen && mixer.ActiveLayout == null);

@@ -42,10 +42,17 @@ internal sealed class RoomReverb
                 samples[offset + 4] += (b + d) * 0.15f;
                 samples[offset + 5] += (a - c) * 0.15f;
             }
-            if (stride == 8)
+            if (stride >= 8)
             {
                 samples[offset + 6] += (a - b) * 0.12f;
                 samples[offset + 7] += (c + d) * 0.12f;
+            }
+            if (stride == 12)
+            {
+                samples[offset + 8] += (a + d) * 0.08f;
+                samples[offset + 9] += (b - c) * 0.08f;
+                samples[offset + 10] += (a - d) * 0.08f;
+                samples[offset + 11] += (b + c) * 0.08f;
             }
             _tail--;
         }

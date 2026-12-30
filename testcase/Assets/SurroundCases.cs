@@ -37,7 +37,7 @@ internal static class SurroundCases
         Reject<InvalidDataException>(() => mixer.Mix(new float[8], SpeakerLayout.Surround71));
         source.LowFrequencySend = 0;
 
-        foreach (var layout in new[] { SpeakerLayout.Surround51, SpeakerLayout.Surround71 })
+        foreach (var layout in new[] { SpeakerLayout.Surround51, SpeakerLayout.Surround71, SpeakerLayout.Surround714 })
         {
             source.Seek(0);
             source.Spatial = true;
@@ -62,8 +62,8 @@ internal static class SurroundCases
                 int speaker = degrees switch
                 {
                     -30 => 0, 30 => 1, 0 => 2, -110 when stride == 6 => 4, 110 when stride == 6 => 5,
-                    -150 when stride == 8 => 4, 150 when stride == 8 => 5,
-                    -90 when stride == 8 => 6, 90 when stride == 8 => 7, _ => -1,
+                    -150 when stride >= 8 => 4, 150 when stride >= 8 => 5,
+                    -90 when stride >= 8 => 6, 90 when stride >= 8 => 7, _ => -1,
                 };
                 if (speaker >= 0) Check(Math.Abs(frame[speaker] - 0.25f) < 0.00001f);
                 if (degrees == 180) Check(Math.Abs(frame[4] - frame[5]) < 0.00001f && frame[4] > 0.17f);
@@ -95,16 +95,79 @@ internal static class SurroundCases
             Console.WriteLine($"[Audio] {stride} channels, 361 directions, peak power error {maxError:E3}, {allocated} B/32 blocks");
         }
 
+        Elevation(mixer, source, listener);
+        source.Spatial = false;
         source.Seek(0);
         source.ReverbSend = 0.8f;
         var room = new float[4096 * 8];
         mixer.Mix(room, SpeakerLayout.Surround71);
         for (int i = 4; i < 8; i++) Check(Enumerable.Range(1600, 2400).Any(n => Math.Abs(room[n * 8 + i]) > 0.001f));
         Check(Enumerable.Range(0, 4096).All(i => room[8 * i + 3] == 0));
+        var heightRoom = new float[4096 * 12];
+        mixer.Mix(heightRoom, SpeakerLayout.Surround714);
+        for (int i = 4; i < 12; i++)
+            Check(Enumerable.Range(1600, 2400).Any(n => Math.Abs(heightRoom[n * 12 + i]) > 0.001f));
+        Check(Enumerable.Range(0, 4096).All(i => heightRoom[12 * i + 3] == 0));
         mixer.Master = 0;
         mixer.Mix(room, SpeakerLayout.Surround71);
         Check(room.All(x => x == 0));
         source.Stop();
         Check(mixer.Voices == 0);
+    }
+
+    private static void Elevation(AudioMixer mixer, AudioSource source, AudioListener listener)
+    {
+        const SpeakerLayout layout = SpeakerLayout.Surround714;
+        source.Spatial = true;
+        source.Seek(0);
+        var frame = new float[12];
+        var previous = new float[12];
+        float error = 0;
+        int count = 0;
+        for (int azimuth = -180; azimuth <= 180; azimuth += 3)
+        {
+            var (x, z) = MathF.SinCos(float.DegreesToRadians(azimuth));
+            for (int elevation = -90; elevation <= 90; ++elevation)
+            {
+                var (y, r) = MathF.SinCos(float.DegreesToRadians(elevation));
+                source.Node.Transform.Position = new(x * r, y, -z * r);
+                mixer.Mix(frame, layout);
+                count++;
+                float bed = 0, top = 0;
+                for (int i = 0; i < 12; i++)
+                {
+                    if (i < 8) bed += frame[i] * frame[i];
+                    else top += frame[i] * frame[i];
+                    if (elevation > -89) Check(Math.Abs(previous[i] - frame[i]) < 0.012f);
+                    if (elevation == 90 && i >= 8) Check(Math.Abs(frame[i] - 0.125f) < 0.0001f);
+                }
+                Check(frame[3] == 0);
+                error = Math.Max(error, Math.Abs(bed + top - 0.0625f));
+                float weight = MathF.Sin(float.DegreesToRadians(2 * Math.Clamp(elevation, 0, 45)));
+                Check(Math.Abs(top - weight * weight * 0.0625f) < 1e-5f);
+                if (elevation == 45 && Math.Abs(azimuth) is 45 or 135)
+                {
+                    int target = azimuth switch { -45 => 8, 45 => 9, -135 => 10, _ => 11 };
+                    Check(Math.Abs(frame[target] - 0.25f) < 1e-5f);
+                }
+                frame.CopyTo(previous, 0);
+            }
+        }
+        Check(error < 1e-5f);
+        listener.Node.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2);
+        source.Node.Transform.Position = Vector3.UnitZ;
+        mixer.MixRealtime(frame, layout);
+        Check(frame.Skip(8).All(f => Math.Abs(f - 0.125f) < 0.0001f));
+        listener.Node.Transform.Rotation = Quaternion.Identity;
+        source.Node.Transform.Position = new(1, 1, -1);
+        var samples = new float[1024 * 12];
+        for (int i = 0; i < 16; i++) mixer.MixRealtime(samples, layout);
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 256; i++) mixer.MixRealtime(samples, layout);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        double us = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMicroseconds / 256;
+        Check(allocated == 0);
+        Console.WriteLine($"[Heights] {count} directions, max error {error:E3}, {us:F2} us/1024 frames, {allocated} B/256 blocks");
     }
 }

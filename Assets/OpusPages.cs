@@ -50,7 +50,8 @@ internal sealed class OpusPages : IDisposable
             for (int start = 0; start < samples.Length; start += Samples)
             {
                 int frames = Math.Min(samples.Length - start, Samples) / channels;
-                int history = start == 0 ? 0 : Preroll;
+                // At 12 channels a page contains just 2,560 frames, less than the usual preroll.
+                int history = Math.Min(Preroll, start / channels);
                 fields.Field((ushort)(start / Samples + 2), w =>
                 {
                     for (int channel = 0; channel < channels; channel += width)

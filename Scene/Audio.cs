@@ -249,7 +249,7 @@ public sealed class AudioMixer
     }
 
     // Evaluate the scene graph and PhysX only on the simulation thread. Publish one coherent block.
-    private void Publish()
+    private void Publish(SpeakerLayout layout)
     {
         if (!(Master is >= 0 and <= 2)) throw new ArgumentException("Invalid master gain.");
         Span<MixParameters> states = stackalloc MixParameters[_voices.Count];
@@ -258,7 +258,8 @@ public sealed class AudioMixer
         var listener = ear?.World ?? Matrix4x4.Identity;
         var right = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitX, listener));
         var forward = Vector3.Normalize(Vector3.TransformNormal(-Vector3.UnitZ, listener));
-        var up = Headphones ? Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitY, listener)) : Vector3.Zero;
+        bool vertical = Headphones || layout == SpeakerLayout.Surround714 || PreferredLayout == SpeakerLayout.Surround714;
+        var up = vertical ? Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitY, listener)) : Vector3.Zero;
         if (!float.IsFinite(right.LengthSquared() + forward.LengthSquared() + up.LengthSquared()))
             throw new InvalidDataException("Invalid listener orientation.");
         for (int v = _voices.Count - 1; v >= 0; v--)
@@ -280,7 +281,7 @@ public sealed class AudioMixer
                 if (distance > 1e-6f)
                 {
                     azimuth = float.RadiansToDegrees(MathF.Atan2(Vector3.Dot(delta, right), Vector3.Dot(delta, forward)));
-                    if (Headphones)
+                    if (vertical)
                         elevation = float.RadiansToDegrees(MathF.Asin(Math.Clamp(Vector3.Dot(delta / distance, up), -1, 1)));
                 }
                 float gain = 1 - Math.Clamp((distance - voice.MinDistance) / (voice.MaxDistance - voice.MinDistance), 0, 1);
@@ -321,7 +322,7 @@ public sealed class AudioMixer
     {
         Retire();
         if (!OutputEnabled || (_voices.Count == 0 && !ReverbActive && _device?.Failure == null)) return;
-        Publish();
+        Publish(PreferredLayout);
         _retry -= seconds;
         if (_retry <= 0)
         {
@@ -371,7 +372,7 @@ public sealed class AudioMixer
         if (!Enum.IsDefined(layout)) throw new ArgumentOutOfRangeException(nameof(layout));
         if (samples.Length % (int)layout != 0) throw new ArgumentException("Invalid interleaved audio buffer.");
         Retire();
-        Publish();
+        Publish(layout);
         lock (Gate)
         {
             while (samples.Length > 0)
@@ -400,7 +401,7 @@ public sealed class AudioMixer
         int stride = (int)layout;
         Span<float> send = stackalloc float[samples.Length / stride];
         send.Clear();
-        Span<float> bed = stackalloc float[8];
+        Span<float> bed = stackalloc float[(int)SpeakerLayout.Surround714];
         bool active = _room?.Active == true;
         for (int v = _voices.Count - 1; v >= 0; v--)
         {
@@ -415,7 +416,10 @@ public sealed class AudioMixer
             int frames = voice.SectionEnd;
             float leftGain = parameters.Left, rightGain = parameters.Right;
             float gain = parameters.Spatial ? MathF.Sqrt(leftGain * leftGain + rightGain * rightGain) : leftGain;
-            var pair = parameters.Spatial && stride > 2 ? SpeakerPair.Surround(layout, parameters.Azimuth, gain) :
+            float bedGain = gain;
+            bool elevated = parameters.Spatial && layout == SpeakerLayout.Surround714 && parameters.Elevation > 0;
+            var heights = elevated ? SpeakerPair.Heights(parameters.Azimuth, parameters.Elevation, ref bedGain) : default;
+            var pair = parameters.Spatial && stride > 2 ? SpeakerPair.Surround(layout, parameters.Azimuth, bedGain) :
                 new SpeakerPair(0, 1, leftGain, rightGain);
             var binaural = stride == 2 && parameters.Spatial ? voice.Binaural : null;
             if (binaural != null) binaural.Aim(_hrtf!, parameters.Azimuth, parameters.Elevation);
@@ -491,6 +495,11 @@ public sealed class AudioMixer
                 {
                     samples[i + pair.A] += left * pair.GainA;
                     samples[i + pair.B] += rightSample * pair.GainB;
+                    if (elevated)
+                    {
+                        var top = samples.Slice(i + 8, 4);
+                        (new Vector4(top) + heights * dry).CopyTo(top);
+                    }
                 }
                 if (bass > 0)
                 {
