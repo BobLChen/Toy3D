@@ -310,6 +310,7 @@ internal static class SceneRenderingCases
         var editor = Draw("rest");
         engine.Add(new SceneSimulation(world, assets));
         engine.Start();
+        cloth.SelfDistance = 0.025f;
         var pinned = cloth.Positions[0];
         var before = Draw("hanging");
         int initialMismatch = 0;

@@ -10,7 +10,7 @@ public enum ClothPins { Top, Corners, Left, Free }
 
 /// <summary>World-space cloth on a local XY grid. XPBD distance constraints and one-way PhysX contacts.</summary>
 [EngineType("Cloth")]
-public sealed class Cloth : ScriptComponent
+public sealed partial class Cloth : ScriptComponent
 {
     [EngineProperty(Minimum = 2, Maximum = 48)] public int Columns { get; set; } = 16;
     [EngineProperty(Minimum = 2, Maximum = 48)] public int Rows { get; set; } = 12;
@@ -24,6 +24,7 @@ public sealed class Cloth : ScriptComponent
     [EngineProperty(Minimum = 0, Maximum = 10)] public float GravityScale { get; set; } = 1;
     [EngineProperty(Minimum = 0, Maximum = 1)] public float CollisionRadius { get; set; } = 0.02f;
     [EngineProperty] public int CollisionLayers { get; set; } = -1;
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.002)] public float SelfDistance { get; set; }
 
     private readonly record struct Link(int A, int B, float Length, bool Bend);
     private readonly List<Link> _links = [];
@@ -46,7 +47,8 @@ public sealed class Cloth : ScriptComponent
         if (Columns is < 2 or > 48 || Rows is < 2 or > 48 || !Enum.IsDefined(Pins) ||
             Iterations is < 1 or > 16 || Damping is not (>= 0 and <= 1) || Compliance is not (>= 0 and <= 1) ||
             BendCompliance is not (>= 0 and <= 1) || CollisionRadius is not (>= 0 and <= 1) ||
-            Gust is not (>= 0 and <= 1) || GravityScale is not (>= 0 and <= 10) || !(Wind.LengthSquared() <= 1e8f))
+            SelfDistance is not (>= 0 and <= 1) || Gust is not (>= 0 and <= 1) ||
+            GravityScale is not (>= 0 and <= 10) || !(Wind.LengthSquared() <= 1e8f))
             throw new InvalidDataException("Invalid cloth dimensions, constraints or forces.");
     }
 
@@ -97,6 +99,9 @@ public sealed class Cloth : ScriptComponent
             _indices[it++] = (uint)i;
         }
         _lambda = new float[_links.Count];
+        _spacing = Math.Min(Vector3.Distance(_positions[0], _positions[1]),
+            Vector3.Distance(_positions[0], _positions[_width]));
+        ClearContacts();
         _dirty = true;
         Upload();
 
@@ -149,6 +154,9 @@ public sealed class Cloth : ScriptComponent
             if (!_pinned[link.A]) _positions[link.A] -= correction;
             if (!_pinned[link.B]) _positions[link.B] += correction;
         }
+        SelfContacts = SelfCandidates = 0;
+        if (SelfDistance > 0 && _spacing > 1e-6f) SeparateLayers();
+        else if (_grid != null) ClearContacts();
         if (CollisionRadius > 0 && CollisionLayers != 0 && Node.Scene.Physics.Loaded) Collide();
         _dirty = true;
     }
@@ -205,6 +213,8 @@ public sealed class Cloth : ScriptComponent
         _pinned = [];
         _indices = [];
         _lambda = [];
+        _spacing = 0;
+        ClearContacts();
         _links.Clear();
     }
 }

@@ -35,6 +35,9 @@ static Collider Floor(SceneWorld world)
     return floor;
 }
 
+Measure("Cloth folded layers, spatial queries and stability", FabricContactCases.Run);
+if (args is ["--fabric"]) return;
+
 Measure("PhysX free fall, contacts, resting and raycasts", () =>
 {
     using var world = new SceneWorld();

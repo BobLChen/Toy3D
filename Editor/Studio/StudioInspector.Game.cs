@@ -207,6 +207,8 @@ internal sealed partial class StudioInspector
             if (scene.Streaming.Count > 0)
                 info.Text += $"\n{scene.Streaming.Loaded} / {scene.Streaming.Count} cells    ·    {scene.Streaming.Pending} pending";
             if (cell != null) info.Text += $"\n{cell.State}    ·    {cell.Error ?? cell.Instance?.Name ?? "Streaming cell"}";
+            if (node?.Get<Cloth>() is { SelfDistance: > 0 } cloth)
+                info.Text += $"\nCloth    ·    {cloth.SelfContacts} contacts    ·    {cloth.SelfCandidates} tests";
             if (node?.Get<TwoBoneIK>() is { GroundFoot: true } foot)
                 info.Text += foot.PlantedOn is { IsAlive: true } floor
                     ? $"\nFoot on {floor.Node.Name}    ·    {foot.ContactPoint.Y:F3} m"
