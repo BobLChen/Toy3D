@@ -28,6 +28,8 @@ internal sealed partial class StudioSession : IAsyncDisposable
     public ProjectPaths? Project => _builder?.Paths;
     public AssetManager Assets { get; }
     public SceneFrame Frame { get; }
+    public Guid TimelineId { get; set; }
+    public double TimelineCursor { get; set; }
     public FrameHistory Profile { get; } = new();
     public string? FileName { get; private set; }
     public string Name => FileName == null ? "Untitled" : Path.GetFileNameWithoutExtension(FileName);

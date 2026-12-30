@@ -8,6 +8,8 @@ using static Tests;
 
 using var temp = new TestDirectory();
 
+Measure("Timeline editing, camera, light, looping and restore", TimelineCases.Run);
+
 Measure("Hierarchy and components", () =>
 {
     using var scene = new SceneWorld();

@@ -1,0 +1,118 @@
+using System.Numerics;
+using Toy3D.Core;
+using Toy3D.Scenes;
+using static Tests;
+
+internal static class TimelineCases
+{
+    public static void Run()
+    {
+        using var scene = new SceneWorld();
+        var director = scene.Add<Timeline>(scene.Create("Sweep"));
+        director.Duration = 2;
+        var target = scene.Create("Dolly");
+        var camera = scene.Settings.MainCamera = scene.Add<Camera>(target);
+        var light = scene.Add<LocalLight>(scene.Create("Key light"));
+        var sun = scene.Add<DirectionalLight>(scene.Create("Sun"));
+        var tracks = new[] { target, light.Node, sun.Node }.Select(n =>
+        {
+            var track = scene.Add<TimelineTrack>(n);
+            track.Director = director.Node;
+            track.Curve = TimelineCurve.Linear;
+            return track;
+        }).ToArray();
+        var lens = tracks[0];
+        for (int i = 10; i >= 0; i--)
+        {
+            target.Transform.Position = new(i, 2 * i, -i);
+            target.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, i * 0.1f);
+            target.Transform.Scale = new(1 + i);
+            camera.FieldOfViewDegrees = 10 + i;
+            light.Intensity = 5 * i;
+            sun.Intensity = i;
+            light.Color = new(i, 0, 1);
+            foreach (var track in tracks) track.Capture(i / 5.0);
+        }
+        Check(tracks.All(t => t.Times.Length == 11 && t.Times[0] == 0 && t.Times[^1] == 2));
+        lens.Capture(0);
+        Check(lens.Times.Length == 11);
+        lens.Move(1, 0.55);
+        Check(lens.Times[1] == 0.4 && lens.Times[2] == 0.55);
+        Reject<InvalidOperationException>(() => lens.Move(2, 0.6));
+        Reject<InvalidDataException>(() => lens.Move(2, double.NaN));
+        Reject<InvalidDataException>(() => lens.Capture(2.1));
+        Reject<ArgumentOutOfRangeException>(() => lens.RemoveAt(-1));
+        lens.Move(2, 0.2);
+        lens.RemoveAt(0);
+        Check(lens.Times[0] == 0.2 && lens.Times.Length == 10);
+        target.Transform.Scale = new(-1, 1, 1);
+        Reject<InvalidDataException>(() => lens.Capture(0));
+        target.Transform.Scale = new(1);
+        lens.Capture(0);
+        director.Duration = 1.99;
+        Reject<InvalidDataException>(() => scene.Serialize());
+        director.Duration = 2;
+        using var engine = new EngineHost();
+        engine.Add(new SceneSimulation(scene));
+        int finished = 0;
+        director.Finished += () => finished++;
+        engine.Start();
+        Check(director.Playing && director.Time == 0);
+        for (int i = 0; i <= 200; i++)
+        {
+            double time = i * 0.01;
+            float x = (float)time * 5;
+            director.Seek(time);
+            Check(Math.Abs(target.Transform.Position.X - x) < 1e-5f && Math.Abs(target.Transform.Scale.Z - (1 + x)) < 1e-5f);
+            Check(Math.Abs(camera.FieldOfViewDegrees - (10 + x)) < 1e-5f);
+            Check(Math.Abs(light.Intensity - x * 5) < 1e-5f && Math.Abs(sun.Intensity - x) < 1e-5f);
+            Check(Math.Abs(light.Color.X - x) < 1e-5f);
+            Check(Quaternion.Dot(Quaternion.CreateFromAxisAngle(Vector3.UnitY, x * 0.1f), target.Transform.Rotation) > 0.99999f);
+        }
+        lens.Curve = TimelineCurve.Hold;
+        director.Seek(0.15);
+        Check(target.Transform.Position.X == 0);
+        lens.Curve = TimelineCurve.Smooth;
+        director.Seek(0.05);
+        Check(Math.Abs(target.Transform.Position.X - 0.15625f) < 1e-6);
+        lens.AnimateLens = false;
+        lens.AnimatePose = false;
+        camera.FieldOfViewDegrees = 42;
+        director.Seek(1);
+        Check(camera.FieldOfViewDegrees == 42 && Math.Abs(target.Transform.Position.X - 0.15625f) < 1e-6);
+        lens.AnimateLens = lens.AnimatePose = true;
+        director.Seek(double.MaxValue);
+        Check(director.Time == 2 && camera.FieldOfViewDegrees == 20);
+        Reject<ArgumentOutOfRangeException>(() => director.Seek(double.NaN));
+        director.Play();
+        engine.Tick(0.25);
+        director.Pause();
+        engine.Tick(1.0);
+        Check(director.Time == 0.25 && !director.Playing && finished == 0);
+        using var restored = SceneWorld.Deserialize(scene.Serialize());
+        using var replay = new EngineHost();
+        replay.Add(new SceneSimulation(restored));
+        replay.Start();
+        replay.Tick(0.1);
+        var loaded = restored.Find<Timeline>(director.Id)!;
+        Check(loaded.State == TimelineState.Paused && loaded.Time == 0.25 && loaded.Tracks().Length == 3);
+        director.Play();
+        director.Speed = 4;
+        engine.Tick(0.5);
+        engine.Tick(0.1);
+        Check(director.State == TimelineState.Finished && finished == 1);
+        director.Loop = true;
+        director.Play();
+        engine.Tick(2.75);
+        Check(director.Time == 1 && target.Transform.Position.X == 5 && finished == 1);
+        scene.Delete(target);
+        engine.Tick(0.01);
+        Check(director.Tracks().Length == 2 && scene.Settings.MainCamera == null);
+        scene.Remove(director);
+        Check(tracks[1].Director == null && tracks[2].Director == null);
+        restored.Delete(loaded.Node);
+        Check(restored.Find<TimelineTrack>(lens.Id)!.Director == null);
+        using var roundTrip = SceneWorld.Deserialize(restored.Serialize());
+        Check(roundTrip.Nodes.Count == 3);
+    }
+}

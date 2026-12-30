@@ -19,11 +19,13 @@ public abstract class Panel(Workspace workspace) : Tool
 public sealed class HierarchyPanel(Workspace workspace) : Panel(workspace);
 public sealed class InspectorPanel(Workspace workspace) : Panel(workspace);
 public sealed class ProjectPanel(Workspace workspace) : Panel(workspace);
+public sealed class TimelinePanel(Workspace workspace) : Panel(workspace);
 public sealed class ProfilerPanel(Workspace workspace) : Panel(workspace);
 public sealed class ConsolePanel(Workspace workspace) : Panel(workspace);
 
 internal sealed class WorkspaceFactory(Workspace workspace) : Factory
 {
+    internal TimelinePanel? Timeline { get; private set; }
     internal ProfilerPanel? Profiler { get; private set; }
     internal ConsolePanel Console { get; private set; } = null!;
 
@@ -47,9 +49,12 @@ internal sealed class WorkspaceFactory(Workspace workspace) : Factory
             Pane(new ProjectPanel(workspace), "Project", Alignment.Left, 0.465));
         viewport.Proportion = 0.765;
         var bottom = Pane(Console, "Console", Alignment.Bottom, 0.235);
+        Timeline = null;
         Profiler = null;
         if (workspace.Studio != null)
         {
+            Timeline = new(workspace) { Id = "Timeline", Title = "Timeline", CanClose = false, CanPin = false };
+            bottom.VisibleDockables!.Add(Timeline);
             Profiler = new(workspace) { Id = "Profiler", Title = "Profiler", CanClose = false, CanPin = false };
             bottom.VisibleDockables!.Add(Profiler);
         }

@@ -21,6 +21,12 @@ internal static class Icons
             },
         };
 
+        resources["Glyph.Keyframe"] = StreamGeometry.Parse("M12 3L21 12L12 21L3 12Z M12 8V16 M8 12H16");
+        resources["Glyph.PlayTimeline"] = StreamGeometry.Parse("M6 4L20 12L6 20Z");
+        resources["Glyph.PauseTimeline"] = StreamGeometry.Parse("M8 5V19 M16 5V19");
+        resources["Glyph.StopTimeline"] = StreamGeometry.Parse("M5 5H19V19H5Z");
+        resources["Glyph.PreviousKey"] = StreamGeometry.Parse("M5 5V19 M19 5L10 12L19 19");
+        resources["Glyph.NextKey"] = StreamGeometry.Parse("M19 5V19 M5 5L14 12L5 19");
         resources["Glyph.Hierarchy"] = StreamGeometry.Parse("M12 3L2 8L12 13L22 8Z M2 12L12 17L22 12 M2 16L12 21L22 16");
         resources["Glyph.Project"] = StreamGeometry.Parse("M2 7V5Q2 4 3 4H9L12 7H20Q22 7 22 9V18Q22 20 20 20H4Q2 20 2 18Z M2 10H22");
         resources["Glyph.Console"] = StreamGeometry.Parse("M4 4H20Q22 4 22 6V18Q22 20 20 20H4Q2 20 2 18V6Q2 4 4 4Z M6 9L9 12L6 15 M12 15H17");

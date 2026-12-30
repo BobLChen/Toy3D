@@ -1,0 +1,312 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Toy3D.Scenes;
+using static Toy3D.Editor.Theme.Palette;
+using static Toy3D.Editor.Views.EditorUI;
+using static Toy3D.Editor.Studio.StudioUI;
+
+namespace Toy3D.Editor.Studio;
+
+internal sealed class StudioTimeline : StudioPanel
+{
+    private double _scroll;
+
+    protected override Control CreateGUI()
+    {
+        var studio = Studio;
+        var host = Scene;
+        var world = studio.World;
+        bool editing = !studio.Document.Playing;
+        var timelines = world.Nodes.Select(n => n.Get<Timeline>()).OfType<Timeline>().ToArray();
+        var sequence = timelines.FirstOrDefault(t => t.Id == studio.TimelineId) ?? timelines.FirstOrDefault();
+        void Create() => studio.Edit(scene =>
+        {
+            var node = scene.Create($"Timeline {timelines.Length + 1}");
+            studio.TimelineId = scene.Add<Timeline>(node).Id;
+            studio.TimelineCursor = 0;
+            studio.Document.Select([node.Id]);
+        });
+        if (sequence == null)
+        {
+            var create = ActionButton("Create timeline", Create, "Plus", primary: true);
+            create.Tag = "Create timeline";
+            create.IsEnabled = editing;
+            create.HorizontalAlignment = HorizontalAlignment.Center;
+            return new StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                Spacing = 9, Children = { Note("Record transforms, camera lenses and lighting across the scene."), create },
+            };
+        }
+
+        studio.TimelineId = sequence.Id;
+        studio.TimelineCursor = editing ? Math.Min(studio.TimelineCursor, sequence.Duration) : sequence.Time;
+        var tracks = sequence.Tracks();
+        var keys = tracks.SelectMany(t => t.Times).Distinct().Order().ToArray();
+        var selected = studio.Document.Selected.ToArray();
+        var lanes = new List<Lane>();
+        var picker = Choice(timelines.Select(t => t.Node.Name).ToArray(), Array.IndexOf(timelines, sequence), i =>
+        {
+            studio.TimelineId = timelines[i].Id;
+            studio.TimelineCursor = 0;
+            studio.Select(timelines[i].Node.Id);
+        });
+        picker.Width = 132;
+        var add = IconButton("Plus", "Create timeline", Create);
+        add.IsEnabled = editing;
+        var settings = IconButton("Inspector", "Select timeline settings", () => studio.Select(sequence.Node.Id));
+        var clock = new TextBox
+        {
+            Width = 68, MinWidth = 0, FontFamily = CodeFont, Foreground = Highlight, Classes = { "search" },
+            Padding = new(6, 0), Tag = "Timeline time", TextAlignment = TextAlignment.Center,
+            [ToolTip.TipProperty] = "Playhead time in seconds. Press Enter to seek.",
+        };
+        var length = Label($"/ {sequence.Duration:0.##} s");
+        length.Foreground = Muted;
+        length.VerticalAlignment = VerticalAlignment.Center;
+        var play = IconButton("PlayTimeline", "Preview or pause the timeline", () => studio.Guard(() =>
+        {
+            if (editing) host.TogglePreview();
+            if (studio.Document.Playing && studio.World.Find<Timeline>(sequence.Id) is { } current)
+            {
+                if (!editing && !host.Paused && current.Playing) host.TogglePause();
+                else
+                {
+                    current.Seek(studio.TimelineCursor);
+                    current.Play();
+                    if (host.Paused) host.TogglePause();
+                }
+            }
+        }));
+        play.Tag = "Preview timeline";
+        var stop = IconButton("StopTimeline", "Stop preview and return to editing", () =>
+        {
+            if (host.Playing) host.TogglePreview();
+        });
+        stop.Tag = "Stop timeline";
+        stop.IsEnabled = !editing;
+        var key = ActionButton("Key selection", () => studio.Edit(scene =>
+        {
+            foreach (var node in selected)
+            {
+                var track = node.Get<TimelineTrack>() ?? scene.Add<TimelineTrack>(node);
+                if (track.Director != null && track.Director != sequence.Node)
+                    throw new InvalidOperationException($"{node.Name} already belongs to another timeline.");
+                track.Director = sequence.Node;
+                track.Capture(studio.TimelineCursor);
+            }
+        }), "Keyframe", true);
+        key.Tag = "Key selection";
+        key.IsEnabled = editing && selected.Length > 0;
+        var remove = IconButton("Minus", "Delete selected keys at playhead", () => studio.Edit(_ =>
+        {
+            foreach (var track in tracks)
+                if (selected.Contains(track.Node) && Array.IndexOf(track.Times, studio.TimelineCursor) is var index && index >= 0)
+                    track.RemoveAt(index);
+        }));
+        remove.Tag = "Delete key";
+        var previous = IconButton("PreviousKey", "Previous key", () =>
+            Seek(keys.LastOrDefault(t => t < studio.TimelineCursor, 0)));
+        var next = IconButton("NextKey", "Next key", () =>
+            Seek(keys.FirstOrDefault(t => t > studio.TimelineCursor, sequence.Duration)));
+        var bar = new Grid
+        {
+            ColumnDefinitions = new("Auto,*,Auto"), Margin = new(8, 0, 6, 0),
+            Children =
+            {
+                Row(2, picker, add, settings),
+                Row(3, previous, play, stop, next, clock, length),
+                Row(4, key, remove),
+            },
+        };
+        Grid.SetColumn(bar.Children[1], 1);
+        Grid.SetColumn(bar.Children[2], 2);
+        bar.Children[1].HorizontalAlignment = HorizontalAlignment.Center;
+        var list = new StackPanel();
+        var header = Label($"{tracks.Length} TRACKS", "label");
+        header.Margin = new(12, 0, 0, 0);
+        header.Foreground = Muted;
+        header.VerticalAlignment = VerticalAlignment.Center;
+        list.Children.Add(Line(header, null, Muted, false));
+        foreach (var track in tracks)
+        {
+            bool chosen = selected.Contains(track.Node);
+            bool camera = track.Node.Get<Camera>() != null;
+            bool light = track.Node.Get<LocalLight>() != null || track.Node.Get<DirectionalLight>() != null;
+            var tint = !track.Enabled ? Muted : camera ? Green : light ? Amber : Highlight;
+            var title = Label(track.Node.Name);
+            title.MaxWidth = 122;
+            title.TextTrimming = TextTrimming.CharacterEllipsis;
+            title.Foreground = chosen ? Text : Secondary;
+            var button = new Button
+            {
+                Classes = { "flat" }, Padding = new(10, 0), HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left, MinHeight = 0, Height = 22, Background = chosen ? Selected : Header,
+                Content = Row(7, SmallIcon(camera ? "Camera" : light ? "Bolt" : "Move", tint), title),
+                [ToolTip.TipProperty] = $"{track.Node.Name}   ·   {track.Curve}   ·   {track.Times.Length} keys",
+            };
+            button.Click += (_, _) => studio.Select(track.Node.Id);
+            list.Children.Add(Line(button, track, tint, chosen));
+        }
+        if (tracks.Length == 0)
+            list.Children.Add(new Border { Margin = new(12, 15), Child = Note("Select scene objects, set the playhead, then click Key selection.") });
+        var scroll = new ScrollViewer { [Grid.RowProperty] = 1, Content = list, Background = Inset };
+        scroll.ScrollChanged += (_, _) => _scroll = scroll.Offset.Y;
+        var root = new Grid { RowDefinitions = new("31,*"), Children = { bar, scroll } };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
+        timer.Tick += (_, _) =>
+        {
+            if (studio.World != world || !sequence.IsAlive) return;
+            studio.TimelineCursor = sequence.Time;
+            Refresh();
+        };
+        root.AttachedToVisualTree += (_, _) =>
+        {
+            if (!editing) timer.Start();
+            scroll.Offset = new(0, _scroll);
+        };
+        root.DetachedFromVisualTree += (_, _) => timer.Stop();
+        root.SizeChanged += (_, _) =>
+        {
+            double width = root.Bounds.Width;
+            length.IsVisible = width >= 635;
+            previous.IsVisible = next.IsVisible = width >= 568;
+            settings.IsVisible = add.IsVisible = width >= 500;
+            picker.Width = width < 440 ? 92 : 132;
+        };
+        clock.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter) return;
+            if (double.TryParse(clock.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var time) && double.IsFinite(time))
+                Seek(time);
+            clock.Text = Format();
+            e.Handled = true;
+        };
+        clock.LostFocus += (_, _) => clock.Text = Format();
+        Refresh();
+        return root;
+
+        string Format() => studio.TimelineCursor.ToString("0.000", CultureInfo.InvariantCulture);
+
+        void Refresh()
+        {
+            if (!clock.IsFocused) clock.Text = Format();
+            string icon = !editing && !host.Paused && sequence.Playing ? "PauseTimeline" : "PlayTimeline";
+            if (play.Content is Views.Glyph glyph) glyph.Kind = icon;
+            remove.IsEnabled = editing && tracks.Any(t => selected.Contains(t.Node) && Array.IndexOf(t.Times, studio.TimelineCursor) >= 0);
+            foreach (var lane in lanes)
+            {
+                if (lane.CursorTime == studio.TimelineCursor) continue;
+                lane.CursorTime = studio.TimelineCursor;
+                lane.InvalidateVisual();
+            }
+        }
+
+        void Seek(double time)
+        {
+            studio.TimelineCursor = Math.Clamp(time, 0, sequence.Duration);
+            if (!editing)
+            {
+                if (!host.Paused) host.TogglePause();
+                sequence.Seek(studio.TimelineCursor);
+                studio.Redraw();
+            }
+            Refresh();
+        }
+
+        Grid Line(Control title, TimelineTrack? track, IBrush color, bool selectedRow)
+        {
+            var lane = new Lane(track, sequence.Duration, color, selectedRow)
+            {
+                [Grid.ColumnProperty] = 1, ClipToBounds = true, Height = track == null ? 20 : 22,
+            };
+            lane.Tag = track == null ? "Timeline ruler" : track.Node.Id;
+            lanes.Add(lane);
+            int drag = -1;
+            Point start = default;
+            bool moving = false;
+            lane.PointerPressed += (_, e) =>
+            {
+                if (!e.GetCurrentPoint(lane).Properties.IsLeftButtonPressed) return;
+                start = e.GetPosition(lane);
+                moving = false;
+                drag = track == null ? -1 : Array.FindIndex(track.Times, t => Math.Abs(lane.X(t) - start.X) <= 6);
+                Seek(drag < 0 ? lane.At(start.X) : track!.Times[drag]);
+                e.Pointer.Capture(lane);
+                e.Handled = true;
+            };
+            lane.PointerMoved += (_, e) =>
+            {
+                if (e.Pointer.Captured != lane) return;
+                double x = e.GetPosition(lane).X;
+                if (!moving && Math.Abs(x - start.X) < 3) return;
+                moving = true;
+                Seek(lane.At(x));
+            };
+            lane.PointerReleased += (_, e) =>
+            {
+                if (e.Pointer.Captured != lane) return;
+                e.Pointer.Capture(null);
+                if (track == null) return;
+                if (drag >= 0 && editing && moving)
+                    studio.Edit(_ => track.Move(drag, studio.TimelineCursor));
+                if (drag >= 0 && !selectedRow) studio.Select(track.Node.Id);
+                e.Handled = true;
+            };
+            return new Grid
+            {
+                ColumnDefinitions = new("164,*"), Margin = new(0, 0, 0, 1),
+                Background = selectedRow ? Raised : Surface, Children = { title, lane },
+            };
+        }
+    }
+
+    private sealed class Lane(TimelineTrack? track, double duration, IBrush color, bool selected) : Control
+    {
+        public double CursorTime = double.NaN;
+        private static readonly Pen Tick = new(Rule), Marker = new(Red, 1.35);
+        private double WidthAvailable => Math.Max(1, Bounds.Width - 28);
+        public double X(double time) => 14 + time / duration * WidthAvailable;
+        public double At(double x) => Math.Clamp(Math.Round((x - 14) / WidthAvailable * duration * 30) / 30, 0, duration);
+
+        public override void Render(DrawingContext context)
+        {
+            double h = Bounds.Height, mid = h * 0.5;
+            context.FillRectangle(track == null ? Header : selected ? Raised : Inset, new Rect(Bounds.Size));
+            double desired = duration / Math.Clamp((int)WidthAvailable / 66, 2, 20);
+            double unit = Math.Pow(10, Math.Floor(Math.Log10(desired)));
+            double step = unit * ((desired / unit) switch { <= 1 => 1, <= 2 => 2, <= 5 => 5, _ => 10 });
+            for (int i = 0; i * step <= duration * 5 + 1e-9; i++)
+            {
+                double t = step * i / 5, x = X(t);
+                if (track == null && i % 5 == 0)
+                {
+                    var label = new FormattedText(t.ToString("0.####", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture,
+                        FlowDirection.LeftToRight, new Typeface(CodeFont), 11, Muted);
+                    context.DrawText(label, new(Math.Clamp(x - label.Width / 2, 0, Math.Max(0, Bounds.Width - label.Width)), 1));
+                }
+                if (i % 5 == 0 || track == null)
+                    context.DrawLine(Tick, new(x, track == null ? h - 6 : 0), new(x, h));
+            }
+            if (track is { Times.Length: > 0 })
+            {
+                var times = track.Times;
+                using (context.PushOpacity(0.16))
+                    context.FillRectangle(color, new Rect(X(times[0]), 4, X(times[^1]) - X(times[0]), h - 8), 3);
+                foreach (double time in times)
+                {
+                    using var transform = context.PushTransform(Matrix.CreateRotation(Math.PI / 4) * Matrix.CreateTranslation(X(time), mid));
+                    context.FillRectangle(time == CursorTime ? Text : color, new Rect(-3.8, -3.8, 7.6, 7.6), 1);
+                }
+            }
+            double cursor = X(CursorTime);
+            context.DrawLine(Marker, new(cursor, 0), new(cursor, h));
+            if (track == null) context.FillRectangle(Red, new Rect(cursor - 4, 0, 8, 5), 1);
+        }
+    }
+}

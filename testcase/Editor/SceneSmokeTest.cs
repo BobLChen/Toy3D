@@ -201,6 +201,8 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(studio.World.Settings.CompatibleSaves.Length == versions + 1, "Select compatible save");
         studio.Undo();
         Check(original.SequenceEqual(studio.World.Serialize()), "Undo save compatibility edit");
+        await VerifyTimeline(studio);
+        Check(original.SequenceEqual(studio.World.Serialize()), "Undo timeline changes");
         var arm = studio.World.Nodes.First(n => n.Get<AnimationPlayer>() is { BlendClips.Length: > 0 }).Id;
         studio.Select(arm);
         await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
@@ -257,6 +259,87 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         await Frame(host.Frames);
         Check(!play.Audio.Active && !play.Physics.Loaded && original.SequenceEqual(studio.World.Serialize()), "Isolated preview");
         Check(host.Error == null && host.Messages.All(m => m.Level != LogLevel.Error), "Game editor log");
+    }
+
+    private async Task VerifyTimeline(StudioSession studio)
+    {
+        host.DockFactory.SetActiveDockable(host.DockFactory.Timeline!);
+        async Task Refresh()
+        {
+            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+            window.UpdateLayout();
+        }
+        StudioTimeline Panel() => window.GetVisualDescendants().OfType<StudioTimeline>().Single();
+        void Click(string tag)
+        {
+            var button = Panel().GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == tag);
+            Check(button.IsEnabled, tag);
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        void Seek(string value)
+        {
+            var time = Panel().GetVisualDescendants().OfType<TextBox>().Single(b => b.Tag as string == "Timeline time");
+            time.Text = value;
+            time.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        }
+        await Refresh();
+        Click("Create timeline");
+        var camera = studio.World.Settings.MainCamera!.Node;
+        var lamp = studio.World.Nodes.First(n => n.Get<LocalLight>() != null);
+        var robot = studio.World.Nodes.First(n => n.Get<CharacterMotor>() != null);
+        studio.Document.Select([camera.Id, lamp.Id, robot.Id]);
+        studio.Refresh();
+        await Refresh();
+        Click("Key selection");
+        var originalPosition = camera.Transform.Position;
+        var cameraId = camera.Id;
+        for (int i = 1; i <= 4; i++)
+        {
+            studio.Edit(_ =>
+            {
+                camera.Transform.Position = originalPosition + new Vector3(2 * i, 0, 0);
+                lamp.Get<LocalLight>()!.Intensity = 8 + 3 * i;
+            });
+            await Refresh();
+            Seek(i.ToString());
+            Click("Key selection");
+        }
+        await Refresh();
+        var track = camera.Get<TimelineTrack>()!;
+        Check(track.Times.SequenceEqual([0, 1, 2, 3, 4]), "Record camera keyframes");
+        var lane = Panel().GetVisualDescendants().OfType<Control>().Single(c => c.Tag is Guid id && id == cameraId);
+        double X(double t) => 14 + (lane.Bounds.Width - 28) * t / 5;
+        Drag(lane, new(X(3), 12), new(X(3.5), 12));
+        Check(track.Times[3] == 3.5, "Retime a key by dragging");
+        await Refresh();
+        Click("Delete key");
+        Check(track.Times.Length == 4, "Delete key");
+        studio.Undo();
+        await Refresh();
+        Seek("1.5");
+        Click("Preview timeline");
+        await Refresh();
+        Seek("1.5");
+        await Frame(host.Frames);
+        Check(host.Paused && studio.Document.Playing &&
+            Math.Abs(studio.World.Find<GameObject>(cameraId)!.Transform.Position.X - originalPosition.X - 3) < 1e-5,
+            "Scrub a camera track in isolated preview");
+        if (Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } directory)
+        {
+            var panel = Panel();
+            var size = new PixelSize((int)panel.Bounds.Width, (int)panel.Bounds.Height);
+            using var image = new Avalonia.Media.Imaging.RenderTargetBitmap(size);
+            image.Render(panel);
+            using var stream = new FileStream(Path.Combine(directory, "Timeline.png"), FileMode.CreateNew, FileAccess.Write);
+            image.Save(stream, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        }
+        Click("Stop timeline");
+        Check(!studio.Document.Playing && studio.World.Find<GameObject>(cameraId)!.Transform.Position.X == originalPosition.X + 8,
+            "Return to original edit pose");
+        for (int i = 0; i < 11; i++) studio.Undo();
+        Check(studio.World.Nodes.All(n => n.Get<Timeline>() == null && n.Get<TimelineTrack>() == null), "Timeline cleanup");
+        Console.WriteLine("[Timeline] Record, retime, delete, undo, preview and scrub");
+        await Refresh();
     }
 
     private async Task VerifyProfile(StudioSession studio)

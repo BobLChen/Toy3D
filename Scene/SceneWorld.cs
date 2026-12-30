@@ -29,6 +29,7 @@ public sealed class SceneSchema
         Types.Register<Joint>();
         Types.Register<NetworkTransform>();
         Types.Register<SaveTransfer>();
+        Types.Register<TimelineTrack>();
         Types.Register<SunAndSky>();
         Types.Register<CoastLighting>();
         Types.Register<Ocean>();
@@ -162,6 +163,9 @@ public sealed class SceneWorld : IDisposable
     {
         Require(component);
         if (component is Transform) throw new InvalidOperationException("Every GameObject needs a transform.");
+        if (component is Timeline)
+            foreach (var node in _nodes)
+                if (node.Get<TimelineTrack>() is { } track && track.Director == component.Node) track.Director = null;
         component.Node.Unbind(component);
         Destroy(component);
         if (component is MeshRenderer) ReleaseUnusedPrefabMaterials();
@@ -175,7 +179,7 @@ public sealed class SceneWorld : IDisposable
         {
             foreach (var script in owner.Components)
             {
-                if (script is not ScriptComponent) continue;
+                if (script is not (ScriptComponent or TimelineTrack)) continue;
                 foreach (var field in Schema.Types.Get(script.GetType()).Properties)
                     if (field.ValueType == typeof(GameObject) && field.AllowsNull && !field.ReadOnly &&
                         field.GetValue(script) is GameObject linked && IsDescendant(linked, root)) field.SetValue(script, null);
@@ -412,6 +416,8 @@ public sealed class SceneWorld : IDisposable
             node.Get<AnimationPlayer>()?.ValidateBlend();
             node.Get<LocalLight>()?.Validate();
             node.Get<StreamingCell>()?.Validate();
+            node.Get<Timeline>()?.Validate();
+            node.Get<TimelineTrack>()?.Validate();
             if (node.Get<Camera>() is { } camera && camera.Near >= camera.Far)
                 throw new InvalidDataException("Expected camera near < far.");
             if (node.Get<MeshRenderer>()?.Material is { } material) Require(material);
