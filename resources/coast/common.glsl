@@ -34,6 +34,7 @@ layout(std430, binding = 0) readonly buffer Parameters
     vec4 grading;
     vec4 distortion;
     vec4 fieldParameters;
+    vec4 raySettings;
     uvec4 passes[32];
 } scene;
 
@@ -66,24 +67,31 @@ layout(std430, binding = 3) buffer Commands { uint values[]; } draws;
 layout(std430, binding = 3) readonly buffer Commands { uint values[]; } draws;
 #endif
 layout(std430, binding = 4) readonly buffer Beacon { Point vertices[]; } beacon;
-layout(std430, binding = 5) buffer DepthChain { float z[]; } pyramid;
-layout(std430, binding = 6) buffer Waves { vec4 samples[]; } waves;
-layout(std430, binding = 7) buffer Simulation { vec4 values[]; } simulation;
+// The baseline profile supports reads from these bindings in graphics stages.
+#ifdef COAST_GRAPHICS
+#define COAST_ACCESS readonly
+#else
+#define COAST_ACCESS
+#endif
+layout(std430, binding = 5) COAST_ACCESS buffer DepthChain { float z[]; } pyramid;
+layout(std430, binding = 6) COAST_ACCESS buffer Waves { vec4 samples[]; } waves;
+layout(std430, binding = 7) COAST_ACCESS buffer Simulation { vec4 values[]; } simulation;
 layout(std430, binding = 8) readonly buffer Effects { vec4 values[]; } effects;
-layout(std430, binding = 9) buffer Metering { float values[]; } metering;
+layout(std430, binding = 9) COAST_ACCESS buffer Metering { float values[]; } metering;
 layout(binding = 10) uniform sampler2D colorMap;
 layout(binding = 11) uniform sampler2D normalMap;
 layout(binding = 12) uniform sampler2D depthMap;
 layout(binding = 13) uniform sampler2D motionMap;
 layout(binding = 14) uniform sampler2D shadows;
-layout(binding = 15, rgba16f) uniform image2D directColor;
-layout(binding = 16, rgba16f) uniform image2D surfaceColor;
-layout(binding = 17, rgba16f) uniform image2D historyA;
-layout(binding = 18, rgba16f) uniform image2D historyB;
-layout(binding = 19, rg32f) uniform image2D moments;
-layout(binding = 20, rgba16f) uniform image2D environmentMap;
-layout(binding = 21, rgba16f) uniform image2D waterColor;
-layout(binding = 22, rgba16f) uniform image2D fogColor;
+layout(binding = 15, rgba16f) COAST_ACCESS uniform image2D directColor;
+layout(binding = 16, rgba16f) COAST_ACCESS uniform image2D surfaceColor;
+layout(binding = 17, rgba16f) COAST_ACCESS uniform image2D historyA;
+layout(binding = 18, rgba16f) COAST_ACCESS uniform image2D historyB;
+layout(binding = 19, rg32f) COAST_ACCESS uniform image2D moments;
+layout(binding = 20, rgba16f) COAST_ACCESS uniform image2D environmentMap;
+layout(binding = 21, rgba16f) COAST_ACCESS uniform image2D waterColor;
+layout(binding = 22, rgba16f) COAST_ACCESS uniform image2D fogColor;
+#undef COAST_ACCESS
 
 const float PI = 3.14159265;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);

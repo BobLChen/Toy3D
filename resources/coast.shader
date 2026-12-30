@@ -12,6 +12,7 @@ Shader "Toy3D/Coast"
                 gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
             }
         #else
+            #define COAST_GRAPHICS
             #include "coast/common.glsl"
             #include "coast/geometry.glsl"
             layout(location = 0) out vec4 positionKind;
@@ -37,6 +38,7 @@ Shader "Toy3D/Coast"
         }
         Fragment
         {
+            #define COAST_GRAPHICS
             #include "coast/common.glsl"
         #ifdef OUTPUT
             layout(location = 0) out vec4 outputColor;

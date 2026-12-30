@@ -47,6 +47,8 @@ if (args is ["--atmosphere"] or ["--atmosphere", _])
 if (args is ["--lighting"] or ["--lighting", _])
 {
     Measure("Material and light readback", () => LightingCases.Run(args.Length == 2 ? args[1] : null));
+    Measure("Minimum Vulkan profile", IndirectCases.Baseline);
+    Measure("Indirect light and cascades", () => IndirectCases.Run(args.Length == 2 ? args[1] : null));
     return;
 }
 

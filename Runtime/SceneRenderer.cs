@@ -64,14 +64,20 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         FrameProfiler frames, AllocationStrategy strategy) =>
         new(null, new SharedAdapter(deviceLuid, deviceUuid), frames, strategy);
 
-    internal static SceneRenderer CreateHeadless(FrameProfiler frames, AllocationStrategy strategy) =>
-        new(null, null, frames, strategy);
+    internal static SceneRenderer CreateHeadless(FrameProfiler frames, AllocationStrategy strategy, string? profile = null) =>
+        new(null, null, frames, strategy, profile);
 
-    private SceneRenderer(IVkSurface? surface, SharedAdapter? adapter, FrameProfiler frames, AllocationStrategy strategy)
+    private SceneRenderer(IVkSurface? surface, SharedAdapter? adapter, FrameProfiler frames, AllocationStrategy strategy, string? profile = null)
     {
         _frames = frames;
         var profiles = VulkanProfileConfiguration.LoadForScene(VulkanFeature.DynamicRendering, VulkanFeature.Synchronization2,
             VulkanFeature.Maintenance5, VulkanFeature.Maintenance6);
+        if (profile != null)
+        {
+            var selected = profiles.Profiles.SingleOrDefault(p => p.Name == profile)
+                ?? throw new ArgumentException("Unknown scene profile.", nameof(profile));
+            profiles = profiles with { Profiles = [selected] };
+        }
         if (surface == null) profiles = profiles.ForOffscreen(shared: adapter != null);
         _context = VulkanContext.Create(surface, adapter, profiles, frames.Profiler);
         _vk = _context.Api;

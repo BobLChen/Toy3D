@@ -35,6 +35,7 @@ internal sealed unsafe partial class VulkanContext : IDisposable
     public Queue PresentQueue { get; private set; }
     public bool SupportsMeshShading { get; }
     public bool SupportsShadingRate { get; }
+    public bool SupportsNgxExtensions { get; private set; }
     public bool SupportsCompute { get; }
     public bool SupportsPathTracing { get; }
     public string DeviceName { get; }

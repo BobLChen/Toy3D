@@ -49,7 +49,7 @@ internal sealed unsafe partial class CoastRenderer
     private (Vector4 Sun, Vector4 Haze, float Altitude, UInt128 Mask, RenderFeature Debug, bool Multiple)? _skyKey;
     private (float Haze, bool Rayleigh, bool Mie)? _scatterKey;
     private (AmbientOcclusion AO, ShadowFilter Shadow, bool GI, bool ScreenGI, bool IBL, bool SSR,
-        float Radius, float SunRadius, float Filter, int Bounces) _lastLight;
+        float Radius, float SunRadius, float Filter, int Bounces, int Samples, float Thickness, bool Denoise) _lastLight;
     private bool? _treeNoise;
     private bool _refreshSky, _dfgReady, _iblReady;
     private float _delta;
@@ -66,7 +66,7 @@ internal sealed unsafe partial class CoastRenderer
         public uint Low, Mid, High, Reserved;
         public uint Debug, Mip, Paths, Passes;
         public Vector4 Streaming, LightParameters, Atmosphere, Precipitation, Absorption, WaveParameters;
-        public Vector4 Emitter, Particles, Simulation, Film, Grading, Distortion, FieldParameters;
+        public Vector4 Emitter, Particles, Simulation, Film, Grading, Distortion, FieldParameters, RaySettings;
     }
 
     public static Extent2D InternalSize(CoastFrame frame, Extent2D display)
@@ -386,6 +386,7 @@ internal sealed unsafe partial class CoastRenderer
         var weather = rainSnow == default ? Weather.Clear : rainSnow.X >= rainSnow.Y ? Weather.Rain : Weather.Snow;
         var lighting = coast.Lighting;
         bool hardware = _context.SupportsPathTracing && coast.Rays;
+        PrepareRayMaterials(frame, hardware);
         var ao = coast.SelectOcclusion(hardware);
         var shadows = coast.SelectShadow(hardware);
         var ocean = coast.Ocean;
@@ -424,8 +425,9 @@ internal sealed unsafe partial class CoastRenderer
         var vp = view * projection;
         var previous = Matrix4x4.CreateTranslation(origin - _previousOrigin) * _previous;
         var lightKey = (ao, shadows, hardware && coast.RayGI, coast.ScreenGI, coast.Ibl, coast.Reflections,
-            lighting.OcclusionRadius, lighting.SunRadius, lighting.FilterRadius, lighting.DiffuseBounces);
-        _reset = lightKey != _lastLight || _cut || _worldChanged || time < _lastTime || coast.Reconstruction != _lastMode ||
+            lighting.OcclusionRadius, lighting.SunRadius, lighting.FilterRadius, lighting.DiffuseBounces,
+            lighting.OcclusionSamples, lighting.ReflectionThickness, lighting.DenoiseIndirect);
+        _reset = _materialsChanged || lightKey != _lastLight || _cut || _worldChanged || time < _lastTime || coast.Reconstruction != _lastMode ||
             world.View != _lastView || weather != _weather || world.DebugFeature != _debug || world.DisabledMask != _disabled;
         var effectKey = (gpu, coast.On(RenderFeature.ComputeParticles), fx?.Spray == true, fx?.SprayCount ?? 0,
             coast.On(RenderFeature.FlowMap), coast.On(RenderFeature.VectorField), fx?.FieldStrength ?? 0, fx?.Wind ?? default);
@@ -485,6 +487,8 @@ internal sealed unsafe partial class CoastRenderer
                 coast.On(RenderFeature.Dissolve) ? fx?.Dissolve ?? 0 : 0),
             Fx = new(gpu && fx?.Spray == true ? 1 : 0, cpu ? 1 : 0, _graph.Features.Smoke ? 1 : 0,
                 fx?.Trails == true && coast.On(RenderFeature.Trail) ? 1 : 0),
+            RaySettings = new(_rayMaterials.Length, Math.Clamp(lighting.OcclusionSamples, 1, 32),
+                Math.Clamp(lighting.ReflectionThickness, 0.01f, 1), lighting.DenoiseIndirect ? 1 : 0),
             Distortion = new((fx?.DistortionSource ?? default) - origin, Math.Clamp(fx?.DistortionRadius ?? 2, 0.01f, 50)),
             FieldParameters = new(Math.Clamp(fx?.FlowSpeed ?? 0.34f, -5, 5), Math.Clamp(fx?.NoiseFrequency ?? 1, 0.05f, 16),
                 hardware && frame.TraceObjects.Exists(item => item.Instance.Dissolve > 0) ? 1 : 0, MathF.Abs(projection.M22)),

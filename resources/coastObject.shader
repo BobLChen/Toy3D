@@ -6,6 +6,7 @@ Shader "Toy3D/CoastObject"
 
         Vertex
         {
+            #define COAST_GRAPHICS
             #include "coast/common.glsl"
             layout(location = 0) in vec3 position;
             layout(location = 1) in vec3 normal;
@@ -58,6 +59,7 @@ Shader "Toy3D/CoastObject"
 
         Fragment
         {
+            #define COAST_GRAPHICS
             #include "coast/common.glsl"
         #if defined(FORWARD) || defined(TRANSPARENT)
             #include "coast/material.glsl"

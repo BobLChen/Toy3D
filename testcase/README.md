@@ -18,7 +18,7 @@
 
 [AtmosphereCases](Rendering/AtmosphereCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --atmosphere` 验证昼夜周期、暂停、天气交叉过渡、大气单次散射独立积分、多次散射稳定性、水平高度雾、均匀云层透射和云雾采样误差。可追加空目录导出画面。
 
-[LightingCases](Rendering/LightingCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --lighting` 核对 GPU 材质参数、网格运动、GGX 响应、天空预积分、滤波半径、光追反弹及镜头外遮挡物。可追加空目录导出调试图。没有硬件支持时跳过光追读回。
+[LightingCases](Rendering/LightingCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --lighting` 核对 GPU 材质参数、网格运动、GGX 响应、天空预积分、滤波半径、光追反弹及镜头外遮挡物。可追加空目录导出调试图。没有硬件支持时跳过光追读回。[IndirectCases](Rendering/IndirectCases.cs) 随此命令验证解析墙角、发光面遮挡、去噪、材质更新和加速结构释放、级联过渡与反射交点。另在最低 Vulkan 配置的独立逻辑设备上核对实际回退。
 
 [TerrainCases](Rendering/TerrainCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --terrain` 检查分区覆盖、粗细接缝、流送取消、导入高度页与损坏回退、植被密度、PVS 和 GPU 调试视图。还会执行 [VegetationCases](Rendering/VegetationCases.cs)，核对远树图集、风动、两套剔除命令、地形切换和远距离网格精度。可追加空目录导出画面。
 

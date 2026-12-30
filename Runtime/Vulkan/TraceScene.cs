@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using BufferRanges;
 using Silk.NET.Vulkan;
 using Silk.NET.Vulkan.Extensions.KHR;
+using Toy3D.Assets;
 using Toy3D.Rendering;
 using VulkanMemory;
 using static Toy3D.Vulkan.VulkanApi;
@@ -22,6 +23,7 @@ internal sealed unsafe class TraceScene : IDisposable
     private readonly List<BufferSlice> _slices = [];
     private readonly List<BufferSlice> _temporary = [];
     private readonly TraceObject[] _objects;
+    private readonly (MeshData Mesh, int Part, Matrix4x4 Model)[] _geometry;
     private readonly uint _scratchAlignment;
     private readonly BufferSlice _instance;
     private AccelerationStructureKHR _blas, _tlas;
@@ -40,7 +42,9 @@ internal sealed unsafe class TraceScene : IDisposable
     {
         _vk = context.Api;
         _device = context.Device;
-        _objects = objects.ToArray();
+        // Coast shades from a separate material buffer. Keep no obsolete texture references on material edits.
+        _objects = generatedTriangles == 0 ? objects.ToArray() : [];
+        _geometry = generatedTriangles == 0 ? [] : objects.Select(o => (o.Mesh, o.Part, o.Instance.Model)).ToArray();
         var mesh = generatedTriangles == 0 ? new TraceGeometry(objects) : null;
         Maps = mesh?.Maps ?? [];
         Triangles = mesh?.Triangles ?? generatedTriangles;
@@ -67,7 +71,8 @@ internal sealed unsafe class TraceScene : IDisposable
             }
             else
             {
-                ulong bytes = checked((ulong)Triangles * 3 * 16);
+                // The two trailing vec4s per instance are shader-only data. They never enter a BLAS range.
+                ulong bytes = checked(((ulong)Triangles * 3 + (ulong)objects.Count * 2) * 16);
                 if (bytes > storageLimit) throw new NotSupportedException("Coast acceleration input exceeds GPU storage range.");
                 Vertices = Allocate(bytes);
             }
@@ -101,6 +106,18 @@ internal sealed unsafe class TraceScene : IDisposable
 
     public bool Matches(List<TraceObject> objects) => CollectionsMarshal.AsSpan(objects).SequenceEqual(_objects);
 
+    public bool MatchesCoastGeometry(List<TraceObject> objects)
+    {
+        if (!Generated || objects.Count != _geometry.Length) return false;
+        for (int i = 0; i < objects.Count; i++)
+        {
+            var a = objects[i];
+            ref readonly var b = ref _geometry[i];
+            if (a.Mesh != b.Mesh || a.Part != b.Part || a.Instance.Model != b.Model) return false;
+        }
+        return true;
+    }
+
     private BufferSlice Allocate(ulong size)
     {
         var slice = _pool.Allocate(size, 256);
@@ -126,7 +143,7 @@ internal sealed unsafe class TraceScene : IDisposable
             SType = StructureType.AccelerationStructureGeometryTrianglesDataKhr,
             VertexFormat = Format.R32G32B32Sfloat, VertexStride = Stride,
             VertexData = new() { DeviceAddress = Address(Vertices) },
-            MaxVertex = (uint)(Vertices.Size / Stride) - 1,
+            MaxVertex = Generated ? checked((uint)Triangles * 3 - 1) : (uint)(Vertices.Size / Stride) - 1,
             IndexType = Generated ? IndexType.NoneKhr : IndexType.Uint32,
             IndexData = new() { DeviceAddress = Generated ? 0 : Address(Indices) + 16 },
         } },

@@ -6,14 +6,18 @@ layout(local_size_x=8,local_size_y=8) in;
 layout(binding=23,std430) readonly buffer Points { vec4 vertices[]; } points;
 layout(binding=24) uniform accelerationStructureEXT landscape;
 
+int materialOffset(int id)
+{
+    return points.vertices.length()-int(scene.raySettings.x)+2*(id-1);
+}
 uint maskFlags()
 {
     return scene.wind.w>0.0 || scene.fieldParameters.z>0.0 ? gl_RayFlagsNoOpaqueEXT : gl_RayFlagsOpaqueEXT;
 }
 bool retain(uint triangle,vec3 point)
 {
-    float threshold=points.vertices[3u*triangle+1u].w;
-    if (threshold<0.0) threshold=scene.wind.w;
+    int id=int(points.vertices[3u*triangle+1u].w);
+    float threshold=id>0 ? points.vertices[materialOffset(id)].w : (id<0 ? scene.wind.w : 0.0);
     return threshold==0.0 || !removed(dissolveMask(point+scene.origin.xyz),threshold);
 }
 
@@ -54,7 +58,17 @@ vec3 bounce(vec3 x,vec3 dir,vec3 light,vec2 seed)
         n=normalize(n);
         if (dot(n,dir)>0.0) n=-n;
         x+=dir*rayQueryGetIntersectionTEXT(query,true)+n*0.018;
-        weight*=unpackUnorm4x8(uint(a.w)).rgb;
+        int id=int(points.vertices[index+1u].w);
+        if (id>0)
+        {
+            int base=materialOffset(id);
+            vec3 albedo=points.vertices[base].rgb;
+            vec4 emission=points.vertices[base+1];
+            radiance+=weight*emission.rgb*albedo;
+            if (any(greaterThan(emission.rgb,vec3(0)))) break;
+            weight*=albedo*(1.0-emission.w);
+        }
+        else weight*=unpackUnorm4x8(uint(a.w)).rgb;
         float direct=max(0.0,dot(light,n));
         if (direct>0.0 && blocked(x,light,156.0)) direct=0.0;
         radiance+=weight*(direct*keyLight()/PI);
@@ -102,13 +116,26 @@ void main()
             if (traceAo || gi)
             {
                 mat3 normals=basis(n);
+                if (traceAo)
+                {
+                    int samples=int(scene.raySettings.y);
+                    int covered=0;
+                    for (int i=0;i<samples;i++)
+                    {
+                        float a=phase+float(i)*2.399963;
+                        float r=(float(i)+0.5)/float(samples);
+                        vec3 dir=normals*vec3(sqrt(r)*vec2(cos(a),sin(a)),sqrt(1.0-r));
+                        if (blocked(x,dir,scene.lightParameters.x)) covered++;
+                    }
+                    ao=1.0-float(covered)/float(samples);
+                }
+                if (gi)
                 for (int i=0;i<4;i++)
                 {
                     float a=phase+float(i)*2.399963;
                     float r=(float(i)+0.5)*0.25;
                     vec3 dir=normals*vec3(sqrt(r)*vec2(cos(a),sin(a)),sqrt(1.0-r));
-                    if (traceAo && blocked(x,dir,scene.lightParameters.x)) ao-=0.25;
-                    if (gi) indirect+=0.25*bounce(x,dir,light,vec2(p)+a);
+                    indirect+=0.25*bounce(x,dir,light,vec2(p)+a);
                 }
             }
             float fade=smoothstep(90.0,110.0,dist);
@@ -118,5 +145,5 @@ void main()
     }
     // Reuse fog and water storage until the atmospheric passes overwrite them.
     imageStore(fogColor,p,vec4(visible,ao,0,1));
-    imageStore(waterColor,p,vec4(indirect,1));
+    imageStore(waterColor,p,vec4(clamp(indirect,0.0,60000.0),1));
 }

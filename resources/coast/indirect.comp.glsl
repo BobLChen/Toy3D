@@ -45,9 +45,11 @@ void indirectLight(ivec2 p,vec2 uv,vec3 x,vec3 normal,vec3 v,float dist,out floa
         {
             float baseElevation = (side==0?1.0:-1.0)*angle;
             float maxElevation = baseElevation;
-            for (int j=0;j<5;j++)
+            // Interleave two extra GTAO taps around each of the five indirect-light samples.
+            int subdivisions=mode==3 ? 3 : 1;
+            for (int j=0;j<5*subdivisions;j++)
             {
-                float stepSize = (float(j)+0.5+0.35*phase/PI)*0.2;
+                float stepSize = ((float(j)+0.5)/float(subdivisions)+0.35*phase/PI)*0.2;
                 vec2 offset = axis*(side==0?-1.0:1.0)*(1.0+stepSize*stepSize*pixels);
                 ivec2 q = p+ivec2(round(offset));
                 if (any(lessThan(q,ivec2(0))) || any(greaterThanEqual(q,ivec2(scene.size.xy)))) continue;
@@ -69,9 +71,12 @@ void indirectLight(ivec2 p,vec2 uv,vec3 x,vec3 normal,vec3 v,float dist,out floa
                         if (mode==2) obscured+=rise*attenuation/8.0;
                         maxElevation=elevation;
                     }
-                    horizon[side]=max(horizon[side],mix(sin(baseElevation),sin(elevation),attenuation));
+                    // Fade only near the radius. Applying the full falloff to the projected horizon
+                    // squares the attenuation when the visible arc is integrated.
+                    float horizonWeight=1.0-smoothstep(0.8*radius,radius,r);
+                    horizon[side]=max(horizon[side],mix(sin(baseElevation),sin(elevation),horizonWeight));
                 }
-                if (scene.lighting.z>0.0)
+                if (scene.lighting.z>0.0 && (mode!=3 || j%3==1))
                 {
                     float emit = max(0.0,-dot(texelFetch(normalMap,q,0).xyz,direction));
                     if (cosN*emit>0.002)

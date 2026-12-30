@@ -106,6 +106,9 @@ public sealed class CoastLighting : Component
     [EngineProperty(Minimum = 0.25, Maximum = 9, Step = 0.1)] public float FilterRadius { get; set; } = 1.4f;
     [EngineProperty(Minimum = 0.001, Maximum = 0.1, Step = 0.001)] public float SunRadius { get; set; } = 0.032f;
     [EngineProperty(Minimum = 1, Maximum = 4)] public int DiffuseBounces { get; set; } = 2;
+    [EngineProperty] public bool DenoiseIndirect { get; set; } = true;
+    [EngineProperty(Minimum = 1, Maximum = 32)] public int OcclusionSamples { get; set; } = 4;
+    [EngineProperty(Minimum = 0.01, Maximum = 1, Step = 0.01)] public float ReflectionThickness { get; set; } = 0.21f;
     [EngineProperty] public bool RayGI { get; set; }
     [EngineProperty] public bool ScreenGI { get; set; } = true;
     [EngineProperty] public bool Reflections { get; set; } = true;

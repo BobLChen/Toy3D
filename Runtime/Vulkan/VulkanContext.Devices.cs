@@ -158,11 +158,16 @@ internal sealed unsafe partial class VulkanContext
         }
 
         var extensions = profile.Extensions.ToArray();
-        if (OperatingSystem.IsWindows() && File.Exists(Path.Combine(AppContext.BaseDirectory, "Toy3DNGX.dll")))
+        if (profile.Features.Contains(VulkanFeature.PushDescriptor) && OperatingSystem.IsWindows() &&
+            File.Exists(Path.Combine(AppContext.BaseDirectory, "Toy3DNGX.dll")))
         {
             // NGX resolves these extension entry points by name, including the KHR alias promoted in Vulkan 1.4.
             string[] ngx = ["VK_NVX_binary_import", "VK_NVX_image_view_handle", "VK_KHR_push_descriptor"];
-            if (ngx.All(availableExtensions.Contains)) extensions = extensions.Union(ngx).ToArray();
+            if (ngx.All(availableExtensions.Contains))
+            {
+                extensions = extensions.Union(ngx).ToArray();
+                SupportsNgxExtensions = true;
+            }
         }
         using var nativeExtensions = SilkMarshal.StringArrayToMemory(extensions, NativeStringEncoding.UTF8);
         var createInfo = new DeviceCreateInfo

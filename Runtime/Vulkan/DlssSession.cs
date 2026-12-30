@@ -28,6 +28,8 @@ internal sealed unsafe class DlssSession : IDisposable
             Failure = "DLSS needs an NVIDIA adapter and the Windows x64 bridge.";
         else if (!File.Exists(Path.Combine(path, "Toy3DNGX.dll")) || !File.Exists(Path.Combine(path, "nvngx_dlss.dll")))
             Failure = "DLSS SDK absent. Run Tools/Dlss/Build.ps1 and rebuild.";
+        else if (!context.SupportsNgxExtensions)
+            Failure = "NGX device extensions unavailable in the selected Vulkan profile.";
         else
         {
             try

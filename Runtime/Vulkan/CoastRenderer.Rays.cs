@@ -9,7 +9,26 @@ namespace Toy3D.Vulkan;
 internal sealed unsafe partial class CoastRenderer
 {
     private TraceScene? _rays;
-    private bool _worldChanged, _rayWarning;
+    private bool _worldChanged, _rayWarning, _materialsChanged;
+    private Vector4[] _rayMaterials = [];
+    internal int AccelerationBuilds { get; private set; }
+
+    private void PrepareRayMaterials(SceneFrame frame, bool enabled)
+    {
+        int count = enabled ? frame.TraceObjects.Count : 0;
+        _materialsChanged = _rayMaterials.Length != count * 2;
+        if (_materialsChanged) _rayMaterials = new Vector4[checked(count * 2)];
+        for (int i = 0; i < count; i++)
+        {
+            var instance = frame.TraceObjects[i].Instance;
+            var tint = Vector4.Clamp(instance.Tint, Vector4.Zero, Vector4.One);
+            tint.W = instance.Dissolve;
+            var emission = new Vector4(Vector3.Clamp(instance.Emission, Vector3.Zero, new(60000)), instance.Surface.Y);
+            _materialsChanged |= tint != _rayMaterials[2*i] || emission != _rayMaterials[2*i+1];
+            _rayMaterials[2*i] = tint;
+            _rayMaterials[2*i+1] = emission;
+        }
+    }
     public int RayTriangles => _rays?.Triangles ?? 0;
 
     private void UpdateAcceleration(SceneFrame frame, StageData stage, Action waitForSlots, ulong serial)
@@ -21,7 +40,7 @@ internal sealed unsafe partial class CoastRenderer
             _rayWarning = true;
             Console.WriteLine("[Coast] No ray query support. Using PCSS/GTAO for requested ray effects.");
         }
-        bool replace = _rays != null && (!enabled || _worldChanged || !_rays.Matches(frame.TraceObjects));
+        bool replace = _rays != null && (!enabled || _worldChanged || !_rays.MatchesCoastGeometry(frame.TraceObjects));
         if (replace || (_initialized && enabled && _rays == null))
         {
             // Finish readers before replacing the scene's descriptor set and acceleration structures.
@@ -31,6 +50,8 @@ internal sealed unsafe partial class CoastRenderer
         }
         if (!enabled || _rays != null)
         {
+            if (_rays != null && _materialsChanged && _rayMaterials.Length != 0)
+                Write(_rays.Vertices, MemoryMarshal.AsBytes(_rayMaterials.AsSpan()), (ulong)_rays.Triangles * 48);
             Bind();
             return;
         }
@@ -60,22 +81,22 @@ internal sealed unsafe partial class CoastRenderer
         if (sceneVertices > 0)
         {
             var vertices = new Vector4[sceneVertices];
-            int cursor = 0;
+            int cursor = 0, instance = 0;
             foreach (var obj in frame.TraceObjects)
             {
                 var part = obj.Mesh.Parts[obj.Part];
-                var color = Vector4.Clamp(obj.Instance.Tint, Vector4.Zero, Vector4.One) * 255;
-                uint tint = (uint)color.X | ((uint)color.Y << 8) | ((uint)color.Z << 16);
+                instance++;
                 var transform = obj.Instance.Model;
                 transform.Translation -= _world.Origin;
                 foreach (var index in obj.Mesh.Indices.AsSpan(part.FirstIndex, part.IndexCount))
                 {
                     var v = Vector3.Transform(obj.Mesh.Vertices[index].Position, transform);
-                    vertices[cursor] = new(v, cursor % 3 == 1 ? obj.Instance.Dissolve : tint);
+                    vertices[cursor] = new(v, cursor % 3 == 1 ? instance : 0);
                     cursor++;
                 }
             }
             Write(_rays.Vertices, MemoryMarshal.AsBytes(vertices.AsSpan()), (ulong)vertexCount * 16);
+            Write(_rays.Vertices, MemoryMarshal.AsBytes(_rayMaterials.AsSpan()), (ulong)triangles * 48);
         }
         var acceleration = _rays.TopLevel;
         var info = new WriteDescriptorSetAccelerationStructureKHR
@@ -101,6 +122,7 @@ internal sealed unsafe partial class CoastRenderer
         Push((uint)_beacon.Length);
         Dispatch("expand", Math.Min(32768, (uint)offsets.Length), 1);
         _rays.Build(_cmd, serial);
+        AccelerationBuilds++;
 
         void Copy(BufferSlice target, ReadOnlySpan<byte> data) => Write(target, data, 0);
         void Write(BufferSlice target, ReadOnlySpan<byte> data, ulong offset)
