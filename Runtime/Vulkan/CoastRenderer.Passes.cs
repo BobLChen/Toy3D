@@ -55,7 +55,7 @@ internal sealed unsafe partial class CoastRenderer
         _meshRevision = frame.StreamRevision;
         _lastPose = frame.Camera.World;
         _lastProjection = frame.Camera.Projection;
-        if (_graph != c.Graph) Configure(c.Graph, c.WaitForSlots);
+        if (_graph != c.Graph) Configure(c.Graph, c.WaitForSlots, c.Serial);
         ReserveMeshes(_graph.Features.GpuDriven ? frame.OpaqueCount : 0, c.WaitForSlots);
         if (!_initialized) Initialize();
         Stream(frame, coast, c.Stage);
@@ -127,13 +127,9 @@ internal sealed unsafe partial class CoastRenderer
     internal void RayQueries() => Screen("rays", _size);
     internal void Lighting() => Screen("lighting", _size);
 
-    internal void ScreenSpace()
-    {
-        // Ray visibility is consumed at the same pixel before reusing the fog image for the bilateral pass.
-        Screen("indirect", _size);
-        ComputeBarrier();
-        Screen("screen", _size);
-    }
+    // Binding 22 holds ray visibility, then per-pixel irradiance, then fog after the bilateral reader.
+    internal void Indirect() => Screen("indirect", _size);
+    internal void ScreenSpace() => Screen("screen", _size);
 
     internal void Spectrum()
     {
@@ -141,7 +137,7 @@ internal sealed unsafe partial class CoastRenderer
         Dispatch("fft", WaveSide, 1);
         ComputeBarrier();
         Push(1);
-        Dispatch("fft", WaveSide, 1);
+        _vk.CmdDispatch(_cmd, WaveSide, 1, 1);
     }
 
     internal void Ocean(Execution c)
@@ -157,6 +153,13 @@ internal sealed unsafe partial class CoastRenderer
         _lastWaveTime = _lastTime;
         _foamReady = coast.Foam;
         Screen("ocean", _size);
+    }
+
+    internal void CloudLattice()
+    {
+        if (_latticeReady) return;
+        Dispatch("lattice", 16, 32);
+        _latticeReady = true;
     }
 
     internal void Atmosphere() => Screen("atmosphere", _size);
@@ -176,7 +179,10 @@ internal sealed unsafe partial class CoastRenderer
         var bins = _buffers[3];
         _vk.CmdFillBuffer(_cmd, bins.Buffer, bins.Offset + ParticleBinsStart, _meshStart - ParticleBinsStart, 0);
         Barrier();
-        Dispatch("emit", 128 + (_cpuSegments + 63) / 64, 1);
+        uint jobs = _gpuParticles + _cpuSegments;
+        if (jobs == 0) return;
+        Push(_gpuParticles);
+        Dispatch("emit", (jobs + 63) / 64, 1);
     }
 
     internal void Particles() => Screen("particles", _size);
@@ -196,12 +202,14 @@ internal sealed unsafe partial class CoastRenderer
 
     internal void Bloom()
     {
+        _vk.CmdBindPipeline(_cmd, PipelineBindPoint.Compute, Program("bloom"));
         for (uint passIndex = 0; passIndex < 7; passIndex++)
         {
             uint level = passIndex <= 3 ? passIndex : 6 - passIndex;
             uint factor = 4u << (int)level;
             Push(passIndex, level);
-            Screen("bloom", new((_display.Width + factor - 1) / factor, (_display.Height + factor - 1) / factor));
+            uint tile = factor * 8;
+            _vk.CmdDispatch(_cmd, (_display.Width + tile - 1) / tile, (_display.Height + tile - 1) / tile, 1);
             if (passIndex != 6) ComputeBarrier();
         }
     }

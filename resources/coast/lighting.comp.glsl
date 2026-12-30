@@ -35,7 +35,9 @@ void main()
         vec4 a = texelFetch(colorMap,p,0);
         vec4 n = texelFetch(normalMap,p,0);
         vec3 normal = normalize(n.xyz);
-        int layer = cascade(x);
+        // Forward materials already include their direct shadow term.
+        bool needsShadow = enabled(F_Deferred) || view==7 || view==13;
+        int layer = needsShadow ? cascade(x) : -1;
         float trace = scene.lighting.y==3.0 ? 1.0-smoothstep(70.0,84.0,dist) : 0.0;
         float shadow = trace==1.0 ? 0.0 : sampleShadow(x,normal,light,layer,vec2(p));
         if (trace>0.0) shadow = mix(shadow,imageLoad(fogColor,p).r,trace);

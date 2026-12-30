@@ -1,3 +1,5 @@
+using Toy3D.Scenes;
+
 namespace Toy3D.Rendering;
 
 public enum ResourceState
@@ -10,6 +12,9 @@ public readonly record struct ResourceUse(string Name, ResourceState State);
 public readonly record struct Transition(string Name, ResourceState From, ResourceState To, int Slot);
 public sealed record RenderPassPlan(string Name, IReadOnlyList<Transition> Transitions)
 {
+    /// <summary>Techniques implemented by this pass, including shared work. Actual activation depends on the camera.</summary>
+    public IReadOnlyList<RenderFeature> Techniques { get; init; } = [];
+
     /// <summary>Execution dependencies by index, including the last user of each recycled slot.</summary>
     public IReadOnlyList<int> Dependencies { get; init; } = [];
 }

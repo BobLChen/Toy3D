@@ -75,6 +75,7 @@ vec3 bounce(vec3 x,vec3 dir,vec3 light,vec2 seed)
         if ((int(scene.lighting.w)&2)!=0)
             radiance+=weight*environmentAt(n,128,ivec2(64,32));
         if (max(weight.x,max(weight.y,weight.z))<0.003) break;
+        if (i+1==int(scene.lightParameters.z)) break;
         seed+=vec2(51.71,9.59);
         float r=hash(seed), phi=2.0*PI*hash(seed.yx+2.47);
         dir=basis(n)*vec3(sqrt(r)*vec2(cos(phi),sin(phi)),sqrt(1.0-r));
@@ -94,13 +95,14 @@ void main()
     {
         vec3 x=worldAt(uv,z);
         float dist=viewDistance(x);
+        // Beyond the blended shadow radius only AO and diffuse bounces consume ray results.
         if (dist<110.0)
         {
             vec3 n=normalize(texelFetch(normalMap,p,0).xyz);
             x+=n*max(0.021,dist*0.00045);
             vec3 light=scene.sun.y>=0.0 ? scene.sun.xyz : -scene.sun.xyz;
             float phase=hash(vec2(p)+(scene.options.x==0.0?0.0:scene.jitter.z))*2.0*PI;
-            if (scene.lighting.y==3.0 && dot(n,light)>0.0)
+            if (scene.lighting.y==3.0 && (dist<84.0 || inspecting(F_RayTracing)) && dot(n,light)>0.0)
             {
                 mat3 sunBasis=basis(light);
                 for (int i=0;i<4;i++)

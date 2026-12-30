@@ -37,17 +37,7 @@ internal sealed unsafe partial class CoastRenderer
         var bounds = new MeshBounds[capacity];
         var commands = new DrawIndexedIndirectCommand[capacity * 2];
         waitForSlots();
-        var previous = _buffers[3];
-        var slice = _pool.Allocate(_meshStart + capacity * BytesPerMesh, 16);
-        var descriptor = new DescriptorBufferInfo(slice.Buffer, slice.Offset, slice.Size);
-        var write = new WriteDescriptorSet
-        {
-            SType = StructureType.WriteDescriptorSet, DstSet = _set, DstBinding = 3, DescriptorCount = 1,
-            DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &descriptor,
-        };
-        _vk.UpdateDescriptorSets(_device, 1, &write, 0, null);
-        _buffers[3] = slice;
-        _pool.Retire(previous, 0);
+        ResizeBuffer(3, _meshStart + capacity * BytesPerMesh);
         _bounds = bounds;
         _commands = commands;
     }

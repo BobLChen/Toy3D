@@ -38,7 +38,8 @@ internal sealed class CompiledCameraGraph
     {
         if (plan.Count > 256) throw new InvalidOperationException("The camera graph exceeds 256 live passes.");
         Layout = layout;
-        Plan = plan;
+        var annotated = new RenderPassPlan[plan.Count];
+        Plan = Array.AsReadOnly(annotated);
         Output = output;
         Steps = new Step[plan.Count];
         var slots = new Dictionary<string, int>();
@@ -48,9 +49,10 @@ internal sealed class CompiledCameraGraph
         {
             var pass = plan[i];
             var op = operations[pass.Name];
+            annotated[i] = op.Techniques == null ? pass : pass with { Techniques = Array.AsReadOnly(op.Techniques) };
             foreach (var transition in pass.Transitions)
                 if (transition.Slot >= 0) slots[transition.Name] = transition.Slot;
-            UsesScene |= op.UploadsScene;
+            UsesScene |= op.UsesScene;
             if (op.Blit) Blits++;
             Stage before = 0;
             foreach (int index in pass.Dependencies) before |= Steps[index].After;

@@ -22,7 +22,7 @@ internal sealed unsafe partial class CoastRenderer
     private int? _atlasSeed;
     private bool _fieldReady, _simulateSmoke, _smokeReady;
     private (bool GPU, bool Compute, bool Spray, int Count, bool Flow, bool Field, float Strength, Vector2 Wind, Vector2 Center, float Radius) _effectKey;
-    private uint _cpuSegments;
+    private uint _cpuSegments, _gpuParticles;
     internal uint ActiveSprites { get; private set; }
     internal uint BusiestTile { get; private set; }
     private uint _frame;
@@ -47,7 +47,7 @@ internal sealed unsafe partial class CoastRenderer
     private int _settleFrames;
     private DlssSession? _dlss;
     private Vector2 _jitter;
-    private (Vector4 Sun, Vector4 Haze, float Altitude, UInt128 Mask, RenderFeature Debug, bool Multiple)? _skyKey;
+    private (Vector4 Sun, float Haze, float Rain, float Altitude, uint Mask, RenderFeature Debug, bool Multiple)? _skyKey;
     private (float Haze, bool Rayleigh, bool Mie)? _scatterKey;
     private (AmbientOcclusion AO, ShadowFilter Shadow, bool GI, bool ScreenGI, bool IBL, bool SSR,
         float Radius, float SunRadius, float Filter, int Bounces, int Samples, float Thickness, bool Denoise) _lastLight;
@@ -92,6 +92,7 @@ internal sealed unsafe partial class CoastRenderer
 
     public void Complete(RenderSlot slot)
     {
+        _pool.Collect(slot.Submission);
         _rays?.Collect(slot.Submission);
         if (!_counters.TryGetValue(slot, out var target)) return;
         Span<uint> entries = stackalloc uint[CounterCount];
@@ -233,6 +234,9 @@ internal sealed unsafe partial class CoastRenderer
         bool gpu = coast.On(RenderFeature.GPUParticle);
         int sparks = cpu ? Math.Clamp(fx!.EmberCount, 0, CoastParticles.MaxSparks) : 0;
         _cpuSegments = (uint)(sparks * CoastParticles.Segments);
+        _gpuParticles = !gpu ? 0 : weather != Weather.Clear ?
+            1024u + (uint)MathF.Ceiling(7168 * Math.Clamp(rainSnow.X + rainSnow.Y, 0, 1)) :
+            fx?.Spray == true && ocean != null ? (uint)Math.Clamp(fx.SprayCount, 0, 1024) : 0;
         if (fx != null || weather != Weather.Clear || world.DebugFeature is >= RenderFeature.Flipbook and <= RenderFeature.VectorField)
         {
             if (_atlasSeed != world.Seed)
@@ -350,7 +354,11 @@ internal sealed unsafe partial class CoastRenderer
                 Math.Clamp(lighting.DiffuseBounces, 1, 4), Math.Clamp(lighting.FilterRadius, 0.25f, 9)),
             Streaming = new(_world.Resident, _world.Changes.Count, _world.Loading ? 1 : 0, _world.HiddenCells),
         };
-        var skyKey = (parameters.Sun, parameters.Sky, localEye.Y, _disabled, _debug, sky.MultipleScattering);
+        // Only the atmospheric model and its three component diagnostics alter the sky or IBL maps.
+        uint scatterMask = (uint)(_disabled >> ((int)RenderFeature.AtmosphericScattering - 1)) & 0x47u;
+        var skyView = _debug is RenderFeature.AtmosphericScattering or RenderFeature.Rayleigh or RenderFeature.Mie
+            ? _debug : RenderFeature.None;
+        var skyKey = (parameters.Sun, sky.Haze, parameters.Sky.W, localEye.Y, scatterMask, skyView, sky.MultipleScattering);
         _refreshSky = _skyKey != skyKey;
         _skyKey = skyKey;
         _previous = vp;
@@ -358,7 +366,7 @@ internal sealed unsafe partial class CoastRenderer
         _lastTime = time;
         _vk.CmdUpdateBuffer(_cmd, _buffers[0].Buffer, _buffers[0].Offset, (uint)sizeof(Uniforms), &parameters);
         if (_debug == RenderFeature.RenderGraph) Upload(0, _graph.Chart, stage, (ulong)sizeof(Uniforms));
-        ResetDraws(frame, current, localEye, stage);
+        ResetDraws(frame, in parameters, localEye, stage);
 
         float Snap(float value, float x, float z)
         {
@@ -449,23 +457,25 @@ internal sealed unsafe partial class CoastRenderer
 
     private void Fluid()
     {
-        // Advect, compute divergence, solve pressure with Jacobi iterations, then project.
-        for (uint pass = 0; pass <= 34; pass++)
+        // Advect, compute divergence, solve 32 Jacobi iterations in eight tiles, then project.
+        _vk.CmdBindPipeline(_cmd, PipelineBindPoint.Compute, Program("fluid"));
+        for (uint pass = 0; pass <= 10; pass++)
         {
             Push(pass);
-            Dispatch("fluid", 16, 16);
-            if (pass != 34) ComputeBarrier();
+            _vk.CmdDispatch(_cmd, 16, 16, 1);
+            if (pass != 10) ComputeBarrier();
         }
     }
 
     internal void Pyramid()
     {
-        for (int i = 0; i < _pyramid.Length; i++)
+        _vk.CmdBindPipeline(_cmd, PipelineBindPoint.Compute, Program("hiz"));
+        for (int i = 0; i < _pyramid.Length; i += 4)
         {
             if (i != 0) ComputeBarrier();
             var level = _pyramid[i];
-            Push((uint)i, level.Offset, i == 0 ? 0 : _pyramid[i - 1].Offset);
-            Screen("hiz", new(level.Width, level.Height));
+            Push((uint)i, level.Offset, i == 0 ? 0 : _pyramid[i - 1].Offset, (uint)Math.Min(3, _pyramid.Length - i - 1));
+            _vk.CmdDispatch(_cmd, (level.Width + 7) / 8, (level.Height + 7) / 8, 1);
         }
     }
 }

@@ -6,21 +6,9 @@
 
 vec3 flare(vec2 uv)
 {
-    vec3 light = scene.sun.xyz;
-    vec4 q = scene.vp * vec4(scene.eyeTime.xyz + light*1000.0,1.0);
-    if (q.w <= 0.0 || light.y < 0.0) return vec3(0);
-    vec2 disc = q.xy/q.w*0.5+0.5;
-    float border=1.0-max(abs(disc.x*2.0-1.0),abs(disc.y*2.0-1.0));
-    if (border<=0.0) return vec3(0);
-    float occlusion=0.0;
-    for (int y=-1;y<=1;y++)
-    for (int x=-1;x<=1;x++)
-    {
-        vec2 p=disc+vec2(x,y)*1.5/scene.size.xy;
-        if (readZ(p)==1.0)
-            occlusion+=saturate(dot(pixelAt(ivec2(p*scene.size.zw),evenFrame()).rgb,LUMA)*0.1)/9.0;
-    }
-    occlusion*=smoothstep(0.0,0.1,border);
+    float occlusion=metering.values[261];
+    if (occlusion<=0.0) return vec3(0);
+    vec2 disc=vec2(metering.values[262],metering.values[263]);
     vec2 scale = vec2(scene.size.z/scene.size.w,1);
     vec2 delta = (uv-disc)*scale;
     float dist = length(delta);
@@ -67,7 +55,7 @@ void main()
         color.r=sampleHistory(uv+ca,current).r;
         color.b=sampleHistory(uv-ca,current).b;
     }
-    vec2 motion=scene.jitter.w==0.0 ? clamp(textureLod(motionMap,uv,0).xy,-0.05,0.05)*scene.lens.z : vec2(0);
+    vec2 motion=scene.lens.z>0.0 && scene.jitter.w==0.0 ? clamp(textureLod(motionMap,uv,0).xy,-0.05,0.05)*scene.lens.z : vec2(0);
     float coc=0.0;
     if (scene.lens.x>0.0 && scene.grading.y>0.0)
     {
@@ -76,7 +64,7 @@ void main()
         float radius=scene.lens.x*scene.size.w*scene.grading.y;
         coc=clamp(radius*(1.0/scene.lens.y-1.0/max(depth,0.02)),-15.0,15.0);
     }
-    if (abs(coc)>0.45 || length(motion*scene.size.zw)>0.5)
+    if (abs(coc)>0.45 || dot(motion*scene.size.zw,motion*scene.size.zw)>0.25)
     {
         float total=1.0;
         for (int i=1;i<=18;i++)
@@ -104,10 +92,15 @@ void main()
     vec3 lut=lookupColor(graded);
     float edge=contour(pixel,uv,s.a,current);
     color=lut*(1.0-edge);
-    float seed=mod(floor(scene.eyeTime.w*60.0),256.0);
-    float grain=(hash(gl_FragCoord.xy+seed)-0.5)*scene.style.x;
-    color=clamp(color+grain*sqrt(max(vec3(0),color)),0.0,1.0);
-    float noise=hash(gl_FragCoord.xy)-hash(gl_FragCoord.yx+21.0);
+    float grain=0.0;
+    if (scene.style.x>0.0)
+    {
+        float seed=mod(floor(scene.eyeTime.w*60.0),256.0);
+        grain=(hash(gl_FragCoord.xy+seed)-0.5)*scene.style.x;
+        color+=grain*sqrt(max(vec3(0),color));
+    }
+    color=clamp(color,0.0,1.0);
+    float noise=scene.options.z>0.0 || inspecting(F_Dithering) ? hash(gl_FragCoord.xy)-hash(gl_FragCoord.yx+21.0) : 0.0;
     if (scene.options.z>0.0) color=dither(color,noise);
     if (debug)
     {

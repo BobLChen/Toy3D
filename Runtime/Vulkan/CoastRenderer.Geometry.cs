@@ -21,10 +21,10 @@ internal sealed unsafe partial class CoastRenderer
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
-    private void ResetDraws(SceneFrame frame, Matrix4x4 vp, Vector3 eye, StageData stage)
+    private void ResetDraws(SceneFrame frame, in Uniforms parameters, Vector3 eye, StageData stage)
     {
         // Commands are pairs of VkDrawIndirectCommand and VkDrawMeshTasksIndirectCommandEXT, padded to 32 bytes.
-        Span<uint> entries = stackalloc uint[CounterCount];
+        Span<uint> entries = stackalloc uint[CounterCount + 4 * AtlasCount];
         entries.Clear();
         entries[104] = (uint)_world.Items.Count;
         entries[107] = (uint)frame.Culled;
@@ -48,13 +48,16 @@ internal sealed unsafe partial class CoastRenderer
             entries[i * 8] = VertexCount((uint)i % 6);
             entries[i * 8 + 5] = entries[i * 8 + 6] = 1;
         }
+        // Three VkDrawIndirectCommand records follow the counters, outside the per-frame readback.
+        for (int i = 0; i < AtlasCount; i++) entries[CounterCount + 4 * i] = VertexCount(0);
         bool diagnostic = _debug is RenderFeature.FrustumCulling or RenderFeature.OcclusionCulling;
         if (!_graph.Features.GpuDriven)
         {
             var coast = frame.Coast!;
             _cpuVisibility ??= new();
-            _cpuVisibility.Build(_world.Items, vp, eye, coast.On(RenderFeature.FrustumCulling),
-                coast.On(RenderFeature.Impostor), diagnostic);
+            ReadOnlySpan<Matrix4x4> lights = [parameters.Light0, parameters.Light1, parameters.Light2];
+            _cpuVisibility.Build(_world.Items, parameters.VP, eye, coast.On(RenderFeature.FrustumCulling),
+                coast.On(RenderFeature.Impostor), diagnostic, coast.On(RenderFeature.CSM) ? lights : lights[2..]);
             for (int i = 0; i < _cpuVisibility.Groups.Length; i++)
             {
                 var instances = _cpuVisibility.Groups[i];
@@ -110,6 +113,7 @@ internal sealed unsafe partial class CoastRenderer
             ColorAttachmentCount = shadow ? 0u : 3u, PColorAttachments = shadow ? null : colors, PDepthAttachment = &depth,
         };
         _vk.CmdBeginRendering(_cmd, &info);
+        Pipeline bound = default;
         uint startLayer = shadow && !frame.Coast!.On(RenderFeature.CSM) ? 2u : 0u;
         for (uint layer = startLayer; layer < (shadow ? AtlasCount : 1); layer++)
         {
@@ -122,11 +126,16 @@ internal sealed unsafe partial class CoastRenderer
                 bool mesh = !shadow && kind == (int)CoastTerrain.Kind.Grass && MeshActive;
                 bool coarse = batch == 6 && RateActive;
                 var pipeline = Program(shadow ? "Shadow" : mesh ? "Meadow" : coarse ? "Coarse" : "Geometry");
-                _vk.CmdBindPipeline(_cmd, PipelineBindPoint.Graphics, pipeline);
+                if (bound.Handle != pipeline.Handle)
+                {
+                    _vk.CmdBindPipeline(_cmd, PipelineBindPoint.Graphics, pipeline);
+                    bound = pipeline;
+                }
                 uint group = batch == 6 ? 12u : kind + (shadow ? 6u : 0u);
-                Push(kind, layer, group);
+                bool terrainShadow = shadow && kind == (uint)CoastTerrain.Kind.Ground && _graph.Features.GpuDriven;
+                Push(kind, layer, group, terrainShadow ? layer * CoastTerrain.Capacity : 0);
                 var buffer = _buffers[3];
-                ulong offset = buffer.Offset + group * 32;
+                ulong offset = buffer.Offset + (terrainShadow ? CounterCount * 4 + layer * 16 : group * 32);
                 if (!_graph.Features.GpuDriven)
                 {
                     uint count = (uint)_cpuVisibility!.Groups[group].Count;
@@ -142,7 +151,8 @@ internal sealed unsafe partial class CoastRenderer
             var batches = shadow || gpuMeshes ? frame.ShadowBatches : frame.Batches;
             if ((pass != GeometryPass.Detail || gpuMeshes) && batches.Count > 0)
             {
-                _vk.CmdBindPipeline(_cmd, PipelineBindPoint.Graphics, Program(shadow ? "ObjectShadow" : "SceneObject"));
+                bound = Program(shadow ? "ObjectShadow" : "SceneObject");
+                _vk.CmdBindPipeline(_cmd, PipelineBindPoint.Graphics, bound);
                 Push(0, layer);
                 drawObjects(slot, batches, _layout, _materialLayout,
                     gpuMeshes ? MeshCommands(pass == GeometryPass.Detail) : default);

@@ -98,12 +98,18 @@ void main()
             float visibility = sampleShadow(x,vec3(0,1,0),light,cascade(x),vec2(p));
             vec3 glint = keyLight()*(pow(sun,850.0)*3.7 + pow(sun,54.0)*0.055)*visibility;
             vec2 flow = x.xz + scene.origin.xz - scene.eyeTime.w*vec2(0.51,0.07);
-            float froth = fbm(flow * 1.94 + wave.yz);
             float shore = 1.0-smoothstep(0.06,2.7,path);
             vec2 crest=vec2(0);
             if ((int(scene.sea.w)&4)!=0) crest=sampleWave(x.xz+scene.origin.xz,foamBank()).xy;
-            float foam = smoothstep(0.55,1.26, (shore+crest.x)*scene.sea.z*(0.18+froth*1.71));
-            foam *= 0.54+0.46*noise2(flow*12.0);
+            float strength=(shore+crest.x)*scene.sea.z;
+            float foam=0.0;
+            // The five octaves sum to at most 0.52*(1-0.49^5)/(1-0.49) < 1.
+            if (strength*1.89>0.55)
+            {
+                float froth=fbm(flow*1.94+wave.yz);
+                foam=smoothstep(0.55,1.26,strength*(0.18+froth*1.71));
+                foam*=0.54+0.46*noise2(flow*12.0);
+            }
             vec3 foamLight = (skyLookup(vec3(0.1,0.99,0.03))+keyLight()*(0.049+visibility*light.y/PI))*0.93;
             s.rgb = mix(mix(refraction,reflection,fresnel)+glint,foamLight,foam);
             s.rgb = max(vec3(0),s.rgb);

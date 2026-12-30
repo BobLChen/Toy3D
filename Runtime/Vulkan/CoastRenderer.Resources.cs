@@ -39,7 +39,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
     private readonly Dictionary<RenderSlot, BufferSlice> _counters = [];
     private readonly BufferSlice[] _buffers = new BufferSlice[FirstTexture];
     private readonly ImageTarget[] _targets = new ImageTarget[BindingCount];
-    private readonly Dictionary<string, Pipeline> _programs = [];
+    private readonly Dictionary<(string Name, bool Forward), Pipeline> _programs = [];
     private readonly ExtMeshShader? _mesh;
     private readonly bool _vrs;
     private readonly BeaconMesh.Point[] _beacon;
@@ -156,7 +156,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         Buffer(6, 3 * WaveSide * WaveSide * 16);
         Buffer(7, 16 * (131088UL + 2UL * ((_display.Width + 3) / 4) * ((_display.Height + 3) / 4)));
         Buffer(8, 512 * 1024);
-        Buffer(9, 4096);
+        Buffer(9, MeteringBytes(_graph));
         const ImageUsageFlags color = ImageUsageFlags.ColorAttachmentBit | SampledBit;
         const ImageUsageFlags depth = DepthStencilAttachmentBit | SampledBit;
         Image(10, _size, Hdr, color);
@@ -187,17 +187,47 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         }
     }
 
+    private bool _latticeReady;
+    private static ulong MeteringBytes(CompiledCameraGraph graph) => 4096UL + (graph.Features.Lattice ? 128 * 256 * 16UL : 0);
+
+    private void ResizeBuffer(uint binding, ulong size, ulong submission = 0)
+    {
+        var previous = _buffers[binding];
+        var slice = _pool.Allocate(size, 16);
+        var descriptor = new DescriptorBufferInfo(slice.Buffer, slice.Offset, slice.Size);
+        var write = new WriteDescriptorSet
+        {
+            SType = StructureType.WriteDescriptorSet, DstSet = _set, DstBinding = binding, DescriptorCount = 1,
+            DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &descriptor,
+        };
+        _vk.UpdateDescriptorSets(_device, 1, &write, 0, null);
+        _buffers[binding] = slice;
+        if (submission != 0)
+        {
+            // Keep eye adaptation when the optional cloud lattice grows or shrinks behind the meter.
+            var copy = new BufferCopy(previous.Offset, slice.Offset, 4096);
+            _vk.CmdCopyBuffer(_cmd, previous.Buffer, slice.Buffer, 1, &copy);
+        }
+        _pool.Retire(previous, submission);
+    }
+
     private static Extent2D MomentSize(CompiledCameraGraph graph) =>
         graph.Features.Variance ? new(ShadowSide * AtlasCount, ShadowSide) : new(1, 1);
 
-    private void Configure(CompiledCameraGraph graph, Action waitForSlots)
+    private void Configure(CompiledCameraGraph graph, Action waitForSlots, ulong serial)
     {
         bool moments = graph.Features.Variance != _graph.Features.Variance;
         bool water = graph.ReuseLighting != _graph.ReuseLighting;
-        if (moments || water)
+        bool lattice = graph.Features.Lattice != _graph.Features.Lattice;
+        if (moments || water || lattice)
         {
             // The descriptor set is shared. No readers may remain when an image or binding changes.
             waitForSlots();
+            if (lattice)
+            {
+                ResizeBuffer(9, MeteringBytes(graph), serial);
+                _latticeReady = false;
+            }
             if (moments) Replace(19, new(_context, MomentSize(graph), Format.R32G32Sfloat, 1, false, StorageUsage));
             if (water) Replace(21, graph.ReuseLighting ? _targets[15] : new(_context, _size, Hdr, 1, false, StorageUsage | ColorAttachmentBit));
             Barrier();
@@ -319,7 +349,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
     private Pipeline Program(string name)
     {
         bool forward = !_graph.Features.Deferred && name is "Geometry" or "Coarse" or "Meadow" or "SceneObject";
-        string key = forward ? "Forward." + name : name;
+        var key = (name, forward);
         if (_programs.TryGetValue(key, out var pipeline)) return pipeline;
         string stem = Path.Combine(AppContext.BaseDirectory, "resources", "coast");
         Format[] gbuffer = [Hdr, Hdr, Format.R16G16Sfloat];
@@ -357,7 +387,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         if (_targets[21] == _targets[15]) _targets[21] = null!;
         foreach (var target in _targets) target?.Dispose();
         foreach (var slice in _buffers) if (slice.Size > 0) _pool.Retire(slice, 0);
-        _pool.Collect(0);
+        _pool.Collect(ulong.MaxValue);
         _pool.Dispose();
         foreach (var counter in _counters.Values) _readback.Retire(counter, 0);
         _readback?.Collect(0);

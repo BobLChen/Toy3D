@@ -237,8 +237,9 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
             }
             foreach (var batch in frame.Batches) _programs.Add(_pipelines.Request(batch.Shader, format, _serial));
         }
-        slot.Begin((trace || !plan.UsesScene ? 0 : frame.UploadBatches.Count) + plan.Blits, ProfilePasses);
-        Prepare(slot, frame, trace, extent, format, plan.UsesScene);
+        bool replay = plan.UsesScene && plan.Layout.History;
+        slot.Begin((trace || replay || !plan.UsesScene ? 0 : frame.UploadBatches.Count) + plan.Blits, ProfilePasses);
+        if (!replay) Prepare(slot, frame, trace, extent, format, plan.UsesScene);
         _execution.Run(slot, frame, image, view, extent, readback);
         using (_frames.Profiler.Begin("QueueSubmit2")) slot.Submit(wait, signal, _serial);
         _faulted = false;

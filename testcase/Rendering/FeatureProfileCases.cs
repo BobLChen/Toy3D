@@ -7,16 +7,16 @@ using F = Toy3D.Scenes.RenderFeature;
 
 internal static class FeatureProfileCases
 {
-    private const int Warm = 8, Count = 16, Probes = 4;
     private readonly record struct Sample(double Gpu, double Wall, long Bytes, RenderStatistics Stats, bool Generated,
         int Writes, int Rays, int Occluded, int Grass, int Hidden);
 
-    public static void Run(string directory)
+    public static void Run(string directory, bool steady)
     {
+        int warm = steady ? 48 : 8, count = steady ? 64 : 16, probesPerBlock = steady ? 8 : 4;
         Directory.CreateDirectory(directory);
         using var frames = Output("frames", "id,feature,enabled,block,frame,gpu_ms,wall_ms,caller_bytes,buffer_bytes,image_bytes,triangles,draws,generated,pages,rays,occluded,grass,hidden");
-        using var probes = Output("passes", "id,feature,enabled,block,frame,pass,cpu_ms,gpu_ms");
-        using var summary = Output("features", "id,feature,enabled,active,shadow,ao,mesh,vrs,hardware_rays,gpu_p50,gpu_p95,wall_p50,wall_p95,caller_bytes,buffer_bytes,image_bytes,pages,generated");
+        using var probes = Output("passes", "id,feature,enabled,block,frame,pass,cpu_ms,gpu_ms,caller_bytes,related");
+        using var summary = Output("features", "id,feature,enabled,active,shadow,ao,mesh,vrs,hardware_rays,gpu_p50,gpu_p95,wall_p50,wall_p95,caller_bytes,buffer_bytes,image_bytes,pages,generated,frames,pair_p50");
         using var f = new CoastFixture(null, 1280, 720);
         var device = f.Device;
         var home = f.Camera.Position;
@@ -26,7 +26,7 @@ internal static class FeatureProfileCases
         var film = f.Coast.Film;
         var lighting = f.Coast.Lighting;
         Check(f.World.DisabledMask == 0 && f.Coast.Effects != null && f.Coast.Ocean != null);
-        var samples = new Sample[Count];
+        var samples = new Sample[count];
         var ids = Enum.GetValues<F>().Where(x => x != F.None).ToArray();
         Check(ids.Length == 84);
         foreach (var id in ids)
@@ -58,8 +58,9 @@ internal static class FeatureProfileCases
             f.Camera.Rotation = id == F.LensFlare ? Quaternion.Identity : rotation;
             var start = id switch
             {
-                F.LensFlare => new Vector3(0, 100, 4),
-                F.Underwater => new Vector3(32, -2, 32),
+                // Keep both warmup and measurement inside one terrain cell for the optical tests.
+                F.LensFlare => new Vector3(4, 100, 4),
+                F.Underwater => new Vector3(36, -2, 32),
                 F.FloatingOrigin => home + new Vector3(131, 8, 0),
                 _ => home,
             };
@@ -69,16 +70,27 @@ internal static class FeatureProfileCases
             for (int block = 0; block < 4; block++)
             {
                 bool enabled = block is 0 or 3;
-                f.World.SetFeature(id, enabled);
                 f.World.Start();
                 f.Camera.Position = start;
-                int settle = 0;
-                do
+                // Freeze the same resident region in both streaming controls, even after a long traversal.
+                if (steady && id == F.WorldStreaming && !enabled)
                 {
-                    f.Render();
-                    Check(++settle <= 1024, $"Streaming stalled for {id}");
-                } while (device.Streaming);
-                for (int i = -Warm; i < Count; i++)
+                    f.World.SetFeature(id, true);
+                    Settle();
+                }
+                f.World.SetFeature(id, enabled);
+                Settle();
+
+                void Settle()
+                {
+                    int settle = 0;
+                    do
+                    {
+                        f.Render();
+                        Check(++settle <= 1024, $"Streaming stalled for {id}");
+                    } while (device.Streaming);
+                }
+                for (int i = -warm; i < count; i++)
                 {
                     long before = GC.GetAllocatedBytesForCurrentThread();
                     long clock = Stopwatch.GetTimestamp();
@@ -93,7 +105,22 @@ internal static class FeatureProfileCases
                 Check(device.LastPassTimings.IsEmpty);
                 var status = device.ActiveCoast!.Value;
                 Check(status.Disabled == (enabled ? 0 : UInt128.One << ((int)id - 1)) && status.Debug == F.None);
-                if (enabled) active = status;
+#if !DEBUG
+                if (id == F.Deferred && steady)
+                    Check(samples.All(s => s.Bytes == 0), "Unexpected managed allocation in the steady deferred/forward comparison");
+#endif
+                if (enabled)
+                {
+                    active = status;
+                    Check(status.Active == (id == F.DLSS && !device.DlssActive ? Reconstruction.TAAU : film.Reconstruction));
+                    Check(status.Shadows == f.Coast.SelectShadow(status.HardwareRays));
+                    Check(status.Occlusion == f.Coast.SelectOcclusion(status.HardwareRays));
+                    if (id is F.RayTracing or F.RTAO or F.GI or F.RayTracedShadow && device.SupportsPathTracing)
+                        Check(status.HardwareRays && device.RayTriangles > 0);
+                    if (id == F.PVS) Check(samples.Any(x => x.Hidden > 0));
+                    if (id == F.OcclusionCulling) Check(samples.Any(x => x.Occluded > 0));
+                    if (id == F.Grass) Check(samples.Any(x => x.Grass > 0));
+                }
                 else control = status;
                 (enabled ? on : off).AddRange(samples);
                 for (int i = 0; i < samples.Length; i++)
@@ -104,17 +131,26 @@ internal static class FeatureProfileCases
                         $"{(int)id},{id},{enabled},{block},{i},{s.Gpu:F6},{s.Wall:F6},{s.Bytes},{s.Stats.BufferCapacity},{s.Stats.ImageBytes},{s.Stats.Triangles},{s.Stats.DrawCalls},{s.Generated},{s.Writes},{s.Rays},{s.Occluded},{s.Grass},{s.Hidden}"));
                 }
                 device.ProfilePasses = true;
-                for (int i = 0; i < Probes; i++)
+                for (int i = 0; i < probesPerBlock; i++)
                 {
                     Step(i);
                     var times = device.LastPassTimings;
-                    Check(times.Length >= 3 && times[0].Name == "Upload" && times[^1].Name == "Output");
-                    foreach (var pass in times)
+                    bool replay = id == F.FrameGeneration && enabled && !device.IsGeneratedFrame;
+                    Check(times.Length >= 2 && times[0].Name == (replay ? "Composite" : "Upload") && times[^1].Name == "Output");
+                    bool found = false;
+                    Check(times.Length == device.LastGraph.Count);
+                    for (int j = 0; j < times.Length; j++)
                     {
+                        var pass = times[j];
+                        var plan = device.LastGraph[j];
+                        bool related = id == F.RenderGraph || plan.Techniques.Contains(id);
+                        found |= related;
+                        Check(plan.Name == pass.Name && pass.ThreadAllocatedBytes >= 0);
                         Check(pass.GpuMilliseconds is >= 0 && pass.CpuMilliseconds >= 0);
                         probes.WriteLine(FormattableString.Invariant(
-                            $"{(int)id},{id},{enabled},{block},{i},{pass.Name},{pass.CpuMilliseconds:F6},{pass.GpuMilliseconds:F6}"));
+                            $"{(int)id},{id},{enabled},{block},{i},{pass.Name},{pass.CpuMilliseconds:F6},{pass.GpuMilliseconds:F6},{pass.ThreadAllocatedBytes},{related}"));
                     }
+                    if (enabled) Check(found, $"No recorded pass for {id}");
                 }
                 device.ProfilePasses = false;
 
@@ -122,13 +158,13 @@ internal static class FeatureProfileCases
                 {
                     f.Tick(1.0 / 60);
                     float x = index * 0.035f;
-                    if (id is F.WorldStreaming or F.WorldPartition && index >= 0) x += 32 * (1 + index / 8);
+                    if (id is F.WorldStreaming or F.WorldPartition && index >= 0) x += 32 * (1 + index / (steady ? 32 : 8));
                     f.Camera.Position = start + new Vector3(x, 0, 0);
                     f.Render();
                 }
             }
             f.World.SetFeature(id, true);
-            if (id == F.FrameGeneration) Check(on.Count(s => s.Generated) == Count && off.All(s => !s.Generated));
+            if (id == F.FrameGeneration) Check(on.Count(s => s.Generated) == count && off.All(s => !s.Generated));
             if (id is F.WorldStreaming or F.WorldPartition) Check(on.Sum(s => s.Writes) > 0);
             double a = Summarize(on, active, true), b = Summarize(off, control, false);
             Console.WriteLine($"[Profile] {(int)id,2} {id,-24} on {a:F3} off {b:F3} delta {a-b:+0.000;-0.000;0.000} ms");
@@ -139,8 +175,9 @@ internal static class FeatureProfileCases
                 var wall = set.Select(s => s.Wall).Order().ToArray();
                 static double Median(double[] data) => (data[data.Length / 2 - 1] + data[data.Length / 2]) * 0.5;
                 int tail = (int)Math.Ceiling(gpu.Length * 0.95) - 1;
+                var pairs = Enumerable.Range(0, set.Count / 2).Select(i => set[2*i].Gpu + set[2*i+1].Gpu).Order().ToArray();
                 summary.WriteLine(FormattableString.Invariant(
-                    $"{(int)id},{id},{enabled},{status.Active},{status.Shadows},{status.Occlusion},{status.MeshShader},{status.VariableRate},{status.HardwareRays},{Median(gpu):F6},{gpu[tail]:F6},{Median(wall):F6},{wall[tail]:F6},{set.Average(s => s.Bytes):F2},{set.Max(s => s.Stats.BufferCapacity)},{set.Max(s => s.Stats.ImageBytes)},{set.Sum(s => s.Writes)},{set.Count(s => s.Generated)}"));
+                    $"{(int)id},{id},{enabled},{status.Active},{status.Shadows},{status.Occlusion},{status.MeshShader},{status.VariableRate},{status.HardwareRays},{Median(gpu):F6},{gpu[tail]:F6},{Median(wall):F6},{wall[tail]:F6},{set.Average(s => s.Bytes):F2},{set.Max(s => s.Stats.BufferCapacity)},{set.Max(s => s.Stats.ImageBytes)},{set.Sum(s => s.Writes)},{set.Count(s => s.Generated)},{set.Count},{Median(pairs):F6}"));
                 summary.Flush();
                 return Median(gpu);
             }

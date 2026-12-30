@@ -22,7 +22,17 @@ Shader "Toy3D/Coast"
 
             void main()
             {
-                Item item = objects.values[draws.values[256u + cmd.value.z * 65536u + uint(gl_InstanceIndex)]];
+                uint index = draws.values[256u + cmd.value.z * 65536u + cmd.value.w + uint(gl_InstanceIndex)];
+            #ifdef SHADOW
+                if ((index & (1u << (16u + cmd.value.y))) != 0u)
+                {
+                    positionKind = normalBlend = tint = aux = vec4(0);
+                    gl_Position = vec4(2,2,2,1);
+                    return;
+                }
+                index &= 65535u;
+            #endif
+                Item item = objects.values[index];
                 VertexData v = geometry(item, cmd.value.x, uint(gl_VertexIndex));
                 positionKind = v.positionKind;
                 normalBlend = v.normalBlend;

@@ -29,9 +29,9 @@ if (args is ["--srp"])
     return;
 }
 
-if (args is ["--profile-features", var results])
+if (args is ["--profile-features", _] or ["--profile-features", _, "--steady"])
 {
-    Measure("Render feature profiles", () => FeatureProfileCases.Run(results));
+    Measure("Render feature profiles", () => FeatureProfileCases.Run(args[1], args.Length == 3));
     return;
 }
 

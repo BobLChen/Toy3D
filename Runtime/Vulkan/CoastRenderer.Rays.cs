@@ -90,7 +90,7 @@ internal sealed unsafe partial class CoastRenderer
         if (offsets.Length != 0) Upload(3, MemoryMarshal.AsBytes(offsets.AsSpan()), stage, ParticleBinsStart);
         int sceneVertices = frame.TraceObjects.Sum(o => o.Mesh.Parts[o.Part].IndexCount);
         int triangles = checked((int)vertexCount + sceneVertices) / 3;
-        _rays = new TraceScene(_context, frame.TraceObjects, _pool.Strategy, Copy, triangles);
+        _rays = CreateAcceleration(frame, stage, triangles);
         if (sceneVertices > 0)
         {
             _landscapeVertices = vertexCount;
@@ -170,13 +170,17 @@ internal sealed unsafe partial class CoastRenderer
             }
         }
 
-        void Copy(BufferSlice target, ReadOnlySpan<byte> data) => Write(target, data, 0);
-        void Write(BufferSlice target, ReadOnlySpan<byte> data, ulong offset)
-        {
-            if (offset + (ulong)data.Length > target.Size) throw new InvalidOperationException("Ray mesh upload out of bounds.");
-            var source = stage(data);
-            var copy = new BufferCopy(source.Offset, target.Offset + offset, source.Size);
-            _vk.CmdCopyBuffer(_cmd, source.Buffer, target.Buffer, 1, &copy);
-        }
+        void Write(BufferSlice target, ReadOnlySpan<byte> data, ulong offset) => WriteRays(target, data, offset, stage);
+    }
+
+    private TraceScene CreateAcceleration(SceneFrame frame, StageData stage, int triangles) =>
+        new(_context, frame.TraceObjects, _pool.Strategy, (target, data) => WriteRays(target, data, 0, stage), triangles);
+
+    private void WriteRays(BufferSlice target, ReadOnlySpan<byte> data, ulong offset, StageData stage)
+    {
+        if (offset + (ulong)data.Length > target.Size) throw new InvalidOperationException("Ray mesh upload out of bounds.");
+        var source = stage(data);
+        var copy = new BufferCopy(source.Offset, target.Offset + offset, source.Size);
+        _vk.CmdCopyBuffer(_cmd, source.Buffer, target.Buffer, 1, &copy);
     }
 }

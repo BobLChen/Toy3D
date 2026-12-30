@@ -55,6 +55,7 @@ internal static class LoadCases
         var names = Enum.GetValues<F>().Where(id => id != F.None).Select(id => $"Debug-{(int)id:00}-{id}")
             .Concat(["Motion-720-TAA", "Motion-1080-TAAU", "Motion-1080-TAA"]);
         int identical = 0;
+        List<string> failures = [];
         foreach (var name in names)
         {
             using var a = SKBitmap.Decode(Path.Combine(expected, name + ".png"));
@@ -78,9 +79,10 @@ internal static class LoadCases
             double mae = sum / (3.0 * left.Length);
             Console.WriteLine($"[Compare] {name} MAE {mae:F5}/255 max {max} changed {changed} outliers {outliers}/{left.Length}");
             // Changes in graph topology change the dependency chart by construction.
-            if (name != "Debug-05-RenderGraph") Check(mae <= 0.5 && outliers <= left.Length * 0.005, name);
+            if (name != "Debug-05-RenderGraph" && (mae > 0.5 || outliers > left.Length * 0.005)) failures.Add(name);
         }
         Console.WriteLine($"[Check] {identical}/87 pixel-identical");
+        Check(failures.Count == 0, string.Join(", ", failures));
     }
 
     public static void Travel()
@@ -186,6 +188,9 @@ internal static class LoadCases
         }
         allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
         double elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+#if !DEBUG
+        Check(allocated == 0, $"Steady state allocated {allocated} B over {frames} frames on the submission thread.");
+#endif
         Array.Sort(gpu);
         Console.WriteLine($"[Check] {width}x{height} {mode} {frames} frames, rays {f.Device.RayTriangles}, " +
             $"GPU p50 {gpu[59]:F3} p95 {gpu[113]:F3} ms, serial wall {elapsed/frames:F3} ms/frame, " +

@@ -11,6 +11,34 @@ void appendObject(uint group, uint id)
     if (group == 4u) atomicAdd(draws.values[group * 8u + 4u], 1u);
 }
 
+void appendCaster(uint group, uint id, vec3 center, float radius)
+{
+    // The object limit is 65,536. The high half carries one rejection bit per cascade.
+    // Keep CPU and GPU candidate lists identical. See CoastVisibility.RejectedCascades.
+    uint rejected=enabled(F_CSM) ? 0u : 3u;
+    for (uint level=rejected==0u ? 0u : 2u;level<3u;level++)
+    {
+        mat4 lightVP=scene.lightVP[level];
+        vec2 clip=(lightVP*vec4(center,1)).xy;
+        float extent=radius*length(vec3(lightVP[0].x,lightVP[1].x,lightVP[2].x));
+        if (max(abs(clip.x),abs(clip.y))>1.0001+extent) rejected|=1u<<level;
+    }
+    if (rejected==7u) return;
+    if (group!=6u)
+    {
+        appendObject(group,id|(rejected<<16u));
+        return;
+    }
+    // Each resident tile produces one ground instance. Three compact lists fit in group 6.
+    atomicAdd(draws.values[group*8u+1u],1u);
+    for (uint level=0u;level<3u;level++)
+    {
+        if ((rejected&(1u<<level))!=0u) continue;
+        uint slot=atomicAdd(draws.values[128u+level*4u+1u],1u);
+        draws.values[256u+group*65536u+level*TERRAIN_CAPACITY+slot]=id;
+    }
+}
+
 bool hidden(vec3 center, float radius, mat4 rows)
 {
     // Bound x/w, y/w and z/w for every point of the sphere, including off-axis projections.
@@ -115,7 +143,7 @@ void main()
     float dist = length(center - scene.eyeTime.xyz);
     uint phase = cmd.value.x;
     uint caster=kind==2u && cards && dist>=59.0 ? 3u : kind;
-    if (phase != 2u && dist < 510.0 + r && (kind != 4u || dist < 22.0)) appendObject(caster + 6u, id);
+    if (phase != 2u && dist < 510.0 + r && (kind != 4u || dist < 22.0)) appendCaster(caster + 6u, id, center, r);
     if (obj.bounds.w < 0.0) return;
     bool occluder = kind == 0u || kind == 5u;
     if ((phase == 1u && !occluder) || (phase == 2u && occluder)) return;

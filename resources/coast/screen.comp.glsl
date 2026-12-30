@@ -7,7 +7,8 @@ layout(local_size_x=8,local_size_y=8) in;
 vec4 indirectAt(ivec2 p, vec3 normal, float distance)
 {
     bool diffuse=scene.lighting.z>0.0 || (int(scene.lighting.w)&4)!=0;
-    if (scene.raySettings.w==0.0 || (!diffuse && scene.lighting.x==0.0)) return imageLoad(fogColor,p);
+    if (!diffuse && scene.lighting.x==0.0) return vec4(0,0,0,1);
+    if (scene.raySettings.w==0.0) return imageLoad(fogColor,p);
     int radius=diffuse ? 2 : 1;
     float falloff=diffuse ? 0.38 : 1.0;
     vec4 sum=vec4(0);

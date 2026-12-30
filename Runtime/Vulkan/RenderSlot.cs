@@ -134,9 +134,9 @@ internal sealed unsafe class RenderSlot : IDisposable
         return pool;
     }
 
-    public readonly struct Sample(RenderSlot? owner, int index, long start) : IDisposable
+    public readonly struct Sample(RenderSlot? owner, int index, long start, long bytes) : IDisposable
     {
-        public void Dispose() => owner?.Finish(index, start);
+        public void Dispose() => owner?.Finish(index, start, bytes);
     }
 
     public Sample Measure(string name)
@@ -146,14 +146,17 @@ internal sealed unsafe class RenderSlot : IDisposable
         int index = _count++;
         _timings[index] = new(name, 0, null);
         if (_validBits != 0) _vk.CmdWriteTimestamp2(Command, PipelineStageFlags2.AllCommandsBit, _queries, (uint)(2 + index * 2));
-        return new(this, index, Stopwatch.GetTimestamp());
+        return new(this, index, Stopwatch.GetTimestamp(), GC.GetAllocatedBytesForCurrentThread());
     }
 
-    private void Finish(int index, long start)
+    private void Finish(int index, long start, long bytes)
     {
         var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         if (_validBits != 0) _vk.CmdWriteTimestamp2(Command, PipelineStageFlags2.AllCommandsBit, _queries, (uint)(3 + index * 2));
-        _timings[index] = _timings[index] with { CpuMilliseconds = elapsed };
+        _timings[index] = _timings[index] with
+        {
+            CpuMilliseconds = elapsed, ThreadAllocatedBytes = GC.GetAllocatedBytesForCurrentThread() - bytes,
+        };
     }
 
     public void ReserveColors(ReadOnlySpan<int> slots, Extent2D extent, Format format, bool needsDepth)

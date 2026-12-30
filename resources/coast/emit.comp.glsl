@@ -46,6 +46,8 @@ void bin(uint id,vec3 head,vec3 tail,float size,float alpha,float frame)
 void main()
 {
     uint id=gl_GlobalInvocationID.x;
+    // Preserve stable sprite IDs without dispatching unused rain and snow lanes.
+    if (id>=cmd.value.x) id=GPU_COUNT+(id-cmd.value.x);
     if (id>=GPU_COUNT)
     {
         if (scene.fx.y==0.0 || id-GPU_COUNT>=uint(scene.particles.x)) return;

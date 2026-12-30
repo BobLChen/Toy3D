@@ -107,8 +107,11 @@ void main()
     if (!debug && scene.wind.z>0.0)
     {
         ivec2 q=clamp(p+ivec2(round(warp*8.0)),ivec2(0),ivec2(scene.size.xy)-1);
-        vec4 sampleColor=imageLoad(fogColor,q);
-        if (abs(sampleColor.a-s.a)<max(0.12,s.a*0.06)) s.rgb=sampleColor.rgb;
+        if (any(notEqual(q,p)))
+        {
+            vec4 sampleColor=imageLoad(fogColor,q);
+            if (abs(sampleColor.a-s.a)<max(0.12,s.a*0.06)) s.rgb=sampleColor.rgb;
+        }
     }
     vec4 sum=vec4(0);
     float transmittance=1.0;
@@ -152,7 +155,8 @@ void main()
         }
     }
     // Iterate only occupied words. IDs are stable regardless of the order in which workgroups emitted them.
-    for (uint group=0u;group<9u;group++)
+    uint groups=draws.values[base]>0u ? 9u : 0u;
+    for (uint group=0u;group<groups;group++)
     {
         uint words=draws.values[base+1u+group];
         while (words!=0u)

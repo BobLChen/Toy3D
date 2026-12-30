@@ -1,5 +1,6 @@
 using System.Numerics;
 using Silk.NET.Vulkan;
+using Toy3D.Scenes;
 using Toy3D.Shaders;
 using Toy3D.Vulkan;
 using Stage = Silk.NET.Vulkan.PipelineStageFlags2;
@@ -26,7 +27,8 @@ public sealed partial class CameraGraph
     private bool _drawn, _closed;
     private readonly CameraLayout _layout;
     internal readonly record struct Operation(Stage Stage, Action<SceneRenderer.Execution> Execute,
-        string? Input = null, string? Target = null, bool UploadsScene = false, bool Blit = false);
+        string? Input = null, string? Target = null, bool UsesScene = false, bool Blit = false,
+        RenderFeature[]? Techniques = null);
 
     public RenderPath Path => _layout.Path;
     public bool IsHistoryPresentation => _layout.History;
@@ -63,7 +65,7 @@ public sealed partial class CameraGraph
         _drawn = true;
         _graph.Import("geometry");
         _graph.Import("textures");
-        Add("Upload", new(Stage.AllTransferBit, static c => c.Upload(), UploadsScene: true),
+        Add("Upload", new(Stage.AllTransferBit, static c => c.Upload(), UsesScene: true),
             new("geometry", State.TransferDestination), new("textures", State.TransferDestination));
         if (Path == RenderPath.Realtime && !IsHistoryPresentation)
         {
@@ -75,8 +77,8 @@ public sealed partial class CameraGraph
         if (IsHistoryPresentation)
         {
             _graph.Import("history", State.StorageRead);
-            Add("Composite", new(Stage.AllGraphicsBit, static c => c.Coast.PresentHistory(c), Target: color.Name),
-                geometry, textures, new("history", State.StorageRead), target);
+            Add("Composite", new(Stage.AllGraphicsBit, static c => c.Coast.PresentHistory(c), Target: color.Name,
+                UsesScene: true, Techniques: [RenderFeature.FrameGeneration]), new("history", State.StorageRead), target);
         }
         else if (Path == RenderPath.PathTracing)
             Add("PathTrace", new(Stage.AllCommandsBit, static c => c.Trace(), Target: color.Name), geometry, textures, target);
@@ -127,7 +129,7 @@ public sealed partial class CameraGraph
         _closed = true;
         _graph.Export(final.Name);
         _graph.Import("submission");
-        Add("Output", new(Stage.AllCommandsBit, static c => c.Output()), new(final.Name, _layout.Output),
+        Add("Output", new(0, static c => c.Output()), new(final.Name, _layout.Output),
             new("submission", State.StorageWrite));
         var plan = _graph.CompileFor("submission");
         return new(_layout, plan, _commands, _colors, final.Name);

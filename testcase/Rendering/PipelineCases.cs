@@ -86,6 +86,15 @@ internal static class PipelineCases
         Reject<ArgumentException>(() => a.Clear("Upload", Vector4.One));
         a.Compile(color);
         Reject<InvalidOperationException>(() => a.Clear("Invalid", default));
+        var all = new CoastFeatures(true, true, true, true, true, true, true, true, true, true, true, true);
+        var full = (layout with { Path = RenderPath.Realtime, Features = all }).Record(new RenderPipeline());
+        var tags = full.Plan.SelectMany(pass => pass.Techniques).Distinct().Order().ToArray();
+        Check(tags.SequenceEqual(Enum.GetValues<F>().Skip(1)));
+        var lean = (layout with { Path = RenderPath.Realtime, Features = all with { Transparent = false, Indirect = false, Lattice = false } })
+            .Record(new RenderPipeline());
+        Check(!lean.Steps.Any(pass => pass.Name is "Transparency" or "Indirect" or "CloudLattice"));
+        var replay = (layout with { Path = RenderPath.Realtime, Features = all, History = true }).Record(new RenderPipeline());
+        Check(replay.UsesScene && replay.Steps.Select(p => p.Name).SequenceEqual(["Composite", "Output"]));
         var settings = new CameraPipelineSettings();
         Reject<ArgumentOutOfRangeException>(() => settings.SetFeature(F.None, true));
         Reject<ArgumentOutOfRangeException>(() => settings.SetFeature((F)129, true));
@@ -159,6 +168,29 @@ internal static class PipelineCases
             device.ProfilePasses = false;
             f.Render();
             Check(device.LastPassTimings.IsEmpty && device.ActiveCoast?.Disabled == 0);
+            f.Coast.Film.FrameGeneration = true;
+            f.Draw(samples: 4);
+            int frames = device.GeneratedFrames;
+            for (int i = 0; i < 12; i++)
+            {
+                f.Tick(1.0 / 60);
+                f.Render();
+                Check(device.LastGraph[0].Name == (device.IsGeneratedFrame ? "Upload" : "Composite"));
+            }
+            Check(device.GeneratedFrames - frames == 6);
+            f.Coast.Film.FrameGeneration = false;
+            f.Coast.Lighting.Occlusion = AmbientOcclusion.Off;
+            f.Coast.Lighting.ScreenGI = false;
+            f.Draw();
+            Check(!device.LastGraph.Any(p => p.Name is "Indirect" or "Transparency"));
+            float cover = f.Coast.Sky.CloudCover;
+            for (int i = 0; i < 8; i++)
+            {
+                f.Coast.Sky.CloudCover = (i & 1) == 0 ? 0 : cover;
+                f.Draw();
+                Check(device.LastGraph.Any(p => p.Name == "CloudLattice") == ((i & 1) != 0));
+                Check(device.Landscape!.ExposureBuffer.Size == ((i & 1) == 0 ? 4096UL : 4096UL + 512 * 1024));
+            }
         }
         Check(asset.Disposed == 1);
     }

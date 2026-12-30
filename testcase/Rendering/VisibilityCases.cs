@@ -64,6 +64,12 @@ internal static class VisibilityCases
         Reject<ArgumentOutOfRangeException>(() => DepthLevel.Layout(0, 2));
         Reject<OverflowException>(() => DepthLevel.Layout(uint.MaxValue, 2));
         Check(DepthLevel.Layout(1, 8193)[^1].End == 16398);
+        ReadOnlySpan<Matrix4x4> lights = [Matrix4x4.Identity, Matrix4x4.CreateScale(0.5f), Matrix4x4.CreateScale(0.25f)];
+        Check(CoastVisibility.RejectedCascades(lights, new(1.5f, 0, 0), 0.5f) == 0);
+        Check(CoastVisibility.RejectedCascades(lights, new(0, -2, 0), 0.5f) == 1);
+        Check(CoastVisibility.RejectedCascades(lights, new(-4, 0, 0), 0.5f) == 3);
+        Check(CoastVisibility.RejectedCascades(lights, new(0, 4.6f, 0), 0.5f) == 7);
+        Check(CoastVisibility.RejectedCascades(lights[2..], default, 0.5f) == 3);
         Check(CoastVisibility.Intersects(Matrix4x4.Identity, new(0, 0, 0.5f), 0));
         foreach (var axis in new[] { Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ })
             foreach (float sign in new[] { -1f, 1f })
@@ -141,6 +147,13 @@ internal static class VisibilityCases
             Check(device.Statistics.ImageBytes == normal);
             Check(initial.SequenceEqual(capture.Verify()));
             var gpu = capture.Counts();
+            var terrain = capture.TerrainShadows();
+            Check(terrain.All(n => n > 0 && n <= gpu[6]) && terrain.Sum() < 3 * gpu[6]);
+            Console.WriteLine($"[Visibility] Cascade ground instances {string.Join(", ", terrain)} of {gpu[6]} candidates");
+            c.SetFeature(F.CSM, false);
+            Draw();
+            Check(capture.TerrainShadows().SequenceEqual(new[] { 0, 0, terrain[2] }));
+            c.SetFeature(F.CSM, true);
             c.SetFeature(F.GPUDriven, false);
             var cpu = Draw();
             Check(capture.Counts().SequenceEqual(gpu));
@@ -242,7 +255,7 @@ internal static class VisibilityCases
             _pool = device.Context.CreateBufferPool(4096, BufferUsageFlags.TransferDstBit, BufferAccess.Readback, BufferAlgorithms.Tlsf);
             _depth = _pool.Allocate((ulong)width * (ulong)height * 4, 16);
             _levels = _pool.Allocate(DepthLevel.Layout((uint)width, (uint)height)[^1].End * 4UL, 16);
-            _draws = _pool.Allocate(13 * 32, 16);
+            _draws = _pool.Allocate((128 + 3 * 4) * 4, 16);
         }
 
         public void Record(CommandBuffer cmd)
@@ -277,6 +290,12 @@ internal static class VisibilityCases
         }
 
         public float[] Depth() => Read<float>(_depth);
+        public int[] TerrainShadows()
+        {
+            var data = Read<int>(_draws);
+            return [data[129], data[133], data[137]];
+        }
+
         public int[] Counts()
         {
             var data = Read<int>(_draws);

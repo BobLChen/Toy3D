@@ -12,6 +12,24 @@ float noise3(vec3 p)
     return mix(noise2(base),noise2(base+vec2(19.37,41.73)),t*t*(3.0-2.0*t));
 }
 
+float cachedLayer(vec2 p)
+{
+    vec2 cell=floor(p)-vec2(0,16);
+    if (any(lessThan(cell,vec2(0))) || any(greaterThanEqual(cell,vec2(128,256)))) return noise2(p);
+    vec4 values=metering.lattice[int(cell.x)+128*int(cell.y)];
+    vec2 f=fract(p);
+    f=f*f*(3.0-2.0*f);
+    return mix(mix(values.x,values.y,f.x),mix(values.z,values.w,f.x),f.y);
+}
+
+float lowOctave(vec3 p)
+{
+    if (!enabled(F_Noise)) return 0.5;
+    vec2 base=p.xz+vec2(19.37,41.73)*floor(p.y);
+    float t=fract(p.y);
+    return mix(cachedLayer(base),cachedLayer(base+vec2(19.37,41.73)),t*t*(3.0-2.0*t));
+}
+
 float density(vec3 p)
 {
     float h = (p.y-640.0)/410.0;
@@ -20,11 +38,15 @@ float density(vec3 p)
     p *= vec3(0.00158,0.00232,0.00158);
     float weather = min(1.0,scene.sky.w)*0.19;
     float threshold = 0.86-scene.sky.x*0.73-weather;
-    // Skip remaining octaves only if even their maximum cannot reach the threshold.
-    float n = noise3(p)*0.51 + noise3(p*2.17)*0.25;
+    // Each remaining octave is nonnegative. Bound both empty and fully saturated samples.
+    float opaque = threshold + 1.0/6.0;
+    float shape = smoothstep(0.0,0.22,h)*(1.0-smoothstep(0.36,1.0,h));
+    float n = lowOctave(p)*0.51 + lowOctave(p*2.17)*0.25;
     if (n+0.24<=threshold) return 0.0;
+    if (n>=opaque) return shape;
     n+=noise3(p*4.7)*0.13;
     if (n+0.11<=threshold) return 0.0;
+    if (n>=opaque) return shape;
     n+=noise3(p*11.4)*0.07 + noise3(p*21.73)*0.04;
     return saturate((n-threshold)*6.0)*smoothstep(0.0,0.22,h)*(1.0-smoothstep(0.36,1.0,h));
 }
@@ -36,6 +58,8 @@ vec3 clouds(vec3 eye,vec3 ray,vec3 light,vec3 background,float dither,float limi
     samples=0.0;
     if (!enabled(F_RayMarching) || !enabled(F_VolumetricCloud) || scene.sky.x==0.0) return background;
     if (abs(ray.y)<1e-5 && (eye.y<640.0 || eye.y>1050.0)) return background;
+    bool inside=eye.y>=640.0 && eye.y<=1050.0;
+    if (!inside && abs(ray.y)<=0.05 && !inspecting(F_RayMarching)) return background;
     float dy=abs(ray.y)<1e-5 ? 1e-5 : ray.y;
     float t0 = (640.0-eye.y)/dy;
     float t1 = (1050.0-eye.y)/dy;
@@ -73,7 +97,7 @@ vec3 clouds(vec3 eye,vec3 ray,vec3 light,vec3 background,float dither,float limi
         transmission *= 1.0-opacity;
         if (transmission<0.01) break;
     }
-    float fade=eye.y>=640.0 && eye.y<=1050.0 ? 1.0 : smoothstep(0.05,0.28,abs(ray.y));
+    float fade=inside ? 1.0 : smoothstep(0.05,0.28,abs(ray.y));
     sunlit*=fade;
     opacityTotal=fade*(1.0-transmission);
     return mix(background,sum+background*transmission,fade);
@@ -152,7 +176,11 @@ void main()
             vec3 q=eye+dir*(i+dither)*stepLength;
             samples+=1.0;
             float extinction=densityScale*exp(-max(0.0,q.y)*0.028);
-            if (extinction*stepLength<0.000001) continue;
+            if (extinction*stepLength<0.000001)
+            {
+                if (dir.y>=0.0) { samples=float(steps); break; }
+                continue;
+            }
             extinction*=0.48+noise3((q+scene.origin.xyz)*0.032)*1.04;
             float opacity=1.0-exp(-stepLength*extinction);
             int layer=cascade(q);

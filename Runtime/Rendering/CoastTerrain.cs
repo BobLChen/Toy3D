@@ -185,10 +185,7 @@ internal sealed partial class CoastTerrain : IDisposable
             var sampler = request.Content == _sampler.Source ? _sampler : new Sampler(request.Content, assets);
             var reusable = _resident?.Content == request.Content && request.Partition ? _pages : null;
             if (asynchronous && _resident != null)
-            {
-                var stop = new CancellationTokenSource();
-                _pending = new(request, stop, Task.Run(() => Build(request, sampler, reusable, stop.Token), stop.Token));
-            }
+                _pending = StartBuild(request, sampler, reusable);
             else
             {
                 Commit(Build(request, sampler, reusable, CancellationToken.None));
@@ -222,6 +219,13 @@ internal sealed partial class CoastTerrain : IDisposable
     }
 
     // Reserve physical slots in a private snapshot. Commit only after all tiles are ready.
+    // Isolate worker captures so a frame within the resident region does not allocate a closure.
+    private static Pending StartBuild(Request request, Sampler sampler, Dictionary<Address, Page>? reusable)
+    {
+        var stop = new CancellationTokenSource();
+        return new(request, stop, Task.Run(() => Build(request, sampler, reusable, stop.Token), stop.Token));
+    }
+
     private static Batch Build(Request request, Sampler sampler, Dictionary<Address, Page>? reusable, CancellationToken token)
     {
         var keys = request.Layout.Pages();

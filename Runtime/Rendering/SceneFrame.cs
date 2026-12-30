@@ -135,13 +135,14 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
         Coast = CoastFrame.Read(world, lens, previous);
         var options = new CameraPipelineSettings(Coast, settings.PathTracing, settings.Background);
         Pipeline.ConfigureCamera(world, ref options);
-        options.Validate();
         if (options.Path == RenderPath.Realtime)
         {
             Coast ??= CoastFrame.Read(world, lens, previous, _fallbackWorld ??= new())!;
+            options.BindDefaults(Coast);
             Coast.Settings = options;
         }
         else Coast = null;
+        options.Validate();
         Trace = options.Path == RenderPath.PathTracing ? new(settings.MaxBounces, lens?.AspectRatio ?? 0,
             lens?.ApertureRadius ?? 0, lens?.FocusDistance ?? 1, settings.TraceView, settings.Denoise,
             MathF.Pow(2, settings.ExposureEV), new(options.Background.X, options.Background.Y, options.Background.Z),

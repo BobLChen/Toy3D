@@ -20,7 +20,7 @@ public struct CameraPipelineSettings
 {
     public RenderPath Path { get; set; }
     public Vector4 Background { get; set; }
-    private readonly CoastFrame? _scene;
+    private CoastFrame? _scene;
     private ShadowFilter? _shadows;
     private AmbientOcclusion? _occlusion;
     private Reconstruction? _reconstruction;
@@ -81,6 +81,8 @@ public struct CameraPipelineSettings
             throw new ArgumentOutOfRangeException(nameof(feature));
         return UInt128.One << ((int)feature - 1);
     }
+
+    internal void BindDefaults(CoastFrame scene) => _scene = scene;
 
     internal readonly void Validate()
     {

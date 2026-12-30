@@ -22,7 +22,24 @@ internal sealed class CoastVisibility
             Vector4.Dot(p, new(center, 1)) >= -radius * new Vector3(p.X, p.Y, p.Z).Length();
     }
 
-    public void Build(IReadOnlyList<Item> items, Matrix4x4 vp, Vector3 eye, bool frustum, bool impostors, bool diagnostic)
+    // Matches appendCaster in cull.comp.glsl. The atlas has three square orthographic views.
+    internal static uint RejectedCascades(ReadOnlySpan<Matrix4x4> lights, Vector3 center, float radius)
+    {
+        if (lights.IsEmpty) return 0;
+        uint rejected = lights.Length == 1 ? 3u : 0u;
+        int level = 3 - lights.Length;
+        foreach (ref readonly var light in lights)
+        {
+            var clip = Vector3.Transform(center, light);
+            float extent = radius * new Vector3(light.M11, light.M21, light.M31).Length();
+            if (Math.Max(Math.Abs(clip.X), Math.Abs(clip.Y)) > 1.0001f + extent) rejected |= 1u << level;
+            level++;
+        }
+        return rejected;
+    }
+
+    public void Build(IReadOnlyList<Item> items, Matrix4x4 vp, Vector3 eye, bool frustum, bool impostors, bool diagnostic,
+        ReadOnlySpan<Matrix4x4> lights = default)
     {
         Overlap = 0;
         foreach (var group in Groups) group.Clear();
@@ -36,7 +53,11 @@ internal sealed class CoastVisibility
             if (kind == Kind.Impostor) kind = Kind.Pine;
             float distance = Vector3.Distance(eye, center);
             var shadowKind = kind == Kind.Pine && impostors && distance >= 59 ? Kind.Impostor : kind;
-            if (distance < 510 + instance.Radius && (kind != Kind.Grass || distance < 22)) Groups[6 + (int)shadowKind].Add((uint)i);
+            if (distance < 510 + instance.Radius && (kind != Kind.Grass || distance < 22))
+            {
+                uint rejected = RejectedCascades(lights, center, instance.Radius);
+                if (rejected != 7) Groups[6 + (int)shadowKind].Add((uint)i | (rejected << 16));
+            }
             if (instance.Hidden || kind == Kind.Grass && distance > 43) continue;
             float height = MathF.Abs(center.Y - eye.Y);
             bool card = kind == Kind.Pine && impostors && distance > 47 && height < 0.87f * distance;

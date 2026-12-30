@@ -1,11 +1,38 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
+#include "history.glsl"
 layout(local_size_x = 256) in;
 shared uint bins[256];
+// This visibility probe is invariant across the entire display, including a replayed frame.
+void meterFlare()
+{
+    metering.values[261]=0.0;
+    if (scene.lens.w<=0.0 || scene.counts.y!=0.0) return;
+    vec3 light = scene.sun.xyz;
+    vec4 q = scene.vp * vec4(scene.eyeTime.xyz + light*1000.0,1.0);
+    if (q.w <= 0.0 || light.y < 0.0) return;
+    vec2 disc = q.xy/q.w*0.5+0.5;
+    float border=1.0-max(abs(disc.x*2.0-1.0),abs(disc.y*2.0-1.0));
+    if (border<=0.0) return;
+    float occlusion=0.0;
+    for (int y=-1;y<=1;y++)
+    for (int x=-1;x<=1;x++)
+    {
+        vec2 p=disc+vec2(x,y)*1.5/scene.size.xy;
+        if (readZ(p)==1.0)
+            occlusion+=saturate(dot(pixelAt(ivec2(p*scene.size.zw),evenFrame()).rgb,LUMA)*0.1)/9.0;
+    }
+    occlusion*=smoothstep(0.0,0.1,border);
+    metering.values[261]=occlusion;
+    metering.values[262]=disc.x;
+    metering.values[263]=disc.y;
+}
+
 void main()
 {
     uint i=gl_LocalInvocationIndex;
+    if (i==0u) meterFlare();
     bins[i]=0u;
     barrier();
     for (uint j=i;j<4096u;j+=256u)

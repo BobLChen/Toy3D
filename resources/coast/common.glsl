@@ -49,12 +49,13 @@ layout(std430, binding = 2) buffer Pages { vec4 texels[]; } pages;
 #else
 layout(std430, binding = 2) readonly buffer Pages { vec4 texels[]; } pages;
 #endif
-const uint DEBUG_MAP = 256u + 12u*65536u + 352u;
+const uint TERRAIN_CAPACITY = 352u;
+const uint DEBUG_MAP = 256u + 12u*65536u + TERRAIN_CAPACITY;
 const uint PAGE_TEXELS = 33u*33u;
-const uint ATLAS_TEXELS = PAGE_TEXELS*352u;
+const uint ATLAS_TEXELS = PAGE_TEXELS*TERRAIN_CAPACITY;
 const uint PAGE_TABLE = 2u*ATLAS_TEXELS;
 const uint DIRTY_PAGES = PAGE_TABLE+7u*64u;
-const uint TREE_BASE = DIRTY_PAGES+352u;
+const uint TREE_BASE = DIRTY_PAGES+TERRAIN_CAPACITY;
 
 uint pageSlot(uint virtualID)
 {
@@ -77,7 +78,11 @@ layout(std430, binding = 5) COAST_ACCESS buffer DepthChain { float z[]; } pyrami
 layout(std430, binding = 6) COAST_ACCESS buffer Waves { vec4 samples[]; } waves;
 layout(std430, binding = 7) COAST_ACCESS buffer Simulation { vec4 values[]; } simulation;
 layout(std430, binding = 8) readonly buffer Effects { vec4 values[]; } effects;
-layout(std430, binding = 9) COAST_ACCESS buffer Metering { float values[]; } metering;
+layout(std430, binding = 9) COAST_ACCESS buffer Metering
+{
+    float values[1024];
+    vec4 lattice[];
+} metering;
 layout(binding = 10) uniform sampler2D colorMap;
 layout(binding = 11) uniform sampler2D normalMap;
 layout(binding = 12) uniform sampler2D depthMap;

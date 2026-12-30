@@ -8,10 +8,12 @@ vec3 fresnel(vec3 f0, float nDotV)
 
 vec3 brdf(vec3 n, vec3 l, vec3 v, vec3 color, float roughness, float metal)
 {
-    if (!enabled(F_PBR)) return color * saturate(dot(n,l)) / PI;
+    float nl = saturate(dot(n,l));
+    if (nl<=0.0) return vec3(0);
+    if (!enabled(F_PBR)) return color * nl / PI;
     vec3 h = v+l;
     h *= inversesqrt(max(dot(h,h),1e-10));
-    float nl = saturate(dot(n,l)), nv = max(0.001,dot(n,v)), nh = saturate(dot(n,h));
+    float nv = max(0.001,dot(n,v)), nh = saturate(dot(n,h));
     float a = max(0.002,roughness*roughness);
     float a2 = a*a;
     float d = (1.0-nh*nh)+nh*nh*a2;
@@ -46,7 +48,8 @@ vec3 ambient(vec3 n, vec3 v, vec4 a, float metal)
     vec3 r = reflect(-v,n);
     float level = a.a*5.0;
     int l = int(floor(level));
-    vec3 specular = mix(prefiltered(r,l),prefiltered(r,min(5,l+1)),fract(level));
+    vec3 specular = prefiltered(r,l);
+    if (l<5 && fract(level)>0.0) specular=mix(specular,prefiltered(r,l+1),fract(level));
     vec3 specWeight = clamp(f0*dfg.x+dfg.y,0.0,1.0);
     return diffuse*(1.0-metal)*(1.0-specWeight) + specular*specWeight;
 }
