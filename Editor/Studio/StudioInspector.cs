@@ -131,6 +131,7 @@ internal sealed partial class StudioInspector : StudioPanel
         Offer<AudioSource>();
         Offer<AudioListener>();
         Offer<NetworkTransform>();
+        Offer<SaveTransfer>();
         Offer<Collectible>();
         if (nodes.Length == 1)
         {

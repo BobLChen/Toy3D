@@ -28,6 +28,7 @@ public sealed class SceneSchema
         Types.Register<RigidBody>();
         Types.Register<Joint>();
         Types.Register<NetworkTransform>();
+        Types.Register<SaveTransfer>();
         Types.Register<SunAndSky>();
         Types.Register<CoastLighting>();
         Types.Register<Ocean>();
@@ -59,6 +60,7 @@ public sealed class SceneSettings : EngineObject
     [EngineProperty] public Vector4 Background { get; set; } = new(0.035f, 0.047f, 0.07f, 1);
     [EngineProperty] public Camera? MainCamera { get; set; }
     [EngineProperty] public Vector3 Gravity { get; set; } = new(0, -9.81f, 0);
+    [EngineProperty(Hidden = true)] public string[] CompatibleSaves { get; set; } = [];
     [EngineProperty] public bool GameMenu { get; set; }
     [EngineProperty] public bool PathTracing { get; set; }
     [EngineProperty(Minimum = 1, Maximum = 24)] public int MaxBounces { get; set; } = 8;
@@ -382,6 +384,10 @@ public sealed class SceneWorld : IDisposable
 
     public void Validate()
     {
+        var revisions = Settings.CompatibleSaves;
+        if (revisions.Length > 64 || revisions.Any(r => r.Length != 64 || !r.All(char.IsAsciiHexDigit)) ||
+            revisions.Distinct(StringComparer.OrdinalIgnoreCase).Count() != revisions.Length)
+            throw new InvalidDataException("Use up to 64 distinct scene revisions, each with 64 hexadecimal digits.");
         foreach (var node in _nodes)
         {
             Depth(node);

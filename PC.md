@@ -4,7 +4,7 @@
 
 | 模块与参照 | 起点 | 已补能力与边界 |
 | --- | --- | --- |
-| 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | [C# 游戏脚本](Scripts/Gameplay/README.md)、第三人称相机、发布包预制体与材质实例、场景切换、初始化失败回退、存档槽与 PC 偏好设置。还缺跨版本存档迁移、分区协作和大规模实体调度 |
+| 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | [C# 游戏脚本](Scripts/Gameplay/README.md)、第三人称相机、发布包预制体与材质实例、场景切换、初始化失败回退、存档槽、指定版本迁移与 PC 偏好设置。还缺分区协作和大规模实体调度 |
 | 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 点光、聚光和网格粒子，Inspector 可配置和试发射。尚缺材质图、粒子节点图、局部光阴影和渲染调试器 |
 | [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色、五种关节、网格碰撞、四轮车、[风吹布料与冲量破碎](Examples/Physics/README.md#布料和破碎)。对照 [UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)，尚缺布料自碰撞、任意网格切割和破坏层级 |
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、CPU 蒙皮、渐进形态动画、双骨骼 IK、Editor 拖动和[一维混合树](Scene/AnimationPlayer.Blend.cs)。还缺二维混合、重定向和 GPU 蒙皮 |
@@ -86,7 +86,11 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 
 启用场景设置 Game Menu，从项目入口启动单机 Player 后按 Esc，运行时用自研 UI 绘制中英文菜单。窗口尺寸、全屏、帧率上限、主音量和语言在应用后保存。联机与 Editor 不会弹出单机菜单。存储位置是 `%LOCALAPPDATA%\Toy3D\<启动场景资产 GUID>`，分别保存 Desktop.json 和独立的 Slot-N.save 文件。
 
-[GameSession](Scene/GameSession.cs) 从 `Node.Scene.Session` 访问。OpenScene 接受目录中的相对场景路径，先解析，进入下个引擎更新时启动新场景，成功后释放旧模拟。启动失败保留原场景，触发 LoadFailed。脚本可调用 Save、Load、Restart。菜单提供三个槽，接口支持 1 至 9。存档保存带序列化标记的场景字段和当前资源修订，采用原子写入。角色位置、拾取物激活状态等可以恢复。原生求解器缓存、音频播放光标和未序列化脚本变量在恢复时重新初始化。资源版本变动后拒绝混用。
+[GameSession](Scene/GameSession.cs) 从 `Node.Scene.Session` 访问。OpenScene 接受目录中的相对场景路径，先解析，进入下个引擎更新时启动新场景，成功后释放旧模拟。启动失败保留原场景，触发 LoadFailed。脚本可调用 Save、Load、Restart。菜单提供三个槽，接口支持 1 至 9。存档保存带序列化标记的场景字段和当前资源修订，采用原子写入。角色位置、拾取物激活状态等可以恢复。原生求解器缓存、音频播放光标和未序列化脚本变量在恢复时重新初始化。新存档使用格式 2，末尾保存文件头和场景内容的 SHA-256，用于发现损坏。仍可读格式 1。场景数据上限为 16 MB。
+
+默认拒绝不同场景修订的存档。如果更新内容时需要保留旧进度，在 Project 选择旧版场景，复制 Scene revision。也可以从已发布的 Content/Library/catalog.json 提取旧场景条目的 Revision。新版场景启用 Game Menu 后在场景设置的 Save compatibility 中添加这一修订。在要保留进度的对象上添加 [Save Transfer](Scene/SaveTransfer.cs)，选择激活状态、本地位姿或刚体速度。保留场景和对象 ID，迁移本地位姿时还要保留父级 ID。
+
+加载时以新版场景为基础，只导入这些字段。新加的对象和组件使用新版配置。被移除的对象、未标记的状态和临时生成的物体不会跨版本复制。若没有匹配对象、层级不符或校验失败，原场景保持运行。迁移过程不会回写原存档，可另存到空槽。[测试](testcase/Assets/SaveCases.cs) 中包含按版本 1 的数据布局构建旧存档并校验升级结果的用例。
 
 ## 检查入口
 

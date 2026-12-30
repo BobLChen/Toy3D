@@ -654,6 +654,13 @@
     {"id":"19c6d340-3d48-4402-82a1-000000000654","type":"AnimationPlayer","version":1,"name":"AnimationPlayer","data":{"Node":"19c6d340-3d48-4402-82a1-000000000487","Driver":"GroundSpeed","BlendClips":["19c6d340-3d48-4402-82a1-000000009003","19c6d340-3d48-4402-82a1-000000009005"],"Thresholds":[0,6.8]}},
     {"id":"19c6d340-3d48-4402-82a1-000000000655","type":"AnimationPlayer","version":1,"name":"AnimationPlayer","data":{"Node":"19c6d340-3d48-4402-82a1-000000000526","Driver":"GroundSpeed","BlendClips":["19c6d340-3d48-4402-82a1-000000009003","19c6d340-3d48-4402-82a1-000000009004"],"Thresholds":[0,6.8]}},
     {"id":"19c6d340-3d48-4402-82a1-000000000656","type":"AnimationPlayer","version":1,"name":"AnimationPlayer","data":{"Node":"19c6d340-3d48-4402-82a1-000000000534","Driver":"GroundSpeed","BlendClips":["19c6d340-3d48-4402-82a1-000000009003","19c6d340-3d48-4402-82a1-000000009005"],"Thresholds":[0,6.8]}},
-    {"id":"19c6d340-3d48-4402-82a1-000000000637","type":"Scene","version":1,"name":"Signal Run","data":{"GameMenu":true,"MainCamera":"19c6d340-3d48-4402-82a1-000000000003"}}
+    {"id":"19c6d340-3d48-4402-82a1-000000000657","type":"SaveTransfer","version":1,"name":"SaveTransfer","data":{"Node":"19c6d340-3d48-4402-82a1-000000000401","LocalPose":true,"ActiveState":false}},
+    {"id":"19c6d340-3d48-4402-82a1-000000000658","type":"SaveTransfer","version":1,"name":"SaveTransfer","data":{"Node":"19c6d340-3d48-4402-82a1-000000000449","LocalPose":true,"ActiveState":false}},
+    {"id":"19c6d340-3d48-4402-82a1-000000000659","type":"SaveTransfer","version":1,"name":"SaveTransfer","data":{"Node":"19c6d340-3d48-4402-82a1-000000000496","LocalPose":true,"ActiveState":false}},
+    {"id":"19c6d340-3d48-4402-82a1-000000000660","type":"SaveTransfer","version":1,"name":"SaveTransfer","data":{"Node":"19c6d340-3d48-4402-82a1-000000000545","ActiveState":true}},
+    {"id":"19c6d340-3d48-4402-82a1-000000000661","type":"SaveTransfer","version":1,"name":"SaveTransfer","data":{"Node":"19c6d340-3d48-4402-82a1-000000000568","ActiveState":true}},
+    {"id":"19c6d340-3d48-4402-82a1-000000000662","type":"SaveTransfer","version":1,"name":"SaveTransfer","data":{"Node":"19c6d340-3d48-4402-82a1-000000000591","ActiveState":true}},
+    {"id":"19c6d340-3d48-4402-82a1-000000000663","type":"SaveTransfer","version":1,"name":"SaveTransfer","data":{"Node":"19c6d340-3d48-4402-82a1-000000000614","ActiveState":true}},
+    {"id":"19c6d340-3d48-4402-82a1-000000000637","type":"Scene","version":1,"name":"Signal Run","data":{"GameMenu":true,"CompatibleSaves":["C1E7FC76A8D9412D0A8309EDAA90D8F347EC556E2ACC5F1F5E045364D7FC127A"],"MainCamera":"19c6d340-3d48-4402-82a1-000000000003"}}
   ]
 }

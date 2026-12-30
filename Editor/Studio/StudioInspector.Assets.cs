@@ -51,9 +51,37 @@ internal sealed partial class StudioInspector
         group.Children.Add(Field("Cache MB", Input(options.CacheMB.ToString(), value =>
             Studio.Guard(() => Save(options.Name, options.StartupScene, int.Parse(value))))));
         group.Children.Add(Note(project.Root));
+        if (Studio.World.Settings.GameMenu) SaveVersions(body);
         Bindings(body, project);
 
         void Save(string name, string? path, int size) => Studio.Guard(() => Studio.Configure(name, path, size));
+    }
+
+    private void SaveVersions(StackPanel body)
+    {
+        var settings = Studio.World.Settings;
+        var group = Group(body, "Save compatibility", "Project");
+        group.Children.Add(Note("Allow earlier scene revisions. Add Save Transfer to each object whose state should carry over."));
+        foreach (var version in settings.CompatibleSaves)
+        {
+            var remove = IconButton("Minus", "Remove revision", () => Studio.Edit(world =>
+                world.Settings.CompatibleSaves = settings.CompatibleSaves.Where(v => v != version).ToArray()));
+            var line = new DockPanel();
+            DockPanel.SetDock(remove, Avalonia.Controls.Dock.Right);
+            line.Children.Add(remove);
+            line.Children.Add(new SelectableTextBlock
+            {
+                Text = version, FontFamily = CodeFont, TextWrapping = TextWrapping.Wrap, Foreground = Secondary, FontSize = 10,
+            });
+            group.Children.Add(line);
+        }
+        var revision = Input("", _ => { }, "Previous scene revision");
+        revision.Tag = "Previous scene revision";
+        group.Children.Add(revision);
+        var allow = ActionButton("Allow revision", () => Studio.Edit(world =>
+            world.Settings.CompatibleSaves = [.. settings.CompatibleSaves, (revision.Text ?? "").Trim().ToUpperInvariant()]), "Plus");
+        allow.Tag = "Allow revision";
+        group.Children.Add(allow);
     }
 
     private void Asset(StackPanel body, AssetRecord asset)
@@ -77,6 +105,11 @@ internal sealed partial class StudioInspector
         group.Children.Add(Note($"{asset.Length / 1024.0:F2} KB compiled  ·  {asset.Revision[..10]}"));
         if (asset.Kind == AssetKind.Scene)
         {
+            group.Children.Add(Note("Scene revision"));
+            group.Children.Add(new SelectableTextBlock
+            {
+                Text = asset.Revision, FontFamily = CodeFont, TextWrapping = TextWrapping.Wrap, Foreground = Secondary, FontSize = 10,
+            });
             group.Children.Add(ActionButton("Open scene", () => Window(this).OpenStudioScene(Studio.Source(asset.Path)), "Scene"));
             group.Children.Add(ActionButton("Set as startup", () => Studio.Guard(() =>
             {

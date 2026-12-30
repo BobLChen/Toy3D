@@ -6,6 +6,11 @@ using Toy3D.Assets.Build;
 using Toy3D.Scenes;
 using static Tests;
 
+if (args is ["--upgrade-from", var installed])
+{
+    Measure("Upgrade Signal Run from a previous release", () => SaveCases.Relay(installed));
+    return;
+}
 if (args is ["--verify-imports", var root])
 {
     Measure("Read all imported assets", () => ImportCases.Validate(new ProjectPaths(root)));
@@ -26,6 +31,7 @@ Measure("Cooked game content", Cook);
 Measure("Network prefab authority, late join, churn and revision checks", NetworkCases.Run);
 Measure("Windows release verification, ZIP and content patch", ReleaseCases.Run);
 Measure("Scene switching, scoped saves and rollback", Saves);
+Measure("Versioned saves, checksums, opt-in transfer and incompatible parents", SaveCases.Upgrade);
 Measure("Spatial audio, resampling, buses and release", Sound);
 Measure("Streamed PCM, page boundaries, occlusion and reverb", StreamedSound);
 Measure("Clip events, blending, leases and skinning", Animation);

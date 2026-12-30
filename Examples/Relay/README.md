@@ -30,6 +30,8 @@ dotnet run -c Release -- --project Examples/Relay
 
 按 Esc 暂停，选择存档槽后保存或读取进度。覆盖现有存档需要二次点击。切换中文后点「应用设置」保存语言、分辨率、全屏、帧率和主音量。可用 Tab、方向键和回车操作。重新开始会从工程的启动场景加载。
 
+当前场景允许从 `a17f870` 对应的旧发布包迁移。保留三个机器人的位置和朝向、四个信号的拾取状态，机械臂使用新动画。旧文件在读取时保持原样。可运行 `dotnet run --project testcase/Assets -c Release -- --upgrade-from <旧版游戏目录>` 用旧包资源在临时目录测试迁移。
+
 ![游戏内中文设置面板](Settings.png)
 
 ## 导出与联机

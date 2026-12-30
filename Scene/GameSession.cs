@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text.Json;
+using System.Security.Cryptography;
 using Toy3D.Assets;
 using Toy3D.Core;
 
@@ -28,7 +29,7 @@ public sealed class GameSession : IEngineModule
     private EngineHost? _engine;
     private AssetRecord _scene;
     private (SceneWorld World, AssetRecord Record)? _pending;
-    private const int Header = 8 + 4 + 16 + 32;
+    private const int Header = 8 + 4 + 16 + 32, MaxState = 16 * 1024 * 1024;
     private static ReadOnlySpan<byte> Magic => "T3DSAVE\0"u8;
 
     public SceneWorld World { get; private set; }
@@ -107,26 +108,33 @@ public sealed class GameSession : IEngineModule
         if (_engine == null || Switching) throw new InvalidOperationException("Wait for the scene to start.");
         string path = SavePath(slot);
         var state = World.Serialize();
-        byte[] packet = new byte[Header + state.Length];
+        if (state.Length > MaxState) throw new InvalidDataException("Save state exceeds 16 MB.");
+        byte[] packet = new byte[Header + state.Length + SHA256.HashSizeInBytes];
         Magic.CopyTo(packet);
-        BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(8), 1);
+        BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(8), 2);
         _scene.Id.TryWriteBytes(packet.AsSpan(12));
         Convert.FromHexString(_scene.Revision).CopyTo(packet, 28);
         state.CopyTo(packet, Header);
+        SHA256.HashData(packet.AsSpan(0, Header + state.Length), packet.AsSpan(Header + state.Length));
         Directory.CreateDirectory(_folder);
         ProjectPaths.WriteAtomic(path, packet);
     }
 
     public void Load(int slot)
     {
-        var bytes = ProjectPaths.ReadBytes(SavePath(slot), Header + 16 * 1024 * 1024);
-        if (bytes.Length <= Header || !bytes.AsSpan(0, 8).SequenceEqual(Magic) ||
-            BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(8)) != 1)
+        var bytes = ProjectPaths.ReadBytes(SavePath(slot), Header + MaxState + SHA256.HashSizeInBytes);
+        if (bytes.Length <= Header || !bytes.AsSpan(0, 8).SequenceEqual(Magic))
+            throw new InvalidDataException("Invalid save header.");
+        int format = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(8));
+        int size = bytes.Length - Header - (format == 2 ? SHA256.HashSizeInBytes : 0);
+        if (format is not (1 or 2) || size is <= 0 or > MaxState)
             throw new InvalidDataException("Damaged or unsupported save.");
+        if (format == 2 && !SHA256.HashData(bytes.AsSpan(0, Header + size)).AsSpan().SequenceEqual(bytes.AsSpan(Header + size)))
+            throw new InvalidDataException("Damaged save payload.");
         var record = _assets.Catalog[new Guid(bytes.AsSpan(12, 16))];
-        if (record.Kind != AssetKind.Scene || !bytes.AsSpan(28, 32).SequenceEqual(Convert.FromHexString(record.Revision)))
-            throw new InvalidDataException("The saved scene belongs to a different content revision.");
-        Queue(record, bytes.AsMemory(Header));
+        if (record.Kind != AssetKind.Scene) throw new InvalidDataException("Expected a saved game scene.");
+        string revision = Convert.ToHexString(bytes.AsSpan(28, 32));
+        Queue(record, bytes.AsMemory(Header, size), revision);
     }
 
     public void Restart() => OpenScene(_assets.Catalog[_startup].Path);
@@ -139,12 +147,39 @@ public sealed class GameSession : IEngineModule
         Queue(record, lease.Value);
     }
 
-    private void Queue(AssetRecord record, ReadOnlyMemory<byte> contents)
+    private void Queue(AssetRecord record, ReadOnlyMemory<byte> contents, string? savedRevision = null)
     {
         if (_engine == null || Switching) throw new InvalidOperationException("A scene cannot be queued now.");
-        var candidate = SceneWorld.Deserialize(contents, World.Schema);
+        var candidate = savedRevision == null || record.Revision.Equals(savedRevision, StringComparison.OrdinalIgnoreCase)
+            ? SceneWorld.Deserialize(contents, World.Schema)
+            : Upgrade(record, contents, savedRevision);
         _pending = (candidate, record);
         _engine.Post(Commit);
+    }
+
+    private SceneWorld Upgrade(AssetRecord record, ReadOnlyMemory<byte> contents, string revision)
+    {
+        using var current = _assets.Acquire(record.Id);
+        var next = SceneWorld.Deserialize(current.Value, World.Schema);
+        try
+        {
+            // Only the shipped scene can opt into a migration. Keep its assets, scripts and new objects.
+            if (!next.Settings.CompatibleSaves.Contains(revision, StringComparer.OrdinalIgnoreCase))
+                throw new InvalidDataException("The saved scene belongs to an incompatible content revision.");
+            using var previous = SceneWorld.Deserialize(contents, World.Schema);
+            if (previous.Settings.Id != next.Settings.Id) throw new InvalidDataException("Unexpected saved scene identity.");
+            int matched = 0;
+            foreach (var node in next.Nodes)
+                if (node.Get<SaveTransfer>() is { Enabled: true } transfer && previous.Find<GameObject>(node.Id) is { } source)
+                {
+                    transfer.Restore(source);
+                    matched++;
+                }
+            if (matched == 0) throw new InvalidDataException("No saved progress matched the current scene.");
+            next.Validate();
+            return next;
+        }
+        catch { next.Dispose(); throw; }
     }
 
     // Start the candidate before releasing the active simulation. Failed starts leave the old scene playable.

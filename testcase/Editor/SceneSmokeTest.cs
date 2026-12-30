@@ -193,6 +193,14 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         studio.Select(null);
         await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
         Check(inspector.GetVisualDescendants().OfType<TextBlock>().Any(b => b.Text == "Dead zone"), "Input action editor");
+        var revision = inspector.GetVisualDescendants().OfType<TextBox>().Single(b => b.Tag as string == "Previous scene revision");
+        int versions = studio.World.Settings.CompatibleSaves.Length;
+        revision.Text = new string('A', 64);
+        var allow = inspector.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == "Allow revision");
+        allow.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(studio.World.Settings.CompatibleSaves.Length == versions + 1, "Select compatible save");
+        studio.Undo();
+        Check(original.SequenceEqual(studio.World.Serialize()), "Undo save compatibility edit");
         var arm = studio.World.Nodes.First(n => n.Get<AnimationPlayer>() is { BlendClips.Length: > 0 }).Id;
         studio.Select(arm);
         await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
