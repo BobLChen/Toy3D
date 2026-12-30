@@ -16,11 +16,15 @@ public sealed class AudioStream : IDisposable
     private readonly int[] _pages = [-1, -1];
     private int _current;
     private bool _disposed;
+    private Task? _pending;
+    private CancellationTokenSource? _stop;
+    private int _loadingPage, _loadingSlot;
+    private long _reads;
     public int Frames { get; }
     public int SampleRate { get; }
     public int Channels { get; }
     public int BufferedBytes => (_buffers[0].Length + _buffers[1].Length) * sizeof(float);
-    public long PageReads { get; private set; }
+    public long PageReads => Interlocked.Read(ref _reads);
 
     public static void Save(Stream output, AudioClip clip, AudioCodec codec = AudioCodec.Pcm)
     {
@@ -99,7 +103,7 @@ public sealed class AudioStream : IDisposable
                 if (!(value is >= -1 and <= 1)) throw new InvalidDataException("Invalid PCM sample.");
             return true;
         });
-        PageReads++;
+        Interlocked.Increment(ref _reads);
     }
 
     internal AudioClip Decode()
@@ -109,11 +113,59 @@ public sealed class AudioStream : IDisposable
         return new(SampleRate, Channels, result);
     }
 
+    /// <summary>
+    /// On the mixing thread, request the current and following page without waiting. Returns the exclusive
+    /// upper frame bound safe for linear interpolation, or zero if data has not arrived. Recheck on loop wrap.
+    /// </summary>
+    public int PrepareWindow(int frame, bool loop)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if ((uint)frame >= Frames) throw new ArgumentOutOfRangeException(nameof(frame));
+        if (_pending is { IsCompleted: true }) CompleteRead();
+        int pageFrames = _pageSamples / Channels, page = frame / pageFrames;
+        if (_pages[_current] != page)
+        {
+            if (_pages[_current ^ 1] == page) _current ^= 1;
+            else { Schedule(page); return 0; }
+        }
+        int end = Math.Min(Frames, (page + 1) * pageFrames);
+        if (end == Frames && (!loop || page == 0)) return end;
+        int next = end == Frames ? 0 : page + 1;
+        if (_pages[_current ^ 1] == next) return end;
+        Schedule(next);
+        return end - 1;
+    }
+
+    private void Schedule(int page)
+    {
+        if (_pending != null) return;
+        int slot = _current ^ 1;
+        _pages[slot] = -1;
+        _loadingSlot = slot;
+        _loadingPage = page;
+        _stop ??= new();
+        _pending = Task.Run(() =>
+        {
+            if (_buffers[slot].Length == 0) _buffers[slot] = new float[Math.Min(_pageSamples, Frames * Channels)];
+            ReadPage(page, _buffers[slot], 0);
+        }, _stop.Token);
+    }
+
+    private void CompleteRead()
+    {
+        var read = _pending!;
+        _pending = null;
+        read.GetAwaiter().GetResult();
+        _pages[_loadingSlot] = _loadingPage;
+    }
+
     public float Sample(int index)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if ((uint)index >= Frames * Channels) throw new ArgumentOutOfRangeException(nameof(index));
         int page = index / _pageSamples;
+        // Offline readers can wait for a cache miss. Real-time readers stay inside PrepareWindow.
+        if (_pages[_current] != page && _pages[_current ^ 1] != page && _pending != null) CompleteRead();
         if (_pages[_current] != page)
         {
             _current ^= 1;
@@ -132,6 +184,24 @@ public sealed class AudioStream : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        if (_pending == null) Release();
+        else
+        {
+            _stop!.Cancel();
+            _ = ReleaseAfterRead(_pending);
+        }
+    }
+
+    private async Task ReleaseAfterRead(Task read)
+    {
+        try { await read.ConfigureAwait(false); }
+        catch (Exception) { /* The consumer stopped before collecting the result. */ }
+        finally { Release(); }
+    }
+
+    private void Release()
+    {
+        _stop?.Dispose();
         _buffers[0] = _buffers[1] = [];
         _decoder?.Dispose();
         _decoder = null;

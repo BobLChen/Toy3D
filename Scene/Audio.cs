@@ -36,6 +36,7 @@ public sealed class AudioSource : ScriptComponent
     public bool Paused { get; set; }
     public bool Playing => Lease != null || Stream != null;
     public bool Occluded { get; internal set; }
+    public long StarvedFrames { get; internal set; }
     public int BufferedBytes => Stream?.BufferedBytes ?? Lease?.Value.Samples.Length * sizeof(float) ?? 0;
     public double Duration => Lease?.Value.Duration ?? (Stream != null ? (double)Stream.Frames / Stream.SampleRate : 0);
     public double Time => Playing ? Cursor / (Stream?.SampleRate ?? Lease!.Value.SampleRate) : 0;
@@ -60,6 +61,8 @@ public sealed class AudioSource : ScriptComponent
         Stop();
         Stream = stream;
         Lease = next;
+        StarvedFrames = 0;
+        if (scene.Audio.OutputEnabled) stream?.PrepareWindow(0, Loop);
         scene.Audio.Register(this);
         if (NoiseRadius > 0)
         {
@@ -80,6 +83,7 @@ public sealed class AudioSource : ScriptComponent
         }
         int frames = Stream?.Frames ?? Lease!.Value.Frames;
         Cursor = Math.Min(double.BitDecrement(frames), seconds * (Stream?.SampleRate ?? Lease!.Value.SampleRate));
+        if (Node.Scene.Audio.OutputEnabled) Stream?.PrepareWindow((int)Cursor, Loop);
         LowPass = 0;
     }
 
@@ -192,23 +196,29 @@ public sealed class AudioMixer
         while (frames > 0 && (Voices > 0 || ReverbActive))
         {
             int count = Math.Min(frames, silent.Length / 2);
-            Mix(silent[..(count * 2)]);
+            MixRealtime(silent[..(count * 2)]);
             frames -= count;
         }
     }
 
-    public void Mix(Span<float> stereo)
+    /// <summary>Deterministic offline mix. May wait for a requested stream page.</summary>
+    public void Mix(Span<float> stereo) => Mix(stereo, realtime: false);
+
+    /// <summary>Keep other voices running if a page is late. Resume the delayed voice from the missing frame.</summary>
+    public void MixRealtime(Span<float> stereo) => Mix(stereo, realtime: true);
+
+    private void Mix(Span<float> stereo, bool realtime)
     {
         if (stereo.Length % 2 != 0 || !(Master is >= 0 and <= 2)) throw new ArgumentException("Invalid stereo buffer or volume.");
         while (stereo.Length > 0)
         {
             int length = Math.Min(stereo.Length, 2048);
-            MixBlock(stereo[..length]);
+            MixBlock(stereo[..length], realtime);
             stereo = stereo[length..];
         }
     }
 
-    private void MixBlock(Span<float> stereo)
+    private void MixBlock(Span<float> stereo, bool realtime)
     {
         stereo.Clear();
         Span<float> send = stackalloc float[stereo.Length / 2];
@@ -251,9 +261,25 @@ public sealed class AudioMixer
             }
             double step = (double)rate * voice.Pitch / SampleRate;
             if (voice.ReverbSend > 0) _room ??= new();
+            int ready = realtime && stream != null ? 0 : frames;
             for (int i = 0; i < stereo.Length; i += 2)
             {
                 int a = (int)voice.Cursor;
+                if (a >= ready)
+                {
+                    try { ready = stream!.PrepareWindow(a, voice.Loop); }
+                    catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
+                    {
+                        voice.Stop();
+                        _engine?.Log(LogSeverity.Warning, "Audio", $"Stopped damaged stream: {error.Message}");
+                        break;
+                    }
+                    if (a >= ready)
+                    {
+                        voice.StarvedFrames += (stereo.Length - i) / 2;
+                        break;
+                    }
+                }
                 int b = a + 1 < frames ? a + 1 : voice.Loop ? 0 : a;
                 float t = (float)(voice.Cursor - a);
                 float left = Sample(0);
@@ -271,6 +297,7 @@ public sealed class AudioMixer
                 if (voice.Cursor < frames) continue;
                 if (!voice.Loop) { voice.Stop(); break; }
                 voice.Cursor %= frames;
+                if (realtime && stream != null) ready = 0;
 
                 float Sample(int channel) => float.Lerp(Read(a * channels + channel), Read(b * channels + channel), t);
                 float Read(int index) => stream == null ? clip!.Samples[index] : stream.Sample(index);

@@ -190,6 +190,7 @@ internal sealed partial class StudioInspector
                 if (!audioTime.IsPointerOver) audioTime.Value = source.Playing ? source.Time / source.Duration : 0;
                 info.Text += $"\n{source.Time:F1} / {source.Duration:F1} s    ·    {source.BufferedBytes / 1024.0:F1} KB PCM";
                 if (source.Occluded) info.Text += "    ·    Occluded";
+                if (source.StarvedFrames > 0) info.Text += $"\n{source.StarvedFrames * 1000.0 / AudioMixer.SampleRate:F1} ms waiting for stream";
             }
             if (channel != null && morph != null && !morph.IsPointerOver) morph.Value = channel.Weight;
             if (animator != null && seek != null && !seek.IsPointerOver)

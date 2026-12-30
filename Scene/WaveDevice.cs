@@ -101,7 +101,7 @@ internal sealed class WaveDevice : IDisposable
         {
             nint header = _headers[_next];
             if ((Marshal.ReadInt32(header, FlagsOffset) & 0x10) != 0) break; // WHDR_INQUEUE
-            mixer.Mix(_mix);
+            mixer.MixRealtime(_mix);
             for (int j = 0; j < _mix.Length; j++) _pcm[j] = (short)(_mix[j] * short.MaxValue);
             Marshal.Copy(_pcm, 0, header + HeaderSize, _pcm.Length);
             Check(waveOutWrite(_device, header, HeaderSize));

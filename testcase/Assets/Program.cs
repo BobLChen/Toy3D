@@ -6,6 +6,11 @@ using Toy3D.Assets.Build;
 using Toy3D.Scenes;
 using static Tests;
 
+if (args is ["--realtime-audio"])
+{
+    Measure("Real-time audio pages", RealtimeAudioCases.Run);
+    return;
+}
 if (args is ["--streaming"])
 {
     Measure("Streaming cells", StreamingCases.Run);
@@ -50,6 +55,7 @@ Measure("Scene switching, scoped saves and rollback", Saves);
 Measure("Versioned saves, checksums, opt-in transfer and incompatible parents", SaveCases.Upgrade);
 Measure("Spatial audio, resampling, buses and release", Sound);
 Measure("Streamed PCM, page boundaries, occlusion and reverb", StreamedSound);
+Measure("Non-blocking PCM and Opus paging, pitch, loops, starvation and stop", RealtimeAudioCases.Run);
 Measure("Paged Opus, rate conversion, seeking, quality and malformed packets", OpusCases.Run);
 Measure("Clip events, blending, leases and skinning", Animation);
 Measure("Phase-synced blend trees and on-demand clip residency", BlendCases.Run);
