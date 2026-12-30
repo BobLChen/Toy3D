@@ -217,6 +217,12 @@ typedef struct {
     ufbx_real_list weights;
 } shape_info;
 
+API double fbx_blend(const ufbx_blend_channel *c, ufbx_blend_keyframe_list *keys)
+{
+    *keys = c->keyframes;
+    return c->weight;
+}
+
 API void fbx_shape(const ufbx_blend_shape *s, shape_info *out)
 {
     *out = (shape_info){ s->offset_vertices, s->position_offsets, s->normal_offsets, s->offset_weights };

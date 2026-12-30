@@ -23,16 +23,21 @@ public sealed class AnimationPlayer : ScriptComponent
     public event Action<string>? Cue;
     public event Action? Finished;
 
+    [Flags]
+    private enum Channels { Position = 1, Rotation = 2, Scale = 4 }
+
     private sealed class Binding(Transform transform)
     {
         public readonly Transform Transform = transform;
         public readonly Transform3 Rest = transform.Local;
         public Transform3 Pose, Previous;
-        public bool Animated;
+        public Channels Current, Fading;
     }
 
     private readonly Dictionary<int, Binding> _nodes = [];
     private readonly List<SkinInstance> _skins = [];
+    private readonly Dictionary<int, MorphChannel> _morphs = [];
+    public IReadOnlyDictionary<int, MorphChannel> Morphs => _morphs;
     private AssetLease<ModelAnimation>? _current;
     private double _fade, _remaining;
 
@@ -55,7 +60,7 @@ public sealed class AnimationPlayer : ScriptComponent
                 }
                 if (item.Get<MeshFilter>() is { Shape: Primitive.Imported } mesh) visible.Add(mesh);
             }
-            SkinInstance.Bind(assets, Model, transforms, visible, _skins);
+            SkinInstance.Bind(assets, Model, transforms, visible, _skins, _morphs);
         }
         if (PlayOnStart && Clip != Guid.Empty) Play(Clip);
         ApplySkin();
@@ -77,7 +82,13 @@ public sealed class AnimationPlayer : ScriptComponent
         var assets = Node.Scene.Assets ?? throw new InvalidOperationException("Animation requires a playing project.");
         var next = assets.AcquireAnimation(clip);
         _remaining = _fade = _current == null ? 0 : blendSeconds;
-        foreach (var binding in _nodes.Values) binding.Previous = binding.Transform.Local;
+        foreach (var binding in _nodes.Values)
+        {
+            binding.Previous = binding.Transform.Local;
+            binding.Fading |= binding.Current;
+            binding.Current = default;
+        }
+        foreach (var channel in _morphs.Values) channel.Previous = channel.Animated;
         _current?.Dispose();
         _current = next;
         ActiveClip = clip;
@@ -132,12 +143,22 @@ public sealed class AnimationPlayer : ScriptComponent
     {
         if (_current == null) return;
         foreach (var binding in _nodes.Values) binding.Pose = binding.Rest;
+        foreach (var channel in _morphs.Values) channel.Target = channel.Default;
         foreach (var track in _current.Value.Tracks)
         {
-            if (track.Keys.Length == 0 || track.Type == TrackType.Property ||
-                !_nodes.TryGetValue(track.Element, out var binding)) continue;
+            if (track.Keys.Length == 0) continue;
+            if (track.Type == TrackType.Property)
+            {
+                if (track.Property == "DeformPercent" && _morphs.TryGetValue(track.Element, out var channel))
+                    channel.Target = ModelAnimation.Sample(track, Time + _current.Value.Start).X * 0.01f;
+                continue;
+            }
+            if (!_nodes.TryGetValue(track.Element, out var binding)) continue;
             var v = ModelAnimation.Sample(track, Time + _current.Value.Start);
-            binding.Animated = true;
+            binding.Current |= track.Type switch
+            {
+                TrackType.Position => Channels.Position, TrackType.Scale => Channels.Scale, _ => Channels.Rotation,
+            };
             binding.Pose = track.Type switch
             {
                 TrackType.Position => binding.Pose with { Position = new(v.X, v.Y, v.Z) },
@@ -146,18 +167,22 @@ public sealed class AnimationPlayer : ScriptComponent
             };
         }
         float blend = _remaining > 0 ? (float)(1 - _remaining / _fade) : 1;
+        foreach (var channel in _morphs.Values) channel.Animated = float.Lerp(channel.Previous, channel.Target, blend);
         foreach (var b in _nodes.Values)
         {
-            if (!b.Animated || !b.Transform.IsAlive) continue;
-            var target = b.Pose;
-            b.Transform.Local = blend >= 1 ? target :
-                new(Vector3.Lerp(b.Previous.Position, target.Position, blend),
-                    Quaternion.Slerp(b.Previous.Rotation, target.Rotation, blend),
-                    Vector3.Lerp(b.Previous.Scale, target.Scale, blend));
+            var mask = b.Current | b.Fading;
+            if (mask == 0 || !b.Transform.IsAlive) continue;
+            // Leave channels controlled by gameplay untouched. Restore a departing track only once.
+            var now = b.Transform.Local;
+            b.Transform.Local = new(
+                (mask & Channels.Position) == 0 ? now.Position : Vector3.Lerp(b.Previous.Position, b.Pose.Position, blend),
+                (mask & Channels.Rotation) == 0 ? now.Rotation : Quaternion.Slerp(b.Previous.Rotation, b.Pose.Rotation, blend),
+                (mask & Channels.Scale) == 0 ? now.Scale : Vector3.Lerp(b.Previous.Scale, b.Pose.Scale, blend));
+            if (blend >= 1) b.Fading = default;
         }
     }
 
-    internal void ApplySkin()
+    public void ApplySkin()
     {
         foreach (var skin in _skins) skin.Update();
     }
@@ -171,5 +196,6 @@ public sealed class AnimationPlayer : ScriptComponent
         foreach (var skin in _skins) skin.Dispose();
         _skins.Clear();
         _nodes.Clear();
+        _morphs.Clear();
     }
 }

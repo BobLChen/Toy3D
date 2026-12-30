@@ -52,6 +52,7 @@ internal static unsafe partial class FbxNative
     internal readonly record struct Property(View Name, byte Constant, View Keys);
     internal readonly record struct Key3(double Time, V3 Value, int Flags);
     internal readonly record struct Key4(double Time, V4 Value, int Flags);
+    internal readonly record struct BlendKey(nint Shape, double Weight, double Effective);
     internal readonly record struct Cluster(Matrix InverseBind, Matrix BindWorld, View Vertices, View Weights, int Bone);
     internal readonly record struct Shape(View Vertices, View Positions, View Normals, View Weights);
     internal readonly record struct Camera(double Fov, double Near, double Far, double Aspect, double Ortho, double Focal, int Projection);
@@ -88,6 +89,8 @@ internal static unsafe partial class FbxNative
     internal static partial void Unbake(Baked* animation);
     [LibraryImport(Library, EntryPoint = "fbx_cluster")]
     internal static partial void ClusterInfo(nint cluster, out Cluster info);
+    [LibraryImport(Library, EntryPoint = "fbx_blend")]
+    internal static partial double BlendInfo(nint channel, out View keys);
     [LibraryImport(Library, EntryPoint = "fbx_shape")]
     internal static partial void ShapeInfo(nint shape, out Shape info);
     [LibraryImport(Library, EntryPoint = "fbx_camera")]

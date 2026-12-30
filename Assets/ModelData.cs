@@ -18,9 +18,14 @@ public readonly record struct ModelConnection(int From, int To, string FromPrope
 public readonly record struct ModelNode(int Element, int Parent, Vector3 Position, Quaternion Rotation, Vector3 Scale,
     bool Visible, Guid Mesh, Guid[] Materials, Guid Camera, Guid Light, Guid Bone);
 
+public readonly record struct ModelMorphKey(int Shape, float Weight);
+public sealed record ModelMorphChannel(int Element, float Default, ModelMorphKey[] Keys);
+
 public sealed record ModelSceneData(int SourceVersion, double FramesPerSecond, ModelNode[] Nodes,
     ModelElement[] Elements, ModelConnection[] Connections)
 {
+    public ModelMorphChannel[] Morphs { get; init; } = [];
+
     public void Save(Stream output) => AssetFile.Write(output, AssetKind.ModelScene, fields =>
     {
         fields.Field(1, w => { w.Write(SourceVersion); w.Write(FramesPerSecond); });
@@ -64,11 +69,27 @@ public sealed record ModelSceneData(int SourceVersion, double FramesPerSecond, M
                 w.Write(c.ToProperty);
             }
         }, required: false);
+        if (Morphs.Length > 0)
+            fields.Field(5, w =>
+            {
+                w.Write7BitEncodedInt(Morphs.Length);
+                foreach (var channel in Morphs)
+                {
+                    w.Write7BitEncodedInt(channel.Element);
+                    w.Write(channel.Default);
+                    w.Write7BitEncodedInt(channel.Keys.Length);
+                    foreach (var key in channel.Keys)
+                    {
+                        w.Write7BitEncodedInt(key.Shape);
+                        w.Write(key.Weight);
+                    }
+                }
+            }, required: false);
     });
 
     public static ModelSceneData Load(AssetReader file, bool includeConnections = true)
     {
-        file.Expect(1, 2, 3, 4);
+        file.Expect(1, 2, 3, 4, 5);
         var (version, fps) = file.Read(1, r => (r.ReadInt32(), r.ReadDouble()));
         AssetFile.Check(double.IsFinite(fps) && fps >= 0);
         var elements = file.Read(2, r =>
@@ -113,7 +134,26 @@ public sealed record ModelSceneData(int SourceVersion, double FramesPerSecond, M
             }
             return array;
         });
-        return new(version, fps, nodes, elements, links);
+        ModelMorphChannel[] morphs = !includeConnections || !file.Has(5) ? [] : file.Read(5, r =>
+        {
+            var array = new ModelMorphChannel[r.Count(elements.Length, 6)];
+            for (int i = 0; i < array.Length; i++)
+            {
+                int index = r.Read7BitEncodedInt();
+                AssetFile.Check((uint)index < elements.Length && elements[index].Type == ModelElementType.BlendChannel);
+                float value = r.Real();
+                var keys = new ModelMorphKey[r.Count(65536, 5)];
+                for (int j = 0; j < keys.Length; j++)
+                {
+                    int shape = r.Read7BitEncodedInt();
+                    AssetFile.Check((uint)shape < elements.Length && elements[shape].Type == ModelElementType.BlendShape);
+                    keys[j] = new(shape, r.Real());
+                }
+                array[i] = new(index, value, keys);
+            }
+            return array;
+        });
+        return new(version, fps, nodes, elements, links) { Morphs = morphs };
     }
 }
 

@@ -58,7 +58,7 @@ public static class ModelInstantiation
             }
         }
         var clip = scene.Elements.FirstOrDefault(e => e.Type == ModelElementType.AnimationStack);
-        if (clip.Asset != Guid.Empty || scene.Elements.Any(e => e.Type == ModelElementType.SkinCluster))
+        if (clip.Asset != Guid.Empty || scene.Elements.Any(e => e.Type is ModelElementType.SkinCluster or ModelElementType.BlendChannel))
         {
             var player = world.Add<AnimationPlayer>(nodes[0]);
             player.Model = id;

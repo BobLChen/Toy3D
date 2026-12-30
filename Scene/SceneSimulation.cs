@@ -45,7 +45,11 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
     {
         Synchronize();
         foreach (var script in _active)
+            if (script is TwoBoneIK constraint) constraint.Restore();
+        foreach (var script in _active)
             if (Enabled(script)) script.Update(time);
+        foreach (var script in _active)
+            if (script is TwoBoneIK constraint && Enabled(constraint)) constraint.Solve();
         foreach (var script in _active)
             if (script is AnimationPlayer player && Enabled(player)) player.ApplySkin();
         world.Audio.Pump(time.DeltaSeconds);
@@ -53,7 +57,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
     }
 
     private bool Enabled(ScriptComponent script) =>
-        (network is not { Server: false } || script is AudioSource or AudioListener or AnimationPlayer or Spin or ParticleEmitter) &&
+        (network is not { Server: false } || script is AudioSource or AudioListener or AnimationPlayer or TwoBoneIK or Spin or ParticleEmitter) &&
         script.IsAlive && script.Enabled && script.Node.ActiveInHierarchy;
 
     private void Synchronize()

@@ -7,7 +7,7 @@
 | 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | 场景切换、初始化失败回退、存档槽与 PC 偏好设置。还缺跨版本存档迁移、分区协作和大规模实体调度 |
 | 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 点光、聚光和网格粒子，Inspector 可配置和试发射。尚缺材质图、粒子节点图、局部光阴影和渲染调试器 |
 | [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色、五种关节、网格碰撞和四轮车。[UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)中的布料、破碎等仍需实现 |
-| 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、CPU 蒙皮、Editor 拖动。还缺混合树编辑、IK、重定向、形态动画和 GPU 蒙皮 |
+| 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、CPU 蒙皮、渐进形态动画、双骨骼 IK、Editor 拖动。还缺混合树编辑、重定向和 GPU 蒙皮 |
 | [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | WAV、48 kHz 立体声、四总线、声像、衰减、变调、Windows 输出。缺长音频流、混响、遮挡和设备切换 |
 | [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 动作映射、手柄轴与按键、重绑定、Game 视图键鼠。缺多本地玩家和手柄实机回归 |
 | [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 采样、单层网格 A*、视线、巡逻、追踪和路径调试。缺多层导航网格、群体避让和行为树编辑器 |
@@ -52,6 +52,12 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 - [动画](Scene/AnimationPlayer.cs) 实例化含动画的 FBX 时自动绑定文档内的元素编号。动画资源在开始播放或切换时持有租约，停止后归还。Play 支持指定过渡秒数，Moving Clip 可按移动状态切换。自定义 [动画文件](Examples/Relay/Assets/Hover.anim) 使用以秒为单位的变换轨道和可选 Events，独立组件的根元素编号为 0。播放中选中节点可拖动时间。蒙皮按控制点拆分权重，矩阵在网格局部空间计算，暂未覆盖所有 FBX 变形器和属性轨道。
 - [音频](Scene/Audio.cs) 支持单声道和双声道 PCM 8/16/24/32 位、32 位浮点 WAV。AudioListener 默认回退到主摄像机，AudioSource 支持指定总线、音量、循环、衰减距离和变调。按需解码整段声音，最多 128 个声源。Windows 默认设备不可用时继续无声模拟。
 - [联网](Scene/Multiplayer.cs) 对场景中固定的 NetworkTransform 集合按 ID 配对。服务器执行游戏逻辑，客户端只发布移动、跳跃和冲刺输入。非零 Player Slot 要求唯一的角色控制器。场景标识和对象布局需要一致。每个方向各保留一个固定长度读写缓冲区。仅在可信网络显式启用，没有账户验证、传输加密或权威回滚。不要将服务端口暴露给公网。
+
+## 角色动画
+
+- FBX 的 BlendShapeChannel 保留每段形态的权重。播放器按 DeformPercent 曲线在相邻形态之间插值，先叠加稀疏顶点和法线偏移，再做骨骼蒙皮。权重限制在已导入的关键形态范围。手动调用 [MorphChannel.Override](Scene/MorphChannel.cs) 或在 Play 模式的 Blend shapes 面板调整权重，Reset 或 Use clip weight 恢复曲线。导入器版本已更新，旧工程需重新导入原始 FBX 才有形态通道数据。
+- [TwoBoneIK](Scene/TwoBoneIK.cs) 加在手或脚，父节点是肘或膝，祖父节点是肩或髋。指定链外的 Target 作为目标，Pole 指定弯曲方向，Weight 混合姿势，Rotation Weight 控制末端朝向。上级使用均匀缩放。每帧在动画采样后、蒙皮前求解，无法触达时保持骨长。
+- [FBX 测试](testcase/Assets/ModelFixture.cs) 包含两个材质槽、一个移动骨骼和两个中间权重。运行 Rendering 的 `--imports` 检查每个顶点和实际绘制面积，附加输出目录可保存起始、中间、结束和手动控制帧。
 
 ## 单机场景与存档
 

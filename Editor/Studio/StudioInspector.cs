@@ -120,6 +120,7 @@ internal sealed partial class StudioInspector : StudioPanel
         Offer<NavigationGrid>();
         Offer<NavigationAgent>();
         Offer<AnimationPlayer>();
+        Offer<TwoBoneIK>();
         Offer<AudioSource>();
         Offer<AudioListener>();
         Offer<NetworkTransform>();

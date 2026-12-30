@@ -33,6 +33,7 @@ public sealed class SceneSchema
         Types.Register<NavigationGrid>();
         Types.Register<NavigationAgent>();
         Types.Register<AnimationPlayer>();
+        Types.Register<TwoBoneIK>();
         Types.Register<AudioSource>();
         Types.Register<AudioListener>();
         Types.Register<NetworkTransform>();
@@ -178,6 +179,11 @@ public sealed class SceneWorld : IDisposable
         {
             if (owner.Get<NavigationAgent>() is { Target: { } tracked } agent && IsDescendant(tracked, root))
                 agent.Target = null;
+            if (owner.Get<TwoBoneIK>() is { } ik)
+            {
+                if (IsDescendant(ik.Target, root)) ik.Target = null;
+                if (IsDescendant(ik.Pole, root)) ik.Pole = null;
+            }
             if (owner.Get<Joint>() is { Connected: { } target } joint && IsDescendant(target, root))
             {
                 joint.Connected = null;

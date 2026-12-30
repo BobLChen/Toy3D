@@ -158,6 +158,52 @@ Measure("Script lifecycle, activation and fixed steps", () =>
     Check(added.Stops == 1);
 });
 
+Measure("Two-bone IK, bend plane, reach limits and lifecycle", () =>
+{
+    using var scene = new SceneWorld();
+    var root = scene.Create("Shoulder");
+    var middle = scene.Create("Elbow", root);
+    var tip = scene.Create("Hand", middle);
+    middle.Transform.Position = tip.Transform.Position = Vector3.UnitX;
+    var target = scene.Create("Goal");
+    var pole = scene.Create("Hint");
+    target.Transform.Position = new(1, 0, 0);
+    target.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.9f);
+    pole.Transform.Position = Vector3.UnitY;
+    var ik = scene.Add<TwoBoneIK>(tip);
+    ik.Target = target;
+    ik.Pole = pole;
+    ik.RotationWeight = 1;
+    using var restored = SceneWorld.Deserialize(scene.Serialize());
+    Check(restored.Find<TwoBoneIK>(ik.Id)!.Pole!.Id == pole.Id);
+    using var engine = new EngineHost();
+    engine.Add(new SceneSimulation(scene));
+    engine.Start();
+    engine.Tick(0);
+    Check(Vector3.Distance(tip.World.Translation, target.Transform.Position) < 1e-5f);
+    Check(Math.Abs(middle.World.Translation.Y - MathF.Sqrt(0.75f)) < 1e-5f);
+    Check(Math.Abs(Quaternion.Dot(Quaternion.CreateFromRotationMatrix(tip.World), target.Transform.Rotation)) > 0.9999f);
+    pole.Transform.Position = -Vector3.UnitY;
+    engine.Tick(0);
+    Check(middle.World.Translation.Y < -0.8f);
+    ik.Weight = 0.5f;
+    engine.Tick(0);
+    var partial = tip.World.Translation;
+    for (int i = 0; i < 20; i++) engine.Tick(0.016);
+    Check(partial == tip.World.Translation && partial.X is > 1 and < 2);
+    ik.Weight = 1;
+    target.Transform.Position = new(-5, 0, 0);
+    engine.Tick(0);
+    Check(Vector3.Distance(tip.World.Translation, -2 * Vector3.UnitX) < 1e-4f);
+    target.Transform.Position = default;
+    engine.Tick(0);
+    Check(tip.World.Translation.Length() < 0.001f);
+    scene.Delete(target);
+    scene.Delete(pole);
+    engine.Tick(0);
+    Check(ik.Target == null && ik.Pole == null && tip.World.Translation == 2 * Vector3.UnitX);
+});
+
 Measure("Authoritative loopback multiplayer, slots and reconnect", () =>
 {
     using var server = new SceneWorld();

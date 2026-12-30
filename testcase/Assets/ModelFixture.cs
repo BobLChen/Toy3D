@@ -13,6 +13,81 @@ internal static class ModelFixture
         return path;
     }
 
+    // A real bone controls the top edge. A two-key blend channel raises the lower edge independently.
+    public static string Rig(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, "rig.fbx");
+        var file = Text.Replace("C: \"OO\",100,201", "")
+            .Replace("502,201,", "502,602,")
+            .Replace("a: 3,5", "a: 0,0.5")
+            .Replace("Objects: {", """
+                Objects: {
+                    Model: 602, "Model::Upper", "LimbNode" {
+                        Version: 232
+                        Properties70: {
+                            P: "Lcl Translation", "Lcl Translation", "", "A", 0,0,0
+                        }
+                    }
+                    NodeAttribute: 603, "NodeAttribute::Upper", "LimbNode" { TypeFlags: "Skeleton" }
+                    Deformer: 600, "Deformer::Skin", "Skin" { Version: 101 }
+                    Deformer: 601, "SubDeformer::Upper", "Cluster" {
+                        Version: 100
+                        Indexes: *2 { a: 2,3 }
+                        Weights: *2 { a: 1,1 }
+                        Transform: *16 { a: 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 }
+                        TransformLink: *16 { a: 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 }
+                    }
+                    Deformer: 610, "Deformer::Blend", "BlendShape" { Version: 100 }
+                    Deformer: 611, "SubDeformer::Raise", "BlendShapeChannel" {
+                        Version: 100
+                        DeformPercent: 0
+                        FullWeights: *2 { a: 50,100 }
+                        Properties70: {
+                            P: "DeformPercent", "Number", "", "A",0
+                        }
+                    }
+                    Geometry: 612, "Geometry::Half", "Shape" {
+                        Indexes: *2 { a: 0,1 }
+                        Vertices: *6 { a: 0,0.1,0, 0,0.1,0 }
+                    }
+                    Geometry: 613, "Geometry::Full", "Shape" {
+                        Indexes: *2 { a: 0,1 }
+                        Vertices: *6 { a: 0,0.4,0, 0,0.4,0 }
+                    }
+                    AnimationCurveNode: 620, "AnimCurveNode::DeformPercent", "" {
+                        Properties70: {
+                            P: "d|DeformPercent", "Number", "", "A",0
+                        }
+                    }
+                    AnimationCurve: 621, "AnimCurve::DeformPercent", "" {
+                        KeyVer: 4009
+                        KeyTime: *2 { a: 0,46186158000 }
+                        KeyValueFloat: *2 { a: 0,100 }
+                        KeyAttrFlags: *1 { a: 4 }
+                        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+                        KeyAttrRefCount: *1 { a: 2 }
+                    }
+                """)
+            .Replace("Connections: {", """
+                Connections: {
+                    C: "OO",602,0
+                    C: "OO",603,602
+                    C: "OO",602,601
+                    C: "OO",601,600
+                    C: "OO",600,100
+                    C: "OO",610,100
+                    C: "OO",611,610
+                    C: "OO",612,611
+                    C: "OO",613,611
+                    C: "OO",620,501
+                    C: "OP",620,611,"DeformPercent"
+                    C: "OP",621,620,"d|DeformPercent"
+                """);
+        File.WriteAllText(path, file);
+        return path;
+    }
+
     public static void Image(string folder, string name, SKColor color)
     {
         using var image = new SKBitmap(13, 9);

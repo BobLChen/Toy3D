@@ -7,7 +7,7 @@ namespace Toy3D.Assets.Build;
 
 internal sealed unsafe partial class FbxImporter
 {
-    public const string Version = "ufbx-0.25.0-2";
+    public const string Version = "ufbx-0.25.0-3";
     private readonly string _directory;
     private readonly ImportPackage _package;
     private readonly ImportSettings _settings;
@@ -148,7 +148,20 @@ internal sealed unsafe partial class FbxImporter
             links[cursor++] = new(F.Id(c.Source), F.Id(c.Destination), c.SourceName.ToString(), c.DestinationName.ToString());
         _package.Add(_document, "Document.metadata", AssetKind.Metadata, stream =>
             AssetFile.Write(stream, AssetKind.Metadata, fields => WriteAttributes(fields, _info.Root, _document)));
-        var scene = new ModelSceneData(_info.Version, _info.Fps, nodes, _elements, links);
+        var channels = new List<ModelMorphChannel>();
+        for (int i = 0; i < _elements.Length; i++)
+        {
+            if (_elements[i].Type != ModelElementType.BlendChannel) continue;
+            float weight = (float)F.BlendInfo(Pointers[i], out var keys);
+            var frames = new List<ModelMorphKey>();
+            foreach (var key in keys.As<F.BlendKey>())
+            {
+                if (key.Shape == 0) continue;
+                frames.Add(new(F.Id(key.Shape), (float)key.Weight));
+            }
+            if (frames.Count != 0) channels.Add(new(i, weight, frames.ToArray()));
+        }
+        var scene = new ModelSceneData(_info.Version, _info.Fps, nodes, _elements, links) { Morphs = channels.ToArray() };
         _package.Add(_package.Id, "", AssetKind.ModelScene, scene.Save, _package.Entries.Select(a => a.Id));
 
         Guid Asset(int i) => i < 0 ? default : _elements[i].Asset;

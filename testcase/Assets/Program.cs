@@ -12,6 +12,7 @@ if (args is ["--verify-imports", var root])
     return;
 }
 Measure("FBX and source-independent imports", ImportCases.RoundTrip);
+Measure("FBX skin and progressive morph import", Rig);
 if (args is ["--imports"]) return;
 Measure("Tagged assets and legacy readers", ArchiveCases.Format);
 Measure("Block compression and channel mapping", ArchiveCases.Textures);
@@ -171,6 +172,30 @@ static void Sound()
     Check(assets.ResidentCount == 0);
 }
 
+static void Rig()
+{
+    using var temp = new TestDirectory();
+    string source = Path.Combine(temp.Root, "source");
+    ModelFixture.Create(source);
+    var project = ProjectPaths.Create(Path.Combine(temp.Root, "rig"), "Rig");
+    var id = new ProjectBuilder(project).Import(ModelFixture.Rig(source)).Id;
+    using var assets = new AssetManager(project, 0);
+    var data = assets.ReadFields(id, AssetKind.ModelScene, f => ModelSceneData.Load(f));
+    var channel = data.Morphs.Single();
+    Check(data.Elements[channel.Element].Name == "Raise");
+    Check(channel.Keys.Length == 2 && channel.Keys[0].Weight == 0.5f && channel.Keys[1].Weight == 1);
+    var shape = assets.ReadFields(data.Elements[channel.Keys[1].Shape].Asset, AssetKind.Morph, MorphTarget.Load);
+    Check(shape.ControlPoints.SequenceEqual(new uint[] { 0, 1 }) && Math.Abs(shape.Positions[0].Y - 0.4f) < 1e-4);
+    Guid Asset(ModelElementType type) => data.Elements.Single(e => e.Type == type).Asset;
+    var skin = assets.ReadFields(Asset(ModelElementType.SkinCluster), AssetKind.Skin, SkinCluster.Load);
+    Check(skin.ControlPoints.SequenceEqual(new uint[] { 2, 3 }) && data.Elements[skin.BoneElement].Name == "Upper");
+    using var clip = assets.AcquireAnimation(Asset(ModelElementType.AnimationStack));
+    foreach (var track in clip.Value.Tracks)
+        Console.WriteLine($"[Import] {track.Element} {track.Type} {track.Property} {ModelAnimation.Sample(track, 0.5)}");
+    var curve = clip.Value.Tracks.Single(t => t.Element == channel.Element && t.Property == "DeformPercent");
+    Check(Math.Abs(ModelAnimation.Sample(curve, 0.5).X - 50) < 0.001);
+}
+
 static void Animation()
 {
     using var temp = new TestDirectory();
@@ -198,7 +223,9 @@ static void Animation()
         engine.Add(new SceneSimulation(world, assets));
         engine.Start();
         Check(assets.ResidentCount == 1);
+        item.Transform.Scale = new(2, 3, 4);
         for (int i = 0; i < 2; i++) engine.Tick(0.25);
+        Check(item.Transform.Scale == new Vector3(2, 3, 4));
         Check(events == 1 && ended == 0 && Math.Abs(item.Transform.Position.X - 2) < 0.001);
         Check(Math.Abs(Math.Abs(item.Transform.Rotation.Y) - 0.7071) < 0.001);
         animator.Play(records["B.anim"].Id, 0.5f);

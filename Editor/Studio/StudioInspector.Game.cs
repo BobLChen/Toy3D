@@ -90,6 +90,36 @@ internal sealed partial class StudioInspector
                 animator.Pause(animator.Playing);
             }));
         }
+        Slider? morph = null;
+        MorphChannel? channel = null;
+        if (animator != null && animator.Morphs.Count > 0)
+        {
+            var list = animator.Morphs.Values.ToArray();
+            var group = Group(body, "Blend shapes", "Scene");
+            channel = list[0];
+            morph = new Slider { Minimum = 0, Maximum = 1, Value = channel.Weight, Tag = "Morph weight" };
+            group.Children.Add(Choice(list.Select(c => c.Name).ToArray(), 0, i =>
+            {
+                channel = list[i];
+                updating = true;
+                morph.Value = channel.Weight;
+                updating = false;
+            }));
+            morph.ValueChanged += (_, _) =>
+            {
+                if (updating || !animator.IsAlive) return;
+                channel.Override((float)morph.Value);
+                animator.ApplySkin();
+                session.Redraw();
+            };
+            group.Children.Add(Field("Weight", morph));
+            group.Children.Add(ActionButton("Use clip weight", () =>
+            {
+                channel.Reset();
+                animator.ApplySkin();
+                session.Redraw();
+            }));
+        }
         if (node?.Get<AudioSource>() is { } source && source.Sound != Guid.Empty)
         {
             var audio = Group(body, "Audio preview", "Bolt");
@@ -121,9 +151,9 @@ internal sealed partial class StudioInspector
             if (node?.Get<NavigationGrid>() is { } nav) info.Text += $"\n{nav.Walkable} walkable cells";
             if (particles != null) info.Text += $"\n{particles.Live.Length:N0} / {particles.Capacity:N0} particles";
             if (node?.Get<Vehicle>() is { } car) info.Text += $"\n{car.Speed * 3.6f:F1} km/h    ·    {car.GroundedWheels} wheels grounded";
-            if (seek == null || animator == null || seek.IsPointerOver) return;
             updating = true;
-            seek.Value = animator.Time;
+            if (channel != null && morph != null && !morph.IsPointerOver) morph.Value = channel.Weight;
+            if (animator != null && seek != null && !seek.IsPointerOver) seek.Value = animator.Time;
             updating = false;
         }
         timer.Tick += (_, _) => Refresh();

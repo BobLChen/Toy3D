@@ -396,6 +396,7 @@ static void Imported(string? output)
     var project = ProjectPaths.Create(Path.Combine(temp.Root, "project"), "Imported");
     var builder = new ProjectBuilder(project);
     var root = builder.Import(file);
+    var rig = builder.Import(ModelFixture.Rig(folder));
     var textures = new Dictionary<TextureFormat, Guid>();
     foreach (var format in new[] { TextureFormat.BC1, TextureFormat.BC2, TextureFormat.BC3, TextureFormat.BC4,
         TextureFormat.BC5, TextureFormat.BC6H, TextureFormat.BC7 })
@@ -460,6 +461,52 @@ static void Imported(string? output)
         Check(Math.Abs(animated.Transform.Position.X - 5) < 0.001);
         frame.Build(scene, 1);
         target.DrawScene(frame);
+    }
+    using (var model = World())
+    using (var player = new Toy3D.Core.EngineHost())
+    {
+        var instance = model.InstantiateModel(assets, rig.Id);
+        foreach (var n in model.Nodes)
+            if (n.Get<MeshRenderer>()?.Material is { } material) material.Keywords = ["UNLIT"];
+        var animation = instance.Get<AnimationPlayer>()!;
+        player.Add(new SceneSimulation(model, assets));
+        player.Start();
+        var channel = animation.Morphs.Values.Single();
+        var filters = model.Nodes.Select(n => n.Get<MeshFilter>()).OfType<MeshFilter>().ToArray();
+        Check(filters.Length == 2 && filters.All(f => f.Deformed != null));
+        using var original = assets.AcquireMesh(filters[0].Mesh);
+        int DrawRig(double time, float upperOffset, float lowerOffset, string name)
+        {
+            animation.Seek(time);
+            foreach (var filter in filters)
+            {
+                var rest = original.Value.Vertices;
+                var pose = filter.Deformed!.Vertices;
+                for (int v = 0; v < rest.Length; v++)
+                {
+                    var offset = rest[v].Position.Y > 0 ? Vector3.UnitX * upperOffset : Vector3.UnitY * lowerOffset;
+                    Check(Vector3.Distance(pose[v].Position, rest[v].Position + offset) < 0.0001f,
+                        $"Rig {name} vertex {v}: {pose[v].Position} vs {rest[v].Position + offset}");
+                    Check(rest[v].UV == pose[v].UV && float.IsFinite(pose[v].Normal.LengthSquared()));
+                }
+            }
+            frame.Build(model, 1);
+            var rendered = target.DrawScene(frame).ToArray();
+            if (output != null) VisibilityCases.Save(output, name, rendered, 256, 256);
+            return rendered.Count(p => (p.X > 0.98f || p.Z > 0.98f) && p.Y < 0.02f);
+        }
+        int start = DrawRig(0, 0, 0, "bind");
+        int half = DrawRig(0.5, 0.25f, 0.1f, "middle");
+        int end = DrawRig(1, 0.5f, 0.4f, "pose");
+        Console.WriteLine($"[Import] FBX deformation area {start} / {half} / {end}");
+        Check(start > half + 1000 && half > end + 4000);
+        channel.Override(0.75f);
+        int manual = DrawRig(0, 0, 0.25f, "manual");
+        Check(manual < half && manual > end);
+        channel.Reset();
+        Check(DrawRig(0, 0, 0, "reset") == start);
+        player.Dispose();
+        Check(filters.All(f => f.Deformed == null) && animation.Morphs.Count == 0);
     }
     int sample = Array.FindIndex(image, v => v.X > 0.98f && v.Y < 0.02f);
     var paint = scene.Nodes.Select(n => n.Get<MeshRenderer>()?.Material).First(m => m != null && m.Texture != Guid.Empty)!;
