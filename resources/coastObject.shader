@@ -37,7 +37,8 @@ Shader "Toy3D/CoastObject"
             void main()
             {
                 mat4 model = mat4(column0,column1,column2,column3);
-                point = (model*vec4(position,1)).xyz-scene.origin.xyz;
+                model[3].xyz-=scene.origin.xyz;
+                point = (model*vec4(position,1)).xyz;
                 direction = normalize(transpose(inverse(mat3(model)))*normal);
                 texcoord = uv*tiling;
                 color = tint;
@@ -46,7 +47,8 @@ Shader "Toy3D/CoastObject"
                 gl_Position = scene.lightVP[cmd.value.y]*vec4(point,1);
             #else
                 mat4 oldModel = mat4(previous0,previous1,previous2,previous3);
-                oldPoint = (oldModel*vec4(position,1)).xyz-scene.origin.xyz;
+                oldModel[3].xyz-=scene.origin.xyz;
+                oldPoint = (oldModel*vec4(position,1)).xyz;
                 surface = material;
                 radiance = emission;
                 gl_Position = scene.vp*vec4(point,1);

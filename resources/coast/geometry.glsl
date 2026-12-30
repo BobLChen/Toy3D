@@ -101,12 +101,17 @@ VertexData geometry(Item item, uint kind, uint index)
     }
     else if (kind == 3u)
     {
+#ifdef SHADOW
+        vec2 axis=scene.sun.xz*(scene.sun.y>=0.0 ? 1.0 : -1.0);
+#else
         vec2 axis = scene.eyeTime.xz - p.xz;
+#endif
         vec3 facing = dot(axis,axis) > 1e-8 ? normalize(vec3(axis.x,0,axis.y)) : vec3(0,0,1);
         if (!enabled(F_Billboard)) facing = vec3(sin(item.shape.y),0,cos(item.shape.y));
         vec3 right = vec3(facing.z,0,-facing.x);
-        p += scale * ((q.x - 0.5) * 0.49 * right + vec3(0,q.y - 0.5,0));
-        n = normalize(facing * 0.7 + right * (q.x - 0.5) * 2.0 + vec3(0,0.45,0));
+        p += scale * ((q.x - 0.5) * 0.64 * right + vec3(0,(q.y-0.5)*1.1-0.03,0));
+        n = facing;
+        blend=fract((atan(facing.x,facing.z)+item.shape.y)/(2.0*PI))*8.0;
         tint.rgb *= 0.64 + item.color.a * 0.68;
         aux.xy = vec2(q);
     }
@@ -117,6 +122,7 @@ VertexData geometry(Item item, uint kind, uint index)
         n = point.normal.xyz;
         tint = point.color;
     }
+#ifndef IMPOSTOR_BAKE
     if (kind == 2u || kind == 3u)
     {
         float height = saturate((p.y-item.bounds.y+item.shape.z)/scale);
@@ -124,8 +130,11 @@ VertexData geometry(Item item, uint kind, uint index)
         vec2 bend = clamp(scene.wind.xy,vec2(-8),vec2(8)) * height*height*scale*0.004;
         p.xz += (1.0+sin(phase))*bend;
         aux.zw = (sin(phase-scene.origin.w*1.7)-sin(phase))*bend;
-        tint.a = item.shape.w==2.0 && enabled(F_Impostor) ?
-            smoothstep(47.0,59.0,length(item.bounds.xyz-scene.eyeTime.xyz)) : float(kind==3u);
+        vec3 delta=item.bounds.xyz-scene.eyeTime.xyz;
+        float distanceToEye=length(delta);
+        float overhead=smoothstep(0.75,0.87,abs(delta.y)/max(0.001,distanceToEye));
+        tint.a=enabled(F_Impostor) ? smoothstep(47.0,59.0,distanceToEye)*(1.0-overhead) : 0.0;
     }
+#endif
     return VertexData(vec4(p,kind), vec4(n,blend), tint, aux);
 }

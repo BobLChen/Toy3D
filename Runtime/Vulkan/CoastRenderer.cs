@@ -50,6 +50,7 @@ internal sealed unsafe partial class CoastRenderer
     private (float Haze, bool Rayleigh, bool Mie)? _scatterKey;
     private (AmbientOcclusion AO, ShadowFilter Shadow, bool GI, bool ScreenGI, bool IBL, bool SSR,
         float Radius, float SunRadius, float Filter, int Bounces) _lastLight;
+    private bool? _treeNoise;
     private bool _refreshSky, _dfgReady, _iblReady;
     private float _delta;
     public CoastStatus Status { get; private set; }
@@ -87,7 +88,7 @@ internal sealed unsafe partial class CoastRenderer
         if (!_initialized) Initialize();
         GeneratedFrame = false;
         bool interpolate = coast.Interpolate;
-        Matrix4x4.Invert(frame.Camera.View, out var pose);
+        var pose = frame.Camera.World;
         _cut = !_initialized || frame.Camera.Projection != _lastProjection ||
             Vector3.DistanceSquared(pose.Translation, _lastPose.Translation) > 36 ||
             Vector3.Dot(new(pose.M31, pose.M32, pose.M33), new(_lastPose.M31, _lastPose.M32, _lastPose.M33)) < 0.82f ||
@@ -115,6 +116,12 @@ internal sealed unsafe partial class CoastRenderer
                 case "Stream": Stream(frame, coast, stage); break;
                 case "Acceleration": UpdateAcceleration(frame, stage, waitForSlots, serial); break;
                 case "VirtualTexture":
+                    if (_treeNoise != coast.On(RenderFeature.Noise) && coast.World.Foliage && coast.On(RenderFeature.Foliage) && coast.On(RenderFeature.Impostor))
+                    {
+                        Dispatch("impostor", 6, 12 * 8);
+                        _treeNoise = coast.On(RenderFeature.Noise);
+                        ComputeBarrier();
+                    }
                     if (_world.BakeCount > 0) Dispatch("bake", (uint)_world.BakeCount, 1);
                     break;
                 case "Cull" when !features.GpuDriven: break;
@@ -331,7 +338,7 @@ internal sealed unsafe partial class CoastRenderer
         var sky = coast.Sky;
         var film = coast.Film;
         var lens = coast.Lens;
-        Matrix4x4.Invert(frame.Camera.View, out var pose);
+        var pose = frame.Camera.World;
         var eye = pose.Translation;
         bool changed = _world.Update(eye, world, frame.Assets);
         _worldChanged = _world.GeometryChanged;
@@ -413,7 +420,7 @@ internal sealed unsafe partial class CoastRenderer
         Vector2 jitter = coast.Reconstruction == Reconstruction.Native || spatial ? default :
             new Vector2(Halton(_frame % 16 + 1, 2), Halton(_frame % 16 + 1, 3)) - new Vector2(0.5f);
         var projection = frame.Camera.Projection;
-        var view = Matrix4x4.CreateTranslation(origin) * frame.Camera.View;
+        var view = frame.Camera.ViewRelativeTo(origin);
         var vp = view * projection;
         var previous = Matrix4x4.CreateTranslation(origin - _previousOrigin) * _previous;
         var lightKey = (ao, shadows, hardware && coast.RayGI, coast.ScreenGI, coast.Ibl, coast.Reflections,
@@ -505,6 +512,13 @@ internal sealed unsafe partial class CoastRenderer
         if (_debug == RenderFeature.RenderGraph) Upload(0, _graph.Chart, stage, (ulong)sizeof(Uniforms));
         ResetDraws(frame, current, localEye, stage);
 
+        float Snap(float value, float x, float z)
+        {
+            const double units = ShadowSide * 0.5;
+            double shift = (origin.X * (double)x + origin.Z * (double)z) * units;
+            return (float)((Math.Round(value * units - shift) + shift) / units);
+        }
+
         Matrix4x4 Light(float radius)
         {
             var center = localEye - Vector3.TransformNormal(Vector3.UnitZ, pose) * radius * 0.62f;
@@ -513,8 +527,9 @@ internal sealed unsafe partial class CoastRenderer
             var projection = Matrix4x4.CreateOrthographic(2 * radius, 2 * radius, 1, 1600);
             projection.M22 *= -1;
             var result = light * projection;
-            result.M41 = MathF.Round(result.M41 * ShadowSide * 0.5f) * 2 / ShadowSide;
-            result.M42 = MathF.Round(result.M42 * ShadowSide * 0.5f) * 2 / ShadowSide;
+            // Quantize in the global light grid. Only the fractional texel offset enters the local float matrix.
+            result.M41 = Snap(result.M41, result.M11, result.M31);
+            result.M42 = Snap(result.M42, result.M12, result.M32);
             return result;
         }
     }

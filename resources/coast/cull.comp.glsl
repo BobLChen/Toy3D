@@ -61,15 +61,18 @@ void main()
     float r = obj.bounds.w;
     uint kind = uint(obj.shape.w);
     bool cards = enabled(F_Impostor);
-    if (kind == 3u && !cards) kind = 2u;
+    if (kind == 3u) kind = 2u;
     float dist = length(center - scene.eyeTime.xyz);
     uint phase = cmd.value.x;
-    if (phase != 2u && dist < 510.0 + r && (kind != 4u || dist < 22.0)) appendObject(kind + 6u, id);
+    uint caster=kind==2u && cards && dist>=59.0 ? 3u : kind;
+    if (phase != 2u && dist < 510.0 + r && (kind != 4u || dist < 22.0)) appendObject(caster + 6u, id);
     bool occluder = kind == 0u || kind == 5u;
     if ((phase == 1u && !occluder) || (phase == 2u && occluder)) return;
     if (kind == 4u && dist > 43.0) return;
-    bool transition = kind == 2u && cards && dist > 47.0 && dist < 59.0;
-    if (kind == 2u && cards && dist >= 59.0) kind = 3u;
+    float height=abs(center.y-scene.eyeTime.y);
+    bool card=kind==2u && cards && dist>47.0 && height<0.87*dist;
+    bool transition=card && (dist<59.0 || height>0.75*dist);
+    if (card && !transition) kind=3u;
     mat4 planes = transpose(scene.vp);
     if (enabled(F_FrustumCulling))
     for (int i = 0; i < 6; i++)

@@ -66,9 +66,11 @@ internal sealed unsafe partial class CoastRenderer
                 var part = obj.Mesh.Parts[obj.Part];
                 var color = Vector4.Clamp(obj.Instance.Tint, Vector4.Zero, Vector4.One) * 255;
                 uint tint = (uint)color.X | ((uint)color.Y << 8) | ((uint)color.Z << 16);
+                var transform = obj.Instance.Model;
+                transform.Translation -= _world.Origin;
                 foreach (var index in obj.Mesh.Indices.AsSpan(part.FirstIndex, part.IndexCount))
                 {
-                    var v = Vector3.Transform(obj.Mesh.Vertices[index].Position, obj.Instance.Model) - _world.Origin;
+                    var v = Vector3.Transform(obj.Mesh.Vertices[index].Position, transform);
                     vertices[cursor] = new(v, cursor % 3 == 1 ? obj.Instance.Dissolve : tint);
                     cursor++;
                 }

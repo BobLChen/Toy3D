@@ -1,6 +1,21 @@
 #include "terrainMaterial.glsl"
 #include "terrainView.glsl"
 
+vec4 treeTexel(int view,ivec2 p)
+{
+    ivec2 q=clamp(p,ivec2(0),ivec2(47,95));
+    return pages.texels[TREE_BASE+uint(((view&7)*96+q.y)*48+q.x)];
+}
+
+vec4 sampleTree(int view,vec2 uv)
+{
+    vec2 q=uv*vec2(48,96)-0.5;
+    ivec2 p=ivec2(floor(q));
+    vec2 f=fract(q);
+    return mix(mix(treeTexel(view,p),treeTexel(view,p+ivec2(1,0)),f.x),
+        mix(treeTexel(view,p+ivec2(0,1)),treeTexel(view,p+1),f.x),f.y);
+}
+
 vec4 terrainMaterial(vec2 grid,uint virtualID)
 {
     vec2 p=clamp(grid,0.0,32.0);
@@ -30,11 +45,14 @@ void main()
         float needles = noise2(world.xz*21.0 + world.y*11.0);
         if (aux.y < 0.02 + 0.22*branch + 0.17*needles) discard;
     }
+    vec4 tree=vec4(0);
     if (kind == 3)
     {
-        float branch = fract(aux.y * 8.5 + 0.12 * sin(54.0 * aux.x));
-        float width = (1.0 - aux.y) * (0.52 - 0.26 * branch);
-        if (abs(aux.x - 0.5) > (aux.y < 0.12 ? 0.042 : width)) discard;
+        float angle=normalBlend.w;
+        int frame=int(floor(angle));
+        tree=mix(sampleTree(frame,aux.xy),sampleTree(frame+1,aux.xy),fract(angle));
+        if (tree.w<0.42) discard;
+        tree.xyz/=tree.w;
     }
     float dissolve = kind==5 ? dissolveMask(world) : 1.0;
     if (kind==5 && removed(dissolve,scene.wind.w)) discard;
@@ -69,6 +87,12 @@ void main()
         n = normalize(n + vec3(bump.x,0,bump.y) * (0.36 - 0.21*grass));
         if (scene.counts.y == 11.0 && kind == 0)
             albedo = vec3(fract(aux.z * 0.175), hash(round(aux.zw)), hash(vec2(pageSlot(uint(round(aux.w))),1)));
+    }
+    if (kind == 3)
+    {
+        vec3 right=vec3(n.z,0,-n.x);
+        n=normalize(n*sqrt(max(0.001,1.0-dot(tree.xy,tree.xy)))+right*tree.x+vec3(0,tree.y,0));
+        albedo=tree.z<0.0 ? vec3(0.11,0.048,0.024) : albedo*max(0.35,tree.z);
     }
     if (kind == 2 || kind == 3) albedo *= 0.58 + noise2(world.xy * 25.0 + world.z) * 0.83;
     if (kind == 5)

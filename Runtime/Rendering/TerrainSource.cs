@@ -91,7 +91,8 @@ internal sealed partial class CoastTerrain
             }
             float peaks = (ridge - 1.19f) * 78 + 31 * Noise(x * 0.0075f, z * 0.0075f);
             peaks *= float.Lerp(0.72f, 1.55f, Fade(170, 690, distance));
-            if (x > 0 && z < 0) peaks -= 99 * Fade(0.08f, 0.38f, x / distance);
+            // A hard Z half-space here caused a cliff of up to 99 m that changed shape across LODs.
+            if (x > 0 && z < 0) peaks -= 99 * Fade(0.08f, 0.38f, x / distance) * Fade(0, 0.25f, -z / distance);
             return float.Lerp(land, peaks, Fade(52, 150, distance));
         }
 

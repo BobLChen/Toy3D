@@ -4,6 +4,7 @@ namespace Toy3D.Core.Geometry;
 
 public readonly record struct CameraView
 {
+    public Matrix4x4 World { get; }
     public Matrix4x4 View { get; }
     public Matrix4x4 Projection { get; }
     public Matrix4x4 ViewProjection { get; }
@@ -15,6 +16,7 @@ public readonly record struct CameraView
         if (!(aspect > 0 && near > 0 && far > near && vertical > 0) ||
             !float.IsFinite(aspect + near + far + vertical))
             throw new ArgumentOutOfRangeException(nameof(aspect), "Invalid camera lens.");
+        World = world;
         View = Transform3.Inverse(world);
         var projection = orthographic
             ? Matrix4x4.CreateOrthographic(aspect * vertical, vertical, near, far)
@@ -22,8 +24,15 @@ public readonly record struct CameraView
         projection.M22 *= -1;
         Projection = projection;
         ViewProjection = View * Projection;
-        InverseViewProjection = Transform3.Inverse(ViewProjection);
+        InverseViewProjection = Transform3.Inverse(Projection) * world;
         Frustum = new(ViewProjection);
+    }
+
+    public Matrix4x4 ViewRelativeTo(Vector3 origin)
+    {
+        var pose = World;
+        pose.Translation -= origin;
+        return Transform3.Inverse(pose);
     }
 
     public Vector3 Project(Vector3 world)

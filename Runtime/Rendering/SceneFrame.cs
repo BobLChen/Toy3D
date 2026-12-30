@@ -57,6 +57,7 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
     private readonly List<DrawBatch> _shadowBatches = [];
     private Dictionary<Guid, Matrix4x4> _lastTransforms = [], _transforms = [];
     private Vector3 _eye;
+    private Frustum _relativeFrustum;
     private readonly List<InstanceData> _instances = [];
     private readonly List<DrawBatch> _batches = [];
     private readonly Leases<Guid, MeshData> _models = new();
@@ -126,7 +127,11 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
             MathF.Pow(2, settings.ExposureEV), new(settings.Background.X, settings.Background.Y, settings.Background.Z),
             default, settings.FogDensity, settings.Bloom) : null;
         Camera = camera ?? GameCamera(world, Trace is { Aspect: > 0 } trace ? trace.Aspect : aspect);
-        if (Coast != null && Matrix4x4.Invert(Camera.View, out var pose)) _eye = pose.Translation;
+        if (Coast != null)
+        {
+            _eye = Camera.World.Translation;
+            _relativeFrustum = new(Camera.ViewRelativeTo(_eye) * Camera.Projection);
+        }
         ClearColor = TransparentBackground ? default : world.Settings.Background;
         Vector3 direction = Vector3.Normalize(new Vector3(1, 2, 1)), radiance = Vector3.One;
         bool hasLight = false;
@@ -198,7 +203,8 @@ public sealed class SceneFrame(AssetManager assets) : IDisposable
     private void Add(Guid node, MeshRenderer renderer, Matrix4x4 model, MeshData mesh, int index)
     {
         var bounds = mesh.Bounds[index].Transform(model);
-        bool visible = Coast?.On(RenderFeature.FrustumCulling) == false || Camera.Frustum.Intersects(bounds);
+        bool visible = Coast == null ? Camera.Frustum.Intersects(bounds) :
+            !Coast.On(RenderFeature.FrustumCulling) || _relativeFrustum.Intersects(new(bounds.Min - _eye, bounds.Max - _eye));
         // The far cascade extends 800 m along the light and 380 m on either side, centred up to 236 m ahead.
         bool caster = !visible && Coast != null &&
             Vector3.DistanceSquared(_eye, Vector3.Clamp(_eye, bounds.Min, bounds.Max)) <= 1210 * 1210;

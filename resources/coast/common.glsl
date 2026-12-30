@@ -53,6 +53,7 @@ const uint PAGE_TEXELS = 33u*33u;
 const uint ATLAS_TEXELS = PAGE_TEXELS*352u;
 const uint PAGE_TABLE = 2u*ATLAS_TEXELS;
 const uint DIRTY_PAGES = PAGE_TABLE+7u*64u;
+const uint TREE_BASE = DIRTY_PAGES+352u;
 
 uint pageSlot(uint virtualID)
 {

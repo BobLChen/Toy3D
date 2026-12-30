@@ -23,6 +23,9 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
     private readonly Format _output;
     private readonly Extent2D _display, _size;
     private readonly DepthLevel[] _pyramid;
+    internal const int TreeBase = CoastTerrain.DirtyOffset + CoastTerrain.Capacity;
+    internal const int TreeTexels = 48 * 96 * 8;
+    internal BufferSlice TerrainBuffer => _buffers[2];
     internal BufferSlice ParticleBuffer => _buffers[7];
     internal BufferSlice WaveBuffer => _buffers[6];
     internal int FoamIndex => WaveSide * WaveSide * (1 + (int)((_frame - 1) & 1));
@@ -136,7 +139,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
             throw new NotSupportedException("Coast exceeds the per-stage storage buffer or image limit.");
         Buffer(0, 2048);
         Buffer(1, (ulong)(CoastTerrain.MaxObjects * sizeof(CoastTerrain.Item)));
-        Buffer(2, (CoastTerrain.DirtyOffset + CoastTerrain.Capacity) * 16);
+        Buffer(2, (TreeBase + TreeTexels) * 16);
         Buffer(3, ParticleBinsStart + Math.Max(4UL * CoastTerrain.MaxObjects,
             CoastParticles.TileWords * 4UL * ((_size.Width + 15) / 16) * ((_size.Height + 15) / 16)));
         Buffer(4, (ulong)(_beacon.Length * sizeof(BeaconMesh.Point)));
