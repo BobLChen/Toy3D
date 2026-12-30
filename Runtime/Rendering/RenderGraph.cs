@@ -5,7 +5,7 @@ namespace Toy3D.Rendering;
 public enum ResourceState
 {
     Undefined, TransferDestination, VertexIndex, Sampled, Color, Depth, TransferSource, Present, External,
-    StorageRead, StorageWrite, Indirect,
+    StorageRead, StorageWrite, Indirect, ColorLoad,
 }
 
 public readonly record struct ResourceUse(string Name, ResourceState State);

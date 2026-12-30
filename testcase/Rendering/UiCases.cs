@@ -1,6 +1,5 @@
 using System.Numerics;
 using RuntimeProfiling;
-using SkiaSharp;
 using Toy3D;
 using Toy3D.Assets;
 using Toy3D.Core;
@@ -25,7 +24,7 @@ internal static class UiCases
         float scroll = 0;
         string text = "34";
         var size = new Vector2(260, 320);
-        CanvasBitmap Draw() => ui.Render(size, 1.25f, c =>
+        CanvasMesh Draw() => ui.Render(size, 1.25f, c =>
         {
             var rows = new StackLayout(new(10, 10, 240, 300), 4);
             c.CheckBox("check", rows.Next(30), "Toggle", check, b => check = b);
@@ -40,7 +39,7 @@ internal static class UiCases
         void Click(Vector2 p) { ui.Down(p); ui.Up(p); Draw(); }
         var first = Draw();
         Check(ReferenceEquals(first, Draw()) && first.Width == 325 && first.Height == 400);
-        Reject<ArgumentException>(() => new CanvasBitmap(3, 2, new byte[6]));
+        Reject<ArgumentException>(() => new CanvasTexture(3, 2, new byte[6]));
         Click(new(20, 24));
         Check(check && first.Version != Draw().Version);
         Check(ui.Key(UiKey.Tab) && ui.Focused == "slide");
@@ -245,11 +244,40 @@ internal static class UiCases
         Check(Vector4.Distance(pixels[sample], scenePixels[sample]) > 0.1f);
         Check(Vector4.Distance(pixels[100], scenePixels[100]) < 0.1f);
         long bytes = gpu.CanvasUploadBytes;
-        Check(bytes == frame.Overlays.Single().Bitmap.Pixels.Length);
-        Check(gpu.Statistics.ImageBytes >= baseImages + (ulong)bytes);
+        var mesh = frame.Overlays.Single().Mesh;
+        var counters = gpu.LastCanvas;
+        Console.WriteLine($"[UI] {counters}");
+        Check(counters.Draws == mesh.Batches.Length && counters.Draws == 1 && counters.Vertices >= 1000);
+        Check(counters.Indices == mesh.Indices.Length && counters.Vertices == mesh.Vertices.Length);
+        Check(bytes == counters.GeometryUploadBytes + counters.TextureUploadBytes && bytes > 0);
+        Check(gpu.Statistics.ImageBytes >= baseImages + (ulong)counters.TextureUploadBytes);
+        Check(gpu.LastGraph[^2].Name == "UI" && gpu.LastGraph[^1].Name == "Output");
         Build();
         target.RenderScene(frame);
         Check(bytes == gpu.CanvasUploadBytes, "Static UI uploaded more than once");
+        gpu.ProfilePasses = true;
+        var samples = new List<double>();
+        for (int i = 0; i < 32; i++)
+        {
+            Build();
+            target.RenderScene(frame);
+            var timing = gpu.LastPassTimings[^2];
+            Check(timing.Name == "UI" && gpu.LastCanvas is { Draws: 1, GeometryUploadBytes: 0, TextureUploadBytes: 0 });
+            if (timing.GpuMilliseconds is { } ms) samples.Add(ms);
+        }
+        gpu.ProfilePasses = false;
+        if (samples.Count == 32)
+        {
+            samples.Sort();
+            Console.WriteLine($"[UI] Warm GPU P50 {(samples[15] + samples[16]) / 2:F4} ms, P95 {samples[30]:F4} ms on {samples.Count} frames");
+        }
+        var hover = panel.Placement.Project(panel.Canvas.BoundsOf("feature/70")!.Value.Center);
+        panel.Move(hover);
+        Build();
+        target.RenderScene(frame);
+        Check(gpu.LastCanvas is { GeometryUploadBytes: > 0, TextureUploadBytes: 0, Draws: 1 });
+        Console.WriteLine($"[UI] Hover upload {gpu.LastCanvas.GeometryUploadBytes} bytes");
+        panel.Move(new(-1, -1));
         var hour = panel.Canvas.BoundsOf("parameter/Hour")!.Value;
         var midnight = panel.Placement.Project(new Vector2(hour.X + 6, hour.Center.Y));
         panel.Down(midnight);
@@ -276,7 +304,7 @@ internal static class UiCases
         target.RenderScene(frame);
         Check(gpu.Statistics.ImageBytes == baseImages, "Hidden UI released slot image");
         using var solid = new UiCanvas();
-        var image = solid.Render(new(64, 64), 1, ui => ui.Panel(ui.Bounds, SKColors.Magenta, 0));
+        var image = solid.Render(new(64, 64), 1, ui => ui.Panel(ui.Bounds, new(255, 0, 255), 0));
         var pose = Matrix4x4.CreateTranslation(0, 0, -3000) * frame.Camera.World;
         var far = CanvasPlacement.World(new(w, h), new(64, 64), frame.Camera, pose, 4000);
         frame.Overlays.Add(far.Layer(image));
@@ -289,6 +317,22 @@ internal static class UiCases
         int probe = h * 2 / 3 * w + w / 3;
         Check(withoutDepth[probe].X > 0.99f && withoutDepth[probe].Z > 0.99f);
         Check(Vector4.Distance(withDepth[probe], withoutDepth[probe]) > 0.2f, "World UI hidden by scene depth");
+        // Changing UI geometry while the camera replays a frame must not replay the old UI.
+        coast.Film.FrameGeneration = true;
+        bool replayed = false;
+        for (int i = 0; i < 8; i++)
+        {
+            frame.Build(scene, (float)w / h);
+            var top = new Vector2(10 + 100 * i, 10);
+            frame.Overlays.Add(CanvasPlacement.Screen(new(w, h), new(64, 64), top).Layer(image));
+            var replay = target.DrawScene(frame);
+            if (!gpu.LastGraph.Any(pass => pass.Name == "Composite") || gpu.LastGraph.Count > 5) continue;
+            Check(replay[32 * w + 32 + 100 * i] == new Vector4(1, 0, 1, 1));
+            Check(gpu.LastCanvas is { Draws: 1, GeometryUploadBytes: 0, TextureUploadBytes: 0 });
+            replayed = true;
+            break;
+        }
+        Check(replayed, "Expected history presentation with UI");
         using var demo = SceneWorld.Demo();
         frame.Build(demo, (float)w / h);
         var back = CanvasPlacement.World(new(w, h), new(64, 64), frame.Camera,
@@ -297,7 +341,9 @@ internal static class UiCases
         frame.Overlays.Add(back.Layer(image));
         frame.Overlays.Add(front.Layer(image));
         var forward = target.DrawScene(frame);
-        Check(gpu.ActiveCoast == null && forward[40 * w + 40] == new Vector4(1, 0, 1, 1));
+        var frontPixel = forward[40 * w + 40];
+        Check(gpu.ActiveCoast == null && frontPixel == new Vector4(1, 0, 1, 1),
+            $"Forward canvas {frontPixel}, coast={gpu.ActiveCoast}, {gpu.LastCanvas}");
         var pixel = new Vector2(w * 0.43f, h * 0.52f);
         Check(back.TryLocal(pixel, out _, out float behindCube));
         Check(!gpu.IsCanvasPointVisible(pixel / new Vector2(w, h), behindCube));

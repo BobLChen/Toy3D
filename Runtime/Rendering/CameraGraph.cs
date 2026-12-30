@@ -129,8 +129,18 @@ public sealed partial class CameraGraph
         _closed = true;
         _graph.Export(final.Name);
         _graph.Import("submission");
-        Add("Output", new(0, static c => c.Output()), new(final.Name, _layout.Output),
-            new("submission", State.StorageWrite));
+        if (_layout.Canvas)
+        {
+            // Blend into the exported attachment in place. The token orders presentation after the load/store.
+            _graph.Import("canvas ready");
+            Add("UI", new(Stage.AllGraphicsBit | Stage.AllTransferBit, static c => c.Canvas(), Target: final.Name),
+                new(final.Name, State.ColorLoad), new("canvas ready", State.StorageWrite));
+            Add("Output", new(0, static c => c.Output()), new("canvas ready", State.StorageRead),
+                new(final.Name, _layout.Output), new("submission", State.StorageWrite));
+        }
+        else
+            Add("Output", new(0, static c => c.Output()), new(final.Name, _layout.Output),
+                new("submission", State.StorageWrite));
         var plan = _graph.CompileFor("submission");
         return new(_layout, plan, _commands, _colors, final.Name);
     }

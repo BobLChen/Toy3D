@@ -6,7 +6,7 @@ using Stage = Silk.NET.Vulkan.PipelineStageFlags2;
 namespace Toy3D.Rendering;
 
 internal readonly record struct CameraLayout(RenderPath Path, CoastFeatures Features, int Width, int Height,
-    Format Format, ResourceState Output, bool History, ulong Revision)
+    Format Format, ResourceState Output, bool History, ulong Revision, bool Canvas = false)
 {
     public CompiledCameraGraph Record(RenderPipeline pipeline)
     {

@@ -1,21 +1,20 @@
 using System.Numerics;
-using SkiaSharp;
 
 namespace Toy3D.UI;
 
 public sealed partial class UiCanvas
 {
-    private SKColor Fill(string id) => Pressed(id) ? Theme.Accent.WithAlpha(74) :
+    private UiColor Fill(string id) => Pressed(id) ? Theme.Accent.WithAlpha(74) :
         Hovered(id) ? Theme.Hover : Theme.Field;
 
     public void Button(string id, Box box, string text, Action clicked, bool selected = false,
-        bool enabled = true, bool flat = false, Action<Box, SKColor>? icon = null)
+        bool enabled = true, bool flat = false, Action<Box, UiColor>? icon = null)
     {
         var color = selected ? Theme.Accent : enabled ? Theme.Text : Theme.Muted.WithAlpha(115);
         if (selected || !flat || Hovered(id))
             Panel(box, selected ? Theme.Accent.WithAlpha(32) : Fill(id));
         if (icon != null) icon(box, color);
-        else Label(box, text, 12.5f, color, Face.Strong, SKTextAlign.Center);
+        else Label(box, text, 12.5f, color, Face.Strong, TextAlign.Center);
         if (enabled) Register(id, box, clicked);
     }
 
@@ -82,6 +81,7 @@ public sealed partial class UiCanvas
         float x = box.X + 6, y = box.Center.Y;
         Progress(new(x, y - 1.5f, width, 3), f);
         if (Hovered(id) || Pressed(id)) Circle(x + width * f, y, 10, Theme.Accent.WithAlpha(55));
+        Shadow(new(x + width * f - 5, y - 5, 10, 10), new(0, 0, 0, 150), 5, 1.3f, new(0, 1));
         Circle(x + width * f, y, 5, Theme.Text);
         Register(id, box, drag: point =>
         {
@@ -157,6 +157,7 @@ public sealed partial class UiCanvas
             float height = count * row + 8, width = Math.Min(Size.X - 12, Math.Max(box.Width, 155));
             float top = Math.Clamp(box.Bottom + 4, 4, Math.Max(4, Size.Y - height - 4));
             var menu = new Box(Math.Max(4, Math.Min(Size.X - width - 6, box.Right - width)), top, width, height);
+            Shadow(menu, new(0, 0, 0, 164), 9, 8, new(0, 5));
             Panel(menu, Theme.Panel.WithAlpha(255), 9);
             Panel(menu, Theme.Edge, 9, 1);
             for (int i = 0; i < count; i++)

@@ -96,7 +96,10 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
                 BufferUsageFlags.VertexBufferBit | BufferUsageFlags.IndexBufferBit | BufferUsageFlags.TransferDstBit,
                 BufferAccess.Device, strategy);
             _uploads = _context.CreateBufferPool(1024 * 1024,
-                BufferUsageFlags.TransferSrcBit | BufferUsageFlags.VertexBufferBit, BufferAccess.Upload, strategy);
+                BufferUsageFlags.TransferSrcBit | BufferUsageFlags.VertexBufferBit | BufferUsageFlags.IndexBufferBit |
+                BufferUsageFlags.StorageBufferBit, BufferAccess.Upload, strategy);
+            _vk.GetPhysicalDeviceProperties(_context.PhysicalDevice, out var gpu);
+            _styleAlignment = gpu.Limits.MinStorageBufferOffsetAlignment;
             _pipelines = new(_context);
             for (int i = 0; i < (surface != null ? 2 : 1); i++) _slots.Add(new(_context, surface != null));
             _execution = new(this, surface != null ? ResourceState.Present :
@@ -115,6 +118,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         {
             if (slot.Instances.Size > 0) _uploads.Retire(slot.Instances, slot.Submission);
             slot.Instances = default;
+            slot.TrimCanvasBuffers(_uploads, 0);
         }
     }
 
@@ -201,7 +205,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         _coast?.Complete(slot);
         if (_coast != null) Statistics = Statistics with
         {
-            Triangles = _coast.Triangles + 2 * slot.CanvasCount, Instances = _coast.Visible, Culled = _coast.Rejected,
+            Triangles = _coast.Triangles + slot.CanvasTriangles, Instances = _coast.Visible, Culled = _coast.Rejected,
         };
         _completed = slot.Submission;
         _geometry.Collect(_completed);
@@ -215,6 +219,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
     {
         _faulted = true;
         _canvasDepth = null;
+        LastCanvas = default;
         _serial++;
         _programs.Clear();
         var plan = _execution.Select(frame, extent, format);
@@ -239,8 +244,10 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
             foreach (var batch in frame.Batches) _programs.Add(_pipelines.Request(batch.Shader, format, _serial));
         }
         bool replay = plan.UsesScene && plan.Layout.History;
+        int canvasDraws = 0;
+        foreach (var layer in frame.Overlays) canvasDraws = checked(canvasDraws + layer.Mesh.Batches.Length);
         slot.Begin((trace || replay || !plan.UsesScene ? 0 : frame.UploadBatches.Count) + plan.Blits +
-            2 * frame.Overlays.Count, ProfilePasses);
+            frame.Overlays.Count, ProfilePasses, canvasDraws);
         if (!replay) Prepare(slot, frame, trace, extent, format, plan.UsesScene);
         _execution.Run(slot, frame, image, view, extent, readback);
         using (_frames.Profiler.Begin("QueueSubmit2")) slot.Submit(wait, signal, _serial);
@@ -269,9 +276,9 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
             Statistics = Statistics with { DrawCalls = (plan.UsesScene ? Statistics.DrawCalls : 0) + plan.Blits,
                 Triangles = (plan.UsesScene ? Statistics.Triangles : 0) + plan.Blits };
         if (frame.Overlays.Count != 0)
-            Statistics = Statistics with { DrawCalls = Statistics.DrawCalls + frame.Overlays.Count,
-                Triangles = Statistics.Triangles + 2 * frame.Overlays.Count,
-                Pipelines = Statistics.Pipelines + _canvasPrograms.Count, Textures = Statistics.Textures + frame.Overlays.Count };
+            Statistics = Statistics with { DrawCalls = Statistics.DrawCalls + LastCanvas.Draws,
+                Triangles = Statistics.Triangles + slot.CanvasTriangles,
+                Pipelines = Statistics.Pipelines + _canvasPrograms.Count, Textures = Statistics.Textures + slot.CanvasTextures };
         if (_frames.Profiler.IsEnabled && _frames.FrameId % 30 == 0) _context.ReportMemoryBudget();
     }
 
@@ -296,6 +303,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         foreach (var slot in _slots)
         {
             if (slot.Instances.Size != 0) _uploads.Retire(slot.Instances, slot.Submission);
+            slot.TrimCanvasBuffers(_uploads, 0);
             slot.Dispose();
         }
         _coast?.Dispose();

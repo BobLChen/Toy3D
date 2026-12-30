@@ -13,6 +13,8 @@ using static Tests;
 if (args is ["--ui"] or ["--ui", _])
 {
     Measure("UI widgets and input", UiCases.Widgets);
+    Measure("Indexed geometry, fonts and hit masks", UiGpuCases.Geometry);
+    Measure("Vulkan UI batches, clipping and coverage", () => UiGpuCases.Pixels(args.Length == 2 ? args[1] : null));
     Measure("Player rendering controls", UiCases.Controls);
     Measure("Screen and world canvases", () => UiCases.Render(args.Length == 2 ? args[1] : null));
     return;

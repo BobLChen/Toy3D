@@ -58,6 +58,8 @@ public sealed unsafe partial class SceneRenderer
             ResourceState.TransferDestination => (Stage.CopyBit, Access.TransferWriteBit, ImageLayout.TransferDstOptimal),
             ResourceState.Sampled => (Stage.FragmentShaderBit, Access.ShaderSampledReadBit, ImageLayout.ShaderReadOnlyOptimal),
             ResourceState.Color => (Stage.ColorAttachmentOutputBit, Access.ColorAttachmentWriteBit, ImageLayout.ColorAttachmentOptimal),
+            ResourceState.ColorLoad => (Stage.ColorAttachmentOutputBit, Access.ColorAttachmentReadBit | Access.ColorAttachmentWriteBit,
+                ImageLayout.ColorAttachmentOptimal),
             ResourceState.Depth => (Stage.EarlyFragmentTestsBit | Stage.LateFragmentTestsBit,
                 Access.DepthStencilAttachmentReadBit | Access.DepthStencilAttachmentWriteBit, ImageLayout.DepthStencilAttachmentOptimal),
             ResourceState.Present => (Stage.None, Access.None, ImageLayout.PresentSrcKhr),

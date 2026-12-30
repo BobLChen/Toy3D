@@ -21,7 +21,7 @@ Runtime 类库不依赖窗口框架。Player 可以独立构建和运行，无�
 
 ### 海岬灯塔
 
-直接运行 `dotnet run -c Release`，Player 会加载随程序分发的灯塔场景。右侧面板提供 13 组、[84 项渲染功能](Runtime/Rendering/PLAN.md)的开关和调试视图。按 **Ctrl+F** 搜索编号或名称，用滚轮查看参数，点击数值直接输入。按 **H** 隐藏或显示面板，按 **B** 在屏幕与世界空间切换。查看[操作说明和实机截图](UI/README.md)。
+直接运行 `dotnet run -c Release`，Player 会加载随程序分发的灯塔场景。右侧面板由 Toy3D 的 Vulkan 渲染器直接绘制，提供 13 组、[84 项渲染功能](Runtime/Rendering/PLAN.md)的开关和调试视图。按 **Ctrl+F** 搜索编号或名称，用滚轮查看参数，点击数值直接输入。按 **H** 隐藏或显示面板，按 **B** 在屏幕与世界空间切换。查看[操作说明、实机截图和 UI 性能数据](UI/README.md)。
 
 在 Visual Studio 选择 **Toy3D.Editor (Headland)**。打开 [Windward Headland](Examples/Headland/README.md) 查看沿岸地形、松林、灯塔、动态海洋与天气。Editor 和 Player 共用 GPU 驱动的延迟渲染、硬件光追和时域重建。请先看[实际画面](Examples/Headland/Preview.png)与[技术说明](Runtime/Rendering/README.md#海岬渲染路径)。默认 TAA，Windows x64 上可按[安装步骤](Tools/Dlss/README.md)启用 NVIDIA DLSS。
 

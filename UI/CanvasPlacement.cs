@@ -33,7 +33,8 @@ public readonly struct CanvasPlacement
         new(viewport, size, Matrix4x4.CreateTranslation(-0.5f, -0.5f, 0) *
             Matrix4x4.CreateScale(width, -width * size.Y / size.X, 1) * pose * camera.ViewProjection, depthTest);
 
-    public CanvasLayer Layer(CanvasBitmap bitmap) => new(bitmap, Transform, DepthTest);
+    public CanvasLayer Layer(CanvasMesh mesh) =>
+        new(mesh, Matrix4x4.CreateScale(1 / _size.X, 1 / _size.Y, 1) * Transform, DepthTest);
 
     public Vector2 Project(Vector2 local)
     {

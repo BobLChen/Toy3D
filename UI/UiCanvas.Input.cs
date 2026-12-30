@@ -7,7 +7,7 @@ public enum UiKey { Tab, Enter, Space, Escape, Left, Right, Up, Down, Home, End,
 public sealed partial class UiCanvas
 {
     private sealed record Hit(string Id, Box Bounds, Box Clip, Action? Click, Action<Vector2>? Drag,
-        Action<UiKey>? Key, TextField? Text, ScrollState? Scroll, bool Popup);
+        Action<UiKey>? Key, TextField? Text, ScrollState? Scroll, bool Popup, MaskNode? Mask);
     private readonly List<Hit> _hits = [];
     private string? _focus, _capture, _hover, _menu;
     private Vector2 _pointer = new(-1, -1);
@@ -35,7 +35,8 @@ public sealed partial class UiCanvas
         for (int i = _hits.Count - 1; i >= 0; i--)
         {
             var hit = _hits[i];
-            if ((_menu == null || hit.Popup) && hit.Clip.Contains(point) && hit.Bounds.Contains(point)) return hit;
+            if ((_menu == null || hit.Popup) && hit.Clip.Contains(point) && hit.Bounds.Contains(point) &&
+                (hit.Mask == null || hit.Mask.Contains(point))) return hit;
         }
         return null;
     }
@@ -43,7 +44,7 @@ public sealed partial class UiCanvas
     private void Register(string id, Box box, Action? click = null, Action<Vector2>? drag = null,
         Action<UiKey>? key = null, TextField? field = null)
     {
-        _hits.Add(new(id, box, _clip, click, drag, key, field, _scroll, _inPopup));
+        _hits.Add(new(id, box, _clip, click, drag, key, field, _scroll, _inPopup, _mask));
         if (_keyboard && _focus == id) Panel(box.Inset(1, 1), Theme.Accent, 5, 1);
     }
 

@@ -8,7 +8,7 @@
 
 [Rendering](Rendering/Program.cs) 用 `dotnet run --project testcase/Rendering -c Debug` 检查渲染图、1,001 个对象的剔除和批处理、三角面拾取、Vulkan 浮点目标的像素、深度、纹理热更新、分配算法切换、变体预热与资源回收。[MeshStreamingCases](Rendering/MeshStreamingCases.cs) 用带外部材质的双子网格 glTF 验证按需预取、冻结、负坐标、快速折返、目录刷新、错误资源隔离和 24 份贴图的并发加载与回收。加 `-- --cpu` 只执行 CPU 检查。窗口缩放测试使用 `dotnet run -c Debug -- --demo --profile-frames 60 --exercise`。
 
-[UiCases](Rendering/UiCases.cs) 用 `dotnet run --project testcase/Rendering -c Debug -- --ui` 测试 UI 控件、光标和焦点、裁剪、缩放、世界空间投影与深度拾取。逐项点击 84 个开关和对应诊断按钮，核对场景、相机与 Vulkan 渲染状态，再修改并恢复灯塔场景的 95 个参数控件。末尾可追加一个新目录，保存屏幕和世界空间面板的实机图。用 `dotnet run -c Release -- --showcase --profile-frames 60 --exercise` 检查 Player 在交换链重建后继续呈现。
+[UiCases](Rendering/UiCases.cs) 用 `dotnet run --project testcase/Rendering -c Debug -- --ui` 测试 UI 控件、光标和焦点、裁剪、缩放、世界空间投影与深度拾取。逐项点击 84 个开关和对应诊断按钮，核对场景、相机与 Vulkan 渲染状态，再修改并恢复灯塔场景的 95 个参数控件。[UiGpuCases](Rendering/UiGpuCases.cs) 覆盖 32 位索引、字体图集增量上传、图元像素、嵌套遮罩、透明合批顺序和四种分配算法切换。用 Release 构建测量静止面板 32 帧的 GPU 耗时和悬停上传量。末尾可追加一个新目录，保存 `ui-primitives.png`、`headland-ui.png` 和 `headland-world.png`。用 `dotnet run -c Release -- --showcase --profile-frames 60 --exercise` 检查 Player 在交换链重建后继续呈现。
 
 [SceneRenderingCases](Rendering/SceneRenderingCases.cs) 用 `dotnet run --project testcase/Rendering -c Debug -- --scene` 在没有示例资源的空场景中增加、切换和移除渲染内容。核对 84 组保存与重开、旧组件迁移、空加速结构、透明与不透明切换、地形池回收和原渲染器恢复。另以 4,098 个实例对照 CPU 和 GPU 绘制、帧内遮挡、两种相机、缓冲收缩与扩容，并在最低 Vulkan 配置重复。正交相机额外核对不同距离下的 TAA 与 TAAU 运动误差、平面深度和高度雾。Debug 构建收到校验层报告的规范错误时，用例直接失败。另用 `dotnet run --project Editor -c Release -- --demo --smoke-test` 验证实际设置入口及撤销。
 

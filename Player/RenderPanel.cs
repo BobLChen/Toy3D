@@ -1,5 +1,4 @@
 using System.Numerics;
-using SkiaSharp;
 using Toy3D.Rendering;
 using Toy3D.Scenes;
 using Toy3D.UI;
@@ -94,8 +93,8 @@ internal sealed class RenderPanel : IDisposable
             Placement = CanvasPlacement.Screen(viewport, _size, topLeft, scale);
         }
         if (Pinned && !Canvas.Captured) Canvas.Move(Local(_pointer));
-        var bitmap = Canvas.Render(_size, Pinned ? Math.Max(1.25f, scale) : scale, _draw);
-        frame.Overlays.Add(Placement.Layer(bitmap));
+        var mesh = Canvas.Render(_size, Pinned ? Math.Max(1.25f, scale) : scale, _draw);
+        frame.Overlays.Add(Placement.Layer(mesh));
     }
 
     private Vector2 Local(Vector2 point) => Placement.TryLocal(point, out var local) ? local : new(-1, -1);
@@ -130,7 +129,9 @@ internal sealed class RenderPanel : IDisposable
         var t = ui.Theme;
         float h = _size.Y;
         var panel = ui.Bounds.Inset(1, 1);
-        ui.Panel(panel, t.Panel, 15);
+        ui.Gradient(panel, new(22, 32, 44, 251), t.Panel, Vector2.UnitY, 15);
+        ui.Mask(panel, 15, () => ui.Gradient(new(0, 0, Width, 128), t.Accent.WithAlpha(13),
+            t.Accent.WithAlpha(0), Vector2.UnitY, 0));
         ui.Panel(panel, t.Edge, 15, 1);
         DrawHeader(ui);
         bool searching = _query.Length != 0;
@@ -180,11 +181,11 @@ internal sealed class RenderPanel : IDisposable
                 foreach (var item in parameters) _parameters.Draw(ui, item, rows.Next(ParameterHeight));
             }
             if (features.Count + parameters.Length == 0)
-                ui.Label(rows.Next(68), "No matching features or parameters", 13, t.Muted, align: SKTextAlign.Center);
+                ui.Label(rows.Next(68), "No matching features or parameters", 13, t.Muted, align: TextAlign.Center);
         });
         Footer(ui, h);
 
-        void Arrow(Box box, SKColor color, int sign)
+        void Arrow(Box box, UiColor color, int sign)
         {
             var p = box.Center;
             ui.Line(p.X - sign * 2, p.Y - 4, p.X + sign * 2, p.Y, color, 1.5f);
@@ -202,7 +203,7 @@ internal sealed class RenderPanel : IDisposable
     private void DrawHeader(UiCanvas ui)
     {
         var t = ui.Theme;
-        ui.Panel(new(19, 18, 36, 36), t.Accent.WithAlpha(25), 10);
+        ui.Gradient(new(19, 18, 36, 36), t.Accent.WithAlpha(36), t.Accent.WithAlpha(12), Vector2.One, 10);
         for (int i = 0; i < 3; i++)
         {
             float x = 31 + i * 6, y = i == 1 ? 33 : i == 0 ? 39 : 37;
@@ -224,7 +225,7 @@ internal sealed class RenderPanel : IDisposable
         ui.Circle(35, 82, 5, t.Muted, 1.4f);
         ui.Line(39, 86, 43, 90, t.Muted, 1.5f);
         if (_query.Length == 0 && !ui.Editing)
-            ui.Label(new(293, 66, 46, 35), "Ctrl F", 11, t.Muted, Face.Mono, SKTextAlign.Right);
+            ui.Label(new(293, 66, 46, 35), "Ctrl F", 11, t.Muted, Face.Mono, TextAlign.Right);
     }
 
     private static void Section(UiCanvas ui, Box row, string label, int count)
@@ -294,8 +295,8 @@ internal sealed class RenderPanel : IDisposable
             ? $"{(s.Deferred ? "Deferred" : "Forward")}  ·  {s.Active}  ·  {s.Shadows}  ·  {s.Occlusion}"
             : "Preparing frame";
         string? message = _parameters.Error ?? Warning();
-        ui.Circle(24, h - 45, 3, message == null ? t.Accent : new SKColor(251, 191, 101));
-        ui.Label(new(35, h - 58, 312, 26), message ?? status, 12, message == null ? t.Text : new SKColor(251, 202, 132), Face.Strong);
+        ui.Circle(24, h - 45, 3, message == null ? t.Accent : new UiColor(251, 191, 101));
+        ui.Label(new(35, h - 58, 312, 26), message ?? status, 12, message == null ? t.Text : new UiColor(251, 202, 132), Face.Strong);
         ui.Label(new(20, h - 35, 240, 24), Pinned ? "B  Dock     H  Hide     WASD  Fly" : "B  Pin in 3D     H  Hide     WASD  Fly", 11.5f, t.Muted);
         ui.Button("reset", new(271, h - 34, 78, 24), "Reset all", () => { _parameters.Reset(); Clear(); }, flat: true);
     }

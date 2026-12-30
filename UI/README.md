@@ -20,7 +20,7 @@
 
 ## 在其他场景接入控件
 
-引用 [Toy3D.UI](Toy3D.UI.csproj) 和 [Runtime](../Runtime/Toy3D.Runtime.csproj)。UI 仅依赖 Core 与 SkiaSharp。每个面板保留一个可释放的 `UiCanvas`。用稳定且唯一的字符串标识控件。控件回调修改模型并触发重绘，外部修改后调用 `Invalidate()`。下例中的 `frame` 是当前相机的 `SceneFrame`。
+引用 [Toy3D.UI](Toy3D.UI.csproj) 和 [Runtime](../Runtime/Toy3D.Runtime.csproj)。`Toy3D.UI` 只引用 Core。布局和输入在 C# 中完成，Runtime 用 Toy3D 的 Vulkan 渲染器绘制。每个面板保留一个可释放的 `UiCanvas`。用稳定且唯一的字符串标识控件。控件回调修改模型并触发重绘，外部修改后调用 `Invalidate()`。下例中的 `frame` 是当前相机的 `SceneFrame`。
 
 ```csharp
 using var canvas = new UiCanvas();
@@ -41,9 +41,33 @@ frame.Overlays.Add(place.Layer(canvas.Render(size, 1, Draw)));
 
 [控件](UiCanvas.Widgets.cs) 包括按钮、复选框、单选按钮、开关、标签页、下拉框、滑块、进度条、单行文本框和滚动区。[画布](UiCanvas.cs) 提供文本、图像、图形、横纵布局和裁剪。[焦点与输入](UiCanvas.Input.cs) 支持鼠标捕获、文字选择、方向键和键盘导航。
 
-## 绘制与开销
+## 从控件到 Vulkan
 
-- 只在内容、分辨率或缩放变化时将面板栅格化为预乘 RGBA8。每个在途帧独立缓存纹理。更新时上传该面板，隐藏后在各自的帧栅栏完成时释放纹理。提交前保持画布像素不变。
-- [合成阶段](../Runtime/SceneRenderer.Canvas.cs) 在相机后处理结束后按加入顺序绘制，使用 [UI 着色器](../resources/ui.shader) 做线性空间混合。每层增加一个绘制调用和两个三角形。1600×900 的示例面板为 368×842，每个帧槽首次上传 1,239,424 字节，静止时复用。可用 `SceneRenderer.CanvasUploadBytes` 的差值测量传输。
-- 前向和实时延迟路径提供深度遮挡。世界空间按下时，`IsCanvasPointVisible` 同步读取上次提交的一个深度值，可能等待 GPU。拖动和普通屏幕控件无需此读回。没有场景深度的管线（如路径追踪）只做投影合成。
-- 在工程根目录运行 `dotnet run --project testcase/Rendering -c Debug -- --ui`。两张配图来自 [GPU 读回测试](../testcase/Rendering/UiCases.cs)，使用 NVIDIA GeForce RTX 4080、Vulkan 1.4 和 Release 构建。
+[画布](UiCanvas.Geometry.cs) 用 `UiColor` 指定颜色，用 `TextAlign` 指定文字对齐方式。`Render` 返回 [CanvasMesh](../Core/CanvasLayer.cs)，包含顶点、32 位索引、样式和按绘制顺序排列的批次。画布重绘或释放后，旧网格失效。内容、尺寸和缩放不变时可以复用网格，移动面板只需更新变换。
+
+- [相机渲染图](../Runtime/Rendering/CameraGraph.cs) 在后处理和输出之间插入 `UI`，插帧时也绘制当前面板。没有画布时跳过该阶段。前向和实时延迟路径支持世界空间遮挡。按下鼠标时，`IsCanvasPointVisible` 同步读回一个深度值，可能等待 GPU。拖动和屏幕控件无需读回。没有场景深度的路径只做投影合成。
+- [Vulkan 后端](../Runtime/SceneRenderer.Canvas.cs) 通过引擎缓冲池提交几何与样式。相邻图元使用兼容的纹理和遮罩时合为一次 `vkCmdDrawIndexed`。切换纹理时保留半透明叠加顺序。[帧槽](../Runtime/Vulkan/RenderSlot.Canvas.cs) 分别缓存网格和纹理，等各自的提交完成后回收不再使用的资源。
+- [UI 着色器](../resources/ui.shader) 计算圆角、描边、线段、渐变和软阴影，在线性空间做预乘 Alpha 混合。`Image` 接收 `CanvasTexture(width, height, rgba)`，输入是紧密排列、未预乘的 sRGB RGBA8。
+- `Clip(box, draw)` 对矩形取交集。`Mask(box, radius, draw)` 和 `Mask(box, texture, draw)` 分别应用圆角和图片 Alpha，最多嵌套 16 层。同一条嵌套链可以使用一张遮罩图片。鼠标命中也检查裁剪区、圆角和遮罩透明度。
+
+![自研图元、裁剪、透明叠加和中英文距离场文字](Primitives.png)
+
+## 字体
+
+[TrueType 解析器](TrueType.cs) 读取 `.ttf` 文件或 `.ttc` 集合中的第一套字体，支持简单和复合轮廓，跳过字体提示指令。默认从系统读取字体。Windows 优先使用 Segoe UI、Segoe UI Semibold 和 Consolas，中文优先回退到微软雅黑。Linux 可使用 DejaVu 和 Droid Sans Fallback。程序不附带系统字体。可将有授权的字体文件字节传给 `new FontAtlas(regular, strong, mono, fallback)`，同一 UI 线程上的多个画布可以通过 `new UiCanvas(fonts: atlas)` 共享缓存。当前支持 TrueType 的 `glyf` 轮廓，尚未实现 CFF、复杂文字塑形和双向排版。
+
+测量文字只读取字形度量。首次绘制字形时，CPU 根据轮廓生成[距离场](GlyphField.cs)，写入 [640×640 图集页](FontAtlas.cs)。RGB 保存多通道距离场（MSDF），Alpha 保存单通道距离场（SDF）。着色器按屏幕像素覆盖范围混合两种结果。不同字号共用字形，每个帧槽只上传新增的矩形区域。单个图集最多 32 页，释放所有持有者后可回收。
+
+## 实测开销
+
+在仓库根目录运行 `dotnet run --project testcase/Rendering -c Release -- --ui`。上图和数据来自 NVIDIA GeForce RTX 4080、Vulkan 1.4 上的[实机读回测试](../testcase/Rendering/UiCases.cs)。1600×900 下，默认灯塔面板有 1,996 个顶点、2,994 个索引和 1 个绘制批次。
+
+| 单个帧槽的状态 | 几何与样式上传 | 纹理上传 |
+| --- | ---: | ---: |
+| 首次显示 | 63,672 字节 | 402,568 字节 |
+| 悬停在 Weather 开关 | 64,008 字节 | 0 字节 |
+| 静止时每帧 | 0 字节 | 0 字节 |
+
+首次上传共 466,240 字节，较旧版整张面板的 1,239,424 字节减少 62.4%。预热后连续 32 帧的 `UI` 阶段 GPU 耗时中位数为 0.0337 ms，P95 为 0.0344 ms。计时不包含场景渲染或 CPU 字形生成。传输量与实际显存占用分开统计，每个 RGBA8 图集页的像素容量为 1,600 KB，实际分配还受设备对齐影响。
+
+`SceneRenderer.LastCanvas` 提供最近提交的顶点数、索引数、绘制次数、纹理数和分项上传量。`CanvasUploadBytes` 是累计上传字节数。打开 `ProfilePasses` 后，可从 `LastPassTimings` 查看 `UI` 阶段的计时。

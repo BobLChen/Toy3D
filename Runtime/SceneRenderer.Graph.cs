@@ -34,7 +34,8 @@ public sealed unsafe partial class SceneRenderer
             var path = frame.Coast != null ? RenderPath.Realtime :
                 frame.TraceObjects.Count > 0 && owner.SupportsPathTracing ? RenderPath.PathTracing : RenderPath.Forward;
             var features = frame.Coast != null ? CoastFeatures.From(frame, owner.SupportsPathTracing) : default;
-            var layout = new CameraLayout(path, features, (int)size.Width, (int)size.Height, format, output, false, frame.Pipeline.Revision);
+            var layout = new CameraLayout(path, features, (int)size.Width, (int)size.Height, format, output, false,
+                frame.Pipeline.Revision, frame.Overlays.Count != 0);
             if (_pipeline != frame.Pipeline || _normal?.Layout != layout)
             {
                 _normal = layout.Record(frame.Pipeline);
@@ -54,7 +55,8 @@ public sealed unsafe partial class SceneRenderer
             _readback = readback;
             _extent = extent;
             _depth = null;
-            slot.TrimCanvases(frame.Overlays.Count);
+            slot.TrimCanvasBuffers(owner._uploads, frame.Overlays.Count);
+            if (frame.Overlays.Count == 0) slot.CollectCanvasTextures(owner._serial);
             slot.ReserveColors(Graph.CameraSlots, extent, Graph.Layout.Format, Graph.UsesScene && Graph.Layout.Path == RenderPath.Forward);
             foreach (var pass in Graph.Steps)
             {
@@ -66,11 +68,7 @@ public sealed unsafe partial class SceneRenderer
                 foreach (var barrier in pass.Attachments)
                 {
                     if (barrier.Name == Graph.Output)
-                    {
-                        if (barrier.To == output && frame.Overlays.Count != 0)
-                            owner.CompositeCanvases(slot, frame, view, extent, Graph.Layout.Format, _depth);
                         owner.Barrier(slot.Command, image, VulkanSwapchain.ColorRange, barrier, output: true);
-                    }
                     else if (barrier.Name == "geometry")
                     {
                         if (Graph.Layout.Path != RenderPath.PathTracing && barrier.To == ResourceState.VertexIndex && owner._copies.Count != 0)
@@ -100,6 +98,7 @@ public sealed unsafe partial class SceneRenderer
         public void Upload() => owner.Upload(Slot.Command);
         public void Forward() => owner.Forward(Slot, Frame, Target, _depth!.View, _extent);
         public void Trace() => owner._tracer!.Draw(Slot.Command, Frame, Target, _extent, owner._serial);
+        public void Canvas() => owner.CompositeCanvases(Slot, Frame, Target, _extent, Graph.Layout.Format, _depth);
         public void Output() => _readback?.Invoke(Slot.Command);
 
         private void BeginRaster(Vector4? clear)

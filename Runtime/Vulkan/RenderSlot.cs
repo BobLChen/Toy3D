@@ -62,7 +62,7 @@ internal sealed unsafe class ImageTarget : IDisposable
 }
 
 /// <summary>Only reset this slot after its fence. Swapchain presentation semaphores belong to their images.</summary>
-internal sealed unsafe class RenderSlot : IDisposable
+internal sealed unsafe partial class RenderSlot : IDisposable
 {
     private readonly VulkanContext _context;
     private readonly Vk _vk;
@@ -88,43 +88,6 @@ internal sealed unsafe class RenderSlot : IDisposable
     public ulong Submission;
     public ulong ImageBytes { get; private set; }
 
-    // One texture per layer per in-flight submission. Recycle only after this slot's fence.
-    internal sealed class CanvasTexture(ImageTarget target)
-    {
-        public ImageTarget Target { get; } = target;
-        public long Version;
-    }
-
-    private readonly List<CanvasTexture> _canvases = [];
-
-    public int CanvasCount => _canvases.Count;
-
-    public void TrimCanvases(int count)
-    {
-        while (_canvases.Count > count)
-        {
-            var last = _canvases[^1].Target;
-            ImageBytes -= last.Bytes;
-            last.Dispose();
-            _canvases.RemoveAt(_canvases.Count - 1);
-        }
-    }
-
-    public ImageView CanvasView(int index) => _canvases[index].Target.View;
-
-    public CanvasTexture Canvas(int index, Extent2D extent)
-    {
-        if (index < _canvases.Count)
-        {
-            var old = _canvases[index];
-            if (old.Target.Extent.Width == extent.Width && old.Target.Extent.Height == extent.Height) return old;
-            TrimCanvases(index);
-        }
-        var image = new ImageTarget(_context, extent, Format.R8G8B8A8Unorm, 1, false);
-        ImageBytes += image.Bytes;
-        _canvases.Add(new(image));
-        return _canvases[index];
-    }
     public BufferSlice Instances;
 
     public RenderSlot(VulkanContext context, bool window)
@@ -261,7 +224,7 @@ internal sealed unsafe class RenderSlot : IDisposable
     private double Elapsed(ulong start, ulong end) =>
         (unchecked(end - start) & (ulong.MaxValue >> (64 - (int)_validBits))) * (double)_period / 1_000_000;
 
-    public void Begin(int batches, bool profile)
+    public void Begin(int batches, bool profile, int canvasDraws = 0)
     {
         _profile = profile;
         _count = 0;
@@ -276,16 +239,21 @@ internal sealed unsafe class RenderSlot : IDisposable
             _timings = new RenderPassTiming[PassLimit];
         }
         _sets.Clear();
-        if (_capacity < batches)
+        batches = checked(batches + 2 * canvasDraws);
+        if (_capacity < batches || _canvasCapacity < canvasDraws)
         {
             if (_descriptors.Handle != 0) _vk.DestroyDescriptorPool(_device, _descriptors, null);
             _descriptors = default;
             _capacity = 0;
             uint capacity = Math.Max(64, System.Numerics.BitOperations.RoundUpToPowerOf2((uint)batches));
-            var size = new DescriptorPoolSize(DescriptorType.CombinedImageSampler, capacity);
+            _canvasCapacity = canvasDraws == 0 ? 0 : capacity / 2;
+            var sizes = stackalloc DescriptorPoolSize[2];
+            sizes[0] = new(DescriptorType.CombinedImageSampler, capacity);
+            sizes[1] = new(DescriptorType.StorageBuffer, _canvasCapacity);
             var info = new DescriptorPoolCreateInfo
             {
-                SType = StructureType.DescriptorPoolCreateInfo, MaxSets = capacity, PoolSizeCount = 1, PPoolSizes = &size,
+                SType = StructureType.DescriptorPoolCreateInfo, MaxSets = capacity,
+                PoolSizeCount = _canvasCapacity > 0 ? 2u : 1u, PPoolSizes = sizes,
             };
             Check(_vk.CreateDescriptorPool(_device, &info, null, out _descriptors), "vkCreateDescriptorPool");
             _capacity = capacity;
@@ -314,12 +282,7 @@ internal sealed unsafe class RenderSlot : IDisposable
     public DescriptorSet Descriptor(DescriptorSetLayout layout, ImageView view, Sampler sampler,
         ImageLayout imageLayout = ImageLayout.ShaderReadOnlyOptimal)
     {
-        var info = new DescriptorSetAllocateInfo
-        {
-            SType = StructureType.DescriptorSetAllocateInfo, DescriptorPool = _descriptors,
-            DescriptorSetCount = 1, PSetLayouts = &layout,
-        };
-        Check(_vk.AllocateDescriptorSets(_device, &info, out var set), "vkAllocateDescriptorSets");
+        var set = AllocateDescriptor(layout);
         var image = new DescriptorImageInfo(sampler, view, imageLayout);
         var write = new WriteDescriptorSet
         {
@@ -327,6 +290,17 @@ internal sealed unsafe class RenderSlot : IDisposable
             DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &image,
         };
         _vk.UpdateDescriptorSets(_device, 1, &write, 0, null);
+        return set;
+    }
+
+    private DescriptorSet AllocateDescriptor(DescriptorSetLayout layout)
+    {
+        var info = new DescriptorSetAllocateInfo
+        {
+            SType = StructureType.DescriptorSetAllocateInfo, DescriptorPool = _descriptors,
+            DescriptorSetCount = 1, PSetLayouts = &layout,
+        };
+        Check(_vk.AllocateDescriptorSets(_device, &info, out var set), "vkAllocateDescriptorSets");
         return set;
     }
 
@@ -358,7 +332,7 @@ internal sealed unsafe class RenderSlot : IDisposable
 
     public void Dispose()
     {
-        TrimCanvases(0);
+        foreach (var page in _pages.Values) page.Target.Dispose();
         foreach (var target in _targets.Values) target.Dispose();
         foreach (var target in _colors.Values) target.Dispose();
         if (_descriptors.Handle != 0) _vk.DestroyDescriptorPool(_device, _descriptors, null);

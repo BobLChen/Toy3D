@@ -11,7 +11,7 @@ internal static unsafe class VulkanPipeline
 {
     public static Pipeline Create(VulkanContext context, ShaderVariant variant, Format format, PipelineLayout layout,
         ReadOnlySpan<VertexInputAttributeDescription> attributes, ReadOnlySpan<VertexInputBindingDescription> bindings,
-        Format depth = Format.Undefined, PipelineCache cache = default)
+        Format depth = Format.Undefined, PipelineCache cache = default, MeshBlend mode = MeshBlend.Opaque)
     {
         // Maintenance5 consumes both modules synchronously. Keep no CPU bytecode cache.
         var memory = (uint*)NativeMemory.Alloc((nuint)(variant.VertexBytes + variant.FragmentBytes));
@@ -21,7 +21,7 @@ internal static unsafe class VulkanPipeline
             variant.ReadVertex(new Span<uint>(memory, variant.VertexBytes / sizeof(uint)));
             variant.ReadFragment(new Span<uint>(fragment, variant.FragmentBytes / sizeof(uint)));
             return Create(context, [format], layout, attributes, bindings, depth, cache, memory,
-                variant.VertexBytes, fragment, variant.FragmentBytes, false, false);
+                variant.VertexBytes, fragment, variant.FragmentBytes, false, false, mode);
         }
         finally { NativeMemory.Free(memory); }
     }
