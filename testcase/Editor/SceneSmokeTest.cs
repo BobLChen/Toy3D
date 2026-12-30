@@ -207,6 +207,23 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(studio.World.Settings.CompatibleSaves.Length == versions + 1, "Select compatible save");
         studio.Undo();
         Check(original.SequenceEqual(studio.World.Serialize()), "Undo save compatibility edit");
+        bool initialGame = studio.Game;
+        studio.SetGame(false);
+        studio.Select(studio.World.Settings.MainCamera!.Node.Id);
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        var split = inspector.GetVisualDescendants().OfType<Button>().Where(b => b.ContextMenu != null)
+            .SelectMany(b => b.ContextMenu!.Items.OfType<MenuItem>()).Single(m => m.Header as string == "Split Screen");
+        split.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await Frame(host.Frames);
+        Check(studio.World.Settings.MainCamera.Node.Get<SplitScreen>() != null && studio.Frame.ViewCount == 1, "Scene view stays single");
+        host.TogglePreview();
+        await Frame(host.Frames, "2 views");
+        Check(studio.Game && studio.Frame.ViewCount == 2, "Split cameras in Game view");
+        host.TogglePreview();
+        await Frame(host.Frames, "visible");
+        studio.Undo();
+        Check(studio.Frame.ViewCount == 1 && original.SequenceEqual(studio.World.Serialize()), "Undo split screen");
+        studio.SetGame(initialGame);
         await VerifyBehavior(studio, inspector);
         Check(original.SequenceEqual(studio.World.Serialize()), "Undo behavior changes");
         await VerifyTimeline(studio);

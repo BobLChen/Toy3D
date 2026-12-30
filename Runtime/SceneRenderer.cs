@@ -38,14 +38,15 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
     public int GrassClusters => _coast?.GrassClusters ?? 0;
     public int HiddenCells => _coast?.HiddenCells ?? 0;
     public int VisiblePages => _coast?.VisiblePages ?? 0;
-    public bool Streaming => _coast?.Streaming == true;
+    public bool Streaming => _coast?.Streaming == true || _viewRenderers.Exists(static v => v.Streaming);
     public int PageUpdates => _coast?.PageUpdates ?? 0;
     public int ResidentPages => _coast?.Pages ?? 0;
     private PathTracer? _tracer;
     private bool _warned;
     public int TraceSamples => _tracer?.Samples ?? 0;
     public bool SupportsPathTracing => _context.SupportsPathTracing;
-    public bool Accumulating => _coast?.Accumulating == true || TraceSamples is > 0 and < PathTracer.SampleLimit;
+    public bool Accumulating => _coast?.Accumulating == true || TraceSamples is > 0 and < PathTracer.SampleLimit ||
+        _viewRenderers.Exists(static v => v.Accumulating);
     private readonly List<Task<MeshPipelines.Program>> _programs = [];
     private ulong _serial, _completed;
     private double? _gpuTime;
@@ -76,9 +77,8 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
     internal static SceneRenderer CreateHeadless(FrameProfiler frames, AllocationStrategy strategy, string? profile = null) =>
         new(null, null, frames, strategy, profile);
 
-    private SceneRenderer(IVkSurface? surface, SharedAdapter? adapter, FrameProfiler frames, AllocationStrategy strategy, string? profile = null)
+    private static VulkanContext CreateContext(IVkSurface? surface, SharedAdapter? adapter, FrameProfiler frames, string? profile)
     {
-        _frames = frames;
         var profiles = VulkanProfileConfiguration.LoadForScene(VulkanFeature.DynamicRendering, VulkanFeature.Synchronization2,
             VulkanFeature.Maintenance5, VulkanFeature.Maintenance6);
         if (profile != null)
@@ -88,7 +88,15 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
             profiles = profiles with { Profiles = [selected] };
         }
         if (surface == null) profiles = profiles.ForOffscreen(shared: adapter != null);
-        _context = VulkanContext.Create(surface, adapter, profiles, frames.Profiler);
+        return VulkanContext.Create(surface, adapter, profiles, frames.Profiler);
+    }
+
+    private SceneRenderer(IVkSurface? surface, SharedAdapter? adapter, FrameProfiler frames, AllocationStrategy strategy,
+        string? profile = null, SceneRenderer? parent = null)
+    {
+        _frames = frames;
+        _ownsContext = parent == null;
+        _context = parent?._context ?? CreateContext(surface, adapter, frames, profile);
         _vk = _context.Api;
         _device = _context.Device;
         try
@@ -104,8 +112,8 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
             _vk.GetPhysicalDeviceProperties(_context.PhysicalDevice, out var gpu);
             _styleAlignment = gpu.Limits.MinStorageBufferOffsetAlignment;
             _pipelines = new(_context);
-            for (int i = 0; i < (surface != null ? 2 : 1); i++) _slots.Add(new(_context, surface != null));
-            _execution = new(this, surface != null ? ResourceState.Present :
+            for (int i = 0; i < (parent?._slots.Count ?? (surface != null ? 2 : 1)); i++) _slots.Add(new(_context, surface != null));
+            _execution = new(this, parent != null ? ResourceState.Sampled : surface != null ? ResourceState.Present :
                 adapter != null ? ResourceState.External : ResourceState.TransferSource);
         }
         catch { Dispose(); throw; }
@@ -113,6 +121,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
 
     public void SwitchStrategy(AllocationStrategy strategy)
     {
+        foreach (var child in _viewRenderers) child.SwitchStrategy(strategy);
         _geometry.SwitchStrategy(strategy);
         _uploads.SwitchStrategy(strategy);
         foreach (var item in _meshes.Values) RetireMesh(item);
@@ -205,6 +214,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         _timingCount = slot.Timings.Length;
         if (_timings.Length < _timingCount) Array.Resize(ref _timings, _timingCount);
         slot.Timings.CopyTo(_timings);
+        if (slot.Views.Count > 0) CompleteViews(slot);
         _coast?.Complete(slot);
         if (_coast != null) Statistics = Statistics with
         {
@@ -248,11 +258,12 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
             }
             foreach (var batch in frame.Batches) _programs.Add(_pipelines.Request(batch.Shader, format, _serial));
         }
+        if (plan.Layout.Composite || _viewRenderers.Count > 0) DrawViews(slot, frame, extent, format);
         bool replay = plan.UsesScene && plan.Layout.History;
         int canvasDraws = 0;
         foreach (var layer in frame.Overlays) canvasDraws = checked(canvasDraws + layer.Mesh.Batches.Length);
         slot.Begin((trace || replay || !plan.UsesScene ? 0 : frame.UploadBatches.Count) + plan.Blits +
-            frame.Overlays.Count, ProfilePasses, canvasDraws, replay || !plan.UsesScene ? 0 : frame.Skins.Count);
+            frame.Overlays.Count + _viewRenderers.Count, ProfilePasses, canvasDraws, replay || !plan.UsesScene ? 0 : frame.Skins.Count);
         if (!replay) Prepare(slot, frame, trace, extent, format, plan.UsesScene);
         _execution.Run(slot, frame, image, view, extent, readback);
         using (_frames.Profiler.Begin("QueueSubmit2")) slot.Submit(wait, signal, _serial);
@@ -285,7 +296,8 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
                 Triangles = Statistics.Triangles + slot.CanvasTriangles,
                 Pipelines = Statistics.Pipelines + _canvasPrograms.Count, Textures = Statistics.Textures + slot.CanvasTextures };
         if (_skinPipeline.Handle != 0) Statistics = Statistics with { Pipelines = Statistics.Pipelines + 1 };
-        if (_frames.Profiler.IsEnabled && _frames.FrameId % 30 == 0) _context.ReportMemoryBudget();
+        if (plan.Layout.Composite) IncludeViewStatistics();
+        if (_ownsContext && _frames.Profiler.IsEnabled && _frames.FrameId % 30 == 0) _context.ReportMemoryBudget();
     }
 
     private void WaitForSlots()
@@ -305,7 +317,9 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
     {
         if (_disposed) return;
         _disposed = true;
-        _vk.DeviceWaitIdle(_device);
+        if (_ownsContext) _vk.DeviceWaitIdle(_device);
+        foreach (var view in _viewRenderers) view.Dispose();
+        _viewRenderers.Clear();
         foreach (var slot in _slots)
         {
             if (slot.Instances.Size != 0) _uploads.Retire(slot.Instances, slot.Submission);
@@ -330,6 +344,6 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         _uploads?.Dispose();
         _shared?.Destroy();
         _swapchain?.Dispose();
-        _context.Dispose();
+        if (_ownsContext) _context.Dispose();
     }
 }

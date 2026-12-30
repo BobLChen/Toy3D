@@ -69,6 +69,14 @@ try
             return DedicatedServer.Run(project, endpoint, args, invite);
         }
     }
+    SplitLayout? split = null;
+    if (args is ["--split", ..])
+    {
+        if (!threeD || mode != null) throw new ArgumentException("Split screen requires a local 3D scene.");
+        bool stacked = args is [_, "stacked", ..];
+        split = stacked ? SplitLayout.Stacked : SplitLayout.SideBySide;
+        args = args[(stacked ? 2 : 1)..];
+    }
     bool hideUI = args is ["--no-ui", ..];
     if (hideUI) args = args[1..];
     var strategy = BufferAlgorithms.Tlsf;
@@ -93,7 +101,7 @@ try
     var capture = CaptureRun.Parse(args);
     using var session = new ProfileSession();
     Run(capture, new FrameProfiler(session.Profiler), strategy, keywords, documentPath, threeD, project,
-        !hideUI && (capture == null || showcase || physics), physics, mode, endpoint, invite);
+        !hideUI && (capture == null || showcase || physics), physics, mode, endpoint, invite, split);
     return 0;
 }
 catch (Exception exception)
@@ -104,13 +112,14 @@ catch (Exception exception)
 
 static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy strategy,
     IReadOnlyCollection<string> keywords, string? documentPath, bool threeD, ProjectPaths? project, bool showUI, bool physics,
-    string? mode, System.Net.IPEndPoint? endpoint, string? invite)
+    string? mode, System.Net.IPEndPoint? endpoint, string? invite, SplitLayout? split)
 {
     using var document = threeD ? null : new TriangleDocument();
     using var assets = threeD ? new AssetManager(project) : null;
     using var world = !threeD ? null : documentPath != null ? SceneWorld.Load(documentPath) :
         project != null ? SceneLoading.Startup(project, assets!) : SceneWorld.Demo();
     using var frame = threeD ? new SceneFrame(assets!, ProjectRenderPipeline.Asset) : null;
+    if (frame != null) frame.SplitOverride = split;
     if (documentPath != null) document?.Load(documentPath);
     if (keywords.Count > 0)
     {
@@ -182,6 +191,20 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
             }
             if (panel != null && PanelInput.HandleKey(panel, device, key)) return;
             if (capture == null && coast?.Press(key) == true) panel?.Canvas.Invalidate();
+            if (key == Key.F8 && capture == null && frame != null && network == null)
+            {
+                var rig = (game?.World ?? world!).Settings.MainCamera?.Node.Get<SplitScreen>();
+                if (controlled || rig != null)
+                {
+                    var layout = frame.SplitOverride ?? (rig is { Enabled: true } ? rig.Layout : SplitLayout.Single);
+                    frame.SplitOverride = layout switch
+                    {
+                        SplitLayout.Single => SplitLayout.SideBySide,
+                        SplitLayout.SideBySide => SplitLayout.Stacked,
+                        _ => SplitLayout.Single,
+                    };
+                }
+            }
             if (key == Key.V) nextVariant = true;
             strategy = key switch
             {
@@ -293,7 +316,7 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         Console.WriteLine($"[{world!.Settings.Name}] {scene.ResidentPages} pages · {scene.OccludedInstances} occluded · " +
             $"{scene.GrassClusters} grass tufts · {scene.Impostors} impostors · DLSS={scene.DlssActive} · {scene.GeneratedFrames} generated");
     if (demo != null) Console.WriteLine($"[Physics] {world!.Physics.ActorCount} actors · {world.Physics.Steps} steps · {demo.Hits} ball contacts");
-    if (scene != null) Console.WriteLine($"[Scene] {scene.FramesPresented} frames · {scene.Statistics}");
+    if (scene != null) Console.WriteLine($"[Scene] {scene.FramesPresented} frames · {frame!.ViewCount} view(s) · {scene.Statistics}");
 }
 
 internal sealed class PlayerScene(TriangleDocument document, TriangleRenderer renderer) : IEngineModule

@@ -112,6 +112,8 @@ internal sealed partial class StudioInspector : StudioPanel
         Offer<MeshFilter>();
         Offer<MeshRenderer>();
         Offer<Camera>();
+        if (nodes.All(n => n == Studio.World.Settings.MainCamera?.Node)) Offer<SplitScreen>();
+        else offered.Add(typeof(SplitScreen));
         Offer<DirectionalLight>();
         Offer<LocalLight>();
         Offer<ParticleEmitter>();
@@ -241,6 +243,12 @@ internal sealed partial class StudioInspector : StudioPanel
                 _ => false,
             })) continue;
             if (instance is Breakable { FractureLevels: 1 } && property.Name == "ChildThresholdScale") continue;
+            if (instance is SplitScreen split && targets.Length == 1 && (property.Name switch
+            {
+                "Camera2" or "Camera3" or "Camera4" => split.FollowPlayers,
+                "Distance" or "TargetHeight" => !split.FollowPlayers,
+                _ => false,
+            })) continue;
             if (instance is TwoBoneIK ik && targets.Length == 1 && (property.Name switch
             {
                 "Target" => ik.GroundFoot,
@@ -323,6 +331,8 @@ internal sealed partial class StudioInspector : StudioPanel
         if (type == typeof(Material) || type == typeof(Camera) || type == typeof(GameObject))
         {
             EngineObject[] options = type == typeof(Material) ? Studio.World.Materials.ToArray() :
+                type == typeof(GameObject) && targets[0] is SplitScreen rig
+                    ? Studio.World.Nodes.Where(n => n != rig.Node && n.Get<Camera>() != null).ToArray() :
                 type == typeof(GameObject) && targets[0] is TimelineTrack
                     ? Studio.World.Nodes.Where(n => n.Get<Timeline>() != null).ToArray() :
                 type == typeof(GameObject) && targets[0] is NavigationAgent && field.Name == nameof(NavigationAgent.BlackboardNode)

@@ -9,7 +9,7 @@
 | [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色、五种关节、网格碰撞、四轮车、[布料自碰撞](Scene/Physics/Cloth.SelfCollision.cs)、[风吹布料与分级破碎](Examples/Physics/README.md#布料和破碎)。对照 [UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)，尚缺布料撕裂和任意网格切割 |
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、[GPU 和 CPU 蒙皮](Runtime/SceneRenderer.Skinning.cs)、渐进形态动画、双骨骼 IK、Editor 拖动、[一维混合树](Scene/AnimationPlayer.Blend.cs)、[二维混合空间](Scene/BlendSpace2D.cs)、[骨骼动画重定向](Tools/AssetBuilder/AnimationRetargeter.cs)。已支持[足底贴地和锁定](Scene/TwoBoneIK.Foot.cs)，还缺全身 IK |
 | [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | WAV、48 kHz 立体声、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、可选 Opus 压缩、异步流式解码、[独立混音线程](Scene/WaveDevice.cs)、设备选择和重连。缺多声道环绕输出 |
-| [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 四套本地动作映射、独立手柄轴与按键、重绑定、Game 视图键鼠。缺手柄实机回归和分屏视口 |
+| [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 四套本地动作映射、独立手柄轴与按键、重绑定、Game 视图键鼠、[本地分屏](#本地分屏)。手柄仍需实机回归 |
 | [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、局部避让、视野、听觉、巡逻、追踪、C# 行为树、可视化编排、逐节点执行状态、[共享黑板](Scene/Blackboard.cs)和路径调试。缺多边形导航网格 |
 | [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | TCP 主机、专服、客户端、[TLS 邀请](Scene/Multiplayer.Security.cs)、受限输入、变换和激活同步、平滑、重连、动态预制体、角色输入预测和校正。缺个人账户、匹配、中继和完整世界回滚 |
 | 编辑器 | 场景层级、Inspector、撤销、预制体、运行快照、热重载 | C# Inspector 配置组件、动作映射、动画预览和音频试听、模拟统计、路径显示、发布、[多轨时间轴](Editor/Studio/README.md#多轨时间轴)、[音频与动作片段](Scene/TimelineTrack.Clips.cs)、[镜头切换](Scene/Timeline.Cameras.cs)、[分段贝塞尔曲线](Scene/TimelineTrack.Easing.cs)、[Profiler](Editor/Studio/README.md#性能分析)。缺逐通道曲线编辑和调用栈火焰图 |
@@ -87,6 +87,14 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 - [邀请会话](Scene/Multiplayer.Security.cs) 通过 [.NET SslStream](https://learn.microsoft.com/en-us/dotnet/core/extensions/sslstream-best-practices) 协商 TLS 1.2 或 1.3。每次启动创建一张 24 小时有效的临时证书和一个随机入场凭据，Windows 使用 [Schannel](https://learn.microsoft.com/en-us/dotnet/core/extensions/sslstream-troubleshooting)。客户端仅信任邀请中的证书，通过域名、有效期、用途和证书比对后才发送凭据。失败会断开，不能降级为明文。握手和凭据校验限时 5 秒，最多 8 个待入场连接，首条合法场景指令到达后才分配席位。所有来宾共用凭据，无法单独撤销，没有防流量攻击或公网接入服务。请勿直接暴露到公网。[握手和重连用例](testcase/Scene/SecureSessionCases.cs) 与 [预制体同步用例](testcase/Assets/NetworkCases.cs) 均可通过各测试项目的 `--secure` 参数单独运行。
 - [角色预测](Scene/Multiplayer.Prediction.cs) 默认用于客户端拥有的角色。客户端用本地胶囊查询立即移动，收到快照后恢复服务器位置和竖直速度，重放未确认的输入，最多保留 120 条。远端角色按 Smoothing Seconds 平滑。可在 Network Transform 中关闭 Predict Movement。预测只覆盖本地移动，不回滚整个 PhysX 世界。
 - [动态预制体](Scene/Multiplayer.Spawning.cs) 由服务器通过 `world.Network.Spawn(prefabId, pose)` 生成，`pose` 使用 `Transform3`。每次会话最多同时存在 128 个动态根对象。它们的 NetworkTransform.SpawnId 可传给 `FindSpawn`。动态对象从打包资源创建，按根节点同步位姿和激活状态，子节点保持预制体内的层级。根对象不分配玩家槽位，保持在场景顶层。服务器调用 `Despawn(root)` 或删除根对象后，下个快照会让所有客户端移除它。晚加入的玩家会收到完整列表。[联网用例](testcase/Assets/NetworkCases.cs) 覆盖批量生成、销毁、晚加入和预制体版本不一致。
+
+### 本地分屏
+
+在主相机添加 [Split Screen](Scene/SplitScreen.cs)。跟随模式按 Input Player 排序，每个编号取第一个启用输入的角色或车辆，沿用当前镜头的朝向、投影和视角，Distance 默认 12 米。关闭 Follow Players 可指定 Camera 2 至 4。禁用、重复和已删除的相机会被跳过。少于两个有效视角或进入联网会话，自动使用单屏。Scene 继续显示编辑相机，Game 和独立 Player 可以分屏。
+
+`--split`、`--split stacked` 或 F8 可以在 Player 覆盖布局。双人左右或上下排列，三人一个大画面配两个小画面，四人四等分。[SceneFrame](Runtime/Rendering/SceneFrame.Views.cs) 按视口变换拾取坐标，`View(i).Overlays` 可以绘制各视角独有的 UI，`Overlays` 在整窗合成后绘制一次。物理、游戏逻辑和混音只运行一份，音频监听和场景分区仍跟随原场景设置。
+
+[子视角](Runtime/SceneRenderer.Views.cs) 共用 Vulkan 设备和图形队列，各自维护裁剪、帧历史、深度和绘制资源。视角越多，渲染和显存开销越高。Profiler 分列各视角和合成开销，汇总 GPU 时间取各次提交时间之和。收起视角时等待关联提交完成再归还资源。[分屏回读测试](testcase/Rendering/SplitCases.cs) 覆盖奇偶尺寸、缩放、布局切换、拾取、分配器切换和暂停菜单。
 
 ## AI 行为
 
@@ -167,6 +175,7 @@ dotnet run --project testcase/Scene -c Release
 dotnet run --project testcase/Physics -c Release
 dotnet run --project testcase/Rendering -c Debug -- --imports
 dotnet run --project testcase/Rendering -c Debug -- --relay
+dotnet run --project testcase/Rendering -c Debug -- --split
 dotnet run --project testcase/Rendering -c Debug -- --cells
 dotnet run --project testcase/Rendering -c Debug -- --lamps
 dotnet run --project testcase/Rendering -c Debug -- --cuts

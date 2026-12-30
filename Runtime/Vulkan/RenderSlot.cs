@@ -333,6 +333,7 @@ internal sealed unsafe partial class RenderSlot : IDisposable
 
     public void Dispose()
     {
+        TrimViews(0);
         foreach (var page in _pages.Values) page.Target.Dispose();
         foreach (var target in _targets.Values) target.Dispose();
         foreach (var target in _colors.Values) target.Dispose();

@@ -11,6 +11,12 @@
 
 ![Signal Run 在 RTX 4080 上的游戏画面](SignalRun.png)
 
+## 本地分屏
+
+在独立 Player 按 **F8** 循环切换左右分屏、上下分屏和共享镜头。两人各有一台跟随相机，共用收集进度和暂停菜单。可直接运行 `dotnet run -c Release -- --project Examples/Relay --split` 或在发布目录运行 `.\Toy3D.exe --split stacked`。在 Editor 里给主相机添加 [Split Screen](../../PC.md#本地分屏)，进入 Game 视图即可预览。联机会话使用单屏。
+
+![两人向相反方向移动时的 Vulkan 回读](Split.png)
+
 ## 启动
 
 在仓库根目录首次运行以下两条命令。也可先用 Editor 打开工程完成资源导入，然后选择 Visual Studio 的 Signal Run 启动配置。

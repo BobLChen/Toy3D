@@ -8,6 +8,7 @@ internal sealed class ObjectiveHud(SceneWorld world, Multiplayer? session, GameS
     private SceneWorld? _scene;
     private GameObject[] _goals = world.Nodes.Where(n => n.Get<Collectible>() != null).ToArray();
     private bool _chinese;
+    private SplitLayout _split;
     private readonly UiCanvas _canvas = new();
     private int _remaining = -1, _slot = -1;
 
@@ -22,8 +23,11 @@ internal sealed class ObjectiveHud(SceneWorld world, Multiplayer? session, GameS
         }
         if (_goals.Length == 0) return;
         int remaining = _goals.Count(n => n.IsAlive && n.ActiveInHierarchy);
-        if (remaining != _remaining || _slot != (session?.LocalSlot ?? 0))
+        var split = frame.ViewCount != 2 ? SplitLayout.Single :
+            frame.Viewport(1).X > 0 ? SplitLayout.SideBySide : SplitLayout.Stacked;
+        if (_split != split || remaining != _remaining || _slot != (session?.LocalSlot ?? 0))
         {
+            _split = split;
             _remaining = remaining;
             _slot = session?.LocalSlot ?? 0;
             _canvas.Invalidate();
@@ -40,6 +44,20 @@ internal sealed class ObjectiveHud(SceneWorld world, Multiplayer? session, GameS
         int count = _goals.Length - _remaining;
         var x = c.Bounds.Width;
         var y = c.Bounds.Height;
+        if (_split != SplitLayout.Single)
+        {
+            bool across = _split == SplitLayout.SideBySide;
+            if (across) c.Panel(new(x / 2 - 1, 0, 2, y), t.Panel);
+            else c.Panel(new(0, y / 2 - 1, x, 2), t.Panel);
+            for (int i = 0; i < 2; ++i)
+            {
+                float tx = across ? x * (0.32f + i * 0.36f) - 35 : x / 2 - 35;
+                float ty = 22 + (across ? 0 : y / 2 * i);
+                c.Panel(new(tx, ty, 70, 34), t.Panel, 10);
+                c.Circle(tx + 18, ty + 17, 5, i == 0 ? new(255, 185, 48) : new(60, 239, 224));
+                c.Label(new(tx + 32, ty + 5, 32, 24), i == 0 ? "P1" : "P2", 14, t.Text, Face.Mono);
+            }
+        }
         c.Panel(new(24, 22, 244, 72), t.Panel, 12);
         c.Circle(44, 44, 5, new(255, 195, 62));
         c.Label(new(59, 31, 142, 26), _remaining == 0 ? (_chinese ? "已完成" : "Complete") : (_scene ?? world).Settings.Name, 17, t.Text, Face.Strong);
@@ -52,7 +70,7 @@ internal sealed class ObjectiveHud(SceneWorld world, Multiplayer? session, GameS
         bool coop = session == null && current.Nodes.Any(n => n.Get<CharacterMotor>() is { PlayerInput: true, InputPlayer: 2 });
         c.Panel(new(x - 177, 22, 153, 38), t.Panel, 10);
         c.Circle(x - 158, 41, 5, _slot == 0 ? new(255, 175, 44) : new(60, 239, 224));
-        c.Label(new(x - 142, 29, 111, 24), coop ? (_chinese ? "本地双人" : "LOCAL  2P") :
+        c.Label(new(x - 142, 29, 111, 24), coop ? (_chinese ? "分屏  F8" : "SPLIT  F8") :
             session == null ? (_chinese ? "本地" : "LOCAL") : session.Server ? "HOST" : $"PLAYER {_slot}",
             13, t.Text, Face.Mono);
         float width = coop ? 664 : 366;

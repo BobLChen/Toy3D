@@ -35,7 +35,7 @@ public sealed unsafe partial class SceneRenderer
                 frame.TraceObjects.Count > 0 && owner.SupportsPathTracing ? RenderPath.PathTracing : RenderPath.Forward;
             var features = frame.Coast != null ? CoastFeatures.From(frame, owner.SupportsPathTracing) : default;
             var layout = new CameraLayout(path, features, (int)size.Width, (int)size.Height, format, output, false,
-                frame.Pipeline.Revision, frame.Overlays.Count != 0, frame.Skins.Count != 0);
+                frame.Pipeline.Revision, frame.Overlays.Count != 0, frame.Skins.Count != 0, frame.ViewCount > 1);
             if (_pipeline != frame.Pipeline || _normal?.Layout != layout)
             {
                 _normal = layout.Record(frame.Pipeline);
@@ -130,22 +130,30 @@ public sealed unsafe partial class SceneRenderer
             owner._vk.CmdEndRendering(Slot.Command);
         }
 
-        public void Blit(ShaderVariant shader, Vector4 parameters)
+        public void Composite() => Blit(Frame.Compositor, Vector4.One, true);
+
+        public void Blit(ShaderVariant shader, Vector4 parameters, bool composite = false)
         {
             var program = owner._pipelines.Request(shader, Graph.Layout.Format, Serial, fullscreen: true).GetAwaiter().GetResult();
             var sampler = owner.GetSampler(new(WrapMode.Clamp, WrapMode.Clamp));
-            var set = Slot.Descriptor(program.Layout.Sets[0], _input, sampler);
             var command = Slot.Command;
             var api = owner._vk;
-            var viewport = new Viewport { Width = _extent.Width, Height = _extent.Height, MaxDepth = 1 };
-            var scissor = new Rect2D(default, _extent);
             BeginRaster(null);
-            api.CmdSetViewport(command, 0, 1, &viewport);
-            api.CmdSetScissor(command, 0, 1, &scissor);
             api.CmdBindPipeline(command, PipelineBindPoint.Graphics, program.Pipeline);
-            api.CmdBindDescriptorSets(command, PipelineBindPoint.Graphics, program.Layout.Pipeline, 0, 1, &set, 0, null);
             api.CmdPushConstants(command, program.Layout.Pipeline, ShaderStageFlags.FragmentBit, 0, 16, &parameters);
-            api.CmdDraw(command, 3, 1, 0, 0);
+            int count = composite ? Frame.ViewCount : 1;
+            for (int i = 0; i < count; ++i)
+            {
+                var area = composite ? Tile(Frame.Viewport(i), _extent) : new Rect2D(default, _extent);
+                if (area.Extent.Width == 0 || area.Extent.Height == 0) continue;
+                var viewport = new Viewport(area.Offset.X, area.Offset.Y, area.Extent.Width, area.Extent.Height, 0, 1);
+                var source = composite ? Slot.ViewTarget(i).View : _input;
+                var set = Slot.Descriptor(program.Layout.Sets[0], source, sampler);
+                api.CmdSetViewport(command, 0, 1, &viewport);
+                api.CmdSetScissor(command, 0, 1, &area);
+                api.CmdBindDescriptorSets(command, PipelineBindPoint.Graphics, program.Layout.Pipeline, 0, 1, &set, 0, null);
+                api.CmdDraw(command, 3, 1, 0, 0);
+            }
             api.CmdEndRendering(command);
         }
 

@@ -96,6 +96,14 @@ public sealed partial class CameraGraph
         return color;
     }
 
+    internal GraphTexture Composite()
+    {
+        var output = NewColor();
+        Add("Split screen", new(Stage.AllGraphicsBit, static c => c.Composite(), Target: output.Name),
+            new ResourceUse(output.Name, State.Color));
+        return output;
+    }
+
     public GraphTexture Clear(string name, Vector4 color)
     {
         if (!float.IsFinite(color.LengthSquared())) throw new ArgumentOutOfRangeException(nameof(color));

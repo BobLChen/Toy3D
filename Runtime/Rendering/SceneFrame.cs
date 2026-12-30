@@ -41,8 +41,9 @@ internal readonly record struct TraceSettings(int Bounces, float Aspect, float A
     TraceView View, bool Denoise, float Exposure, Vector3 Sky, Vector3 Sun, float Fog, float Bloom);
 
 /// <summary>Reusable, backend-independent camera queue. A frame retains only the assets it references.</summary>
-public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipeline = null) : IDisposable
+public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset? pipeline = null) : IDisposable
 {
+    private readonly RenderPipelineAsset? _pipelineAsset = pipeline;
     public RenderPipeline Pipeline { get; } = pipeline == null ? new() :
         pipeline.CreatePipeline() ?? throw new InvalidOperationException("The asset returned no pipeline.");
     private Coast? _fallbackWorld;
@@ -114,7 +115,7 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
         return new(Matrix4x4.CreateWorld(eye, -eye, Vector3.UnitY), aspect, 0.05f, 1000, float.DegreesToRadians(55));
     }
 
-    public void Build(SceneWorld world, float aspect, CameraView? camera = null)
+    private void BeginBuild()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_catalog != assets.Catalog)
@@ -143,9 +144,21 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
         Triangles = Culled = 0;
         TraceObjects.Clear();
         Overlays.Clear();
-        var settings = world.Settings;
+    }
+
+    public void Build(SceneWorld world, float aspect, CameraView? camera = null)
+    {
+        BeginBuild();
         var lens = camera == null && world.ActiveCamera is { Enabled: true } main && main.Node.ActiveInHierarchy
             ? main : null;
+        if (lens != null && BuildSplit(world, aspect, lens)) return;
+        TrimViews(0);
+        BuildCamera(world, aspect, camera, lens);
+    }
+
+    private void BuildCamera(SceneWorld world, float aspect, CameraView? camera, Camera? lens)
+    {
+        var settings = world.Settings;
         var previous = Coast;
         Coast = CoastFrame.Read(world, lens, previous);
         var options = new CameraPipelineSettings(Coast, settings.PathTracing, settings.Background);
@@ -375,6 +388,16 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
 
     public Guid? Pick(Vector2 screen)
     {
+        if (_views.Count > 0)
+        {
+            for (int i = 0; i < _views.Count; i++)
+            {
+                var rect = Viewport(i);
+                var local = (screen - new Vector2(rect.X, rect.Y)) / new Vector2(rect.Z, rect.W);
+                if (local is { X: >= 0 and < 1, Y: >= 0 and < 1 }) return _views[i].Pick(local);
+            }
+            return null;
+        }
         var ray = Camera.Ray(screen);
         Guid? hit = null;
         float closest = float.PositiveInfinity;
@@ -412,6 +435,7 @@ public sealed class SceneFrame(AssetManager assets, RenderPipelineAsset? pipelin
         _transparentBatches.Clear();
         _uploads.Clear();
         _shadowBatches.Clear();
+        TrimViews(0);
         _stream.Reset();
         StreamStatus = default;
         _models.Trim(-1);

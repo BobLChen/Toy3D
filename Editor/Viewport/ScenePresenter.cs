@@ -31,6 +31,7 @@ internal sealed class ScenePresenter : IAsyncDisposable
     private ICompositionImportedGpuSemaphore? _released;
     private PixelSize _size;
     private CoastStatus? _previousStatus;
+    private int _views;
 
     public ScenePresenter(ICompositionGpuInterop interop, CompositionDrawingSurface surface, Workspace workspace)
     {
@@ -86,8 +87,10 @@ internal sealed class ScenePresenter : IAsyncDisposable
             if (profile.Recording) profile.AfterBuild();
             _scene.Render(_studio.Frame, size.Width, size.Height);
             if (profile.Recording) profile.End(_studio, _scene);
-            if (_previousStatus != _scene.ActiveCoast || !_workspace.Animating && !_scene.Accumulating || _scene.FramesPresented % 15 == 1)
+            if (_views != _studio.Frame.ViewCount || _previousStatus != _scene.ActiveCoast ||
+                !_workspace.Animating && !_scene.Accumulating || _scene.FramesPresented % 15 == 1)
             {
+                _views = _studio.Frame.ViewCount;
                 _previousStatus = _scene.ActiveCoast;
                 var stats = _scene.Statistics;
                 var gpu = stats.GpuMilliseconds is { } ms ? $"{ms:F2} ms" : "—";
@@ -117,6 +120,7 @@ internal sealed class ScenePresenter : IAsyncDisposable
                     }
                     mode = $"{debug}{path}{resolve}{(status.FrameGeneration ? " + FG" : "")} · {stats.Instances:N0} visible";
                 }
+                if (_views > 1) mode = $"{_views} views · {mode}";
                 _workspace.Metrics = $"{mode}   ·   {stats.Triangles:N0} tris   ·   " +
                     $"{(stats.BufferCapacity + stats.ImageBytes) / 1048576.0:F1} MB   ·   GPU {gpu}";
             }
