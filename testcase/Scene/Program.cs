@@ -9,9 +9,10 @@ using static Tests;
 using var temp = new TestDirectory();
 
 if (args is [] or ["--curves"]) Measure("Bezier easing, retiming, channels and round trip", TimelineCases.Curves);
+if (args is [] or ["--body"]) Measure("Multi-goal body IK, bounds and restoration", BodyIKCases.Run);
 if (args is [] or ["--foot"]) Measure("Foot IK, platform locks, slopes and release", FootCases.Run);
 if (args is [] or ["--secure"]) Measure("TLS invitations, certificate trust, slot admission and reconnect", SecureSessionCases.Run);
-if (args is ["--foot" or "--curves" or "--secure"]) return;
+if (args is ["--body" or "--foot" or "--curves" or "--secure"]) return;
 
 Measure("Camera cut scheduling, references and restoration", TimelineCases.Cuts);
 Measure("Timeline editing, camera, light, looping and restore", TimelineCases.Run);

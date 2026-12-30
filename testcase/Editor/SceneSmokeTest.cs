@@ -941,6 +941,40 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
             studio.Undo();
         }
         Check(original.SequenceEqual(studio.World.Serialize()), "Undo physics edits");
+        studio.Create("Empty");
+        var root = studio.Document.Selected.Single().Id;
+        foreach (string name in new[] { "Full Body IK", "IK Joint", "IK Goal" })
+        {
+            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+            window.UpdateLayout();
+            var items = inspector.GetVisualDescendants().OfType<Button>().Where(b => b.ContextMenu != null)
+                .SelectMany(b => b.ContextMenu!.Items.OfType<MenuItem>()).ToArray();
+            var option = items.SingleOrDefault(m => m.Header as string == name)
+                ?? throw new InvalidOperationException($"Missing {name} in {string.Join(", ", items.Select(m => m.Header))}");
+            option.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        }
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        window.UpdateLayout();
+        var createTarget = inspector.GetVisualDescendants().OfType<Button>().Single(b => b.Content is StackPanel row &&
+            row.Children.OfType<TextBlock>().Any(t => t.Text == "Create IK target"));
+        createTarget.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        studio.Edit(world =>
+        {
+            var node = world.Find<GameObject>(root)!;
+            var marker = node.Get<IKGoal>()!.Target!;
+            Check(marker.Parent == null && marker.World.Translation == node.World.Translation, "IK target transform");
+            marker.Transform.Position += Vector3.UnitX;
+            node.Get<FullBodyIK>()!.MaxRootShift = 0.3f;
+        });
+        host.TogglePreview();
+        await Frame(host.Frames);
+        var rig = studio.World.Find<GameObject>(root)!.Get<FullBodyIK>()!;
+        Check(rig.ActiveGoals == 1 && Math.Abs(rig.RootShift.X - 0.3f) < 0.001f, "IK preview");
+        host.TogglePreview();
+        await Frame(host.Frames);
+        for (int i = 0; i < 6; i++) studio.Undo();
+        Check(original.SequenceEqual(studio.World.Serialize()), "Undo IK setup");
+        Console.WriteLine("[Body IK] Create rig, joint and goal, place external marker, run and undo");
 
         var id = studio.World.Nodes.Single(n => n.Name == "Striker").Id;
         var start = studio.World.Find<GameObject>(id)!.Transform.Position;

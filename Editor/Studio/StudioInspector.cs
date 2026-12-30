@@ -96,6 +96,15 @@ internal sealed partial class StudioInspector : StudioPanel
                 Camera => "Camera", Transform => "Move", MeshRenderer => "Renderer", MeshFilter => "Scene", _ => "Bolt",
             }, actions);
             Describe(group, parts);
+            if (part is FullBodyIK)
+                group.Children.Add(Note("Add IK Goal to hands, feet or the head. Keep targets outside this hierarchy. IK Joint can limit rotation or set an initial bend."));
+            if (part is IKGoal effector && parts.Length == 1 && effector.Target == null)
+                group.Children.Add(ActionButton("Create IK target", () => Studio.Edit(world =>
+                {
+                    var target = world.Create(effector.Node.Name + " · Goal");
+                    target.Transform.Local = effector.MarkerPose();
+                    effector.Target = target;
+                }), "Plus"));
             if (part is NavigationLink link && parts.Length == 1)
             {
                 group.Children.Add(Note("Place both markers on the floor. Leave the surfaces empty to detect them automatically."));
@@ -155,6 +164,9 @@ internal sealed partial class StudioInspector : StudioPanel
         Offer<Timeline>();
         Offer<TimelineTrack>();
         Offer<TwoBoneIK>();
+        Offer<FullBodyIK>();
+        Offer<IKGoal>();
+        Offer<IKJoint>();
         Offer<AudioSource>();
         Offer<AudioListener>();
         Offer<NetworkTransform>();
@@ -478,6 +490,6 @@ internal sealed partial class StudioInspector : StudioPanel
         return check;
     }
 
-    private static string Words(string name) => string.Concat(name.Select((c, i) =>
+    private static string Words(string name) => name is "IKGoal" or "IKJoint" ? "IK " + name[2..] : string.Concat(name.Select((c, i) =>
         i > 0 && char.IsUpper(c) && char.IsLower(name[i - 1]) ? " " + c : c.ToString()));
 }

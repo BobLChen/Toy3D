@@ -154,6 +154,52 @@ internal static class SkinningCases
         frame.Build(model, 1);
         Check(frame.Skins.Count == 0 && frame.TraceObjects.Any(o => o.Mesh == filter.Deformed));
         model.Settings.PathTracing = false;
+        // Verify that presentation constraints feed the same palette to both backends in this frame.
+        foreach (var bone in bones)
+        {
+            bone.Transform.Position = default;
+            bone.Transform.Scale = Vector3.One;
+            bone.Transform.Rotation = Quaternion.Identity;
+        }
+        engine.Tick(0);
+        frame.Build(model, 1);
+        var idle = target.DrawScene(frame).ToArray();
+        var body = model.Add<FullBodyIK>(instance);
+        model.Add<IKJoint>(instance).Mobility = 0;
+        foreach (var bone in bones)
+        {
+            var goal = model.Add<IKGoal>(bone);
+            goal.PositionWeight = 0;
+            goal.RotationWeight = 1;
+            goal.Target = model.Create("Orientation");
+            goal.Target.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.38f) * goal.MarkerPose().Rotation;
+        }
+        engine.Tick(0);
+        Check(body.ActiveGoals == bones.Length && body.RotationError < 0.001f);
+        frame.Build(model, 1);
+        var posed = target.DrawScene(frame).ToArray();
+        Check(device.LastSkinning.Dispatches == 2 && !skin.HasCpuMesh);
+        frame.GpuSkinning = false;
+        frame.Build(model, 1);
+        var posedCpu = target.DrawScene(frame);
+        int changed = 0, differences = 0;
+        for (int i = 0; i < posed.Length; i++)
+        {
+            if (Vector4.Distance(idle[i], posed[i]) > 0.01f) changed++;
+            if (Vector4.Distance(posedCpu[i], posed[i]) > 1e-4f) differences++;
+        }
+        Console.WriteLine($"[Body IK] {changed} changed pixels, {differences} CPU/GPU mismatches");
+        Check(changed > 500 && differences < 4);
+        if (output != null)
+        {
+            VisibilityCases.Save(output, "idle", idle, 192, 192);
+            VisibilityCases.Save(output, "posed", posed, 192, 192);
+        }
+        body.Enabled = false;
+        engine.Tick(0);
+        frame.GpuSkinning = true;
+        frame.Build(model, 1);
+        Check(target.DrawScene(frame).SequenceEqual(idle));
         instance.Active = false;
         frame.Build(model, 1);
         target.DrawScene(frame);

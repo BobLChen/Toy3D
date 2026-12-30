@@ -51,12 +51,13 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
     {
         Synchronize();
         world.Streaming.Update(world);
-        foreach (var script in _active)
-            if (script is TwoBoneIK constraint) constraint.Restore();
+        RestorePose();
         foreach (var script in _active)
             if (Enabled(script)) script.Update(time);
         foreach (var script in _active)
             if (script is Timeline director && Enabled(director)) director.Advance(time);
+        foreach (var script in _active)
+            if (script is FullBodyIK rig && Enabled(rig)) rig.Solve(_active);
         foreach (var script in _active)
             if (script is TwoBoneIK constraint && Enabled(constraint)) constraint.Solve();
         foreach (var script in _active)
@@ -67,16 +68,31 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
         world.Input.Finish();
     }
 
+    private void RestorePose()
+    {
+        for (int i = _active.Count - 1; i >= 0; i--)
+            if (_active[i] is TwoBoneIK limb) limb.Restore();
+        for (int i = _active.Count - 1; i >= 0; i--)
+            if (_active[i] is FullBodyIK rig) rig.Restore();
+    }
+
     private bool Enabled(ScriptComponent script) =>
         (network is not { Server: false } || script is PresentationScript or AudioSource or AudioListener or AnimationPlayer or TwoBoneIK or Spin or ParticleEmitter) &&
         script.IsAlive && script.Enabled && script.Node.ActiveInHierarchy;
 
     private void Synchronize()
     {
+        bool restored = false;
         for (int i = _active.Count - 1; i >= 0; i--)
         {
             var script = _active[i];
             if (Enabled(script)) continue;
+            // A later limb pass may still be holding a disabled body's output as its saved pose.
+            if (!restored && script is TwoBoneIK or FullBodyIK)
+            {
+                RestorePose();
+                restored = true;
+            }
             _active.RemoveAt(i);
             _started.Remove(script);
             script.Stop();
@@ -102,6 +118,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
 
     public void Stop()
     {
+        RestorePose();
         List<Exception>? failures = null;
         for (int i = _active.Count - 1; i >= 0; i--)
             try { _active[i].Stop(); }

@@ -234,6 +234,9 @@ internal sealed partial class StudioInspector
                 info.Text += $"\nCloth    ·    {cloth.Positions.Length} points    ·    {cloth.TornEdges} torn edges";
                 if (cloth.SelfDistance > 0) info.Text += $"\n{cloth.SelfContacts} contacts    ·    {cloth.SelfCandidates} tests";
             }
+            if (node?.Get<FullBodyIK>() is { } rig)
+                info.Text += $"\nIK    ·    {rig.ActiveGoals} goals    ·    {rig.JointCount} joints    ·    {rig.IterationsUsed} iterations" +
+                    $"\nMax error    {rig.PositionError * 1000:F2} mm    ·    {float.RadiansToDegrees(rig.RotationError):F2}°";
             if (node?.Get<TwoBoneIK>() is { GroundFoot: true } foot)
                 info.Text += foot.PlantedOn is { IsAlive: true } floor
                     ? $"\nFoot on {floor.Node.Name}    ·    {foot.ContactPoint.Y:F3} m"

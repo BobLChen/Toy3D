@@ -425,6 +425,9 @@ public sealed class SceneWorld : IDisposable
             node.Get<CharacterMotor>()?.Validate();
             node.Get<AudioSource>()?.Validate();
             node.Get<AnimationPlayer>()?.ValidateBlend();
+            node.Get<FullBodyIK>()?.Validate();
+            node.Get<IKGoal>()?.Validate();
+            node.Get<IKJoint>()?.Validate();
             node.Get<LocalLight>()?.Validate();
             node.Get<StreamingCell>()?.Validate();
             node.Get<NavigationAgent>()?.ValidateTree();
