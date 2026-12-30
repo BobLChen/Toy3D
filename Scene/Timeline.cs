@@ -22,6 +22,7 @@ public sealed class Timeline : PresentationScript
     public bool Playing => State == TimelineState.Playing;
     public event Action? Finished;
     private TimelineTrack[] _tracks = [];
+    private bool _ready;
 
     public TimelineTrack[] Tracks() => Node.Scene.Nodes.Select(n => n.Get<TimelineTrack>())
         .OfType<TimelineTrack>().Where(t => t.Director == Node).ToArray();
@@ -35,8 +36,10 @@ public sealed class Timeline : PresentationScript
     public void Rebind()
     {
         Validate();
-        _tracks = Tracks();
-        foreach (var track in _tracks) track.Validate();
+        var next = Tracks();
+        foreach (var track in next) track.Validate();
+        foreach (var track in _tracks) if (!track.IsAlive || track.Director != Node) track.ReleaseMedia();
+        _tracks = next;
     }
 
     public override void Start()
@@ -50,6 +53,13 @@ public sealed class Timeline : PresentationScript
         Seek(Time);
     }
 
+    // Audio and animation sources may occur after the director in the scene.
+    internal void SourcesReady()
+    {
+        _ready = true;
+        if (State != TimelineState.Initial) Seek(Time);
+    }
+
     public void Play()
     {
         Rebind();
@@ -57,21 +67,35 @@ public sealed class Timeline : PresentationScript
         Seek(Time == Duration ? 0 : Time);
     }
 
-    public void Pause() => State = TimelineState.Paused;
+    public void Pause()
+    {
+        State = TimelineState.Paused;
+        foreach (var track in _tracks) track.ReleaseAudio();
+    }
 
-    public void Seek(double time)
+    public void Seek(double time) => Sample(time, true);
+
+    private void Sample(double time, bool seek)
     {
         if (!double.IsFinite(time)) throw new ArgumentOutOfRangeException(nameof(time));
         Time = Math.Clamp(time, 0, Duration);
         foreach (var track in _tracks)
-            if (track.IsAlive && track.Enabled && track.Director == Node) track.Apply(Time);
+        {
+            if (!track.IsAlive || !track.Enabled || track.Director != Node || !track.Node.ActiveInHierarchy)
+            {
+                track.ReleaseMedia();
+                continue;
+            }
+            if (_ready && track.ClipCount > 0) track.SampleMedia(Time, Playing ? Speed : 0, seek);
+            track.Apply(Time);
+        }
     }
 
-    public override void LateUpdate(in FrameTime time)
+    internal void Advance(in FrameTime time)
     {
         if (!Playing) return;
         double next = Time + time.DeltaSeconds * Speed;
-        if (next < Duration) Seek(next);
+        if (next < Duration) Sample(next, false);
         else if (Loop) Seek(next % Duration);
         else
         {
@@ -81,11 +105,16 @@ public sealed class Timeline : PresentationScript
         }
     }
 
-    public override void Stop() => _tracks = [];
+    public override void Stop()
+    {
+        foreach (var track in _tracks) track.ReleaseMedia();
+        _tracks = [];
+        _ready = false;
+    }
 }
 
 [EngineType("TimelineTrack")]
-public sealed class TimelineTrack : Component
+public sealed partial class TimelineTrack : Component
 {
     public const int MaxKeys = 4096;
     [EngineProperty] public GameObject? Director { get; set; }
@@ -149,6 +178,7 @@ public sealed class TimelineTrack : Component
         if (n != Positions.Length || n != Rotations.Length || n != Scales.Length || n != Colors.Length || n != LensAndPower.Length)
             throw new InvalidDataException("Mismatched timeline key channels.");
         ValidateKeys(n, Read);
+        ValidateMedia();
     }
 
     private void ValidateKeys(int count, Func<int, Key> read)

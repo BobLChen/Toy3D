@@ -77,6 +77,7 @@ public sealed partial class AnimationPlayer
         if (!(blendSeconds >= 0 && float.IsFinite(blendSeconds))) throw new ArgumentOutOfRangeException(nameof(blendSeconds));
         bool fade = _current != null;
         SelectBlend(Input());
+        TimelineOwner = null;
         CapturePose(fade ? blendSeconds : 0);
         Blending = Playing = true;
         Time = 0;

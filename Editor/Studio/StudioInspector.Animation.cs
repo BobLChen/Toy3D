@@ -11,6 +11,40 @@ namespace Toy3D.Editor.Studio;
 
 internal sealed partial class StudioInspector
 {
+    private void ClipFields(StackPanel group, TimelineTrack track)
+    {
+        for (int i = 0; i < track.ClipCount; i++)
+        {
+            int index = i;
+            var clip = track.ClipAt(index);
+            var name = Studio.Assets.Catalog.TryGet(clip.Asset, out var asset) ? Path.GetFileName(asset.Path) : "Missing";
+            var row = new Grid { ColumnDefinitions = new("*,Auto"), Margin = new(0, 5, 0, 0) };
+            var caption = Note($"{clip.Kind}    ·    {name}");
+            caption.Foreground = clip.Kind == AssetKind.Audio ? Green : Purple;
+            row.Children.Add(caption);
+            var remove = IconButton("Minus", "Remove this clip", () => Studio.Edit(_ => track.RemoveClip(index)));
+            remove.Tag = $"Remove clip {index}";
+            Grid.SetColumn(remove, 1);
+            row.Children.Add(remove);
+            group.Children.Add(row);
+            void Number(string field, double value, Func<double, TimelineClip> update)
+            {
+                var box = Input(value.ToString("0.######", CultureInfo.InvariantCulture), text => Studio.Edit(_ =>
+                {
+                    var next = update(double.Parse(text, CultureInfo.InvariantCulture));
+                    if (asset != null && next.Offset + next.Length > StudioTimeline.MediaDuration(Studio.Assets, asset) + 1e-6)
+                        throw new InvalidOperationException("Trim the length or reduce the source offset.");
+                    track.EditClip(index, next);
+                }));
+                box.Tag = $"Clip {index} {field}";
+                group.Children.Add(Field(field, box));
+            }
+            Number("Start", clip.Start, x => clip with { Start = x });
+            Number("Length", clip.Length, x => clip with { Length = x });
+            Number("Source in", clip.Offset, x => clip with { Offset = x });
+        }
+    }
+
     private void BlendTree(StackPanel group, AnimationPlayer player)
     {
         var clips = Studio.Assets.Catalog.Entries.Where(a => a.Kind == AssetKind.Animation)

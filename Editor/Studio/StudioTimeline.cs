@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Toy3D.Assets;
 using Toy3D.Scenes;
 using static Toy3D.Editor.Theme.Palette;
 using static Toy3D.Editor.Views.EditorUI;
@@ -15,6 +16,22 @@ namespace Toy3D.Editor.Studio;
 internal sealed class StudioTimeline : StudioPanel
 {
     private double _scroll;
+
+    internal static double MediaDuration(AssetManager assets, AssetRecord asset)
+    {
+        if (asset.Kind == AssetKind.Animation)
+        {
+            using var motion = assets.AcquireAnimation(asset.Id);
+            return motion.Value.Duration;
+        }
+        if (asset.Storage == AssetStorage.Legacy)
+        {
+            using var audio = assets.AcquireAudio(asset.Id);
+            return audio.Value.Duration;
+        }
+        using var sound = assets.StreamAudio(asset.Id);
+        return (double)sound.Frames / sound.SampleRate;
+    }
 
     protected override Control CreateGUI()
     {
@@ -47,7 +64,8 @@ internal sealed class StudioTimeline : StudioPanel
         studio.TimelineId = sequence.Id;
         studio.TimelineCursor = editing ? Math.Min(studio.TimelineCursor, sequence.Duration) : sequence.Time;
         var tracks = sequence.Tracks();
-        var keys = tracks.SelectMany(t => t.Times).Distinct().Order().ToArray();
+        var keys = tracks.SelectMany(t => t.Times.Concat(Enumerable.Range(0, t.ClipCount)
+            .SelectMany(i => new[] { t.ClipAt(i).Start, t.ClipAt(i).End }))).Distinct().Order().ToArray();
         var selected = studio.Document.Selected.ToArray();
         var lanes = new List<Lane>();
         var picker = Choice(timelines.Select(t => t.Node.Name).ToArray(), Array.IndexOf(timelines, sequence), i =>
@@ -103,6 +121,55 @@ internal sealed class StudioTimeline : StudioPanel
         }), "Keyframe", true);
         key.Tag = "Key selection";
         key.IsEnabled = editing && selected.Length > 0;
+        var media = ActionButton("Clip", () => { }, "Plus");
+        media.Tag = "Add timeline clip";
+        var assets = studio.Assets.Catalog.Entries.Where(a => a.Kind is AssetKind.Animation or AssetKind.Audio)
+            .OrderBy(a => a.Kind).ThenBy(a => a.Path).ToArray();
+        media.IsEnabled = editing && selected.Length == 1 && assets.Length > 0;
+        ToolTip.SetTip(media, "Add animation or sound to a single selected object at the playhead");
+        if (media.IsEnabled)
+        {
+            var menu = new ContextMenu();
+            media.ContextMenu = menu;
+            media.Click += (_, _) =>
+            {
+                if (menu.Items.Count == 0)
+                    foreach (var asset in assets)
+                    {
+                        var item = Item($"{asset.Kind}    ·    {asset.Path}", () => Insert(asset));
+                        item.Tag = asset.Id;
+                        menu.Items.Add(item);
+                    }
+                menu.Open(media);
+            };
+        }
+
+        void Insert(AssetRecord asset) => studio.Edit(scene =>
+        {
+            var node = selected.Single();
+            var track = node.Get<TimelineTrack>() ?? scene.Add<TimelineTrack>(node);
+            if (track.Director != null && track.Director != sequence.Node)
+                throw new InvalidOperationException($"{node.Name} already belongs to another timeline.");
+            track.Director = sequence.Node;
+            double duration = MediaDuration(studio.Assets, asset);
+            if (asset.Kind == AssetKind.Animation && node.Get<AnimationPlayer>() == null)
+                scene.Add<AnimationPlayer>(node).PlayOnStart = false;
+            if (asset.Kind == AssetKind.Audio && node.Get<AudioSource>() == null)
+            {
+                var source = scene.Add<AudioSource>(node);
+                source.PlayOnStart = false;
+                source.Streaming = duration >= 5 && asset.Storage != AssetStorage.Legacy;
+            }
+            double start = studio.TimelineCursor;
+            double end = sequence.Duration;
+            for (int i = 0; i < track.ClipCount; i++)
+            {
+                var clip = track.ClipAt(i);
+                if (clip.Kind == asset.Kind && clip.Start >= start) end = Math.Min(end, clip.Start);
+            }
+            track.AddClip(new(asset.Kind, asset.Id, start, Math.Min(duration, end - start)));
+        });
+
         var remove = IconButton("Minus", "Delete selected keys at playhead", () => studio.Edit(_ =>
         {
             foreach (var track in tracks)
@@ -121,14 +188,14 @@ internal sealed class StudioTimeline : StudioPanel
             {
                 Row(2, picker, add, settings),
                 Row(3, previous, play, stop, next, clock, length),
-                Row(4, key, remove),
+                Row(4, media, key, remove),
             },
         };
         Grid.SetColumn(bar.Children[1], 1);
         Grid.SetColumn(bar.Children[2], 2);
         bar.Children[1].HorizontalAlignment = HorizontalAlignment.Center;
         var list = new StackPanel();
-        var header = Label($"{tracks.Length} TRACKS", "label");
+        var header = Label("", "label");
         header.Margin = new(12, 0, 0, 0);
         header.Foreground = Muted;
         header.VerticalAlignment = VerticalAlignment.Center;
@@ -139,20 +206,44 @@ internal sealed class StudioTimeline : StudioPanel
             bool camera = track.Node.Get<Camera>() != null;
             bool light = track.Node.Get<LocalLight>() != null || track.Node.Get<DirectionalLight>() != null;
             var tint = !track.Enabled ? Muted : camera ? Green : light ? Amber : Highlight;
-            var title = Label(track.Node.Name);
-            title.MaxWidth = 122;
-            title.TextTrimming = TextTrimming.CharacterEllipsis;
-            title.Foreground = chosen ? Text : Secondary;
-            var button = new Button
+            if (track.Times.Length != 0 || track.ClipCount == 0)
+                AddRow(null, camera ? "Camera" : light ? "Bolt" : "Move", tint);
+            if (track.ClipCount == 0) continue;
+            foreach (var kind in new[] { AssetKind.Animation, AssetKind.Audio })
             {
-                Classes = { "flat" }, Padding = new(10, 0), HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left, MinHeight = 0, Height = 22, Background = chosen ? Selected : Header,
-                Content = Row(7, SmallIcon(camera ? "Camera" : light ? "Bolt" : "Move", tint), title),
-                [ToolTip.TipProperty] = $"{track.Node.Name}   ·   {track.Curve}   ·   {track.Times.Length} keys",
-            };
-            button.Click += (_, _) => studio.Select(track.Node.Id);
-            list.Children.Add(Line(button, track, tint, chosen));
+                var segments = new List<Segment>();
+                for (int i = 0; i < track.ClipCount; ++i)
+                {
+                    var clip = track.ClipAt(i);
+                    if (clip.Kind != kind) continue;
+                    var name = studio.Assets.Catalog.TryGet(clip.Asset, out var info)
+                        ? Path.GetFileNameWithoutExtension(info.Path) : "Missing";
+                    segments.Add(new(i, clip, name));
+                }
+                if (segments.Count > 0)
+                    AddRow(segments.ToArray(), kind == AssetKind.Animation ? "PlayTimeline" : "Bolt",
+                        !track.Enabled ? Muted : kind == AssetKind.Animation ? Purple : Green);
+            }
+
+            void AddRow(Segment[]? clips, string icon, IBrush color)
+            {
+                var title = Label(track.Node.Name);
+                title.MaxWidth = 122;
+                title.TextTrimming = TextTrimming.CharacterEllipsis;
+                title.Foreground = chosen ? Text : Secondary;
+                var button = new Button
+                {
+                    Classes = { "flat" }, Padding = new(10, 0), HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Left, MinHeight = 0, Height = 22, Background = chosen ? Selected : Header,
+                    Content = Row(7, SmallIcon(icon, color), title),
+                    [ToolTip.TipProperty] = clips == null ? $"{track.Node.Name}   ·   {track.Curve}   ·   {track.Times.Length} keys" :
+                        $"{track.Node.Name}   ·   {clips[0].Clip.Kind}   ·   {clips.Length} clips",
+                };
+                button.Click += (_, _) => studio.Select(track.Node.Id);
+                list.Children.Add(Line(button, track, color, chosen, clips));
+            }
         }
+        header.Text = $"{list.Children.Count - 1} TRACKS";
         if (tracks.Length == 0)
             list.Children.Add(new Border { Margin = new(12, 15), Child = Note("Select scene objects, set the playhead, then click Key selection.") });
         var scroll = new ScrollViewer { [Grid.RowProperty] = 1, Content = list, Background = Inset };
@@ -174,10 +265,11 @@ internal sealed class StudioTimeline : StudioPanel
         root.SizeChanged += (_, _) =>
         {
             double width = root.Bounds.Width;
-            length.IsVisible = width >= 635;
-            previous.IsVisible = next.IsVisible = width >= 568;
-            settings.IsVisible = add.IsVisible = width >= 500;
-            picker.Width = width < 440 ? 92 : 132;
+            media.IsVisible = width >= 490;
+            length.IsVisible = width >= 720;
+            previous.IsVisible = next.IsVisible = width >= 650;
+            settings.IsVisible = add.IsVisible = width >= 578;
+            picker.Width = width < 568 ? 92 : 132;
         };
         clock.KeyDown += (_, e) =>
         {
@@ -219,13 +311,13 @@ internal sealed class StudioTimeline : StudioPanel
             Refresh();
         }
 
-        Grid Line(Control title, TimelineTrack? track, IBrush color, bool selectedRow)
+        Grid Line(Control title, TimelineTrack? track, IBrush color, bool selectedRow, Segment[]? clips = null)
         {
-            var lane = new Lane(track, sequence.Duration, color, selectedRow)
+            var lane = new Lane(track, sequence.Duration, color, selectedRow, clips)
             {
                 [Grid.ColumnProperty] = 1, ClipToBounds = true, Height = track == null ? 20 : 22,
             };
-            lane.Tag = track == null ? "Timeline ruler" : track.Node.Id;
+            lane.Tag = track == null ? "Timeline ruler" : clips == null ? track.Node.Id : $"Timeline {clips[0].Clip.Kind} {track.Node.Id}";
             lanes.Add(lane);
             int drag = -1;
             Point start = default;
@@ -235,8 +327,10 @@ internal sealed class StudioTimeline : StudioPanel
                 if (!e.GetCurrentPoint(lane).Properties.IsLeftButtonPressed) return;
                 start = e.GetPosition(lane);
                 moving = false;
-                drag = track == null ? -1 : Array.FindIndex(track.Times, t => Math.Abs(lane.X(t) - start.X) <= 6);
-                Seek(drag < 0 ? lane.At(start.X) : track!.Times[drag]);
+                drag = track == null ? -1 : clips != null
+                    ? Array.FindIndex(clips, s => start.X >= lane.X(s.Clip.Start) && start.X < lane.X(s.Clip.End))
+                    : Array.FindIndex(track.Times, t => Math.Abs(lane.X(t) - start.X) <= 6);
+                Seek(drag < 0 || clips != null ? lane.At(start.X) : track!.Times[drag]);
                 e.Pointer.Capture(lane);
                 e.Handled = true;
             };
@@ -246,7 +340,12 @@ internal sealed class StudioTimeline : StudioPanel
                 double x = e.GetPosition(lane).X;
                 if (!moving && Math.Abs(x - start.X) < 3) return;
                 moving = true;
-                Seek(lane.At(x));
+                if (clips != null && drag >= 0 && editing)
+                {
+                    var clip = clips[drag].Clip;
+                    Seek(Math.Clamp(clip.Start + lane.At(x) - lane.At(start.X), 0, Math.Max(0, sequence.Duration - clip.Length)));
+                }
+                else Seek(lane.At(x));
             };
             lane.PointerReleased += (_, e) =>
             {
@@ -254,7 +353,11 @@ internal sealed class StudioTimeline : StudioPanel
                 e.Pointer.Capture(null);
                 if (track == null) return;
                 if (drag >= 0 && editing && moving)
-                    studio.Edit(_ => track.Move(drag, studio.TimelineCursor));
+                    studio.Edit(_ =>
+                    {
+                        if (clips == null) track.Move(drag, studio.TimelineCursor);
+                        else track.EditClip(clips[drag].Index, clips[drag].Clip with { Start = studio.TimelineCursor });
+                    });
                 if (drag >= 0 && !selectedRow) studio.Select(track.Node.Id);
                 e.Handled = true;
             };
@@ -266,7 +369,9 @@ internal sealed class StudioTimeline : StudioPanel
         }
     }
 
-    private sealed class Lane(TimelineTrack? track, double duration, IBrush color, bool selected) : Control
+    private readonly record struct Segment(int Index, TimelineClip Clip, string Name);
+
+    private sealed class Lane(TimelineTrack? track, double duration, IBrush color, bool selected, Segment[]? clips) : Control
     {
         public double CursorTime = double.NaN;
         private static readonly Pen Tick = new(Rule), Marker = new(Red, 1.35);
@@ -293,7 +398,23 @@ internal sealed class StudioTimeline : StudioPanel
                 if (i % 5 == 0 || track == null)
                     context.DrawLine(Tick, new(x, track == null ? h - 6 : 0), new(x, h));
             }
-            if (track is { Times.Length: > 0 })
+            if (clips != null)
+            {
+                foreach (var strip in clips)
+                {
+                    double left = X(strip.Clip.Start);
+                    double width = Math.Max(2, X(strip.Clip.End) - left - 1);
+                    var rect = new Rect(left, 2, width, h - 4);
+                    using (context.PushOpacity(0.22)) context.FillRectangle(color, rect, 3);
+                    context.FillRectangle(color, new Rect(left, 2, 2, h - 4), 1);
+                    if (width < 18) continue;
+                    using var clip = context.PushClip(rect);
+                    var text = new FormattedText(strip.Name, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+                        new Typeface(CodeFont), 11, color);
+                    context.DrawText(text, new(left + 7, (h - text.Height) * 0.5));
+                }
+            }
+            else if (track is { Times.Length: > 0 })
             {
                 var times = track.Times;
                 using (context.PushOpacity(0.16))

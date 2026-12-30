@@ -155,6 +155,7 @@ public sealed class SceneWorld : IDisposable
     private void Destroy(Component component)
     {
         if (component == Settings.MainCamera) Settings.MainCamera = null;
+        if (component is TimelineTrack track) track.ReleaseMedia();
         if (component is Collider collider) Physics.Unregister(collider);
         _store.Destroy(component);
     }

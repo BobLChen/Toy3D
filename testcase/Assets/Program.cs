@@ -6,6 +6,11 @@ using Toy3D.Assets.Build;
 using Toy3D.Scenes;
 using static Tests;
 
+if (args is ["--timeline"])
+{
+    Measure("Timeline motion and sound", TimelineMediaCases.Run);
+    return;
+}
 if (args is ["--retarget-project", var fixture])
 {
     Console.WriteLine(RetargetCases.Create(fixture).Root);
@@ -65,6 +70,7 @@ Measure("PNG, JPEG and mipmaps", GraphicsCases.Texture);
 Measure("glTF and GLB", GraphicsCases.Models);
 Measure("Starter project", Starter);
 Measure("Cooked game content", Cook);
+Measure("Timeline motion and sound", TimelineMediaCases.Run);
 Measure("Async cells, physics, cancellation and save restore", StreamingCases.Run);
 Measure("Network prefab authority, late join, churn and revision checks", NetworkCases.Run);
 Measure("Windows release verification, ZIP and content patch", ReleaseCases.Run);

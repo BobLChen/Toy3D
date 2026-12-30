@@ -22,6 +22,7 @@ public sealed partial class AnimationPlayer : ScriptComponent
         _third == null ? double.Lerp(_current!.Value.Duration, _upper.Value.Duration, UpperWeight) :
         _current!.Value.Duration * PrimaryWeight + _upper.Value.Duration * UpperWeight + _third.Value.Duration * ThirdWeight;
     public Guid ActiveClip { get; private set; }
+    internal TimelineTrack? TimelineOwner;
     public event Action<string>? Cue;
     public event Action? Finished;
 
@@ -65,8 +66,11 @@ public sealed partial class AnimationPlayer : ScriptComponent
             SkinInstance.Bind(assets, Model, transforms, visible, _skins, _morphs);
         }
         ValidateBlend();
-        if (PlayOnStart && BlendClips.Length != 0) PlayBlend();
-        else if (PlayOnStart && Clip != Guid.Empty) Play(Clip);
+        if (PlayOnStart && Node.Get<TimelineTrack>()?.Controls(AssetKind.Animation) != true)
+        {
+            if (BlendClips.Length != 0) PlayBlend();
+            else if (Clip != Guid.Empty) Play(Clip);
+        }
         ApplySkin();
     }
 
@@ -85,6 +89,7 @@ public sealed partial class AnimationPlayer : ScriptComponent
         if (blendSeconds < 0 || !float.IsFinite(blendSeconds)) throw new ArgumentOutOfRangeException(nameof(blendSeconds));
         var assets = Node.Scene.Assets ?? throw new InvalidOperationException("Animation requires a playing project.");
         var next = assets.AcquireAnimation(clip);
+        TimelineOwner = null;
         CapturePose(_current == null ? 0 : blendSeconds);
         ClearBlend();
         _current?.Dispose();
@@ -228,13 +233,35 @@ public sealed partial class AnimationPlayer : ScriptComponent
         foreach (var skin in _skins) skin.Update();
     }
 
-    public override void Stop()
+    internal void ReleaseTimelinePose()
     {
+        foreach (var b in _nodes.Values)
+        {
+            if (!b.Transform.IsAlive) continue;
+            var mask = b.Current | b.Fading;
+            if ((mask & Channels.Position) != 0) b.Transform.Position = b.Rest.Position;
+            if ((mask & Channels.Rotation) != 0) b.Transform.Rotation = b.Rest.Rotation;
+            if ((mask & Channels.Scale) != 0) b.Transform.Scale = b.Rest.Scale;
+            b.Current = b.Fading = default;
+        }
+        foreach (var channel in _morphs.Values) channel.Animated = channel.Default;
+        ReleaseClip();
+        ApplySkin();
+    }
+
+    private void ReleaseClip()
+    {
+        TimelineOwner = null;
         Playing = false;
         ClearBlend();
         _current?.Dispose();
         _current = null;
         ActiveClip = default;
+    }
+
+    public override void Stop()
+    {
+        ReleaseClip();
         foreach (var skin in _skins) skin.Dispose();
         _skins.Clear();
         _nodes.Clear();

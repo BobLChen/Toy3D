@@ -56,6 +56,8 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
         foreach (var script in _active)
             if (Enabled(script)) script.Update(time);
         foreach (var script in _active)
+            if (script is Timeline director && Enabled(director)) director.Advance(time);
+        foreach (var script in _active)
             if (script is TwoBoneIK constraint && Enabled(constraint)) constraint.Solve();
         foreach (var script in _active)
             if (script is AnimationPlayer player && Enabled(player)) player.ApplySkin();
@@ -93,6 +95,8 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
             _active.Add(script);
             script.Start();
         }
+        foreach (var script in _pending)
+            if (script is Timeline director && _started.Contains(script) && Enabled(script)) director.SourcesReady();
     }
 
     public void Stop()

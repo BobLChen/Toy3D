@@ -217,6 +217,20 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
                 case "AudioSource":
                     if (Read("Sound", out var sound)) yield return (sound, AssetKind.Audio);
                     break;
+                case "TimelineTrack":
+                    if (data.TryGetProperty("MediaAssets", out var files))
+                    {
+                        if (files.GetArrayLength() > Toy3D.Scenes.TimelineTrack.MaxClips ||
+                            !data.TryGetProperty("MediaKinds", out var types) || files.GetArrayLength() != types.GetArrayLength())
+                            throw new InvalidDataException("Invalid timeline clip arrays.");
+                        for (int i = 0; i < files.GetArrayLength(); i++)
+                            yield return (files[i].GetGuid(), types[i].GetString() switch
+                            {
+                                "Animation" => AssetKind.Animation, "Audio" => AssetKind.Audio,
+                                _ => throw new InvalidDataException("Expected animation or audio in timeline."),
+                            });
+                    }
+                    break;
                 case "AnimationPlayer":
                     if (Read("Model", out var model)) yield return (model, AssetKind.ModelScene);
                     if (Read("Clip", out var clip)) yield return (clip, AssetKind.Animation);

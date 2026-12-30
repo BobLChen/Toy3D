@@ -98,6 +98,7 @@ internal sealed partial class StudioInspector : StudioPanel
             Describe(group, parts);
             if (part is NavigationAgent agent && parts.Length == 1 && !Studio.Document.Playing) BehaviorTree(body, agent);
             if (part is AnimationPlayer player && parts.Length == 1) BlendTree(group, player);
+            if (part is TimelineTrack { ClipCount: > 0 } track && parts.Length == 1) ClipFields(group, track);
             if (part is Coast coast && parts.Length == 1) Rendering(body, coast);
             if (part is Camera camera && nodes.Length == 1)
                 group.Children.Add(ActionButton(Studio.World.Settings.MainCamera == camera ? "Main camera" : "Set as main camera",

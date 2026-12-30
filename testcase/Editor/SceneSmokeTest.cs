@@ -477,11 +477,39 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(track.Times.Length == 4, "Delete key");
         studio.Undo();
         await Refresh();
+        var actor = studio.World.Nodes.First(n => n.Get<AnimationPlayer>() != null);
+        Guid actorId = actor.Id;
+        studio.Select(actorId);
+        await Refresh();
+        async Task Insert(string asset, string at)
+        {
+            Seek(at);
+            Click("Add timeline clip");
+            var items = Panel().GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == "Add timeline clip").ContextMenu!;
+            items.Items.OfType<MenuItem>().Single(i => i.Tag is Guid id && id == studio.Assets.Catalog[asset].Id)
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            items.Close();
+            await Refresh();
+        }
+        await Insert("Hover.anim", "0.3");
+        await Insert("Chime.wav", "2.6");
+        var media = actor.Get<TimelineTrack>()!;
+        Check(media.ClipCount == 2 && media.ClipAt(1).Kind == AssetKind.Audio, "Insert media");
+        var strip = Panel().GetVisualDescendants().OfType<Control>().Single(c => c.Tag as string == $"Timeline Animation {actorId}");
+        Drag(strip, new(X(0.7), 12), new(X(0.9), 12));
+        await Refresh();
+        Check(Math.Abs(media.ClipAt(0).Start - 0.5) < 0.00001, "Drag animation strip");
+        var length = window.GetVisualDescendants().OfType<TextBox>().Single(b => b.Tag as string == "Clip 0 Length");
+        length.Text = "1.6";
+        length.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        await Refresh();
+        Check(media.ClipAt(0).Length == 1.6, "Trim animation");
         Seek("1.5");
         Click("Preview timeline");
         await Refresh();
         Seek("1.5");
         await Frame(host.Frames);
+        Check(Math.Abs(studio.World.Find<GameObject>(actorId)!.Get<AnimationPlayer>()!.Time - 1) < 0.0001, "Timeline animation clock");
         Check(host.Paused && studio.Document.Playing &&
             Math.Abs(studio.World.Find<GameObject>(cameraId)!.Transform.Position.X - originalPosition.X - 3) < 1e-5,
             "Scrub a camera track in isolated preview");
@@ -497,9 +525,9 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Click("Stop timeline");
         Check(!studio.Document.Playing && studio.World.Find<GameObject>(cameraId)!.Transform.Position.X == originalPosition.X + 8,
             "Return to original edit pose");
-        for (int i = 0; i < 11; i++) studio.Undo();
+        for (int i = 0; i < 15; i++) studio.Undo();
         Check(studio.World.Nodes.All(n => n.Get<Timeline>() == null && n.Get<TimelineTrack>() == null), "Timeline cleanup");
-        Console.WriteLine("[Timeline] Record, retime, delete, undo, preview and scrub");
+        Console.WriteLine("[Timeline] Record, retime, delete, undo, insert sound and animation, trim, preview and scrub");
         await Refresh();
     }
 

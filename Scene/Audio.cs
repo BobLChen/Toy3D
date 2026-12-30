@@ -48,30 +48,41 @@ public sealed class AudioSource : ScriptComponent
     internal AudioStream? Stream;
     internal AssetLease<AudioClip>? Lease;
     internal double Cursor;
+    internal TimelineTrack? TimelineOwner;
+    internal float TimelineRate;
+    internal int SectionEnd;
 
     public override void Start()
     {
-        if (PlayOnStart && Sound != Guid.Empty) Play();
+        if (PlayOnStart && Sound != Guid.Empty && Node.Get<TimelineTrack>()?.Controls(AssetKind.Audio) != true) Play();
     }
 
-    public void Play()
+    public void Play() => PlaySection(null, Sound, 0, double.PositiveInfinity, 1);
+
+    internal void PlaySection(TimelineTrack? owner, Guid asset, double start, double end, float speed)
     {
         var scene = Node.Scene;
         if (!Enabled || !IsAlive || !Node.ActiveInHierarchy || scene.Assets == null || !scene.Audio.Active)
             throw new InvalidOperationException("Audio playback requires an active source and project.");
         Validate();
-        var stream = Streaming ? scene.Assets.StreamAudio(Sound) : null;
-        var next = stream == null ? scene.Assets.AcquireAudio(Sound) : null;
+        var stream = Streaming ? scene.Assets.StreamAudio(asset) : null;
+        var next = stream == null ? scene.Assets.AcquireAudio(asset) : null;
         Stop();
         Stream = stream;
         Lease = next;
+        TimelineOwner = owner;
+        TimelineRate = speed;
+        int rate = stream?.SampleRate ?? next!.Value.SampleRate;
+        SectionEnd = (int)Math.Min(stream?.Frames ?? next!.Value.Frames, Math.Ceiling(end * rate));
+        Cursor = start * rate;
+        if (Cursor >= SectionEnd) { Stop(); return; }
         Starved = 0;
         Parameters = default;
         Completed = false;
         PlaybackError = null;
-        if (scene.Audio.OutputEnabled) stream?.PrepareWindow(0, Loop);
+        if (scene.Audio.OutputEnabled) stream?.PrepareWindow((int)Cursor, owner == null && Loop);
         scene.Audio.Register(this);
-        if (NoiseRadius > 0)
+        if (owner == null && NoiseRadius > 0)
         {
             var point = Node.World.Translation;
             foreach (var node in scene.Nodes)
@@ -91,7 +102,7 @@ public sealed class AudioSource : ScriptComponent
         var mixer = Node.Scene.Audio;
         lock (mixer.Gate)
         {
-            int frames = Stream?.Frames ?? Lease!.Value.Frames;
+            int frames = SectionEnd;
             Cursor = Math.Min(double.BitDecrement(frames), seconds * (Stream?.SampleRate ?? Lease!.Value.SampleRate));
             if (mixer.OutputEnabled) Stream?.PrepareWindow((int)Cursor, Loop);
             Completed = false;
@@ -113,6 +124,7 @@ public sealed class AudioSource : ScriptComponent
         Node.Scene.Audio.Unregister(this);
         Stream?.Dispose();
         Stream = null;
+        TimelineOwner = null;
         LowPass = 0;
         Occluded = false;
         Lease?.Dispose();
@@ -256,8 +268,9 @@ public sealed class AudioMixer
                 leftGain *= gain * MathF.Sqrt((1 - pan) / 2);
                 rightGain *= gain * MathF.Sqrt((1 + pan) / 2);
             }
-            double step = (double)rate * voice.Pitch / SampleRate;
-            states[v] = new(true, voice.Loop, voice.Spatial, voice.Occluded, leftGain, rightGain, voice.ReverbSend, step);
+            bool timed = voice.TimelineOwner != null;
+            double step = (double)rate * (timed ? voice.TimelineRate : voice.Pitch) / SampleRate;
+            states[v] = new(true, !timed && voice.Loop, voice.Spatial, voice.Occluded, leftGain, rightGain, voice.ReverbSend, step);
         }
         lock (Gate)
         {
@@ -355,7 +368,7 @@ public sealed class AudioMixer
             var clip = voice.Lease?.Value;
             var stream = voice.Stream;
             int channels = stream?.Channels ?? clip!.Channels;
-            int frames = stream?.Frames ?? clip!.Frames;
+            int frames = voice.SectionEnd;
             float leftGain = parameters.Left, rightGain = parameters.Right;
             double step = parameters.Step;
             if (parameters.ReverbSend > 0) _room ??= new();
