@@ -14,7 +14,6 @@
     <ProjectReference Include="../../UI/Toy3D.UI.csproj" />
     <Compile Include="../Assets/ModelFixture.cs" Link="ModelFixture.cs" />
     <Compile Include="../TestSupport.cs" Link="TestSupport.cs" />
-    <Compile Include="../Shaders/FloatRenderTarget.cs" Link="FloatRenderTarget.cs" />
     <ProjectReference Include="../../Runtime/Toy3D.Runtime.csproj" />
     <ProjectReference Include="../../Tools/AssetBuilder/Toy3D.AssetBuilder.csproj" />
   </ItemGroup>

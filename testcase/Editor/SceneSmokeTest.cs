@@ -23,6 +23,13 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(window.GetVisualDescendants().OfType<StudioProject>().Any(), "Project");
         var inspector = window.GetVisualDescendants().OfType<StudioInspector>().Single();
         Check(inspector.GetVisualDescendants().OfType<TextBox>().Any(), "Inspector");
+        if (studio.Project?.Settings.Name == "Shader graph smoke test" &&
+            Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } shaderOutput)
+        {
+            await VerifyShaderGraph(studio, inspector, shaderOutput);
+            window.Close();
+            return;
+        }
         if (studio.Project?.Settings.Name == "Texture map smoke test" &&
             Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } mapOutput)
         {
@@ -234,6 +241,93 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(host.Error == null && host.Messages.All(m => m.Level != LogLevel.Error), "Editor error log");
         host.Log($"3D smoke passed  ·  {host.Frames} frames  ·  {host.Metrics}", LogLevel.Ready);
         window.Close();
+    }
+
+    private async Task VerifyShaderGraph(StudioSession studio, StudioInspector inspector, string folder)
+    {
+        var cube = studio.World.Nodes.Single(n => n.Get<MeshFilter>()?.Shape == Primitive.Cube);
+        studio.Select(cube.Id);
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        var project = window.GetVisualDescendants().OfType<StudioProject>().First();
+        project.GetVisualDescendants().OfType<Button>().Single(b => ToolTip.GetTip(b) as string == "New shader graph")
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (Application.Current?.ApplicationLifetime is not Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop)
+            throw new InvalidOperationException("Expected a desktop application.");
+        async Task<ShaderGraphWindow> Opened()
+        {
+            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+            var editor = desktop.Windows.OfType<ShaderGraphWindow>().Single();
+            await editor.Preview;
+            editor.UpdateLayout();
+            Check(editor.GetVisualDescendants().OfType<SurfacePreview>().Single().Source != null,
+                "Missing GPU preview. " + string.Join(" ", editor.GetVisualDescendants().OfType<TextBlock>().TakeLast(2).Select(b => b.Text)));
+            return editor;
+        }
+        var dialog = await Opened();
+        Button ButtonFor(string name) => dialog.GetVisualDescendants().OfType<Button>().Single(b =>
+            b.Tag as string == name || b.Content as string == name);
+        void Click(string name) => ButtonFor(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        try
+        {
+            var canvas = dialog.GetVisualDescendants().OfType<ShaderGraphCanvas>().Single();
+            canvas.Fit();
+            var root = (Control)dialog.Content!;
+            using (var image = new Avalonia.Media.Imaging.RenderTargetBitmap(new((int)root.Bounds.Width, (int)root.Bounds.Height)))
+            {
+                image.Render(root);
+                using var file = new FileStream(Path.Combine(folder, "ShaderGraph.png"), FileMode.CreateNew, FileAccess.Write);
+                image.Save(file, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+            }
+            var first = dialog.Nodes;
+            Drag(canvas, canvas.Screen(new(25, 16)), canvas.Screen(new(43, 44)));
+            Check(dialog.Nodes[0].X > 0, "Move surface constant");
+            Click("Undo");
+            Check(dialog.Nodes == first, "Undo surface drag");
+            Drag(canvas, canvas.Screen(new(159, 46)), canvas.Screen(new(216, 161)));
+            Check(dialog.Nodes[3].B == 1, "Change surface link");
+            var wired = dialog.Nodes;
+            Drag(canvas, canvas.Screen(new(591, 513)), canvas.Screen(new(216, 513)));
+            Check(wired == dialog.Nodes, "Reject surface feedback");
+            Click("Undo");
+            Check(dialog.Nodes == first, "Undo surface link");
+            dialog.SelectNode(1);
+            dialog.UpdateLayout();
+            var input = dialog.GetVisualDescendants().OfType<TextBox>().Single(t => t.Tag as string == "Surface constant 0");
+            input.Text = "0.09";
+            input.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+            Check(dialog.Nodes[0].Value.X == 0.09f, "Surface constant edit");
+            var preview = dialog.GetVisualDescendants().OfType<SurfacePreview>().Single();
+            var previous = preview.Source;
+            dialog.GetVisualDescendants().OfType<Slider>().Single(b => b.Tag as string == "Preview time").Value = 1.3;
+            dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => b.Tag as string == "Preview mesh").SelectedIndex = 1;
+            await dialog.Preview;
+            Check(previous != preview.Source && ButtonFor("Save shader").IsEnabled, "Refresh preview on UV quad");
+            Click("Save shader");
+            await dialog.Saved;
+            Check(!dialog.IsVisible, "Compile shader graph");
+            var asset = studio.Assets.Catalog["Glaze.shadergraph"];
+            Check(studio.Inspected == asset, "Inspect new surface");
+            studio.Use(asset);
+            await Frame(host.Frames);
+            Check(studio.World.Find<GameObject>(cube.Id)!.Get<MeshRenderer>()!.Material!.Shader == asset.Id &&
+                studio.Frame.Batches.Any(b => b.Shader.Interface.Definition.Name == "Toy3D/SurfaceGraph"), "Show graph in viewport");
+            studio.Undo();
+            Check(studio.World.Find<GameObject>(cube.Id)!.Get<MeshRenderer>()!.Material!.Shader != asset.Id, "Undo graph material");
+            studio.Inspect(asset);
+            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+            inspector.GetVisualDescendants().OfType<Button>().Single(b => b.GetVisualDescendants().OfType<TextBlock>()
+                .Any(t => t.Text == "Edit shader graph")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            dialog = await Opened();
+            Check(dialog.Nodes[0].Value.X == 0.09f, "Reopen surface graph");
+            dialog.Replace(dialog.Nodes[0] with { Value = new(0.2f, 0.3f, 0.5f, 1) });
+            await dialog.Preview;
+            Click("Save shader");
+            await dialog.Saved;
+            Check(!dialog.IsVisible && studio.Assets.Catalog[asset.Id].Revision != asset.Revision, "Recompile existing graph");
+            Check(!Directory.EnumerateDirectories(studio.Project!.Library, ".preview-*").Any(), "Release temporary preview programs");
+            Console.WriteLine("[Shader graph] Project, edit, links, cycles, undo, Vulkan sphere and quad, compile, apply, reopen");
+        }
+        finally { if (dialog.IsVisible) dialog.Close(); }
     }
 
     private async Task VerifyTextureGraph(StudioSession studio, string folder)

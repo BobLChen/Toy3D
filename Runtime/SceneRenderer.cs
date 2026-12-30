@@ -156,7 +156,8 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
     public Task PrewarmAsync(SceneFrame frame, Format format)
     {
         CheckReady();
-        var jobs = frame.Batches.Select(b => _pipelines.Request(b.Shader, format, _serial)).Distinct().ToArray();
+        var jobs = frame.Batches.Where(b => !frame.SurfacePrograms.ContainsKey(b.Shader))
+            .Select(b => _pipelines.Request(b.Shader, format, _serial)).Distinct().ToArray();
         return Task.WhenAll(jobs);
     }
 

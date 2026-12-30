@@ -28,6 +28,11 @@ internal sealed partial class StudioSession
     public Task<string> BuildWindowsAsync(string destination) =>
         (_builder ?? throw new InvalidOperationException("Open a project first.")).PublishWindowsAsync(destination);
 
+    public async Task RebuildAsync()
+    {
+        if (_builder is { } builder) Reload(await Task.Run(() => builder.Build()));
+    }
+
     public void Rebuild()
     {
         if (_builder != null) Reload(_builder.Build());
@@ -176,6 +181,7 @@ internal sealed partial class StudioSession
     {
         string full = Path.GetFullPath(file);
         bool graph = TextureGraph.IsSource(full);
+        if (ShaderGraph.IsSource(full)) ShaderGraph.Read(ProjectPaths.ReadBytes(full, 128 * 1024));
         if (!graph && ProjectBuilder.KindOf(full) is (AssetKind.ModelScene or AssetKind.Texture))
         {
             var imported = _builder!.Import(full);

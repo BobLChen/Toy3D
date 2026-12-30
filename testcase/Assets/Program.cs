@@ -6,10 +6,21 @@ using Toy3D.Assets.Build;
 using Toy3D.Scenes;
 using static Tests;
 
+if (args is ["--surface-project", var surfaceProject])
+{
+    var project = StarterProject.Create(surfaceProject);
+    project.Configure(project.Settings with { Name = "Shader graph smoke test" });
+    return;
+}
 if (args is ["--map-project", var mapProject])
 {
     var project = StarterProject.Create(mapProject);
     project.Configure(project.Settings with { Name = "Texture map smoke test" });
+    return;
+}
+if (args is ["--surface"])
+{
+    Measure("Surface graph compilation, layouts and packaging", ShaderGraphCases.Run);
     return;
 }
 if (args is ["--map"])

@@ -121,11 +121,8 @@ public sealed unsafe partial class SceneRenderer
         _vk.CmdEndRendering(command);
     }
 
-    private void DrawCoastObjects(RenderSlot slot, IReadOnlyList<DrawBatch> batches, PipelineLayout layout,
-        DescriptorSetLayout material, CoastRenderer.IndirectMeshes indirect)
-    {
-        for (int i = 0; i < batches.Count; i++) DrawMesh(slot, batches[i], layout, material, 1, indirect, i);
-    }
+    private void DrawCoastObjects(RenderSlot slot, DrawBatch batch, PipelineLayout layout, DescriptorSetLayout material,
+        CoastRenderer.IndirectMeshes indirect, int index) => DrawMesh(slot, batch, layout, material, 1, indirect, index);
 
     private void DrawMesh(RenderSlot slot, DrawBatch batch, PipelineLayout layout, DescriptorSetLayout material, uint setIndex,
         CoastRenderer.IndirectMeshes indirect = default, int batchIndex = 0)

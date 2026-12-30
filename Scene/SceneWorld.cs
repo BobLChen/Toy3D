@@ -80,6 +80,7 @@ public sealed class SceneWorld : IDisposable
     private readonly List<GameObject> _nodes = [];
     public SceneSchema Schema { get; }
     public SceneSettings Settings { get; }
+    public double SimulationTime { get; internal set; }
     internal Timeline? CameraDirector;
     public Camera? ActiveCamera => CameraDirector?.CurrentCamera ?? Settings.MainCamera;
     public AudioMixer Audio { get; } = new();

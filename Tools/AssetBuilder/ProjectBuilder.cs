@@ -35,7 +35,7 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
     {
         ".wav" => AssetKind.Audio,
         ".anim" => AssetKind.Animation,
-        ".shader" => AssetKind.Shader,
+        ".shader" or ".shadergraph" => AssetKind.Shader,
         ".glsl" or ".inc" => AssetKind.Include,
         ".texgraph" or ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp" or ".webp" or ".hdr" => AssetKind.Texture,
         ".gltf" or ".glb" => AssetKind.Model,
@@ -131,7 +131,8 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
             if (built.TryGetValue(id, out var done)) return done;
             if (pending.Count >= 128 || !pending.Add(id)) throw new InvalidDataException("Circular or too deep asset dependency.");
             var importer = _importers.GetValueOrDefault(source.Kind);
-            var inputs = source.Kind == AssetKind.Shader ? ShaderCompiler.Dependencies(source.File)
+            bool graph = ShaderGraph.IsSource(source.File);
+            var inputs = source.Kind == AssetKind.Shader && !graph ? ShaderCompiler.Dependencies(source.File)
                 : importer?.Dependencies(source.File) ?? [];
             IEnumerable<AssetRecord> linked = inputs.Select(ResolveDependency);
             if (source.Kind is AssetKind.Scene or AssetKind.Prefab or AssetKind.Material)
@@ -142,7 +143,7 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
             var dependencies = linked.DistinctBy(d => d.Id).OrderBy(d => d.Id).ToArray();
             var revision = Digest(JsonSerializer.SerializeToUtf8Bytes(new
             {
-                Importer = source.Kind == AssetKind.Audio && source.Settings.Codec != AudioCodec.Pcm
+                Importer = graph ? ShaderGraph.Revision.Value : source.Kind == AssetKind.Audio && source.Settings.Codec != AudioCodec.Pcm
                     ? $"{importer?.Version}/audio-3-{source.Settings.Codec}"
                     : importer?.Version ?? (source.Kind == AssetKind.Audio ? "audio-2" : "1"),
                 source.Kind, source.Hash, source.Settings.Srgb, source.Settings.GenerateMips,
@@ -286,12 +287,19 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
             string stem = Path.Combine(scratch, Path.GetFileNameWithoutExtension(file));
             try
             {
+                if (ShaderGraph.IsSource(file))
+                {
+                    var graph = ShaderGraph.Read(ProjectPaths.ReadBytes(file, 128 * 1024));
+                    file = stem + ".shader";
+                    File.WriteAllText(file, graph.Source());
+                }
                 new ShaderCompiler().CompileVariants(file, scratch);
                 foreach (string suffix in Suffixes)
                     File.Move(stem + suffix, ProjectPaths.Resolve(destination, "program" + suffix), overwrite: true);
             }
             finally
             {
+                File.Delete(stem + ".shader");
                 foreach (string suffix in Suffixes) File.Delete(stem + suffix);
                 Directory.Delete(scratch);
             }
@@ -305,7 +313,7 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
         var target = ProjectPaths.Resolve(paths.Sources, to);
         string receipt = ProjectPaths.Resolve(paths.Sources, from + IndexSuffix);
         string destination = ProjectPaths.Resolve(paths.Sources, to + IndexSuffix);
-        if (TextureGraph.IsSource(from) != TextureGraph.IsSource(to) ||
+        if (TextureGraph.IsSource(from) != TextureGraph.IsSource(to) || ShaderGraph.IsSource(from) != ShaderGraph.IsSource(to) ||
             File.Exists(destination) || KindOf(from) != KindOf(to) || File.Exists(target) || File.Exists(target + ".meta") ||
             from.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) || to.EndsWith(".meta", StringComparison.OrdinalIgnoreCase))
             throw new IOException("Invalid destination for asset move.");

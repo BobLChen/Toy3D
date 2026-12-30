@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Toy3D.Assets;
+using Toy3D.Assets.Build;
 using Toy3D.Core.Objects;
 using Toy3D.Core.Reflection;
 using Toy3D.Scenes;
@@ -473,6 +474,12 @@ internal sealed partial class StudioInspector : StudioPanel
     private void Keywords(StackPanel section, Material[] materials)
     {
         var first = materials[0];
+        if (first.Shader != Guid.Empty && ShaderGraph.IsSource(Studio.Assets.Catalog[first.Shader].Path))
+        {
+            section.Children.Add(ActionButton("Edit shader graph",
+                () => ShaderGraphWindow.Open(this, Studio, Studio.Assets.Catalog[first.Shader].Path), "Code"));
+            return;
+        }
         using var lease = first.Shader == Guid.Empty ? Studio.Assets.BuiltInShader("mesh", first.Keywords) :
             Studio.Assets.Shader(first.Shader, first.Keywords);
         foreach (var set in lease.Value.Interface.Definition.KeywordSets)

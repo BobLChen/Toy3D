@@ -55,6 +55,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
     private readonly record struct Item(int Group, Guid Node, InstanceData Data, Bounds Bounds, ParticleStream? Particles);
     internal readonly record struct ParticleBatch(ParticleStream Stream, InstanceData Material, MeshPart Part);
     internal List<ParticleBatch> ParticleBatches { get; } = [];
+    internal Dictionary<ShaderVariant, ShaderVariant?> SurfacePrograms { get; } = [];
     private readonly Dictionary<Key, int> _groups = [];
     private readonly Dictionary<ShaderVariant, int> _programs = [];
     private readonly Dictionary<TextureData, int> _images = [];
@@ -135,6 +136,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         _casters.Clear();
         Skins.Clear();
         ParticleBatches.Clear();
+        SurfacePrograms.Clear();
         _transparent.Clear();
         _transparentBatches.Clear();
         _uploads.Clear();
@@ -150,6 +152,15 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         Triangles = Culled = 0;
         TraceObjects.Clear();
         Overlays.Clear();
+    }
+
+    internal void BuildPreview(SceneWorld world, ShaderVariant shader, float seconds)
+    {
+        Build(world, 1);
+        if (_batches.Count != 1 || Coast != null || Trace != null)
+            throw new InvalidOperationException("A preview requires one forward mesh.");
+        _batches[0] = _batches[0] with { Shader = shader };
+        Scene = Scene with { LightColor = new(Scene.LightColor.AsVector3(), seconds) };
     }
 
     public void Build(SceneWorld world, float aspect, CameraView? camera = null)
@@ -250,7 +261,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
             else for (int part = 0; part < mesh.Parts.Length; part++) Add(node.Id, renderer, transform, mesh, part);
         }
         if (Trace is { } config && hasLight) Trace = config with { Sun = radiance };
-        Scene = new(Camera.ViewProjection, new(direction, 0), new(radiance, 0));
+        Scene = new(Camera.ViewProjection, new(direction, 0), new(radiance, (float)world.SimulationTime));
         Append(_visible, _batches);
         if (_casters.Count > 0)
         {
@@ -359,8 +370,16 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         var material = renderer.Material;
         bool transparent = Coast != null && material?.Transparent == true;
         if (transparent && !visible) return;
+        var shaderId = material?.Shader ?? default;
+        bool graph = shaderId != Guid.Empty && assets.Catalog[shaderId].Path.EndsWith(".shadergraph", StringComparison.OrdinalIgnoreCase);
         string names = shaderKeywords ?? KeywordNames(material);
-        var shader = _shaders.Get((material?.Shader ?? default, names), _generation, assets, static (a, key) =>
+        if (graph) names = Coast == null ? "" : transparent ? "TRANSPARENT" :
+            Coast.On(RenderFeature.Deferred) ? "DEFERRED" : "FORWARD";
+        var shader = ResolveShader(shaderId, names);
+        if (graph && Coast != null && !SurfacePrograms.ContainsKey(shader))
+            SurfacePrograms.Add(shader, transparent ? null : ResolveShader(shaderId, "SHADOW"));
+
+        ShaderVariant ResolveShader(Guid id, string flags) => _shaders.Get((id, flags), _generation, assets, static (a, key) =>
         {
             string[] keywords = key.Names.Length == 0 ? [] : key.Names.Split(' ');
             return key.Id == Guid.Empty ? a.BuiltInShader("mesh", keywords) : a.Shader(key.Id, keywords);
@@ -460,6 +479,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         _casters.Clear();
         Skins.Clear();
         ParticleBatches.Clear();
+        SurfacePrograms.Clear();
         _transparent.Clear();
         _transparentBatches.Clear();
         _uploads.Clear();

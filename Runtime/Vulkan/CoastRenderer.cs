@@ -11,8 +11,8 @@ namespace Toy3D.Vulkan;
 
 internal sealed unsafe partial class CoastRenderer
 {
-    internal delegate void DrawObjects(RenderSlot slot, IReadOnlyList<DrawBatch> batches, PipelineLayout layout, DescriptorSetLayout material,
-        IndirectMeshes indirect = default);
+    internal delegate void DrawObjects(RenderSlot slot, DrawBatch batch, PipelineLayout layout, DescriptorSetLayout material,
+        IndirectMeshes indirect, int index);
     internal delegate BufferSlice StageData(ReadOnlySpan<byte> bytes);
     private CompiledCameraGraph _graph;
     private CommandBuffer _cmd;
@@ -106,6 +106,7 @@ internal sealed unsafe partial class CoastRenderer
     public void Complete(RenderSlot slot)
     {
         _pool.Collect(slot.Submission);
+        CollectSurfaces(slot.Submission);
         _rays?.Collect(slot.Submission);
         if (!_counters.TryGetValue(slot, out var target)) return;
         Span<uint> entries = stackalloc uint[CounterCount];

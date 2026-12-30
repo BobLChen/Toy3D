@@ -196,6 +196,8 @@ internal sealed partial class StudioInspector
             using var shader = Studio.Assets.Shader(asset.Id);
             var data = shader.Value.Interface;
             group.Children.Add(Note($"{data.Definition.Name}  ·  {data.Definition.VariantCount} variants"));
+            if (ShaderGraph.IsSource(asset.Path))
+                group.Children.Add(ActionButton("Edit shader graph", () => ShaderGraphWindow.Open(this, Studio, asset.Path), "Code"));
             foreach (var set in data.Definition.KeywordSets)
                 group.Children.Add(Note($"{set.Kind}   {string.Join("  ", set.Keywords)}"));
         }

@@ -151,12 +151,9 @@ internal sealed unsafe partial class CoastRenderer
             var batches = shadow || gpuMeshes ? frame.ShadowBatches : frame.Batches;
             if ((pass != GeometryPass.Detail || gpuMeshes) && batches.Count > 0)
             {
-                bound = Program(shadow ? "ObjectShadow" : "SceneObject");
-                _vk.CmdBindPipeline(_cmd, PipelineBindPoint.Graphics, bound);
                 Push(0, layer);
-                drawObjects(slot, batches, _layout, _materialLayout,
-                    gpuMeshes ? MeshCommands(pass == GeometryPass.Detail) : default);
-                Draws += batches.Count;
+                bound = DrawBatches(slot, frame, batches, drawObjects, shadow ? "ObjectShadow" : "SceneObject",
+                    gpuMeshes ? MeshCommands(pass == GeometryPass.Detail) : default, gpuMeshes && pass == GeometryPass.Occluders);
             }
         }
         _vk.CmdEndRendering(_cmd);
@@ -180,10 +177,37 @@ internal sealed unsafe partial class CoastRenderer
         };
         _vk.CmdBeginRendering(_cmd, &info);
         Viewport(_size, 0);
-        _vk.CmdBindPipeline(_cmd, PipelineBindPoint.Graphics, Program(frame.Coast!.On(RenderFeature.OIT) ? "Weighted" : "Alpha"));
-        drawObjects(slot, frame.TransparentBatches, _layout, _materialLayout);
-        Draws += frame.TransparentBatches.Count;
+        DrawBatches(slot, frame, frame.TransparentBatches, drawObjects, frame.Coast!.On(RenderFeature.OIT) ? "Weighted" : "Alpha");
         _vk.CmdEndRendering(_cmd);
+    }
+
+    private Pipeline DrawBatches(RenderSlot slot, SceneFrame frame, IReadOnlyList<DrawBatch> batches, DrawObjects draw,
+        string pass, IndirectMeshes indirect = default, bool occluders = false)
+    {
+        Pipeline bound = default, standard = default;
+        for (int i = 0; i < batches.Count; i++)
+        {
+            var batch = batches[i];
+            // Particle commands bypass the two-phase culler. Draw them once with the detail pass.
+            if (occluders && batch.ParticleBatch != 0) continue;
+            Pipeline next;
+            if (frame.SurfacePrograms.TryGetValue(batch.Shader, out var shadow))
+                next = SurfacePipeline(pass, pass == "ObjectShadow"
+                    ? shadow ?? throw new InvalidOperationException("Missing shadow variant.") : batch.Shader);
+            else
+            {
+                if (standard.Handle == 0) standard = Program(pass);
+                next = standard;
+            }
+            if (next.Handle != bound.Handle)
+            {
+                _vk.CmdBindPipeline(_cmd, PipelineBindPoint.Graphics, next);
+                bound = next;
+            }
+            draw(slot, batch, _layout, _materialLayout, indirect, i);
+            Draws++;
+        }
+        return bound;
     }
 
     private void Viewport(Extent2D size, int x)

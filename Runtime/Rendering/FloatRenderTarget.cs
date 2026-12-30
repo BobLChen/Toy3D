@@ -1,11 +1,12 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Silk.NET.Vulkan;
-using Toy3D;
 using Toy3D.Vulkan;
 using VulkanMemory;
 
-// A floating-point attachment preserves negative and overbright channels, unlike the window's sRGB target.
+namespace Toy3D;
+
+// Linear floating-point attachment shared by material previews and rendering checks.
 internal sealed unsafe class FloatRenderTarget : IDisposable
 {
     private const Format PixelFormat = Format.R32G32B32A32Sfloat;
@@ -32,6 +33,8 @@ internal sealed unsafe class FloatRenderTarget : IDisposable
 
     private FloatRenderTarget(VulkanContext context, int width, int height)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         _vk = context.Api;
         _device = context.Device;
         _extent = new((uint)width, (uint)height);

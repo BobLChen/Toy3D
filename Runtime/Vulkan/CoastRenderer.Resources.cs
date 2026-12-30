@@ -51,7 +51,38 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
     private DescriptorSet _set;
     private Sampler _sampler;
     private bool _initialized;
-    public int Pipelines => _programs.Count;
+    public int Pipelines => _programs.Count + _surfaces.Count;
+    private readonly Dictionary<(string Pass, string Vertex, string Fragment), (Pipeline Program, ulong Serial)> _surfaces = [];
+    private ulong _surfaceSerial;
+
+    private Pipeline SurfacePipeline(string pass, ShaderVariant shader)
+    {
+        var data = shader.Interface;
+        var key = (pass, data.Vertex.CodeHash, data.Fragment.CodeHash);
+        if (!_surfaces.TryGetValue(key, out var current))
+        {
+            bool transparent = pass is "Weighted" or "Alpha";
+            bool shadow = pass == "ObjectShadow";
+            if (data.Definition.Name != "Toy3D/SurfaceGraph" || data.Fragment.Outputs.Length != (shadow ? 0 : transparent ? 2 : 3))
+                throw new InvalidDataException("Surface shader and render pass disagree.");
+            var mode = pass == "Weighted" ? MeshBlend.Weighted : transparent ? MeshBlend.Premultiplied : MeshBlend.Opaque;
+            current.Program = VulkanPipeline.CreateGenerated(_context, shader,
+                shadow ? [] : transparent ? [Hdr, Hdr] : [Hdr, Hdr, Format.R16G16Sfloat], _layout,
+                transparent ? Format.Undefined : Depth, sceneMesh: true, mode: mode);
+        }
+        if (current.Serial != _surfaceSerial) _surfaces[key] = (current.Program, _surfaceSerial);
+        return current.Program;
+    }
+
+    private void CollectSurfaces(ulong completed)
+    {
+        foreach (var (key, entry) in _surfaces)
+        {
+            if (entry.Serial > completed || completed - entry.Serial < 120 && _surfaces.Count <= 128) continue;
+            _vk.DestroyPipeline(_device, entry.Program, null);
+            _surfaces.Remove(key);
+        }
+    }
     public int Visible { get; private set; }
     public int Rejected { get; private set; }
     public int Occluded { get; private set; }
@@ -379,6 +410,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         _rays?.Dispose();
         _dlss?.Dispose();
         foreach (var pipeline in _programs.Values) _vk.DestroyPipeline(_device, pipeline, null);
+        foreach (var entry in _surfaces.Values) _vk.DestroyPipeline(_device, entry.Program, null);
         if (_descriptors.Handle != 0) _vk.DestroyDescriptorPool(_device, _descriptors, null);
         if (_layout.Handle != 0) _vk.DestroyPipelineLayout(_device, _layout, null);
         if (_materialLayout.Handle != 0) _vk.DestroyDescriptorSetLayout(_device, _materialLayout, null);

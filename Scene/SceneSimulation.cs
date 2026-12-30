@@ -17,6 +17,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
     {
         world.Physics.Start(engine, world.Settings.Gravity, assets);
         _startedPhysics = true;
+        world.SimulationTime = 0;
         world.Assets = assets;
         network?.Start(world);
         world.Audio.Start(world, engine);
@@ -50,6 +51,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
     public void Update(in FrameTime time)
     {
         Synchronize();
+        world.SimulationTime += time.DeltaSeconds;
         world.Streaming.Update(world);
         RestorePose();
         foreach (var script in _active)

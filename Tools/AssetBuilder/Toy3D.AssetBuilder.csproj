@@ -9,6 +9,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="../../resources/coastObject.shader;../../resources/graphForward.inc;../../resources/coast/common.glsl;../../resources/coast/features.glsl;../../resources/coast/material.glsl;../../resources/coast/shadow.glsl;../../resources/coast/ggx.glsl"
+                      LogicalName="Surface.%(Filename)%(Extension)" />
     <AssemblyMetadata Include="PlayerProject" Value="$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../../Toy3D.csproj'))" />
     <ProjectReference Include="../../Assets/Toy3D.Assets.csproj" />
     <ProjectReference Include="../../Scene/Toy3D.SceneGraph.csproj" />

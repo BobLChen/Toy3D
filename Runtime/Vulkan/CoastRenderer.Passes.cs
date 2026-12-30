@@ -33,6 +33,7 @@ internal sealed unsafe partial class CoastRenderer
     private void Begin(Execution c)
     {
         _cmd = c.Slot.Command;
+        _surfaceSerial = c.Serial;
         Draws = 0;
         _streamingMeshes = c.Frame.StreamStatus.Loading;
         GeneratedFrame = _pending = false;

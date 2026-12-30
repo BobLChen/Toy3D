@@ -36,6 +36,7 @@ internal sealed class StudioProject : StudioPanel
             Margin = new Thickness(8, 6, 4, 6), MinWidth = 0,
         };
         var actions = Row(1, IconButton("Tiles", "New material map", () => TextureGraphWindow.Open(this, Studio)),
+            IconButton("Code", "New shader graph", () => ShaderGraphWindow.Open(this, Studio)),
             IconButton("Plus", "Import assets", () => Window(this).ImportAssets()),
             IconButton("Reset", "Refresh assets", () => Studio.Guard(Studio.Rebuild)));
         actions.VerticalAlignment = VerticalAlignment.Center;

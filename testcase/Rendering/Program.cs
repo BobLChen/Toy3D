@@ -16,6 +16,12 @@ if (args is ["--controls"])
     return;
 }
 
+if (args is ["--surface"] or ["--surface", _])
+{
+    Measure("Vulkan surface graph paths, animation and live rebuild", () => SurfaceCases.Run(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--map"] or ["--map", _])
 {
     Measure("Baked material graph and Vulkan readback", () => Map(args.Length == 2 ? args[1] : null));

@@ -5,7 +5,7 @@
 | 模块与参照 | 起点 | 已补能力与边界 |
 | --- | --- | --- |
 | 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | [C# 游戏脚本](Scripts/Gameplay/README.md)、第三人称相机、发布包预制体与材质实例、场景切换、[分区预制体流送](Scene/SceneStreaming.cs)、初始化失败回退、存档槽、指定版本迁移与 PC 偏好设置。还缺多用户分区协作和大规模实体调度 |
-| 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 点光、聚光、[局部光阴影](#局部光与特效)、网格粒子、[GPU 粒子模拟](#gpu-粒子模拟)、[粒子节点图](Editor/Studio/README.md#粒子节点图)、[材质贴图节点图](Editor/Studio/README.md#材质贴图节点图)、[逐帧渲染图检查](Editor/Studio/README.md#渲染图检查)。尚缺通用着色器图和逐绘制回放 |
+| 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 点光、聚光、[局部光阴影](#局部光与特效)、网格粒子、[GPU 粒子模拟](#gpu-粒子模拟)、[粒子节点图](Editor/Studio/README.md#粒子节点图)、[材质贴图节点图](Editor/Studio/README.md#材质贴图节点图)、[逐帧渲染图检查](Editor/Studio/README.md#渲染图检查)。已支持[表面着色器节点图](#表面着色器节点图)。尚缺逐绘制回放 |
 | [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色、五种关节、网格碰撞、四轮车、[布料自碰撞](Scene/Physics/Cloth.SelfCollision.cs)、[布料撕裂](Scene/Physics/Cloth.Tearing.cs)、[导入网格布料](Examples/Physics/README.md#导入网格布料)、[风吹布料与分级破碎](Examples/Physics/README.md#布料和破碎)。对照 [UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)，实体破碎仍以盒子为主，尚缺任意实体网格切割 |
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、[GPU 和 CPU 蒙皮](Runtime/SceneRenderer.Skinning.cs)、渐进形态动画、双骨骼 IK、Editor 拖动、[一维混合树](Scene/AnimationPlayer.Blend.cs)、[二维混合空间](Scene/BlendSpace2D.cs)、[骨骼动画重定向](Tools/AssetBuilder/AnimationRetargeter.cs)。支持[足底贴地和锁定](Scene/TwoBoneIK.Foot.cs)、[全身 IK](#全身-ik)、[动作匹配和姿态搜索](#动作匹配)。目前每个播放器在首次播放时构建索引 |
 | [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | [多声道 WAV](Assets/AudioClip.cs)、48 kHz 立体声和 [5.1 / 7.1 环绕声](#环绕声)、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、可选 Opus 压缩、异步流式解码、[独立混音线程](Scene/WaveDevice.cs)、设备选择和重连。支持[耳机 HRTF](#耳机空间音频)，尚缺高度扬声器声道 |
@@ -93,6 +93,12 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 - 每个相机独立消费发射记录。首次发射时分配粒子池，状态每槽 96 字节，实例每个子网格每槽 176 字节，另有 32 字节绘制命令。已知最长寿命结束、停止或禁用后，下一次场景提交按帧回收。池满按出生顺序覆盖。新相机、切换分配算法或长时间未绘制时最多重放最近 64 条发射或更新记录。CPU 和 GPU 使用不同的随机序列。
 - 默认为 Cpu。启用碰撞层或启动时场景开启路径追踪会使用 CPU。需要脚本读取 Live、逐粒子拾取或让粒子参与光追几何体时，也应选择 Cpu。GPU 模式的 Live 为空。
 - [渲染用例](testcase/Rendering/EmitterCases.cs) 读回状态核对全部 24 种指令、四种分配策略、寿命、暂停、多材质及透明绘制。RTX 4080 上 Vortex 的 65,536 个槽占 17 MB 加 32 字节，单步上传 608 字节。Debug 下 24 个 GPU 时间戳样本平均约 0.14 毫秒，仅计模拟和实例写出，不含后续绘制和测试读回。
+
+### 表面着色器节点图
+
+参考 [Unity Shader Graph](https://docs.unity3d.com/6000.0/Documentation/Manual/shader-graph.html)，[Editor](Editor/Studio/README.md#着色器节点图) 中可用 40 种节点组合每像素颜色、透明度、贴图坐标、材质响应、世界法线和自发光。保存后编译为普通前向、实时延迟、实时前向、阴影和透明五个变体。通过材质 Shader 绑定，管线按当前通道选择变体，图不进入 Player。[资产测试](testcase/Assets/ShaderGraphCases.cs) 验证去重、增量构建、坏图回退和打包。[渲染测试](testcase/Rendering/SurfaceCases.cs) 检查动画、延迟着色、透明、编辑器预览和热更新。当前支持一张材质贴图，光追与自定义顶点程序仍使用已有路径。
+
+![Vulkan 前向实测，视角变色和动态条纹](Runtime/Rendering/SurfaceGraph.png)
 
 ## 运行与编辑
 
@@ -282,6 +288,8 @@ dotnet run --project testcase/Physics -c Release -- --navigation
 dotnet run --project testcase/Physics -c Release -- --links
 dotnet run --project testcase/Assets -c Release -- --map
 dotnet run --project testcase/Rendering -c Debug -- --map
+dotnet run --project testcase/Assets -c Release -- --surface
+dotnet run --project testcase/Rendering -c Debug -- --surface
 dotnet run --project testcase/Rendering -c Debug -- --imports
 dotnet run --project testcase/Rendering -c Debug -- --relay
 dotnet run --project testcase/Rendering -c Debug -- --split

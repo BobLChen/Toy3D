@@ -88,7 +88,15 @@ Shader "Toy3D/CoastObject"
                     mask=dissolveMask(point+scene.origin.xyz);
                     if (removed(mask,dissolve)) discard;
                 }
-                vec4 sampleColor = color * texture(albedo,texcoord);
+                vec2 mapUV = texcoord;
+                vec4 layerColor = vec4(1);
+            #ifndef SHADOW
+                vec2 response = surface;
+                vec3 glow = radiance;
+                vec3 shadingNormal = normalize(direction);
+            #endif
+                // Evaluate surface graph here.
+                vec4 sampleColor = layerColor * color * texture(albedo,mapUV);
             #ifdef TRANSPARENT
                 float alpha=saturate(sampleColor.a);
                 ivec2 pixel=ivec2(gl_FragCoord.xy);
@@ -96,12 +104,12 @@ Shader "Toy3D/CoastObject"
                 if (alpha<=0.0 || distance>=imageLoad(fogColor,pixel).a ||
                     gl_FragCoord.z>=texelFetch(depthMap,pixel,0).r) discard;
                 vec3 ray=viewRay(point);
-                vec3 normal=normalize(direction)*(gl_FrontFacing ? 1.0 : -1.0);
+                vec3 normal=shadingNormal*(gl_FrontFacing ? 1.0 : -1.0);
                 vec3 light=scene.sun.y<0.0 ? -scene.sun.xyz : scene.sun.xyz;
                 float shadow=sampleShadow(point,normal,light,cascade(point),vec2(pixel));
                 vec3 tint=clamp(sampleColor.rgb,0.0,1.0);
-                vec3 shaded=shade(point,vec4(tint,saturate(surface.x)),vec4(normal,surface.y),light,ray,shadow);
-                shaded+=radiance*tint;
+                vec3 shaded=shade(point,vec4(tint,saturate(response.x)),vec4(normal,response.y),light,ray,shadow);
+                shaded+=glow*tint;
                 if (inspecting(F_WorldPartition) || inspecting(F_WorldStreaming)) shaded=color.rgb;
                 float weight=enabled(F_OIT) ? clamp(450.0/(1.0+distance*distance),0.05,10.0) : 1.0;
                 base=vec4(clamp(shaded,0.0,1000.0),1)*alpha*weight;
@@ -109,11 +117,11 @@ Shader "Toy3D/CoastObject"
             #else
                 if (sampleColor.a < 0.5) discard;
             #ifndef SHADOW
-                base = vec4(clamp(sampleColor.rgb,0.0,1.0),saturate(surface.x));
-                orientation = vec4(normalize(direction),saturate(surface.y));
-                if (any(greaterThan(radiance,vec3(0))))
+                base = vec4(clamp(sampleColor.rgb,0.0,1.0),saturate(response.x));
+                orientation = vec4(shadingNormal,saturate(response.y));
+                if (any(greaterThan(glow,vec3(0))))
                 {
-                    base.rgb = clamp(radiance*sampleColor.rgb,0.0,60000.0);
+                    base.rgb = clamp(glow*sampleColor.rgb,0.0,60000.0);
                     orientation.w = -1.0;
                 }
             #ifdef FORWARD
