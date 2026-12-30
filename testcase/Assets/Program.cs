@@ -6,6 +6,17 @@ using Toy3D.Assets.Build;
 using Toy3D.Scenes;
 using static Tests;
 
+if (args is ["--map-project", var mapProject])
+{
+    var project = StarterProject.Create(mapProject);
+    project.Configure(project.Settings with { Name = "Texture map smoke test" });
+    return;
+}
+if (args is ["--map"])
+{
+    Measure("Material texture graphs and cooked inputs", TextureGraphCases.Run);
+    return;
+}
 if (args is ["--secure"])
 {
     Measure("TLS prefab replication, late join, churn and revision checks", NetworkCases.Secure);
@@ -77,6 +88,7 @@ Measure("VFS range reads and lease budget", ArchiveCases.Vfs);
 Measure("cache", Cache);
 Measure("project", Project);
 Measure("PNG, JPEG and mipmaps", GraphicsCases.Texture);
+Measure("Material texture graphs and cooked inputs", TextureGraphCases.Run);
 Measure("glTF and GLB", GraphicsCases.Models);
 Measure("Starter project", Starter);
 Measure("Cooked game content", Cook);

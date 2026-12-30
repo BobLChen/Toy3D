@@ -37,7 +37,7 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
         ".anim" => AssetKind.Animation,
         ".shader" => AssetKind.Shader,
         ".glsl" or ".inc" => AssetKind.Include,
-        ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp" or ".webp" or ".hdr" => AssetKind.Texture,
+        ".texgraph" or ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp" or ".webp" or ".hdr" => AssetKind.Texture,
         ".gltf" or ".glb" => AssetKind.Model,
         ".fbx" => AssetKind.ModelScene,
         ".material" => AssetKind.Material,
@@ -305,7 +305,8 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
         var target = ProjectPaths.Resolve(paths.Sources, to);
         string receipt = ProjectPaths.Resolve(paths.Sources, from + IndexSuffix);
         string destination = ProjectPaths.Resolve(paths.Sources, to + IndexSuffix);
-        if (File.Exists(destination) || KindOf(from) != KindOf(to) || File.Exists(target) || File.Exists(target + ".meta") ||
+        if (TextureGraph.IsSource(from) != TextureGraph.IsSource(to) ||
+            File.Exists(destination) || KindOf(from) != KindOf(to) || File.Exists(target) || File.Exists(target + ".meta") ||
             from.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) || to.EndsWith(".meta", StringComparison.OrdinalIgnoreCase))
             throw new IOException("Invalid destination for asset move.");
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);

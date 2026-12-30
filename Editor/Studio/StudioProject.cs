@@ -35,7 +35,8 @@ internal sealed class StudioProject : StudioPanel
             Classes = { "search" }, PlaceholderText = "Find assets", Text = Studio.Search,
             Margin = new Thickness(8, 6, 4, 6), MinWidth = 0,
         };
-        var actions = Row(1, IconButton("Plus", "Import assets", () => Window(this).ImportAssets()),
+        var actions = Row(1, IconButton("Tiles", "New material map", () => TextureGraphWindow.Open(this, Studio)),
+            IconButton("Plus", "Import assets", () => Window(this).ImportAssets()),
             IconButton("Reset", "Refresh assets", () => Studio.Guard(Studio.Rebuild)));
         actions.VerticalAlignment = VerticalAlignment.Center;
         actions.Margin = new Thickness(0, 0, 6, 0);

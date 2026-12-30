@@ -11,6 +11,19 @@
 5. **Ctrl+S** 保存到当前工程的 `Assets` 内。新场景需要在 Project 选中它，点击 **Set as startup**。点击场景空白处或 **File → Project settings** 可以设置启动场景、工程名、缓存预算、默认背景、主相机和分配器。分配器为当前会话的选项。
 6. 在 Game 检查主相机画面，关闭 Editor。独立 Player 用 `dotnet run -c Release -- --project "工程目录"` 读取最后成功构建的启动场景。部署时保留 `Project.toyproject` 与 `Library`。直接传 `--scene` 读取源文件时还需要对应的场景文件。
 
+## 材质贴图节点图
+
+点 Project 搜索框右侧的方格按钮 **New material map**。窗口从一张双色条纹贴图开始。新文件保存在当前项目的 Assets 目录下，文件名使用 `.texgraph`，也可以指定子目录。
+
+![节点、连线和贴图预览](MaterialMap.png)
+
+1. 点 **Add node** 添加节点。Color 接受 `#RRGGBB`，Image 可选取图文件同级目录和子目录里的位图。没有指定图片时使用白色。Stripes、Checker、Gradient、Rings 和 Noise 生成图案。
+2. 从右侧 RGBA 端口拖到另一个节点的输入端口，也可在属性栏选择输入。右键点击输入端口断开连接。Blend 使用遮罩的红色通道，在输入 A 和 B 之间混合，无遮罩时使用 Amount。Invert、Multiply 和 Add 可以继续处理结果。
+3. 拖动空白区平移，滚轮缩放，按 F 居中。Ctrl+Z 撤销，Ctrl+Y 重做。选择一个节点，点 **Set output** 切换输出。预览在后台更新，显示用途和色彩空间。贴图名称中的 `metal`、`roughness`、`mask`、`normal` 等会影响用途和压缩格式。
+4. 按 Ctrl+S 或点 **Save map**，再选中网格，双击 Project 中的贴图即可应用。点 Inspector 的 **Edit material map** 重新打开节点图。导入外部节点图时，Editor 会将图和输出引用的源图片复制进工程。
+
+[构建器](../../Tools/AssetBuilder/TextureGraph.cs) 支持 1 到 64 个节点，输出边长 32 到 1024 的二次幂。将颜色转换到线性空间后混色，再按用途压缩、生成 mip 链。只有通向输出的节点需要求值。发布时使用编译后的纹理，游戏无需重新求值，也无需保留节点源文件。这个编辑器用于烘焙材质贴图。逐帧计算、光照和自定义着色器仍通过 `.shader` 与渲染管线实现。
+
 ## 多轨时间轴
 
 从 **View → Timeline** 打开面板，点击 **Create timeline**。新物体上的 Timeline 组件可设置时长、播放速度、自动播放和循环。下拉菜单可选择场景里的其他时间轴，旁边的设置按钮可重新选中控制物体。

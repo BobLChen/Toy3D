@@ -224,7 +224,7 @@ public sealed partial class MainWindow
         {
             Title = "Import into Assets", AllowMultiple = true,
             FileTypeFilter = [new FilePickerFileType("Assets") { Patterns = ["*.fbx", "*.glb", "*.gltf",
-                "*.png", "*.jpg", "*.jpeg", "*.tga", "*.bmp", "*.webp", "*.hdr",
+                "*.png", "*.jpg", "*.jpeg", "*.tga", "*.bmp", "*.webp", "*.hdr", "*.texgraph",
                 "*.wav", "*.anim", "*.shader", "*.glsl", "*.inc", "*.prefab", "*.material"] }],
         });
         foreach (var file in files)

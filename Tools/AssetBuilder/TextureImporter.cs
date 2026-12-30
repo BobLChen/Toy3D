@@ -12,12 +12,20 @@ public sealed class TextureImporter : IAssetImporter
     public AssetKind Kind => AssetKind.Texture;
     internal const string CodecVersion = "bc-2";
     public string Version => CodecVersion;
-    public IEnumerable<string> Dependencies(string file) => [];
+    public IEnumerable<string> Dependencies(string file) =>
+        TextureGraph.IsSource(file) ? TextureGraph.Load(file).Inputs(file) : [];
 
     public byte[] Import(string file, ImportSettings settings, Func<string, Guid> resolve) => Load(file, settings).Encode();
 
     public static TextureData Load(string path, ImportSettings settings)
     {
+        if (TextureGraph.IsSource(path))
+        {
+            var graph = TextureGraph.Load(path);
+            var usage = settings.Usage == TextureUsage.Auto ? InferUsage(path) : settings.Usage;
+            var pixels = graph.Render(path, graph.Size, settings.Srgb && usage == TextureUsage.Color);
+            return Encode(pixels, graph.Size, graph.Size, settings, usage);
+        }
         using var input = File.OpenRead(path);
         if (input.Length > ProjectPaths.MaxFile) throw new InvalidDataException("Oversized texture.");
         return Compile(input, Path.GetFileName(path), settings);

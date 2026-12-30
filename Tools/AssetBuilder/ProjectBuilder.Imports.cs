@@ -16,7 +16,8 @@ public sealed partial class ProjectBuilder
         string relative = Path.GetRelativePath(paths.Sources, full);
         bool inside = !Path.IsPathRooted(relative) && relative.Split(Path.DirectorySeparatorChar)[0] != "..";
         string target = ProjectPaths.Normalize(destination ?? (inside ? relative : "Imported/" + Path.GetFileName(full)));
-        if (KindOf(full) is not (AssetKind.ModelScene or AssetKind.Texture) || KindOf(full) != KindOf(target))
+        if (KindOf(full) is not (AssetKind.ModelScene or AssetKind.Texture) || KindOf(full) != KindOf(target) ||
+            TextureGraph.IsSource(full) != TextureGraph.IsSource(target))
             throw new InvalidDataException("Import expects an FBX model or texture.");
         var existing = ProjectPaths.Resolve(paths.Sources, target);
         if (File.Exists(existing) && !string.Equals(full, existing, OperatingSystem.IsWindows()
@@ -79,7 +80,8 @@ public sealed partial class ProjectBuilder
             var kind = source.Kind;
             string fingerprint = Digest(JsonSerializer.SerializeToUtf8Bytes(new
             {
-                source.Hash, settings, kind, TextureImporter.CodecVersion,
+                Hash = TextureGraph.IsSource(source.File) ? source.Hash + "/graph-1" : source.Hash,
+                settings, kind, TextureImporter.CodecVersion,
                 ModelVersion = kind == AssetKind.ModelScene ? FbxImporter.Version : null,
                 Usage = kind == AssetKind.Texture ? TextureImporter.InferUsage(source.File) : TextureUsage.Auto,
             }));
@@ -87,6 +89,17 @@ public sealed partial class ProjectBuilder
             var package = new ImportPackage(paths, source.Path, settings.Id);
             if (kind == AssetKind.Texture)
             {
+                if (linked && TextureGraph.IsSource(source.File))
+                {
+                    foreach (string file in TextureGraph.Load(source.File).Inputs(source.File))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        using var input = File.OpenRead(file);
+                        if (input.Length > ProjectPaths.MaxFile) throw new InvalidDataException("Oversized graph image.");
+                        package.Track(Path.GetRelativePath(Path.GetDirectoryName(source.File)!, file),
+                            Convert.ToHexString(SHA256.HashData(input)));
+                    }
+                }
                 var texture = TextureImporter.Load(source.File, settings);
                 package.Add(settings.Id, "", kind, texture.Save);
             }

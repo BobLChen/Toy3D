@@ -10,6 +10,12 @@ using Toy3D.Scenes;
 using VulkanMemory;
 using static Tests;
 
+if (args is ["--map"] or ["--map", _])
+{
+    Measure("Baked material graph and Vulkan readback", () => Map(args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--split"] or ["--split", _])
 {
     Measure("Split cameras and viewport picking", () => SplitCases.Views(args.Length == 2 ? args[1] : null));
@@ -281,6 +287,59 @@ static void Queue()
         Check(mesh.Indices.All(i => i < mesh.Vertices.Length));
         Check(mesh.Vertices.All(v => Math.Abs(v.Normal.LengthSquared() - 1) < 0.0001f));
     }
+}
+
+static void Map(string? directory)
+{
+    using var temp = new TestDirectory();
+    var project = ProjectPaths.Create(temp.Root, "Material graph");
+    var graph = TextureGraph.Stripes();
+    int size = graph.Size;
+    var file = ProjectPaths.Resolve(project.Sources, "Plate.texgraph");
+    File.WriteAllBytes(file, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(graph, ProjectPaths.Json));
+    var builder = new ProjectBuilder(project);
+    var map = builder.Build().Catalog["Plate.texgraph"];
+    using var assets = new AssetManager(project, 0);
+    using var frame = new SceneFrame(assets);
+    using var world = World();
+    var plate = world.CreateMaterial("Plate");
+    plate.Texture = map.Id;
+    plate.Keywords = ["UNLIT"];
+    var quad = world.CreateMesh(Primitive.Quad, plate);
+    quad.Transform.Scale = new(2, 2, 1);
+    using var gpu = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
+    using var target = new FloatRenderTarget(gpu, size, size);
+    var preview = graph.Render(file, size);
+    frame.Build(world, 1);
+    var pixels = target.DrawScene(frame).ToArray();
+    Check(pixels.Length * 4 == preview.Length && pixels.All(p => p.W == 1));
+    Check(frame.Batches.Count == 1 && frame.Batches[0].Texture.Format == TextureFormat.BC1);
+    if (directory != null) VisibilityCases.Save(directory, "Plate", pixels, size, size);
+    int amber = 0, agreement = 0;
+    double error = 0;
+    for (int i = 0; i < pixels.Length; ++i)
+    {
+        var pixel = pixels[i];
+        if (pixel.X > pixel.Z) ++amber;
+        if ((pixel.X > pixel.Z) == (preview[4 * i] > preview[4 * i + 2])) ++agreement;
+        error += Math.Abs(ToByte(pixel.X) - preview[4 * i]) + Math.Abs(ToByte(pixel.Y) - preview[4 * i + 1]) +
+            Math.Abs(ToByte(pixel.Z) - preview[4 * i + 2]);
+    }
+    double mean = error / (pixels.Length * 3);
+    Console.WriteLine($"[Map] {gpu.DeviceName}, coverage {(double)amber / pixels.Length:P2}, " +
+        $"agreement {(double)agreement / pixels.Length:P2}, mean RGB error {mean:F2}/255");
+    Check(amber > pixels.Length * 0.28 && amber < pixels.Length * 0.36);
+    Check(agreement > pixels.Length * 0.98 && mean < 10);
+    File.WriteAllBytes(file, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(graph with { Output = 2 }, ProjectPaths.Json));
+    var updated = builder.Build().Catalog[map.Id];
+    Check(updated.Revision != map.Revision);
+    assets.Reload();
+    frame.Build(world, 1);
+    var changed = target.DrawScene(frame).ToArray();
+    Check(changed.All(c => c.X > 0.95f && c.Z < 0.14f));
+    frame.Dispose();
+    Check(assets.ResidentCount == 0);
+    static float ToByte(float x) => 255 * (x <= 0.0031308f ? x * 12.92f : 1.055f * MathF.Pow(x, 1 / 2.4f) - 0.055f);
 }
 
 static void Gpu()

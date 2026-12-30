@@ -175,7 +175,8 @@ internal sealed partial class StudioSession
     public void Import(string file)
     {
         string full = Path.GetFullPath(file);
-        if (ProjectBuilder.KindOf(full) is AssetKind.ModelScene or AssetKind.Texture)
+        bool graph = TextureGraph.IsSource(full);
+        if (!graph && ProjectBuilder.KindOf(full) is (AssetKind.ModelScene or AssetKind.Texture))
         {
             var imported = _builder!.Import(full);
             Assets.Reload();
@@ -197,6 +198,9 @@ internal sealed partial class StudioSession
         if (name.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Choose a source asset.");
         var files = new List<string> { name };
+        if (graph)
+            foreach (string image in TextureGraph.Load(full).Inputs(full))
+                files.Add(ProjectPaths.Normalize(Path.GetRelativePath(folder, image)));
         if (ProjectBuilder.KindOf(full) == AssetKind.Model)
             foreach (var dependency in new GltfImporter().Dependencies(full))
                 files.Add(ProjectPaths.Normalize(Path.GetRelativePath(folder, dependency)));
@@ -207,9 +211,9 @@ internal sealed partial class StudioSession
             if (!File.Exists(pair.File) || new FileInfo(pair.File).Length > ProjectPaths.MaxFile ||
                 File.Exists(pair.Destination) || File.Exists(pair.Destination + ".meta") || File.Exists(pair.Destination + ".toyimport"))
                 throw new IOException($"Missing, oversized or duplicate file: {Path.GetFileName(pair.File)}.");
-        foreach (var pair in transfers.Where(t => ProjectBuilder.KindOf(t.File) == AssetKind.Texture))
+        foreach (var pair in transfers.Where(t => !graph && ProjectBuilder.KindOf(t.File) == AssetKind.Texture))
             _builder!.Import(pair.File, Relative(pair.Destination));
-        foreach (var pair in transfers.Where(t => ProjectBuilder.KindOf(t.File) != AssetKind.Texture))
+        foreach (var pair in transfers.Where(t => graph || ProjectBuilder.KindOf(t.File) != AssetKind.Texture))
         {
             Directory.CreateDirectory(Path.GetDirectoryName(pair.Destination)!);
             File.Copy(pair.File, pair.Destination, overwrite: false);

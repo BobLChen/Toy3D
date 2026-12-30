@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Toy3D.Assets;
+using Toy3D.Assets.Build;
 using Toy3D.Scenes;
 using static Toy3D.Editor.Theme.Palette;
 using static Toy3D.Editor.Views.EditorUI;
@@ -157,6 +158,8 @@ internal sealed partial class StudioInspector
         if (asset.Kind is AssetKind.Texture or AssetKind.Model)
         {
             bool linked = !child && File.Exists(Studio.Source(asset.Path)) && File.Exists(Studio.Source(asset.Path + ".meta"));
+            if (linked && TextureGraph.IsSource(asset.Path))
+                group.Children.Add(ActionButton("Edit material map", () => TextureGraphWindow.Open(this, Studio, asset.Path), "Tiles"));
             var import = Group(body, linked ? "Import settings" : "Imported data", "Tiles");
             if (linked)
             {

@@ -23,6 +23,13 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(window.GetVisualDescendants().OfType<StudioProject>().Any(), "Project");
         var inspector = window.GetVisualDescendants().OfType<StudioInspector>().Single();
         Check(inspector.GetVisualDescendants().OfType<TextBox>().Any(), "Inspector");
+        if (studio.Project?.Settings.Name == "Texture map smoke test" &&
+            Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } mapOutput)
+        {
+            await VerifyTextureGraph(studio, mapOutput);
+            window.Close();
+            return;
+        }
         if (studio.World.Settings.Name == "Rig transfer" && Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } output)
         {
             await VerifyRetarget(studio, inspector, output);
@@ -191,6 +198,82 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(host.Error == null && host.Messages.All(m => m.Level != LogLevel.Error), "Editor error log");
         host.Log($"3D smoke passed  ·  {host.Frames} frames  ·  {host.Metrics}", LogLevel.Ready);
         window.Close();
+    }
+
+    private async Task VerifyTextureGraph(StudioSession studio, string folder)
+    {
+        var cube = studio.World.Nodes.Single(n => n.Get<MeshFilter>()?.Shape == Primitive.Cube);
+        studio.Select(cube.Id);
+        var dialog = new TextureGraphWindow(studio);
+        var shown = dialog.ShowDialog(window);
+        try
+        {
+            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+            await dialog.Preview;
+            dialog.UpdateLayout();
+            var canvas = dialog.GetVisualDescendants().OfType<TextureGraphCanvas>().Single();
+            var root = (Control)dialog.Content!;
+            canvas.Fit();
+            using (var image = new Avalonia.Media.Imaging.RenderTargetBitmap(new((int)root.Bounds.Width, (int)root.Bounds.Height)))
+            {
+                image.Render(root);
+                using var file = new FileStream(Path.Combine(folder, "MaterialMap.png"), FileMode.CreateNew, FileAccess.Write);
+                image.Save(file, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+            }
+            var first = dialog.Graph;
+            var node = first.Nodes[0];
+            var from = canvas.Screen(new(node.X + 20, node.Y + 16));
+            Drag(canvas, from, from + new Avalonia.Vector(20, 24));
+            Check(dialog.Graph.Nodes[0].X > node.X, "Map node drag");
+            Button ButtonFor(string name) => dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == name);
+            ButtonFor("Undo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(dialog.Graph == first, "Map undo");
+            ButtonFor("Redo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(dialog.Graph != first, "Map redo");
+            ButtonFor("Undo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Drag(canvas, canvas.Screen(new(187, 79)), canvas.Screen(new(468, 70 + 177)));
+            Check(dialog.Graph.Nodes[5].B == 1, "Map wire");
+            var wired = dialog.Graph;
+            Drag(canvas, canvas.Screen(new(627, 223)), canvas.Screen(new(248, 150)));
+            Check(dialog.Graph == wired, "Reject cyclic link");
+            ButtonFor("Undo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await dialog.Preview;
+            var save = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == "Save map");
+            Check(save.IsEnabled, "Map preview");
+            save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(!dialog.IsVisible, "Save texture map");
+            await shown;
+            var map = studio.Assets.Catalog["Plate.texgraph"];
+            Check(studio.Inspected == map && studio.Assets.DescribeTexture(map.Id).Levels == 10, "Inspect imported material map");
+            studio.Use(map);
+            await Frame(host.Frames);
+            Check(cube.Get<MeshRenderer>()!.Material!.Texture == map.Id && studio.Frame.Batches.Any(b => b.Texture.Width == 512),
+                "Map assignment in viewport");
+            studio.Undo();
+            Check(studio.World.Find<GameObject>(cube.Id)!.Get<MeshRenderer>()!.Material!.Texture != map.Id, "Undo map assignment");
+            string external = Path.Combine(folder, "Fixture.texgraph");
+            File.Copy(studio.Source(map.Path), external);
+            studio.Import(external);
+            Check(studio.Inspected?.Path == "Imported/Fixture.texgraph" && File.Exists(studio.Source("Imported/Fixture.texgraph")),
+                "Imported graph remains editable");
+            var reopened = new TextureGraphWindow(studio, map.Path);
+            var close = reopened.ShowDialog(window);
+            try
+            {
+                await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+                await reopened.Preview;
+                Check(reopened.Graph.Nodes.SequenceEqual(first.Nodes), "Reopen saved graph");
+                reopened.Replace(first.Nodes[0] with { Color = "#246813" });
+                await reopened.Preview;
+                reopened.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == "Save map")
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(!reopened.IsVisible && studio.Assets.Catalog[map.Id].Revision != map.Revision, "Rebuild graph preserving identity");
+                await close;
+            }
+            finally { if (reopened.IsVisible) reopened.Close(); }
+            Console.WriteLine("[Map] Drag, wire, cycle prevention, undo, preview, save, apply, import and edit");
+        }
+        finally { if (dialog.IsVisible) dialog.Close(); }
     }
 
     private async Task Relay(StudioSession studio, StudioInspector inspector)
@@ -942,19 +1025,20 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
 
     private void Drag(Control view, Point start, Point end)
     {
+        var top = TopLevel.GetTopLevel(view)!;
         using var pointer = new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, true);
         var pressed = new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed);
         var moved = new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other);
         var released = new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased);
-        var from = view.TranslatePoint(start, window)!.Value;
-        var to = view.TranslatePoint(end, window)!.Value;
-        var press = new PointerPressedEventArgs(view, pointer, window, from, 0, pressed, KeyModifiers.None, 1);
+        var from = view.TranslatePoint(start, top)!.Value;
+        var to = view.TranslatePoint(end, top)!.Value;
+        var press = new PointerPressedEventArgs(view, pointer, top, from, 0, pressed, KeyModifiers.None, 1);
         view.RaiseEvent(press);
         if (view is StudioOverlay && !host.Studio!.Document.Editing)
             throw new InvalidOperationException($"Handle not captured at {start} ({press.GetPosition(view)}). Tool {host.Tool}, " +
                 $"selection {host.Studio.Document.Selection.Count}, overlay {view.Bounds}.");
-        view.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, view, pointer, window, to, 1, moved, KeyModifiers.None));
-        view.RaiseEvent(new PointerReleasedEventArgs(view, pointer, window, to, 2, released, KeyModifiers.None, MouseButton.Left));
+        view.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, view, pointer, top, to, 1, moved, KeyModifiers.None));
+        view.RaiseEvent(new PointerReleasedEventArgs(view, pointer, top, to, 2, released, KeyModifiers.None, MouseButton.Left));
     }
 
     private async Task Frame(long previous, string? expectedMetric = null)
