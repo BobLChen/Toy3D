@@ -74,6 +74,7 @@ internal sealed partial class StudioInspector
         rows.Children.Add(info);
         Slider? seek = null;
         Action? updateBlend = null;
+        Action? updateTree = node?.Get<NavigationAgent>() is { StepCount: > 0 } behavior ? ObserveTree(body, behavior) : null;
         bool updating = false;
         var animator = node?.Get<AnimationPlayer>();
         if (animator != null && animator.Duration > 0)
@@ -199,6 +200,7 @@ internal sealed partial class StudioInspector
                 seek.Value = animator.Time;
             }
             updateBlend?.Invoke();
+            updateTree?.Invoke();
             updating = false;
         }
         timer.Tick += (_, _) => Refresh();

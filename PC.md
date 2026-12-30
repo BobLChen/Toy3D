@@ -10,7 +10,7 @@
 | 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、CPU 蒙皮、渐进形态动画、双骨骼 IK、Editor 拖动和[一维混合树](Scene/AnimationPlayer.Blend.cs)。还缺二维混合、重定向和 GPU 蒙皮 |
 | [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | WAV、48 kHz 立体声、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、可选 Opus 压缩、异步流式解码、设备选择和重连。缺多声道环绕输出和独立的音频混音线程 |
 | [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 四套本地动作映射、独立手柄轴与按键、重绑定、Game 视图键鼠。缺手柄实机回归和分屏视口 |
-| [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、局部避让、视野、听觉、巡逻、追踪、C# 行为树和路径调试。缺多边形导航网格和行为树可视化编辑器 |
+| [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、局部避让、视野、听觉、巡逻、追踪、C# 行为树、可视化编排、逐节点执行状态和路径调试。缺多边形导航网格与共享黑板 |
 | [联网](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) | 无多人会话 | 可信局域网 TCP 主机、专服、客户端、受限输入、变换和激活同步、平滑、重连、动态预制体、角色输入预测和校正。缺公网安全、匹配和完整世界回滚 |
 | 编辑器 | 场景层级、Inspector、撤销、预制体、运行快照、热重载 | C# Inspector 配置组件、动作映射、动画预览和音频试听、模拟统计、路径显示、发布、[多轨时间轴](Editor/Studio/README.md#多轨时间轴)、[Profiler](Editor/Studio/README.md#性能分析)。缺音画剪辑、曲线手柄和调用栈火焰图 |
 | [构建发布](https://dev.epicgames.com/documentation/en-us/unreal-engine/packaging-your-project) | 需用户单独指定工程 | Windows 自包含发布、依赖裁剪、自动启动、校验清单、ZIP、文件级差分更新、MSIX、可选证书签名与签名校验。未实测受信任签名安装与商店分发 |
@@ -86,6 +86,10 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 [导航代理](Scene/Navigation.cs) 按 Sight Degrees 以本地负 Z 轴为朝向检测目标。视线被障碍阻挡后，代理在 Memory Seconds 内搜索最后感知到的位置。Audio Source 的 Noise Radius 大于零时开始播放会通知 Hearing Range 内的代理，脚本也可调用 Hear。默认感知顺序为可见目标、短时记忆、巡逻。
 
 [行为树](Scene/Behavior.cs) 的 Selector 每步重新检查优先级，Sequence 记住正在运行的子节点，While 用条件中断任务，Wait 使用模拟时间。每个角色独立创建一棵树。脚本可以替换 NavigationAgent.Planner，在动作回调中调用 Navigate 设定当前固定步的目标。未发出移动请求时停止转向。
+
+选中带 Navigation Agent 的角色，点击 **Create behavior tree** 即可编辑[场景内的行为树](Scene/NavigationAgent.Tree.cs)。每行菜单可以增删子步骤、调整优先顺序、包装成 Sequence、将子节点提升一级。Selector 优先尝试上方分支，Sequence 依次执行，While Visible 和 While Remembered 在条件失效时打断子步骤。每棵树最多 128 个节点，根节点下最多八层。切到 Play 后查看最近一次固定步的执行结果，横线代表本步没有访问该节点。
+
+可以用 Visible、Has Memory 和 Within Range 判断感知状态，Wait 参数为秒，Within Range 和 Flee 参数为米。Move Home 和 Move To Destination 会持续请求移动直到到达。Chase、Search、Patrol、Flee 仅请求当前步的移动，Idle 本身不发出请求。树结构跟随场景和预制体保存。运行中替换 Planner 可接管逻辑，SetTree 可换用另一棵树。读档会重置等待计时。
 
 [局部避让](Scene/NavigationCrowd.cs) 在所有代理完成规划后统一取样期望速度，在 Prediction Seconds 内比较多个转向候选，避开预计交会的邻居。拥堵时仍可能等待。动态实体碰撞由角色控制器和 PhysX 负责。测试覆盖桥上下通行、没有楼梯时的断路、加梯后的跨层路径、两人迎面通过、行为中断和听觉。
 

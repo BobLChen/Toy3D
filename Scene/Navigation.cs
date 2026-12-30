@@ -157,10 +157,10 @@ public sealed class NavigationGrid : ScriptComponent
     }
 }
 
-public enum AgentState { Idle, Patrol, Chase, Search, Arrived, Blocked }
+public enum AgentState { Idle, Patrol, Chase, Search, Arrived, Blocked, Flee }
 
 [EngineType("NavigationAgent")]
-public sealed class NavigationAgent : ScriptComponent
+public sealed partial class NavigationAgent : ScriptComponent
 {
     [EngineProperty] public GameObject? Target { get; set; }
     [EngineProperty] public Vector3 Destination { get; set; }
@@ -184,26 +184,10 @@ public sealed class NavigationAgent : ScriptComponent
             ArgumentNullException.ThrowIfNull(value);
             field?.Reset();
             field = value;
+            _trace = [];
             _repath = 0;
         }
-    } = Plan.Selector(
-        Plan.Action(static (agent, _) =>
-        {
-            if (!agent.CanSeeTarget) return BehaviorStatus.Failure;
-            agent.Navigate(agent._lastSeen, AgentState.Chase);
-            return BehaviorStatus.Success;
-        }),
-        Plan.Action(static (agent, _) =>
-        {
-            if (agent._memory <= 0) return BehaviorStatus.Failure;
-            agent.Navigate(agent._lastSeen, AgentState.Search);
-            return BehaviorStatus.Success;
-        }),
-        Plan.Action(static (agent, _) =>
-        {
-            agent.Navigate(agent._returning && agent.Patrol ? agent._home : agent.Destination);
-            return BehaviorStatus.Success;
-        }));
+    } = DefaultPlan();
     public IReadOnlyList<Vector3> Path => _path;
     private readonly List<Vector3> _path = [];
     private Vector3 _home, _lastSeen, _goal, _request;
@@ -214,6 +198,8 @@ public sealed class NavigationAgent : ScriptComponent
 
     public override void Start()
     {
+        ValidateTree();
+        if (StepCount > 0) CompilePlan();
         Planner.Reset();
         CanSeeTarget = false;
         _home = Node.World.Translation;
@@ -226,6 +212,7 @@ public sealed class NavigationAgent : ScriptComponent
     {
         if (Node.IsAlive && Node.Get<CharacterMotor>() is { } motor) motor.Intent = default;
         _path.Clear();
+        Array.Clear(_trace);
         Planner.Reset();
         CanSeeTarget = false;
         State = AgentState.Idle;
@@ -233,7 +220,7 @@ public sealed class NavigationAgent : ScriptComponent
 
     public void Navigate(Vector3 position, AgentState mode = AgentState.Patrol)
     {
-        if (!float.IsFinite(position.LengthSquared()) || mode is not (AgentState.Patrol or AgentState.Chase or AgentState.Search))
+        if (!float.IsFinite(position.LengthSquared()) || mode is not (AgentState.Patrol or AgentState.Chase or AgentState.Search or AgentState.Flee))
             throw new ArgumentException("Invalid navigation request.");
         State = mode;
         _requested = true;
@@ -252,6 +239,7 @@ public sealed class NavigationAgent : ScriptComponent
 
     public override void FixedUpdate(in FrameTime time)
     {
+        Array.Clear(_trace);
         if (Node.Get<CharacterMotor>() is not { Enabled: true, PlayerInput: false } motor) return;
         motor.Intent = default;
         if (_grid is not { IsAlive: true, Enabled: true } || !_grid.Node.ActiveInHierarchy)

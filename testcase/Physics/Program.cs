@@ -568,6 +568,89 @@ Measure("Reciprocal passing with independent paths", () =>
     Check(left.Node.World.Translation.X > 3 && right.Node.World.Translation.X < -3);
 });
 
+Measure("Authored behavior trees, perception, priority and debug trace", () =>
+{
+    using var scene = new SceneWorld();
+    Floor(scene);
+    scene.Add<NavigationGrid>(scene.Create("Grid"));
+    var npc = scene.Create("Scout");
+    npc.Transform.Position = new(0, 0.9f, 0);
+    var motor = scene.Add<CharacterMotor>(npc);
+    motor.PlayerInput = false;
+    motor.Speed = 0;
+    var agent = scene.Add<NavigationAgent>(npc);
+    agent.SightDegrees = 180;
+    agent.MemorySeconds = (float)(Step * 5);
+    agent.Destination = new(4, 0.9f, 0);
+    var intruder = agent.Target = scene.Create("Player");
+    intruder.Transform.Position = new(0, 0.9f, 5);
+    BehaviorStep[] tree =
+    [
+        new(AgentTask.Selector, 0),
+        new(AgentTask.Sequence, 1),
+        new(AgentTask.WithinRange, 2, 2),
+        new(AgentTask.Flee, 2, 4),
+        new(AgentTask.WhileVisible, 1),
+        new(AgentTask.Wait, 2, Step * 3),
+        new(AgentTask.Chase, 2),
+        new(AgentTask.WhileRemembered, 1),
+        new(AgentTask.Search, 2),
+        new(AgentTask.MoveToDestination, 1),
+    ];
+    agent.SetTree(tree);
+    var bytes = scene.Serialize();
+    using var duplicate = SceneWorld.Deserialize(bytes);
+    var second = duplicate.Find<NavigationAgent>(agent.Id)!;
+    Check(second.GetTree().SequenceEqual(tree) && second.Target?.Id == intruder.Id);
+    using var host = Play(scene);
+    using var other = Play(duplicate);
+    host.Tick(Step);
+    Check(agent.State == AgentState.Patrol && agent.Trace[9] == BehaviorStatus.Running && agent.Trace[0] == BehaviorStatus.Running);
+    intruder.Transform.Position = new(0, 0.9f, -5);
+    host.Tick(Step);
+    Check(agent.CanSeeTarget && agent.Trace[5] == BehaviorStatus.Running && agent.Trace[6] == null && agent.State == AgentState.Idle);
+    intruder.Transform.Position = new(0, 0.9f, -1);
+    host.Tick(Step);
+    Check(agent.State == AgentState.Flee && agent.Trace[3] == BehaviorStatus.Success && agent.Trace[4] == null);
+    intruder.Transform.Position = new(0, 0.9f, -5);
+    host.Tick(Step);
+    host.Tick(Step);
+    Check(agent.State == AgentState.Idle && agent.Trace[5] == BehaviorStatus.Running);
+    host.Tick(Step);
+    Check(agent.State == AgentState.Chase && agent.Trace[6] == BehaviorStatus.Success);
+    intruder.Active = false;
+    host.Tick(Step);
+    Check(agent.State == AgentState.Search && agent.Trace[7] == BehaviorStatus.Success);
+    for (int i = 0; i < 8; i++) host.Tick(Step);
+    Check(agent.State == AgentState.Patrol && agent.Trace[8] == null && agent.Trace[9] == BehaviorStatus.Running);
+    other.Tick(Step);
+    Check(!second.CanSeeTarget && second.State == AgentState.Patrol);
+    agent.SetTree(new(AgentTask.Sequence, 0), new(AgentTask.MoveHome, 1), new(AgentTask.Idle, 1));
+    host.Tick(Step);
+    Check(agent.State == AgentState.Idle && agent.Trace[2] == BehaviorStatus.Success);
+    agent.SetTree(BehaviorStep.Default());
+    for (int i = 0; i < 300; i++)
+    {
+        intruder.Active = i % 4 < 2;
+        host.Tick(Step);
+        Check(agent.State == (intruder.Active ? AgentState.Chase : AgentState.Search));
+        Check((agent.Trace[1] == BehaviorStatus.Success) == intruder.Active && agent.Trace[3] == null);
+    }
+    Reject<InvalidDataException>(() => agent.SetTree(new BehaviorStep(AgentTask.Wait, 0, 1)));
+    Reject<InvalidDataException>(() => agent.SetTree(new(AgentTask.Sequence, 0), new(AgentTask.Wait, 2)));
+    Reject<InvalidDataException>(() => agent.SetTree(new(AgentTask.Sequence, 0), new(AgentTask.Wait, 1, double.NaN)));
+    Reject<InvalidDataException>(() => agent.SetTree(new(AgentTask.Sequence, 0), new(AgentTask.Flee, 1, 0)));
+    Reject<InvalidDataException>(() => agent.SetTree(new(AgentTask.Sequence, 0), new(AgentTask.Selector, 1)));
+    Reject<InvalidDataException>(() => agent.SetTree(new(AgentTask.Selector, 0), new((AgentTask)999, 1)));
+    Reject<InvalidDataException>(() => agent.SetTree(Enumerable.Repeat(new BehaviorStep(AgentTask.Idle, 1), 129).ToArray()));
+    Reject<InvalidDataException>(() => agent.SetTree(Enumerable.Range(0, 10)
+        .Select(i => new BehaviorStep(i == 9 ? AgentTask.Idle : AgentTask.Sequence, i)).ToArray()));
+    Check(agent.GetTree().SequenceEqual(BehaviorStep.Default()));
+    agent.SetTree();
+    host.Tick(Step);
+    Check(agent.StepCount == 0 && agent.Trace.IsEmpty && agent.State == AgentState.Search);
+});
+
 Measure("Behavior priority, interruptible wait, hearing and visual memory", () =>
 {
     using var scene = new SceneWorld();

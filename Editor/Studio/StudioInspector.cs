@@ -96,6 +96,7 @@ internal sealed partial class StudioInspector : StudioPanel
                 Camera => "Camera", Transform => "Move", MeshRenderer => "Renderer", MeshFilter => "Scene", _ => "Bolt",
             }, actions);
             Describe(group, parts);
+            if (part is NavigationAgent agent && parts.Length == 1 && !Studio.Document.Playing) BehaviorTree(body, agent);
             if (part is AnimationPlayer player && parts.Length == 1) BlendTree(group, player);
             if (part is Coast coast && parts.Length == 1) Rendering(body, coast);
             if (part is Camera camera && nodes.Length == 1)

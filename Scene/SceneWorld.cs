@@ -416,6 +416,7 @@ public sealed class SceneWorld : IDisposable
             node.Get<AnimationPlayer>()?.ValidateBlend();
             node.Get<LocalLight>()?.Validate();
             node.Get<StreamingCell>()?.Validate();
+            node.Get<NavigationAgent>()?.ValidateTree();
             node.Get<Timeline>()?.Validate();
             node.Get<TimelineTrack>()?.Validate();
             if (node.Get<Camera>() is { } camera && camera.Near >= camera.Far)

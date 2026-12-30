@@ -201,6 +201,8 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(studio.World.Settings.CompatibleSaves.Length == versions + 1, "Select compatible save");
         studio.Undo();
         Check(original.SequenceEqual(studio.World.Serialize()), "Undo save compatibility edit");
+        await VerifyBehavior(studio, inspector);
+        Check(original.SequenceEqual(studio.World.Serialize()), "Undo behavior changes");
         await VerifyTimeline(studio);
         Check(original.SequenceEqual(studio.World.Serialize()), "Undo timeline changes");
         var arm = studio.World.Nodes.First(n => n.Get<AnimationPlayer>() is { BlendClips.Length: > 0 }).Id;
@@ -259,6 +261,58 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         await Frame(host.Frames);
         Check(!play.Audio.Active && !play.Physics.Loaded && original.SequenceEqual(studio.World.Serialize()), "Isolated preview");
         Check(host.Error == null && host.Messages.All(m => m.Level != LogLevel.Error), "Game editor log");
+    }
+
+    private async Task VerifyBehavior(StudioSession studio, StudioInspector inspector)
+    {
+        var agent = studio.World.Nodes.Select(n => n.Get<NavigationAgent>()).OfType<NavigationAgent>().First();
+        async Task Refresh()
+        {
+            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+            window.UpdateLayout();
+        }
+        T Find<T>(string tag) where T : Control =>
+            inspector.GetVisualDescendants().OfType<T>().Single(c => c.Tag as string == tag);
+        void Menu(int index, string name) => Find<Button>($"Behavior menu {index}").ContextMenu!.Items.OfType<MenuItem>()
+            .Single(b => b.Header as string == name).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        void Capture(string tag, string name)
+        {
+            if (Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is not { } directory) return;
+            var panel = Find<StackPanel>(tag);
+            using var image = new Avalonia.Media.Imaging.RenderTargetBitmap(new((int)panel.Bounds.Width, (int)panel.Bounds.Height));
+            image.Render(panel);
+            using var file = new FileStream(Path.Combine(directory, name), FileMode.CreateNew, FileAccess.Write);
+            image.Save(file, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        }
+        studio.Select(agent.Node.Id);
+        await Refresh();
+        Find<Button>("Create behavior tree").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Refresh();
+        Check(agent.GetTree().SequenceEqual(BehaviorStep.Default()), "Create default plan");
+        Menu(1, "Wrap in sequence");
+        await Refresh();
+        Menu(1, "Add child");
+        await Refresh();
+        Menu(3, "Move up");
+        await Refresh();
+        Find<ComboBox>("Behavior step 2").SelectedItem = "Visible";
+        await Refresh();
+        var plan = agent.GetTree();
+        Check(plan.Length == 6 && plan[1].Task == AgentTask.Sequence && plan[2].Task == AgentTask.Visible &&
+            plan[3].Task == AgentTask.Chase && plan[3].Depth == 2, "Compose and reorder a decision branch");
+        Capture("Behavior outline", "Behavior.png");
+        host.TogglePreview();
+        host.TogglePause();
+        host.Step();
+        await Refresh();
+        var live = studio.World.Find<NavigationAgent>(agent.Id)!;
+        Check(live.Trace.Length == 6 && live.Trace[0] == BehaviorStatus.Success, "Behavior execution");
+        Check(Find<TextBlock>("Behavior state 0").Text == "Success", "Display live decision state");
+        Capture("Behavior monitor", "Decisions.png");
+        host.TogglePreview();
+        for (int i = 0; i < 5; i++) studio.Undo();
+        await Refresh();
+        Console.WriteLine("[Behavior] Build, wrap, reorder, observe, restore");
     }
 
     private async Task VerifyTimeline(StudioSession studio)
