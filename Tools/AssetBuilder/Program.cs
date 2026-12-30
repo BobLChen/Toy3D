@@ -5,6 +5,14 @@ try
 {
     switch (args)
     {
+        case ["--retarget", var projectPath, var rig, var take, var targetRig, var path, .. var motion] when motion.Length <= 2:
+            float scale = 1;
+            if (motion.Length == 2 && !float.TryParse(motion[1], System.Globalization.CultureInfo.InvariantCulture, out scale))
+                throw new InvalidDataException("Expected a motion scale.");
+            var animation = AnimationRetargeter.Export(new ProjectPaths(projectPath), rig, take, targetRig, path,
+                motion.FirstOrDefault(), scale);
+            Console.WriteLine($"Retargeted {animation.Path} · {animation.Id}");
+            return;
         case ["--verify", var folder]:
             Console.WriteLine($"Verified {GameRelease.Verify(folder)}");
             return;
@@ -52,6 +60,6 @@ if (args is ["--import", var target, _, ..])
     }
     return;
 }
-if (args is not [var root]) throw new ArgumentException("Usage: Toy3D.AssetBuilder [--new] <project> | --import <project> <file> ... | --publish <project> <new directory> | --verify <build> | --zip <build> <new archive.zip> | --msix <build> <new.msix> <identity> <publisher> <version> [thumbprint] | --patch <old> <new> <changes> | --apply <old> <changes> <new directory>");
+if (args is not [var root]) throw new ArgumentException("Usage: Toy3D.AssetBuilder [--new] <project> | --import <project> <file> ... | --retarget <project> <source.fbx> <take> <target.fbx> <new.anim> [motionJoint [scale]] | --publish <project> <new directory> | --verify <build> | --zip <build> <new archive.zip> | --msix <build> <new.msix> <identity> <publisher> <version> [thumbprint] | --patch <old> <new> <changes> | --apply <old> <changes> <new directory>");
 var result = new ProjectBuilder(new ProjectPaths(root)).Build();
 Console.WriteLine($"Assets · {result.Built} built · {result.Reused} reused");

@@ -95,14 +95,16 @@ public sealed class ProjectPaths
         return bytes;
     }
 
-    public static void WriteAtomic(string path, ReadOnlySpan<byte> bytes)
+    public static void WriteAtomic(string path, ReadOnlySpan<byte> bytes) => WriteAtomic(path, bytes, overwrite: true);
+
+    public static void WriteAtomic(string path, ReadOnlySpan<byte> bytes, bool overwrite)
     {
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 output.Write(bytes);
-            File.Move(temporary, path, overwrite: true);
+            File.Move(temporary, path, overwrite);
         }
         finally { File.Delete(temporary); }
     }

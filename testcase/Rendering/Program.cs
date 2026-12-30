@@ -519,6 +519,21 @@ static void Imported(string? output)
         Check(manual < half && manual > end);
         channel.Reset();
         Check(DrawRig(0, 0, 0, "reset") == start);
+        var from = AnimationRetargeter.ReadRig(assets, root.Id);
+        var to = AnimationRetargeter.ReadRig(assets, rig.Id);
+        int src = from.Nodes.Single(n => from.Elements[n.Element].Name == "Other").Element;
+        int dst = to.Nodes.Single(n => to.Elements[n.Element].Name == "Upper").Element;
+        using var take = assets.AcquireAnimation(from.Elements.Single(e => e.Type == ModelElementType.AnimationStack).Asset);
+        var baked = AnimationRetargeter.Bake(from, to, take.Value, new Dictionary<int, int> { [src] = dst }, src, 0.25f);
+        AnimationRetargeter.Save(project, baked, "Motion.anim");
+        builder.Build();
+        assets.Reload();
+        animation.Play(assets.Catalog["Motion.anim"].Id);
+        Check(DrawRig(0, 0, 0, "retarget-rest") == start);
+        DrawRig(0.5, 0.25f, 0, "retarget-half");
+        int transferred = DrawRig(1, 0.5f, 0, "retarget");
+        Console.WriteLine($"[Import] Retarget {src} -> {dst} · {transferred} pixels");
+        Check(transferred > end && transferred < start);
         player.Dispose();
         Check(filters.All(f => f.Deformed == null) && animation.Morphs.Count == 0);
     }

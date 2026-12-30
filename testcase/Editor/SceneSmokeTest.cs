@@ -23,6 +23,12 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         Check(window.GetVisualDescendants().OfType<StudioProject>().Any(), "Project");
         var inspector = window.GetVisualDescendants().OfType<StudioInspector>().Single();
         Check(inspector.GetVisualDescendants().OfType<TextBox>().Any(), "Inspector");
+        if (studio.World.Settings.Name == "Rig transfer" && Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } output)
+        {
+            await VerifyRetarget(studio, inspector, output);
+            window.Close();
+            return;
+        }
         if (studio.World.Settings.Name == "Signal Run")
         {
             await Relay(studio, inspector);
@@ -307,6 +313,48 @@ internal sealed class SceneSmokeTest(MainWindow window, Workspace host)
         studio.Undo();
         await Refresh();
         Console.WriteLine("[Blend] 2D edit, add, preview, blend and undo");
+    }
+
+    private async Task VerifyRetarget(StudioSession studio, StudioInspector inspector, string output)
+    {
+        async Task Refresh()
+        {
+            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+            window.UpdateLayout();
+        }
+        T Find<T>(string tag) where T : Control =>
+            inspector.GetVisualDescendants().OfType<T>().Single(c => c.Tag as string == tag);
+        var assets = studio.Assets;
+        var input = assets.Catalog["Scout.fbx"].Dependencies.Select(id => assets.Catalog[id])
+            .Single(r => r.Kind == AssetKind.Animation);
+        studio.Inspect(input);
+        await Refresh();
+        Find<ComboBox>("Retarget model").SelectedIndex = 1;
+        await Refresh();
+        var pairing = Find<ComboBox>("Retarget joint");
+        int auto = pairing.SelectedIndex;
+        Check(auto > 0 && pairing.SelectedItem!.ToString()!.Contains("Upper"), "Auto map upper joint");
+        pairing.SelectedIndex = 0;
+        pairing.SelectedIndex = auto;
+        Find<ComboBox>("Retarget motion").SelectedIndex = 1;
+        Find<TextBox>("Retarget scale").Text = "0.25";
+        string relative = $"Motion/{new DirectoryInfo(output).Name}.anim";
+        Find<TextBox>("Retarget path").Text = relative;
+        await Refresh();
+        var panel = Find<StackPanel>("Retarget panel");
+        using (var image = new Avalonia.Media.Imaging.RenderTargetBitmap(new((int)panel.Bounds.Width, (int)panel.Bounds.Height)))
+        {
+            image.Render(panel);
+            using var file = new FileStream(Path.Combine(output, "Retarget.png"), FileMode.CreateNew, FileAccess.Write);
+            image.Save(file, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        }
+        Find<Button>("Bake animation").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Refresh();
+        Check(studio.Inspected?.Path == relative, "Inspect baked animation");
+        using var baked = assets.AcquireAnimation(assets.Catalog[relative].Id);
+        var translation = baked.Value.Tracks.Single(t => t.Type == TrackType.Position);
+        Check(Math.Abs(ModelAnimation.Sample(translation, 1).X - 0.5f) < 0.001f, "Retarget travel");
+        Console.WriteLine("[Retarget] Matched upper joint, changed mapping, scaled motion and saved a new animation");
     }
 
     private async Task VerifyBehavior(StudioSession studio, StudioInspector inspector)

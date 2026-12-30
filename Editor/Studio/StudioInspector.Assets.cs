@@ -152,6 +152,7 @@ internal sealed partial class StudioInspector
         {
             using var clip = Studio.Assets.AcquireAnimation(asset.Id);
             group.Children.Add(Note($"{clip.Value.Duration:F2} s  ·  {clip.Value.Tracks.Length} tracks  ·  {clip.Value.Events.Length} events"));
+            if (Studio.Project != null && !Studio.Document.Playing) Retarget(body, asset);
         }
         if (asset.Kind is AssetKind.Texture or AssetKind.Model)
         {

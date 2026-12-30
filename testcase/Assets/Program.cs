@@ -6,6 +6,16 @@ using Toy3D.Assets.Build;
 using Toy3D.Scenes;
 using static Tests;
 
+if (args is ["--retarget-project", var fixture])
+{
+    Console.WriteLine(RetargetCases.Create(fixture).Root);
+    return;
+}
+if (args is ["--retarget"])
+{
+    Measure("FK transfer, joint mapping, motion and FBX export", RetargetCases.Run);
+    return;
+}
 if (args is ["--blend"])
 {
     Measure("2D blend space geometry", BlendCases.Geometry);
@@ -44,6 +54,7 @@ if (args is ["--verify-imports", var root])
 }
 Measure("FBX and source-independent imports", ImportCases.RoundTrip);
 Measure("FBX skin and progressive morph import", Rig);
+Measure("FK transfer, joint mapping, motion and FBX export", RetargetCases.Run);
 if (args is ["--imports"]) return;
 Measure("Tagged assets and legacy readers", ArchiveCases.Format);
 Measure("Block compression and channel mapping", ArchiveCases.Textures);

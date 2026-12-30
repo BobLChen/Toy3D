@@ -7,7 +7,7 @@
 | 引擎核心、资源 | C# 模块、固定步长、反射序列化、GUID、增量导入、资源租约 | [C# 游戏脚本](Scripts/Gameplay/README.md)、第三人称相机、发布包预制体与材质实例、场景切换、[分区预制体流送](Scene/SceneStreaming.cs)、初始化失败回退、存档槽、指定版本迁移与 PC 偏好设置。还缺多用户分区协作和大规模实体调度 |
 | 图形、UI | [Vulkan 渲染](Runtime/Rendering/PLAN.md)、Shader 变体、GPU 缓冲区分配、运行时 UI、Avalonia 编辑器 | 点光、聚光、[局部光阴影](#局部光与特效)和网格粒子，Inspector 可配置和试发射。尚缺材质图、粒子节点图和渲染调试器 |
 | [PhysX 物理](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Physics.html) | 单碰撞体、刚体、接触、触发、最近射线 | 多命中、重叠、扫掠、胶囊角色、五种关节、网格碰撞、四轮车、[风吹布料与冲量破碎](Examples/Physics/README.md#布料和破碎)。对照 [UE 物理](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-in-unreal-engine)，尚缺布料自碰撞、任意网格切割和破坏层级 |
-| 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、CPU 蒙皮、渐进形态动画、双骨骼 IK、Editor 拖动、[一维混合树](Scene/AnimationPlayer.Blend.cs)、[二维混合空间](Scene/BlendSpace2D.cs)。还缺重定向和 GPU 蒙皮 |
+| 动画 | FBX 曲线、蒙皮、变形资产读取 | FBX 变换和 .anim 播放、事件、过渡、CPU 蒙皮、渐进形态动画、双骨骼 IK、Editor 拖动、[一维混合树](Scene/AnimationPlayer.Blend.cs)、[二维混合空间](Scene/BlendSpace2D.cs)、[骨骼动画重定向](Tools/AssetBuilder/AnimationRetargeter.cs)。还缺 GPU 蒙皮和自动足底锁定 |
 | [音频](https://dev.epicgames.com/documentation/en-us/unreal-engine/audio-in-unreal-engine) | FBX 媒体元数据 | WAV、48 kHz 立体声、四总线、声像、衰减、变调、Windows 输出、分块播放、混响、物理遮挡、可选 Opus 压缩、异步流式解码、设备选择和重连。缺多声道环绕输出和独立的音频混音线程 |
 | [输入](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.14/manual/Actions.html) | 样例硬编码按键 | 四套本地动作映射、独立手柄轴与按键、重绑定、Game 视图键鼠。缺手柄实机回归和分屏视口 |
 | [AI](https://dev.epicgames.com/documentation/en-us/unreal-engine/artificial-intelligence-in-unreal-engine) | 无通用导航 | PhysX 多层网格 A*、局部避让、视野、听觉、巡逻、追踪、C# 行为树、可视化编排、逐节点执行状态、[共享黑板](Scene/Blackboard.cs)和路径调试。缺多边形导航网格 |
@@ -107,6 +107,20 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 
 ## 角色动画
 
+### 把 FBX 动作转到另一副骨架
+
+导入两个 FBX，在 Project 选中源 FBX 下的动画，在 Inspector 的 **Retarget animation** 选择目标 FBX。工具按节点名忽略命名空间和大小写匹配，重名留空。依次选择 Source joint 和 Target joint 可手动调整，Skip 跳过。选择 In place 时只转旋转。需要保留行走位移时，在 Motion joint 指定一根带位移轨道的骨骼，用 Motion scale 调整距离。
+
+**Bake animation** 在 Assets 下写入新的 `.anim`，不会覆盖已有文件。在目标模型根节点的 Animation Player 选择这个片段即可播放、过渡或混合。命令行可批量处理已同名匹配的骨架。参数依次为工程目录、源 FBX、动作名、目标 FBX、输出路径、可选位移骨骼和倍率。文件路径相对于 Assets。
+
+```powershell
+dotnet run --project Tools/AssetBuilder -c Release -- --retarget Game Scout.fbx Move Guard.fbx Animations/Step.anim Upper 0.25
+```
+
+[转换器](Tools/AssetBuilder/AnimationRetargeter.cs) 以导入的初始姿势为参照，在父骨骼坐标系间转换相对旋转。保留目标骨长、关键帧时间、插值标记和事件。映射的节点应满足相同的祖先关系，可含额外静止辅助节点。缩放曲线和表情属性留给目标模型，脚底接触需要另配 IK。输出只引用目标的元素编号，修改骨骼结构后应重新生成。[算法测试](testcase/Assets/RetargetCases.cs) 与 [GPU 蒙皮回读](testcase/Rendering/Program.cs) 分别检查姿势和顶点。
+
+### 动画混合
+
 在单片段 Animation Player 上点击 **Create 2D blend tree**，给每个点选择动画。可以拖动点或输入 X 和 Y，Add point 在现有三角形内增加一点。Driver 和 Driver Y 可分别选参数、手柄或键盘轴、地面速度、角色本地横向或前向速度。Play 时在 Animation preview 的图中拖动采样位置，下面显示片段名和权重，Use animation drivers 恢复自动控制。脚本可用 SetPoint 更新参数，OverridePoint 临时覆盖自动驱动。
 
 ![二维混合图中的采样位置](Editor/Studio/Blend.png)
@@ -142,6 +156,7 @@ dotnet build Toy3D.slnx -c Release
 dotnet run --project testcase/Assets -c Release
 dotnet run --project testcase/Assets -c Release -- --realtime-audio
 dotnet run --project testcase/Assets -c Release -- --blend
+dotnet run --project testcase/Assets -c Release -- --retarget
 dotnet run --project testcase/Scene -c Release
 dotnet run --project testcase/Physics -c Release
 dotnet run --project testcase/Rendering -c Debug -- --imports
