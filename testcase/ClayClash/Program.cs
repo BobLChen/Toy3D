@@ -140,6 +140,17 @@ static void Gel()
         high = Math.Max(high, game.A.Stretch);
     }
     Check(high - low > .22f && high < 1 && low < .66f);
+    var walker = Duet(4);
+    float left = 0, right = 0;
+    for (int tick = 0; tick < 69; tick++)
+    {
+        Run(walker, 1, new(Vector2.UnitX));
+        left = Math.Min(left, walker.A.Stride);
+        right = Math.Max(right, walker.A.Stride);
+    }
+    Check(left < -.55f && right > .55f);
+    Run(walker, 120);
+    Check(Math.Abs(walker.A.Stride) < .01f);
     Vector2 anchor = game.A.Position;
     Run(game, 10, new(Vector2.UnitX, Dash: true));
     float stretch = game.A.Trail.Length();
@@ -171,7 +182,7 @@ static void Gel()
         if (b.Height == 0 && released) landed = true;
         if (landed)
         {
-            Check(b.Height == 0);
+            Check(b.Height == 0 && b.Top - b.Shoulders > .60f);
             flat = Math.Min(flat, b.Stretch);
         }
     }

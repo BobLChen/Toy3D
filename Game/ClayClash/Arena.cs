@@ -318,7 +318,7 @@ internal sealed class Arena
     internal void Pop(Cue cue, Fighter f, float power = 0)
     {
         Sound?.Invoke(cue);
-        float y = cue is Cue.Land or Cue.Dash ? .07f : f.Height + f.Stretch * .89f;
+        float y = cue is Cue.Land or Cue.Dash ? .07f : f.Height + f.Shoulders;
         Effects.Add(new(cue, new(f.Position.X, y, f.Position.Y), f.Index, Clock, power));
         if (cue is Cue.Slam or Cue.Smack or Cue.Parry)
         {

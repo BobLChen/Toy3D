@@ -60,6 +60,10 @@ internal static class Pictures
         var menu = Draw("Menu");
         Check(menu.Count(p => p.X > .52f && p.Z < .2f && p.Y < .21f) > 18000);
         Check(menu.Count(p => p.Z > .61f && p.X < .19f) > 18000);
+        // Both menu fighters must read as people. Sample broad areas at
+        // face, arm, torso and shin height, including a gap between the legs.
+        CheckSilhouette(menu, w, 442, true);
+        CheckSilhouette(menu, w, 992, false);
         hud.Click(new(81, 51));
         Check(hud.Help && Changed(menu, Draw("Help")) > 100000);
         hud.Press(Key.Escape);
@@ -93,10 +97,10 @@ internal static class Pictures
         Draw("Slam");
         Steps(24);
         float flat = game.B.Stretch;
-        var puddle = Draw("Flatten");
+        var grounded = Draw("Flatten");
         Steps(68);
         Check(flat < .45f && game.B.Stretch > flat + .17f);
-        Check(Changed(puddle, Draw("Rise")) > 18000);
+        Check(Changed(grounded, Draw("Rise")) > 18000);
         hud.Press(Key.Escape);
         Draw("Paused");
         hud.Press(Key.Q);
@@ -119,5 +123,27 @@ internal static class Pictures
         Check(Math.Abs(game.Bond) > 0);
         Draw("Pull");
         Console.WriteLine($"[ClayClash] {device.DeviceName}, {device.Statistics.DrawCalls} draws, GPU {device.Statistics.GpuMilliseconds:F2} ms");
+    }
+
+    private static void CheckSilhouette(Vector4[] pixels, int width, int center, bool red)
+    {
+        // Coordinates refer to the 1440 x 810 opening pose above. Ignore
+        // narrow highlights, antialiasing and the dark shadows on the mat.
+        float Coverage(int offset, int y)
+        {
+            int n = 0;
+            for (int v = y - 8; v < y + 8; v++)
+            for (int u = center + offset - 12; u < center + offset + 12; u++)
+            {
+                var p = pixels[v * width + u];
+                if (red ? p.X > .28f && p.X > 2.4f * p.Y && p.X > 2 * p.Z
+                    : p.Z > .35f && p.Z > 2.3f * p.X && p.Y > .134f && p.Y > 1.7f * p.X) n++;
+            }
+            return n / (24f * 16);
+        }
+        Check(Coverage(0, 268) > .38f && Coverage(0, 420) > .55f);
+        Check(Coverage(-127, 420) > .32f && Coverage(127, 420) > .32f);
+        Check(Coverage(-64, 522) > .45f && Coverage(64, 522) > .45f);
+        Check(Coverage(0, 522) < .12f);
     }
 }

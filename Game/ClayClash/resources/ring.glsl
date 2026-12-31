@@ -60,15 +60,23 @@ vec3 grandstand(vec3 ray)
     }
     return mix(c,vec3(.58,.61,.952),.22);
 }
-float shadow(vec2 uv,vec4 pos,vec4 bend,vec4 contact)
+float groundContact(vec2 uv,vec3 at,float height)
 {
-    vec2 p=uv-pos.xz;
-    float h=max(0.,pos.y);
-    vec2 v=p-.16*bend.xy+sun.xz*(.83+h);
-    vec2 tail=p-contact.xy;
-    float w=pow(bend.z,.71);
-    return (.46*exp(-dot(p,p)*2.19*w)/(1.+h*6.)+.18*exp(-dot(v,v)*1.47*w)/(1.+h*.38)
-        +.24*exp(-dot(tail,tail)*6.8)*contact.z)*smoothstep(-.6,0.,pos.y);
+    vec2 d=uv-at.xz;
+    float z=max(0.,at.y-height);
+    return exp(-dot(d,d)*18./(1.+z*4.))/(1.+z*14.);
+}
+float shadow(vec2 uv,Pose f)
+{
+    vec3 core=onStage(f,f.pelvis);
+    if(core.y<-.5) return 0.;
+    vec2 v=uv-core.xz+sun.xz*(.47+core.y);
+    vec2 p=uv-core.xz;
+    float broad=.176*exp(-dot(p,p)*2.42)+.19*exp(-dot(v,v)*1.5);
+    float body=smoothstep(-.5,.1,core.y)*broad/(1.+max(0.,core.y-.77));
+    float soles=groundContact(uv,onStage(f,f.leftLeg.toe),.13)+groundContact(uv,onStage(f,f.rightLeg.toe),.13);
+    float hands=groundContact(uv,onStage(f,f.left.hand),.19)+groundContact(uv,onStage(f,f.right.hand),.19);
+    return body+(.52*soles+.34*hands)*smoothstep(-.5,0.,f.offset.y);
 }
 vec3 matColor(vec2 p,float r)
 {
@@ -101,7 +109,7 @@ vec3 matColor(vec2 p,float r)
     c*=1.-.13*exp(-abs(edge)*5.);
     c+=.12*exp(-abs(edge-.05)*47.);
     if(radius<4.34) c=mix(c,lemon,.48*(1.+sin(stage.x*11.))*aa(edge-.25,w));
-    c*=1.-min(.82,shadow(p,r0,r1,r3)+shadow(p,u0,u1,u3));
+    c*=1.-min(.82,shadow(p,red)+shadow(p,blue));
     float grainMask=texelFetch(grain,ivec2(floor(91.*p))&127,0).y;
     return c+vec3(.026*(grainMask-.5))+.055*(1.-r/radius);
 }

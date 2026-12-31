@@ -5,25 +5,37 @@ namespace ClayClash;
 internal readonly record struct Pad(Vector2 Move, bool Punch = false, bool Grab = false, bool Block = false, bool Dash = false);
 internal enum Move { Idle, WindUp, Strike, Reach, Throw, Held, Dash, Stunned }
 
-// The centre moves under player control. The top, crown and contact patch
-// follow it with different inertia, even when the player reverses direction.
+// The torso, head and planted foot have different inertia. Stretch drives
+// joint flexion so a landing folds the knees instead of erasing the legs.
 internal sealed class Fighter(int index)
 {
     public readonly int Index = index;
     public Vector2 Position, Velocity, Face, Lean, Look;
-    public float Height, Lift, Stretch, Crown, Guard, Brace, Hurt;
+    public float Height, Lift, Stretch, HeadTilt, Guard, Brace, Hurt;
     internal Vector2 Trail { get; private set; }
     internal float Tack { get; private set; }
     private Vector2 _previousCenter, _trailVelocity;
     private float _slump, _peeling;
-    internal float Top => Stretch * 1.85f;
+    private float _stridePhase, _pace;
+    internal float Stride => _pace * MathF.Sin(_stridePhase);
+    // Same joint heights as pose() in clay.glsl, used by markers and hit sparks.
+    private float Rise
+    {
+        get
+        {
+            float x = Math.Clamp((Stretch - .31f) / .49f, 0, 1);
+            return x * x * (3 - 2 * x);
+        }
+    }
+    internal float Shoulders => .443f + .942f * Rise + .355f * (Stretch - .76f);
+    internal float Top => Shoulders + .699f + .42f * Rise + .116f * (Stretch - .76f);
     public float Time, Lock, Power, Cooldown, GuardAge, GuardLock, Stamina;
     public int Health, Wins;
     public Move Action;
     public bool Right, Connected, Fallen;
     private Vector2 _leanSpeed;
     internal float Grip, Wind, Dodge;
-    private float _stretchSpeed, _crownSpeed, _gripSpeed;
+    private float _stretchSpeed, _tiltSpeed, _gripSpeed;
     internal Pad Previous;
     internal float Charge => Action == Move.WindUp ? Math.Min(1, Time / .64f) : 0;
     internal bool Dodging => Action == Move.Dash && Time < .145f;
@@ -38,15 +50,16 @@ internal sealed class Fighter(int index)
 
     internal void Reset(bool showcase)
     {
-        Position = new((Index * 2 - 1) * (showcase ? 1.66f : 1.96f), 0);
-        Face = showcase ? Vector2.Normalize(new((1 - Index * 2) * .62f, 1)) : new(1 - Index * 2, 0);
+        Position = new((Index * 2 - 1) * (showcase ? 1.6f : 1.96f), 0);
+        Face = showcase ? Vector2.Normalize(new((1 - Index * 2) * .425f, 1)) : new(1 - Index * 2, 0);
         Look = Face;
         Grip = Wind = Dodge = _gripSpeed = 0;
         Velocity = Lean = _leanSpeed = Vector2.Zero;
-        Height = Lift = _stretchSpeed = _crownSpeed = Guard = GuardAge = GuardLock = Brace = Crown = Hurt = Cooldown = 0;
+        Height = Lift = _stretchSpeed = _tiltSpeed = Guard = GuardAge = GuardLock = Brace = HeadTilt = Hurt = Cooldown = 0;
         _previousCenter = Position;
         Trail = _trailVelocity = Vector2.Zero;
-        _peeling = _slump = 0;
+        _peeling = _slump = _pace = 0;
+        _stridePhase = Index * MathF.PI;
         Stretch = .81f - .08f * Index;
         Tack = Stamina = 1;
         Health = 100;
@@ -71,7 +84,7 @@ internal sealed class Fighter(int index)
     {
         _leanSpeed += direction;
         _stretchSpeed -= squash * .84f;
-        _crownSpeed += squash * .68f - direction.X * .73f;
+        _tiltSpeed += squash * .68f - direction.X * .73f;
         if (squash > 5) _slump = Math.Min(1, _slump + squash * .069f);
     }
 
@@ -220,6 +233,9 @@ internal sealed class Fighter(int index)
         Grip = Math.Clamp(Grip + _gripSpeed * dt, -1, 1);
         Adhesion();
         float motion = Math.Min(1, Velocity.Length() / 4.4f);
+        bool walk = Height == 0 && !Fallen && Action is Move.Idle or Move.WindUp or Move.Reach;
+        _pace += ((walk ? motion : 0) - _pace) * 17 * dt;
+        _stridePhase = (_stridePhase + Velocity.Length() * 4.35f * dt) % MathF.Tau;
         float cycle = time * (Index == 0 ? 3.04f : 2.68f) + Index * 2.7f;
         float effort = .5f + .5f * MathF.Sin(cycle + .47f * MathF.Sin(cycle * .7f));
         float sway = MathF.Sin(cycle * 1.73f + Index);
@@ -235,7 +251,8 @@ internal sealed class Fighter(int index)
         // weight spreads over the mat before the next effort can lift it.
         float support = Math.Min(1, Lean.Length() * 1.4f + .45f * Trail.Length());
         float rest = .635f + .31f * effort - .16f * support - .047f * motion;
-        if (showcase) rest += .025f;
+        if (showcase) rest = .664f + .224f * effort - .05f * support;
+        else rest = Math.Max(.552f, rest);
         rest += .105f * Punch - Charge * .21f - Guard * .093f - .32f * _slump;
         if (Action == Move.Dash) rest -= .17f;
         if (Action == Move.Throw) rest = .84f + .23f * Math.Max(0, Grip);
@@ -247,7 +264,7 @@ internal sealed class Fighter(int index)
         float stiffness = rest < Stretch ? 205 : 134;
         _stretchSpeed += ((rest - Stretch) * stiffness - 12.4f * _stretchSpeed) * dt;
         Stretch = Math.Clamp(Stretch + _stretchSpeed * dt, .305f, 1.24f);
-        _crownSpeed += ((.42f * sway - Vector2.Dot(_leanSpeed, across) * .27f - Crown) * 86 - 6 * _crownSpeed) * dt;
-        Crown = Math.Clamp(Crown + _crownSpeed * dt, -.95f, .95f);
+        _tiltSpeed += ((.42f * sway - Vector2.Dot(_leanSpeed, across) * .27f - HeadTilt) * 86 - 6 * _tiltSpeed) * dt;
+        HeadTilt = Math.Clamp(HeadTilt + _tiltSpeed * dt, -.95f, .95f);
     }
 }

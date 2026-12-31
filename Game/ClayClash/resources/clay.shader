@@ -85,16 +85,19 @@ Shader "ClayClash/Arena"
                 return length(p-a-ba*sat(dot(p-a,ba)/dot(ba,ba)));
             }
 
+            #include "joints.glsl"
             #include "ring.glsl"
             #include "clay.glsl"
 
             void main()
             {
+                red=pose(0.,r0,r1,r2,r3,power.x,power.z);
+                blue=pose(1.,u0,u1,u2,u3,power.y,power.w);
                 vec3 rd=normalize(direction);
                 float far=80.;
                 vec3 c=arena(rd,far);
-                fighter(rd,far,c,r0,r1,r2,r3,0,power.x,power.z);
-                fighter(rd,far,c,u0,u1,u2,u3,1,power.y,power.w);
+                fighter(rd,far,c,red,power.x);
+                fighter(rd,far,c,blue,power.y);
                 sticky(rd,far,c);
                 float dust=texelFetch(grain,ivec2(gl_FragCoord.xy)&127,0).r-.5;
                 c*=1.02-.061*dot(screen,screen);

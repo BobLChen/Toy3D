@@ -27,14 +27,14 @@ internal sealed class StageView(AssetManager assets) : IDisposable
         Vector2 center = (a.Position + b.Position) * .5f;
         float separation = Vector2.Distance(a.Position, b.Position);
         float ratio = Math.Max(1, 1.55f / aspect);
-        float distance = menu ? 7.18f : Math.Clamp(9.02f + separation * .54f, 9.2f, 14.3f);
-        float angle = menu ? .218f : .427f;
+        float distance = menu ? 7.69f : Math.Clamp(9.75f + separation * .55f, 10, 14.6f);
+        float angle = menu ? .149f : .398f;
         // Follow the lift during a throw and back up when one fighter moves into the foreground.
         float lift = Math.Max(0, Math.Max(a.Height, b.Height));
         float depth = Math.Abs(a.Position.Y - b.Position.Y);
         if (!menu) distance += .61f * lift + .24f * depth;
-        var focus = menu ? new Vector3(0, .71f, 0) :
-            new Vector3(center.X * .68f, .92f + .54f * lift + .05f * depth, center.Y * .84f);
+        var focus = menu ? new Vector3(0, 1.075f, 0) :
+            new Vector3(center.X * .68f, 1.29f + .61f * lift + .05f * depth, center.Y * .84f);
         focus += arena.Shake * new Vector3(MathF.Sin(t * 114), MathF.Cos(t * 131), .1f);
         var eye = focus + new Vector3(0, MathF.Sin(angle), MathF.Cos(angle)) * (distance * ratio);
         var camera = new CameraView(Matrix4x4.CreateWorld(eye, Vector3.Normalize(focus - eye), Vector3.UnitY),
@@ -59,8 +59,8 @@ internal sealed class StageView(AssetManager assets) : IDisposable
             float punch = Math.Min(reach, f.Punch * (1.02f + f.Power * 1.07f));
             return new(
                 f.Position.X, f.Height, f.Position.Y, spin,
-                f.Lean.X, f.Lean.Y, f.Stretch, f.Crown,
-                f.Right ? punch : -punch, f.Guard, f.Reach, f.Dodge,
+                f.Lean.X, f.Lean.Y, f.Stretch, f.HeadTilt,
+                f.Right ? punch : -punch, f.Guard, f.Reach, f.Stride,
                 f.Trail.X, f.Trail.Y, f.Tack, f.Hurt);
         }
     }

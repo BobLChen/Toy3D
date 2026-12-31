@@ -6,8 +6,8 @@ Toy3D 是一款基于 C#、.NET 11 CoreCLR、Silk.NET 2.23.0 和 Vulkan 1.4 的�
 
 | [星屿 · Starfall](Game/Starfall/README.md) | [烟雨西湖 · WestLake](Game/WestLake/README.md) | [软团擂台 · Clay Clash](Game/ClayClash/README.md) |
 | --- | --- | --- |
-| [![星屿的星石合并与星能换位](Game/Starfall/Starfall.png)](Game/Starfall/README.md) | [![烟雨西湖的断桥、白堤和湖面倒影](Game/WestLake/WestLake-RT.png)](Game/WestLake/README.md) | [![摊在擂台上的红蓝软泥](Game/ClayClash/Menu.png)](Game/ClayClash/README.md) |
-| 在 4 × 4 棋盘上合并星石，攒满星能后可交换两格。支持无尽模式和[局域网双人对战](Game/Starfall/README.md#双人局域网对战)。 | 探索杭州西湖断桥与白堤，在方块世界中建造，切换时辰和天气。支持延迟渲染与硬件光追。 | 两团软泥黏在一起，分开会拉丝。蓄力出拳或贴身抓摔，把对手甩出擂台。支持同机双人和三档难度的人机对战。 |
+| [![星屿的星石合并与星能换位](Game/Starfall/Starfall.png)](Game/Starfall/README.md) | [![烟雨西湖的断桥、白堤和湖面倒影](Game/WestLake/WestLake-RT.png)](Game/WestLake/README.md) | [![准备角斗的红蓝橡皮人](Game/ClayClash/Menu.png)](Game/ClayClash/README.md) |
+| 在 4 × 4 棋盘上合并星石，攒满星能后可交换两格。支持无尽模式和[局域网双人对战](Game/Starfall/README.md#双人局域网对战)。 | 探索杭州西湖断桥与白堤，在方块世界中建造，切换时辰和天气。支持延迟渲染与硬件光追。 | 操控黏乎乎的橡皮人，蓄力出拳或贴身抓摔，把对手甩出擂台。支持同机双人和三档难度的人机对战。 |
 | 方向键或拖动移动，**空格** 换位，**L** 打开联机大厅。 | **B** 上桥，**M** 打开地图，**F2** 调画质，**F3** 查渲染结果，**F4** 切换经典版。 | **1** 单人，**2** 双人，**Tab** 选难度，**空格** 观看演示，**F1** 查操作。 |
 | [游戏工程](Game/Starfall/Starfall.csproj) · [对战画面](Game/Starfall/Duel.png) · [测试](testcase/Starfall) | [游戏工程](Game/WestLake/WestLake.csproj) · [地图生成工具](Game/WestLake/Tools) · [测试](testcase/WestLake) | [游戏工程](Game/ClayClash/ClayClash.csproj) · [实机动图](Game/ClayClash/Duel.gif) · [测试](testcase/ClayClash) |
 
