@@ -1,8 +1,10 @@
 # Toy3D 测试用例
 
+[软团擂台](../Game/ClayClash/README.md) 用 `dotnet run --project testcase/ClayClash -c Release` 验证[同机双人输入、弹性形变、拳摔判定、回合胜负、三档 NPC 和声音混合](ClayClash/Program.cs)。追加 `-- --gpu` 检查[菜单、击退回弹、抓摔、单人挑战和结算画面](ClayClash/Pictures.cs)。
+
 [星屿](../Game/Starfall/README.md) 的[规则测试](Starfall/Program.cs)用 `dotnet run --project testcase/Starfall -c Release` 测试四向合并、星能换位、输入、撤销、存档和音效数据。[无尽模式](Starfall/EndlessCases.cs) 覆盖百万次幂合并和存档迁移。[对战](Starfall/DuelCases.cs) 测试房间配对、双向输入和计分，[音频](Starfall/SoundCases.cs) 测试循环配乐和合并音效。追加 `-- --gpu` 读回数字、闪电和宽窄窗口的对手棋盘。单独追加 `-- --room-test` 验证[房间流程](Starfall/RoomCases.cs)，覆盖申请、拒绝、重新等待、满员和手动加入，并启动两个进程验证自动发现、房主开赛和进度同步。
 
-[烟雨西湖](../Game/WestLake/README.md) 用 `dotnet run --project testcase/WestLake -c Release` 验证[地图、游览、建造与存档](WestLake/Program.cs)。追加 `-- --gpu` 检查[延迟渲染和经典版切换](WestLake/RenderingCases.cs)，或用 `-- --quality` 运行[画质回归](WestLake/QualityCases.cs)。两个游戏的 GPU 测试共用[离屏渲染和读回工具](RenderSupport/RenderTestTarget.cs)。
+[烟雨西湖](../Game/WestLake/README.md) 用 `dotnet run --project testcase/WestLake -c Release` 验证[地图、游览、建造与存档](WestLake/Program.cs)。追加 `-- --gpu` 检查[延迟渲染和经典版切换](WestLake/RenderingCases.cs)，或用 `-- --quality` 运行[画质回归](WestLake/QualityCases.cs)。三款游戏的 GPU 测试共用[离屏渲染和读回工具](RenderSupport/RenderTestTarget.cs)。
 
 [BufferMemory](BufferMemory/BufferMemory.csproj) 集中测试 TLSF、First Fit、Linear 和 Buddy，包含原来的 Buffer 回归测试。[本机实测报告](BufferMemory/RESULTS.md) 包含分配、释放、内存占用和 GPU 读回结果。
 

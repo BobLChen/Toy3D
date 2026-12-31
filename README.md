@@ -1,17 +1,17 @@
 # Toy3D
 
-Toy3D 是一款基于 C#、.NET 11 CoreCLR、Silk.NET 2.23.0 和 Vulkan 1.4 的游戏引擎。独立 Player、Avalonia Editor 和下方两款游戏共用 [Toy3D.Runtime](Runtime/Toy3D.Runtime.csproj) 渲染器。学习 Vulkan 基础可以从[单文件三角形](Examples/Triangle/Triangle.cs)开始。
+Toy3D 是一款基于 C#、.NET 11 CoreCLR、Silk.NET 2.23.0 和 Vulkan 1.4 的游戏引擎。独立 Player、Avalonia Editor 和下方三款游戏共用 [Toy3D.Runtime](Runtime/Toy3D.Runtime.csproj) 渲染器。学习 Vulkan 基础可以从[单文件三角形](Examples/Triangle/Triangle.cs)开始。
 
 ## 使用 Toy3D 开发的游戏
 
-| [星屿 · Starfall](Game/Starfall/README.md) | [烟雨西湖 · WestLake](Game/WestLake/README.md) |
-| --- | --- |
-| [![星屿的星石合并与星能换位](Game/Starfall/Starfall.png)](Game/Starfall/README.md) | [![烟雨西湖的断桥、白堤和湖面倒影](Game/WestLake/WestLake-RT.png)](Game/WestLake/README.md) |
-| 在 4 × 4 棋盘上合并星石，攒满星能后可交换两格。支持无尽模式和[局域网双人对战](Game/Starfall/README.md#双人局域网对战)。 | 探索杭州西湖断桥与白堤，在方块世界中建造，切换时辰和天气。支持延迟渲染与硬件光追。 |
-| 方向键或拖动移动，**空格** 换位，**L** 打开联机大厅。 | **B** 上桥，**M** 打开地图，**F2** 调画质，**F3** 查渲染结果，**F4** 切换经典版。 |
-| [游戏工程](Game/Starfall/Starfall.csproj) · [对战画面](Game/Starfall/Duel.png) · [测试](testcase/Starfall) | [游戏工程](Game/WestLake/WestLake.csproj) · [地图生成工具](Game/WestLake/Tools) · [测试](testcase/WestLake) |
+| [星屿 · Starfall](Game/Starfall/README.md) | [烟雨西湖 · WestLake](Game/WestLake/README.md) | [软团擂台 · Clay Clash](Game/ClayClash/README.md) |
+| --- | --- | --- |
+| [![星屿的星石合并与星能换位](Game/Starfall/Starfall.png)](Game/Starfall/README.md) | [![烟雨西湖的断桥、白堤和湖面倒影](Game/WestLake/WestLake-RT.png)](Game/WestLake/README.md) | [![举起拳套准备对战的红团和蓝团](Game/ClayClash/Menu.png)](Game/ClayClash/README.md) |
+| 在 4 × 4 棋盘上合并星石，攒满星能后可交换两格。支持无尽模式和[局域网双人对战](Game/Starfall/README.md#双人局域网对战)。 | 探索杭州西湖断桥与白堤，在方块世界中建造，切换时辰和天气。支持延迟渲染与硬件光追。 | 操控橡皮软团蓄力出拳、格挡和抓摔，把对手弹出擂台。支持同机双人和三档难度的人机对战。 |
+| 方向键或拖动移动，**空格** 换位，**L** 打开联机大厅。 | **B** 上桥，**M** 打开地图，**F2** 调画质，**F3** 查渲染结果，**F4** 切换经典版。 | **1** 单人，**2** 双人，**Tab** 选难度，**空格** 观看演示，**F1** 查操作。 |
+| [游戏工程](Game/Starfall/Starfall.csproj) · [对战画面](Game/Starfall/Duel.png) · [测试](testcase/Starfall) | [游戏工程](Game/WestLake/WestLake.csproj) · [地图生成工具](Game/WestLake/Tools) · [测试](testcase/WestLake) | [游戏工程](Game/ClayClash/ClayClash.csproj) · [实机动图](Game/ClayClash/Duel.gif) · [测试](testcase/ClayClash) |
 
-[Game](Game) 下的两个工程都引用 [Toy3D.Runtime](Runtime/Toy3D.Runtime.csproj) 和 [Toy3D.UI](UI/Toy3D.UI.csproj)。每款游戏都有自己的入口、资源和存档，可以单独构建、运行和发布。
+[Game](Game) 下的三个工程都引用 [Toy3D.Runtime](Runtime/Toy3D.Runtime.csproj) 和 [Toy3D.UI](UI/Toy3D.UI.csproj)。每款游戏都有自己的入口和资源，可以单独构建、运行和发布。
 
 ### 从源码启动
 
@@ -22,9 +22,10 @@ Toy3D 是一款基于 C#、.NET 11 CoreCLR、Silk.NET 2.23.0 和 Vulkan 1.4 的�
 ```powershell
 dotnet run --project Game/Starfall -c Release
 dotnet run --project Game/WestLake -c Release
+dotnet run --project Game/ClayClash -c Release
 ```
 
-在 Visual Studio 2026 中打开 [Toy3D.slnx](Toy3D.slnx)，展开 **Game**，将 **Starfall** 或 **WestLake** 设为启动项目，按 **F5**。也可以单独打开对应的 `.csproj`。
+在 Visual Studio 2026 中打开 [Toy3D.slnx](Toy3D.slnx)，展开 **Game**，将 **Starfall**、**WestLake** 或 **ClayClash** 设为启动项目，按 **F5**。也可以单独打开对应的 `.csproj`。
 
 ## 启动 Player 和 Editor
 

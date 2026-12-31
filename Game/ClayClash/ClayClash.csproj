@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <OutputType Condition="'$(Toy3DShipping)' == 'true'">WinExe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <SilkVersion>2.23.0</SilkVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../UI/Toy3D.UI.csproj" />
+    <ProjectReference Include="../../Runtime/Toy3D.Runtime.csproj" />
+    <PackageReference Include="Silk.NET.Input" Version="$(SilkVersion)" />
+    <PackageReference Include="Silk.NET.Windowing" Version="$(SilkVersion)" />
+    <EmbeddedResource Include="Audio/*.t3a" />
+    <None Include="../../LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" />
+    <InternalsVisibleTo Include="Toy3D.ClayClash.Tests" />
+  </ItemGroup>
+  <Import Project="../../Shaders/Toy3D.Shaders.targets" />
+  <Target Name="ExcludeOptionalUpscaler" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="'%(ResolvedFileToPublish.Filename)' == 'nvngx_dlss' Or '%(ResolvedFileToPublish.Filename)' == 'Toy3DNGX'" />
+    </ItemGroup>
+  </Target>
+</Project>
