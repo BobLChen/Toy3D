@@ -17,19 +17,34 @@ float fuse(float a,float b,float k)
     return min(a,b)-.25*h*h/k;
 }
 
+// A loaded segment necks down in the middle. Keep its joint ends round
+// and let the stretched material bow slightly between the two masses.
+float rubber(vec3 p,vec3 a,vec3 b,float r)
+{
+    vec3 d=b-a;
+    float d2=dot(d,d);
+    float u=sat(dot(p-a,d)/max(.0001,d2));
+    float bend=4.*u*(1.-u)*smoothstep(.19,.93,d2);
+    vec3 local=p-(a+d*u);
+    local.y+=.058*bend;
+    return length(local)-r*(1.04-.31*bend);
+}
+
 float armSkin(vec3 p,Arm a)
 {
-    float d=capsule(p,a.shoulder,a.elbow,a.radius*1.076);
-    d=fuse(d,capsule(p,a.elbow,a.wrist,a.radius*.92),.056);
-    d=fuse(d,egg(p-a.hand,vec3(.94,1.07,1.)*a.fist),.065);
+    float d=rubber(p,a.shoulder,a.elbow,a.radius.x);
+    d=fuse(d,rubber(p,a.elbow,a.wrist,a.radius.y),.056);
+    float pressed=1.-smoothstep(.15,.33,a.hand.y);
+    vec3 palm=mix(vec3(.94,1.07,1.),vec3(1.12,.76,1.18),pressed);
+    d=fuse(d,egg(p-a.hand,palm*a.fist),.074);
     d=fuse(d,length(p-a.thumb)-a.fist*.454,.039);
     return d;
 }
 float legSkin(vec3 p,Leg leg)
 {
-    float d=capsule(p,leg.hip,leg.knee,.158);
-    d=fuse(d,capsule(p,leg.knee,leg.heel,.129),.062);
-    d=fuse(d,egg(p-leg.toe,vec3(.194,.134,.275)),.067);
+    float d=rubber(p,leg.hip,leg.knee,leg.radius.x);
+    d=fuse(d,rubber(p,leg.knee,leg.heel,leg.radius.y),.062);
+    d=fuse(d,egg(p-leg.toe,vec3(.194,.134,.275)*mix(vec3(1.),vec3(1.16,.8,1.15),smoothstep(.14,.156,leg.radius.y))),.067);
     return d;
 }
 float shorts(vec3 p,Pose f)
@@ -49,10 +64,12 @@ float clay(vec3 p,Pose f)
     head=fuse(head,egg(hp-vec3(0,-.057,f.radii.z-.012),vec3(.066,.059,.067)),.033);
 
     vec3 waist=mix(f.pelvis,f.shoulders,.41);
-    float body=capsule(p,f.pelvis,waist,.235);
-    body=fuse(body,capsule(p,waist,f.shoulders,.253),.059);
+    float body=capsule(p,f.pelvis,waist,.235*f.waist);
+    body=fuse(body,capsule(p,waist,f.shoulders,.253*f.waist),.059);
     body=fuse(body,egg(p-f.shoulders+vec3(0,.055,0),vec3(.381,.231,.261)),.07);
-    body=fuse(body,capsule(p,f.shoulders,f.center,.153),.081);
+    body=fuse(body,capsule(p,f.left.shoulder,f.shoulders,.145),.066);
+    body=fuse(body,capsule(p,f.right.shoulder,f.shoulders,.145),.066);
+    body=fuse(body,capsule(p,f.shoulders,f.center,.153*girth(f.shoulders,f.center,.586)),.081);
     body=fuse(body,head,.066);
     body=fuse(body,armSkin(p,f.left),.079);
     body=fuse(body,armSkin(p,f.right),.079);
@@ -69,7 +86,7 @@ vec3 face(vec3 col,vec3 p,Pose f)
     float tired=1.-smoothstep(.33,.66,f.height);
     float hurt=max(smoothstep(.05,.48,f.hurt),tired*.92);
     float blink=1.-smoothstep(.025,.093,abs(mod(stage.x+1.64*f.team+.38,3.41)-.20));
-    float smile=max(f.cheer,stage.z);
+    float smile=max(f.cheer,mode()==3u?1.:0.);
     vec2 m=vec2(abs(uv.x),uv.y);
     vec2 e=m-vec2(.365,.009);
     float eyeDot=length(e/vec2(.098,.174-.034*tired-.119*blink))-1.;
@@ -94,7 +111,8 @@ vec3 face(vec3 col,vec3 p,Pose f)
 float wrapDistance(vec3 p,Arm arm)
 {
     vec3 local=p-arm.wrist;
-    vec3 axis=normalize(arm.hand-arm.elbow);
+    vec3 axis=arm.hand-arm.elbow;
+    axis/=max(.001,length(axis));
     return max(abs(dot(local,axis)+.052)-.041,length(local)-.161);
 }
 vec3 sportswear(vec3 p,Pose f,vec3 lit,float light,float occ)
@@ -213,13 +231,15 @@ void fighter(vec3 rd,inout float far,inout vec3 pixel,Pose f,float charge)
     vec3 origin=transpose(f.turn)*(eye.xyz-f.offset);
     vec3 ray=transpose(f.turn)*rd;
     // Bound the extremes of each articulated limb, including the trailing foot.
-    vec3 top=f.center+f.radii+vec3(.16);
-    vec3 low=min(f.center-f.radii-vec3(.16),vec3(-.72,-.18,-.84));
-    vec3 high=max(top,vec3(.72,1.84,.74));
+    vec3 low=f.center-f.radii-.19, high=f.center+f.radii+.19;
     vec3 a=min(min(f.left.hand,f.right.hand),min(f.left.elbow,f.right.elbow));
     vec3 b=max(max(f.left.hand,f.right.hand),max(f.left.elbow,f.right.elbow));
-    low=min(low,min(a-.337,min(f.leftLeg.heel,f.rightLeg.heel)-.32));
-    high=max(high,max(b+.337,max(f.leftLeg.toe,f.rightLeg.toe)+.32));
+    a=min(a,min(f.left.shoulder,f.right.shoulder));
+    b=max(b,max(f.left.shoulder,f.right.shoulder));
+    a=min(a,min(min(f.leftLeg.toe,f.rightLeg.toe),min(f.leftLeg.knee,f.rightLeg.knee)));
+    b=max(b,max(max(f.leftLeg.toe,f.rightLeg.toe),max(f.leftLeg.knee,f.rightLeg.knee)));
+    low=min(low,min(a-.35,min(f.pelvis,f.shoulders)-.48));
+    high=max(high,max(b+.35,max(f.pelvis,f.shoulders)+.48));
     vec3 i0=(low-origin)/ray,i1=(high-origin)/ray;
     vec3 lo=min(i0,i1),hi=max(i0,i1);
     float t=max(0.,max(max(lo.x,lo.y),lo.z)),end=min(far,min(min(hi.x,hi.y),hi.z));
@@ -243,7 +263,7 @@ void fighter(vec3 rd,inout float far,inout vec3 pixel,Pose f,float charge)
 
 // A thread has a pinched waist and a bead where it will separate. Solve
 // against the camera ray directly so sub-pixel strands survive the ray march.
-void filament(vec3 rd,inout float far,inout vec3 pixel,vec3 a,vec3 b,float strength,float team,float sag,float extent)
+void filament(vec3 rd,inout float far,inout vec3 pixel,vec3 a,vec3 b,float strength,vec2 teams,vec2 roots,float sag,float extent)
 {
     vec3 v=b-a, rel=a-eye.xyz;
     float len=length(v);
@@ -258,7 +278,8 @@ void filament(vec3 rd,inout float far,inout vec3 pixel,vec3 a,vec3 b,float stren
     u=sat(u-dot(rel+v*u-drop*u*(1.-u),tangent)/max(.00001,dot(tangent,tangent)));
     u=u<.5?min(.5*extent,u):max(1.-.5*extent,u);
     float neck=pow(abs(2.*u-1.),3.);
-    float radius=(.049+.135*neck+.023*exp(-sq((u-.63)/.067)))*sqrt(strength)/(1.+.11*len);
+    float edge=mix(roots.x,roots.y,u);
+    float radius=(mix(.082,edge,neck)+.014*exp(-sq((u-.63)/.067)))*sqrt(strength)/(1.+.27*len);
     vec3 center=rel+v*u-drop*u*(1.-u);
     float d=dot(rd,center);
     vec3 radial=rd*d-center;
@@ -267,40 +288,49 @@ void filament(vec3 rd,inout float far,inout vec3 pixel,vec3 a,vec3 b,float stren
     d-=z;
     if(gap>.006 || d>=far || d<=0.) return;
     vec3 normal=normalize(radial-z*rd);
-    vec3 shine=syrup(team)*(.83+.25*normal.y)+.14;
+    float team=mix(teams.x,teams.y,smoothstep(.39,.61,u));
+    vec3 shine=syrup(team)*(.82+.26*normal.y)+.096;
     shine+=.59*gloss(rd,normal)+.34*sq(1.-sat(dot(normal,-rd)));
     pixel=mix(pixel,shine,aa(gap,.005)*.94);
     far=d;
 }
-void peel(vec3 rd,inout float far,inout vec3 pixel,Pose f,vec4 loc,vec4 contact)
+void peel(vec3 rd,inout float far,inout vec3 pixel,uint code,uint team)
 {
-    if(contact.z<=0. || loc.y<-.05) return;
-    for(int i=0;i<2;i++)
-    {
-        vec3 foot=onStage(f,i==0?f.leftLeg.toe:f.rightLeg.toe);
-        if(foot.y<.165) continue;
-        vec3 pad=vec3(foot.x,.008,foot.z);
-        pad.xz+=contact.xy*.56;
-        if(length(pad.xz)>stage.y) continue;
-        vec3 root=mix(foot,pad,smoothstep(.0,.72,contact.z));
-        float strength=contact.z*smoothstep(.16,.50,foot.y);
-        filament(rd,far,pixel,foot,root,strength,f.team,0.,1.);
-    }
+    float strength=float((code>>11)&7u)/7.;
+    if(strength<.01) return;
+    vec3 point=attachment((code&15u)+team*15u);
+    float angle=(float((code>>4)&15u)/15.-.5)*TAU;
+    vec2 delta=vec2(cos(angle),sin(angle))*(1.8*float((code>>8)&7u)/7.);
+    vec3 pad=vec3(point.x+delta.x,.012,point.z+delta.y);
+    filament(rd,far,pixel,point,pad,strength,vec2(team),vec2(.119,.135),.02,smoothstep(.0,.47,strength));
 }
-vec3 palmPoint(Pose f,vec4 loc,float strike)
+
+float patchRadius(uint id)
 {
-    float side=abs(strike)>.01?strike:-sin(loc.w);
-    return onStage(f,side<0.?f.left.hand:f.right.hand);
+    const float radii[15]=float[15](.46,.29,.25,.16,.14,.2,.16,.14,.2,.16,.16,.18,.16,.16,.18);
+    return radii[id%15u];
 }
+
 void sticky(vec3 rd,inout float far,inout vec3 pixel)
 {
-    peel(rd,far,pixel,red,r0,r3);
-    peel(rd,far,pixel,blue,u0,u3);
-    if(abs(stage.w)<.012) return;
-    vec3 a=palmPoint(red,r0,r2.x);
-    vec3 b=palmPoint(blue,u0,u2.x);
-    float strength=abs(stage.w);
-    float link=smoothstep(.0,.24,strength);
-    float sag=min(.31*(1.-strength),.65*min(a.y,b.y));
-    filament(rd,far,pixel,a,b,strength,stage.w>0.?0.:1.,max(.0,sag),link);
+    peel(rd,far,pixel,bits(eye.w)>>2,0u);
+    peel(rd,far,pixel,bits(eye.w)>>16,1u);
+    for(uint i=0u;i<4u;i++)
+    {
+        uint link=bits(i<2u?stage.z:stage.w)>>((i&1u)*15u);
+        float strength=float((link>>10)&31u)/31.;
+        if(strength<.01) continue;
+        uint from=link&31u, to=(link>>5)&31u;
+        vec3 a=attachment(from), b=attachment(to);
+        vec2 roots=vec2(patchRadius(from),patchRadius(to));
+        vec3 v=b-a;
+        float len=length(v);
+        if(len<.92*(roots.x+roots.y)) continue;
+        // Anchor just under each skin so the shoulders of the strand
+        // widen into that particular hand, cheek, knee or torso.
+        a+=v*(.68*roots.x/len);
+        b-=v*(.68*roots.y/len);
+        float sag=min(.17*length(a-b)*(1.41-strength),.57*min(a.y,b.y));
+        filament(rd,far,pixel,a,b,strength,vec2(from/15u,to/15u),roots*.77,max(.0,sag),smoothstep(.0,.21,strength));
+    }
 }

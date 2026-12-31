@@ -96,8 +96,8 @@ Shader "ClayClash/Arena"
                 vec3 rd=normalize(direction);
                 float far=80.;
                 vec3 c=arena(rd,far);
-                fighter(rd,far,c,red,power.x);
-                fighter(rd,far,c,blue,power.y);
+                fighter(rd,far,c,red,red.charge);
+                fighter(rd,far,c,blue,blue.charge);
                 sticky(rd,far,c);
                 float dust=texelFetch(grain,ivec2(gl_FragCoord.xy)&127,0).r-.5;
                 c*=1.02-.061*dot(screen,screen);

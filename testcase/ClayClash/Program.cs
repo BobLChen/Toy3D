@@ -6,6 +6,10 @@ using static Tests;
 Measure("Local controls, simultaneous actions, NPC and pause", Modes);
 Measure("Elastic punches, blocks, dashes and grabs", Fights);
 Measure("Clinging, peeling, slumping and self-righting", Gel);
+Measure("All skin contact pairs and self-adhesion", SoftBody.ContactPairs);
+Measure("Resting adhesion and equal pull on both players", SoftBody.Resistance);
+Measure("Planted feet, stagger and head overshoot", SoftBody.Gait);
+Measure("Concurrent bonds, independent peeling and elastic reach", SoftBody.Tug);
 Measure("Ring outs, timer, draws, shrink and best of three", Rounds);
 Measure("AI matches and fixed time step", Bots);
 Measure("Original music and impact voices", Mix);
@@ -19,12 +23,28 @@ static Arena Duet(float distance = 1.62f)
     Check(game.Phase == Phase.Fighting);
     game.A.Position = new(-distance * .5f, 0);
     game.B.Position = new(distance * .5f, 0);
+    ResetPose(game);
     return game;
+}
+
+static void ResetPose(Arena game)
+{
+    game.Contacts.Reset();
+    game.A.Body.Reset(game.A, game.B, game.Clock);
+    game.B.Body.Reset(game.B, game.A, game.Clock);
 }
 
 static void Run(Arena game, int frames, Pad a = default, Pad b = default)
 {
     for (int i = 0; i < frames; i++) game.Advance(Arena.Step, a, b);
+}
+
+static float Attachment(Arena game)
+{
+    float strength = 0;
+    foreach (var link in game.Contacts.Active)
+        if (link.Cross) strength = Math.Max(strength, link.Strength);
+    return strength;
 }
 
 static void Modes()
@@ -74,9 +94,11 @@ static void Fights()
     Run(game, 5, jab);
     Run(game, 18);
     int small = game.B.Health;
-    Check(small < 100 && game.B.Hurt > 0 && game.A.Connected && game.Bond > 0);
-    Run(game, 100);
-    Check(game.B.Health == small && game.Bond == 0);
+    Check(small < 100 && game.B.Hurt > 0 && game.A.Connected && Attachment(game) > 0);
+    Run(game, 28);
+    Run(game, 52, new(-Vector2.UnitX), new(Vector2.UnitX));
+    Run(game, 20);
+    Check(game.B.Health == small && Attachment(game) == 0);
     game = Duet(2.55f);
     Run(game, 5, jab);
     Run(game, 65);
@@ -85,6 +107,7 @@ static void Fights()
     // Leave space behind the defender to sample both the landing and the rebound.
     game.A.Position -= Vector2.UnitX * 2.61f;
     game.B.Position -= Vector2.UnitX * 2.61f;
+    ResetPose(game);
     Run(game, 79, jab);
     Check(game.A.Charge == 1 && game.A.Stretch < .86f);
     bool hand = game.A.Right;
@@ -151,23 +174,40 @@ static void Gel()
     Check(left < -.55f && right > .55f);
     Run(walker, 120);
     Check(Math.Abs(walker.A.Stride) < .01f);
-    Vector2 anchor = game.A.Position;
+    var body = game.A.Body;
+    Vector3 anchor = body[Part.LeftFoot].Position;
     Run(game, 10, new(Vector2.UnitX, Dash: true));
-    float stretch = game.A.Trail.Length();
-    Check(stretch > .6f && game.A.Tack == 1);
-    Check(Vector2.Distance(game.A.Position + game.A.Trail, anchor) < .04f);
+    float stretch = Vector3.Distance(body[Part.LeftFoot].Target, anchor);
+    Check(stretch > .6f && body[Part.LeftFoot].Planted);
+    Check(Vector3.Distance(body[Part.LeftFoot].Position, anchor) < .001f);
     Run(game, 15);
-    Check(game.A.Tack < .4f && game.A.Trail.X < 0);
+    Check(body[Part.LeftFoot].Peel > 0 && !body[Part.LeftFoot].Planted);
     Run(game, 225);
-    Check(game.A.Tack == 1 && game.A.Trail.Length() < .04f);
+    Check(body.Supported && body[Part.LeftFoot].Peel == 0);
 
     game = Duet();
     Run(game, 46, new(Vector2.UnitX), new(-Vector2.UnitX));
-    Check(Math.Abs(game.Bond) > .9f && game.A.Health == 100 && game.B.Health == 100);
+    Check(Attachment(game) > .9f && game.A.Health == 100 && game.B.Health == 100);
     Run(game, 22, new(-Vector2.UnitX), new(Vector2.UnitX));
-    Check(Math.Abs(game.Bond) is > 0 and < 1 && game.B.Position.X - game.A.Position.X > 2);
-    Run(game, 24);
-    Check(game.Bond == 0 && game.A.Velocity.X == -game.B.Velocity.X);
+    Check(Attachment(game) > 0 && game.B.Position.X - game.A.Position.X > 2);
+    float pull = 0;
+    bool peeling = false;
+    for (int i = 0; i < 48; i++)
+    {
+        Run(game, 1, new(-Vector2.UnitX), new(Vector2.UnitX));
+        foreach (var link in game.Contacts.Active)
+        {
+            if (!link.Cross) continue;
+            peeling |= link.Strength is > 0 and < 1;
+            ref var patch = ref game.Contacts.Point(link.A);
+            pull = Math.Max(pull, Vector3.Distance(patch.Target, patch.Position));
+        }
+    }
+    Check(peeling && pull > .6f);
+    Check(Attachment(game) == 0);
+    // Each foot now loads at a different instant. Both fighters must
+    // regain full control after separation even with unequal traction.
+    Check(game.A.Velocity.X < -3.5f && game.B.Velocity.X > 3.5f);
 
     game = Duet();
     Run(game, 1, new(default, Grab: true));
@@ -177,18 +217,18 @@ static void Gel()
     {
         Run(game, 1);
         var b = game.B;
-        if (b.Height > .12f && b.Tack > .75f) adhered = true;
-        if (b.Height > 1.2f && b.Tack < .1f) released = true;
+        if (b.Height > .12f && b.Body.Supported) adhered = true;
+        if (b.Height > 1.2f && !b.Body.Supported) released = true;
         if (b.Height == 0 && released) landed = true;
         if (landed)
         {
-            Check(b.Height == 0 && b.Top - b.Shoulders > .60f);
+            Check(b.Height == 0 && b.Body[Part.Head].Position.Y > .35f);
             flat = Math.Min(flat, b.Stretch);
         }
     }
     Console.WriteLine($"[gel] Idle {low:F2} to {high:F2}, stuck {stretch:F2}, landing {flat:F2}, recovered {game.B.Stretch:F2}");
     Check(adhered && released && landed && flat < .39f);
-    Check(game.B.Stretch > flat + .19f && game.B.Tack == 1);
+    Check(game.B.Stretch > flat + .19f && game.B.Body.Supported);
 }
 
 static void Rounds()
@@ -201,6 +241,7 @@ static void Rounds()
     Check(game.Round == 2 && game.A.Health == 100 && game.B.Health == 100 && game.Phase == Phase.Fighting);
     game.B.Health = 1;
     game.B.Position = game.A.Position + new Vector2(1.45f, 0);
+    ResetPose(game);
     Run(game, 4, new(default, true));
     Run(game, 360);
     Check(game.Reason == Verdict.Knockout && game.A.Wins == 2 && game.Phase == Phase.Result);
@@ -245,7 +286,11 @@ static void Bots()
                 {
                     Check(game.A.Stretch is >= .305f and <= 1.24f && game.B.Stretch is >= .305f and <= 1.24f);
                     Check(float.IsFinite(game.A.Position.Length() + game.B.Position.Length()));
-                    Check(game.A.Trail.Length() < 1.601f && game.B.Trail.Length() < 1.601f);
+                    for (Part id = 0; id < Part.Count; id++)
+                    {
+                        Check(Stable(game.A.Body[id]) && Stable(game.B.Body[id]));
+                        static bool Stable(in GelPoint p) => float.IsFinite(p.Position.LengthSquared()) && p.Velocity.LengthSquared() < 626;
+                    }
                 }
             }
             elapsed += game.Clock - time;

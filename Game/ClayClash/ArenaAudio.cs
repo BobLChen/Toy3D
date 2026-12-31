@@ -75,6 +75,7 @@ internal sealed class ArenaAudio : IAssetStore, IDisposable
             case Cue.Parry: Start("Punch", .36f, 1.83f); Start("Snap", .72f, .7f); break;
             case Cue.Land: Start("Splat", .72f, .92f); break;
             case Cue.Throw: Start("Squish", .74f, .83f); Start("Boing", .29f, .84f); break;
+            case Cue.Footstep: Start("Tack", .16f, 1.32f); Start("Squish", .105f, 1.57f); break;
             case Cue.Peel: Start("Peel", .36f, 1.13f); break;
         }
     }

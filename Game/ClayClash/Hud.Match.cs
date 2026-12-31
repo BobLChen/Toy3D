@@ -102,7 +102,7 @@ internal sealed partial class Hud
     private void Marker(UiCanvas c, Fighter f)
     {
         if (f.Action is Move.Held or Move.Throw) return;
-        var p = At(new(f.Position.X + f.Lean.X, f.Height + f.Top + .09f, f.Position.Y + f.Lean.Y));
+        var p = At(f.Body[Part.Head].Position + Vector3.UnitY * .62f);
         float x = p.X, y = Math.Max(153, p.Y - 43);
         if (p.Y < y + 28) x += (f.Index == 0 ? -1 : 1) * 103;
         else if (Math.Abs(game.A.Position.X - game.B.Position.X) < .74f) x += (f.Index == 0 ? -1 : 1) * 50;

@@ -87,8 +87,11 @@ internal static class Pictures
         Steps(340);
         game.A.Position = new(-.74f, 0);
         game.B.Position = new(.74f, 0);
+        game.Contacts.Reset();
+        game.A.Body.Reset(game.A, game.B, game.Clock);
+        game.B.Body.Reset(game.B, game.A, game.Clock);
         Steps(22, new(default, Grab: true), new(default, Block: true));
-        Check(game.B.Height > .1f && game.B.Tack > .2f);
+        Check(game.B.Height > .1f && (game.B.Body[Part.LeftFoot].Peel > 0 || game.B.Body[Part.RightFoot].Peel > 0));
         Draw("Peel");
         Steps(19, new(default, Grab: true), new(default, Block: true));
         Check(game.B.Action == Move.Held);
@@ -113,15 +116,24 @@ internal static class Pictures
         Draw("Result");
         game.Start(Mode.Duo);
         Steps(350);
-        Steps(16, new(-Vector2.UnitY, Dash: true), new(Vector2.UnitX, Dash: true));
-        Check(game.A.Trail.Length() > 1 && game.B.Trail.Length() > 1);
+        static bool Peeling(GelBody body) => body[Part.LeftFoot].Peel > 0 || body[Part.RightFoot].Peel > 0;
+        for (int i = 0; i < 25 && !(Peeling(game.A.Body) && Peeling(game.B.Body)); i++)
+            Steps(1, new(-Vector2.UnitY, Dash: true), new(Vector2.UnitX, Dash: true));
+        Check(Peeling(game.A.Body) && Peeling(game.B.Body));
+        Steps(4);
         Draw("Drag");
         game.Start(Mode.Duo);
         Steps(335);
         Steps(64, new(Vector2.UnitX), new(-Vector2.UnitX));
         Steps(23, new(-Vector2.UnitX), new(Vector2.UnitX));
-        Check(Math.Abs(game.Bond) > 0);
+        Check(game.Contacts.Active.ToArray().Any(b => b.Cross));
         Draw("Pull");
+        Steps(21, new(-Vector2.UnitX), new(Vector2.UnitX));
+        var stretched = Draw("Stretch");
+        // Identical solved bodies with the bonds removed isolate the actual
+        // visible strands from changes due to animation, camera or HUD.
+        game.Contacts.Reset();
+        Check(Changed(stretched, Draw("Detached")) > 80);
         Console.WriteLine($"[ClayClash] {device.DeviceName}, {device.Statistics.DrawCalls} draws, GPU {device.Statistics.GpuMilliseconds:F2} ms");
     }
 
