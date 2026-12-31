@@ -320,7 +320,9 @@ internal sealed unsafe partial class CoastRenderer
             Origin = new(origin, dt), Size = new(_size.Width, _size.Height, _display.Width, _display.Height),
             Jitter = new(jitter, _frame % 65536, _reset ? 1 : 0),
             Sky = new(sky.CloudCover, sky.Haze, sky.HeightFog, rainSnow.X + rainSnow.Y),
-            Precipitation = new(rainSnow, 0, 0),
+            Precipitation = new(rainSnow, Math.Clamp(sky.LocalLightScattering, 0, 4),
+                coast.On(RenderFeature.VolumetricCloud) && coast.On(RenderFeature.RayMarching)
+                    ? Math.Clamp(sky.CloudShadowStrength, 0, 1) : 0),
             Atmosphere = new(Math.Clamp(sky.VolumeDensity, 0, 5), Math.Clamp(sky.CloudSteps, 4, 96),
                 Math.Clamp(sky.FogSteps, 4, 96), sky.MultipleScattering ? 1 : 0),
             WaveParameters = new(Math.Clamp(ocean?.WaveSteepness ?? 1, 0, 2), fx?.SprayCenter.X ?? 0,

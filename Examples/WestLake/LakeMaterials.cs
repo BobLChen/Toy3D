@@ -25,8 +25,9 @@ internal static class LakeMaterials
             Tile.Copper => (.38f, .85f),
             Tile.Window => (.14f, .32f),
             Tile.Roof => (.31f, .08f),
-            Tile.Slate or Tile.Granite => (.52f, 0f),
-            Tile.Ivory or Tile.Path => (.39f, 0f),
+            Tile.Slate => (.70f, 0f),
+            Tile.Granite or Tile.Path => (.78f, 0f),
+            Tile.Ivory => (.61f, 0f),
             Tile.Peach or Tile.Willow or Tile.Leaves or Tile.Lotus => (.55f, 0f),
             Tile.Wood or Tile.DarkWood or Tile.Red => (.44f, 0f),
             _ => (.83f, 0f),
@@ -53,7 +54,8 @@ internal static class LakeMaterials
         for (int x = 0; x < size; ++x)
         {
             int i = 4 * (x + y * size);
-            int value = 227 + rand.Next(-18, 19);
+            int grain = tile is Tile.Granite or Tile.Ivory or Tile.Path or Tile.Slate ? 7 : 16;
+            int value = 227 + rand.Next(-grain, grain + 1);
             bool joint = tile switch
             {
                 Tile.Slate or Tile.Brick => y % 16 == 0 || (x + y / 16 * 16) % 32 == 0,

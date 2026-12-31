@@ -53,15 +53,7 @@ vec3 brdf(vec3 n, vec3 l, vec3 v, vec3 color, float roughness, float metal)
     return ((1.0-F)*(1.0-metal)*color/PI + D*V*F)*nl;
 }
 
-vec3 prefiltered(vec3 r, int level)
-{
-    return level==0 ? skyLookup(r) : environmentAt(r,128+32*level,ivec2(64,32));
-}
-
-vec2 dfgAt(ivec2 p)
-{
-    return imageLoad(environmentMap,ivec2(64,128)+clamp(p,ivec2(0),ivec2(63))).rg;
-}
+#include "environment.glsl"
 
 vec3 ambient(vec3 n, vec3 v, vec4 a, float metal)
 {
@@ -70,18 +62,9 @@ vec3 ambient(vec3 n, vec3 v, vec4 a, float metal)
     if (!enabled(F_PBR)) return diffuse;
     float nv = saturate(dot(n,v));
     vec3 f0 = mix(vec3(0.04),a.rgb,metal);
-    vec2 uv = vec2(nv,a.a)*64.0-0.5;
-    ivec2 p = ivec2(floor(uv));
-    vec2 f = fract(uv);
-    vec2 dfg = mix(mix(dfgAt(p),dfgAt(p+ivec2(1,0)),f.x),
-                    mix(dfgAt(p+ivec2(0,1)),dfgAt(p+1),f.x),f.y);
-    vec3 r = reflect(-v,n);
-    float level = a.a*5.0;
-    int l = int(floor(level));
-    vec3 specular = prefiltered(r,l);
-    if (l<5 && fract(level)>0.0) specular=mix(specular,prefiltered(r,l+1),fract(level));
-    vec3 specWeight = clamp(f0*dfg.x+dfg.y,0.0,1.0);
-    return diffuse*(1.0-metal)*(1.0-specWeight) + specular*specWeight;
+    vec3 specWeight;
+    vec3 specular = environmentSpecular(reflect(-v,n),f0,nv,a.a,specWeight);
+    return diffuse*(1.0-metal)*(1.0-specWeight) + specular;
 }
 
 vec3 shade(vec3 x, vec4 a, vec4 n, vec3 light, vec3 ray, float shadow)

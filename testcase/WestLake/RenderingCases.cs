@@ -7,11 +7,12 @@ using Toy3D.Rendering;
 using Toy3D.Scenes;
 using VulkanMemory;
 using WestLake;
+using F = Toy3D.Scenes.RenderFeature;
 using static Tests;
 
 internal static class RenderingCases
 {
-    public static void Geometry(Lake original)
+    public static void Geometry(Lake original, string directory)
     {
         var lake = new Lake();
         int boundary = LakeMesh.Side;
@@ -67,14 +68,87 @@ internal static class RenderingCases
         long history = frame.StreamRevision;
         Build();
         Check(frame.StreamRevision == history);
+        Check(LakeRenderer.Features.Length == LakeRenderer.Pages.Length * LakeRenderer.PerPage);
+        Check(LakeRenderer.Features.DistinctBy(f => f.Option).Count() == LakeRenderer.Features.Length);
+        Check(LakeRenderer.Features.DistinctBy(f => f.Feature).Count() == LakeRenderer.Features.Length);
+        Check(!renderer.PreferencesChanged && renderer.Preset == 2 && !renderer.Custom);
+        string settings = Path.Combine(directory, "graphics.json");
+        for (int preset = 0; preset < LakeRenderer.Presets.Length; ++preset)
+        {
+            renderer.ApplyPreset(preset);
+            Check(!renderer.Custom);
+            Check(LakeRenderer.Features.All(f => renderer.Enabled(f.Feature) == (preset >= f.Minimum)));
+            renderer.Toggle(RenderFeature.GI);
+            renderer.Toggle(RenderFeature.None);
+            Check(renderer.PreferencesChanged && renderer.Custom);
+            renderer.StorePreferences(settings);
+            Check(!renderer.PreferencesChanged);
+            renderer.ApplyPreset(2);
+            renderer.RestorePreferences(settings);
+            Check(!renderer.PreferencesChanged && renderer.Custom && renderer.Preset == preset);
+            Check(!renderer.Enabled(RenderFeature.None) && renderer.Enabled(RenderFeature.GI) == (preset == 0));
+            Check(renderer.Enabled(RenderFeature.SSGI) == renderer.Enabled(RenderFeature.GI));
+        }
+        File.WriteAllText(settings, """{"Version":1,"Preset":0,"Disabled":["unknown"]}""");
+        Reject<InvalidDataException>(() => renderer.RestorePreferences(settings));
+        Check(renderer.Preset == 2 && renderer.Custom);
+        File.WriteAllText(settings, """{"Version":1,"Preset":3,"Disabled":[]}""");
+        Reject<InvalidDataException>(() => renderer.RestorePreferences(settings));
+        Reject<ArgumentOutOfRangeException>(() => renderer.ApplyPreset(-1));
+        renderer.ApplyPreset(2);
         if (OperatingSystem.IsWindows())
         {
             using var hud = new Hud(game);
             var size = new Vector2(1180, 676);
-            hud.Draw(frame, 1180, 676, false, false, null, renderer, panel: true);
-            for (int i = 0; i < LakeRenderer.Features.Length; ++i)
-                Check(hud.Click(new(988, 190 + i * 42), size) == i);
-            Check(hud.Click(new(955, 136), size) == 100 && hud.Click(new(1090, 84), size) == 101);
+            foreach (int scale in new[] { 1, 2 })
+            {
+                void Draw(bool panel) => hud.Draw(frame, 1180 * scale, 676 * scale, false, !panel, null, renderer, panel: panel);
+                Draw(false);
+                Check(hud.Click(new(757, 150), size) == 2);
+                Draw(true);
+                for (int page = 0; page < LakeRenderer.Pages.Length; ++page)
+                {
+                    int tab = hud.Click(new(224, 196 + 56 * page), size);
+                    Check(tab == Hud.TabStart + page);
+                    hud.Activate(tab, renderer);
+                    Draw(true);
+                    Check(hud.Page == page);
+                    for (int i = 0; i < LakeRenderer.PerPage; ++i)
+                    {
+                        int row = hud.Click(new(974, 205 + i * 60), size);
+                        Check(row == page * LakeRenderer.PerPage + i);
+                        var feature = LakeRenderer.Features[row].Feature;
+                        bool enabled = renderer.Enabled(feature);
+                        hud.Activate(row, renderer);
+                        Check(renderer.Enabled(feature) != enabled && renderer.Custom);
+                        hud.Activate(row, renderer);
+                        Check(renderer.Enabled(feature) == enabled && !renderer.Custom);
+                    }
+                }
+                Check(hud.Click(new(498, 567), size) == Hud.NextView && hud.Click(new(940, 588), size) == Hud.Done);
+                hud.Activate(Hud.NextView, renderer);
+                Draw(true);
+                Check(renderer.View == 1 && hud.Click(new(660, 567), size) == Hud.FinalView);
+                hud.Activate(Hud.FinalView, renderer);
+                Check(renderer.View == 0);
+                for (int i = 0; i < 3; i++)
+                {
+                    int preset = hud.Click(new(714 + 110 * i, 78), size);
+                    Check(preset == Hud.PresetStart + i);
+                    hud.Activate(preset, renderer);
+                    Check(renderer.Preset == i);
+                }
+                for (int i = 0; i < 4; i++)
+                {
+                    hud.Activate(hud.Click(new(535, 140), size), renderer);
+                    Check((int)game.Period == (i + 1) % 4);
+                }
+                for (int i = 0; i < 3; i++)
+                {
+                    hud.Activate(hud.Click(new(805, 140), size), renderer);
+                    Check((int)game.Conditions == (i + 1) % 3);
+                }
+            }
         }
         game.LandOnBridge();
         game.Aim(game.Eye + new Vector3(0, -2, -3));
@@ -149,6 +223,84 @@ internal static class RenderingCases
             Check(changed > 500);
             renderer.Toggle(feature);
         }
+        // Keep the phase, pose and exposure fixed. Native reconstruction also freezes the ray sequence.
+        // Near the camera ray-traced shadows replace the cascades. Test CSM on the PCSS path.
+        game.Travel(1);
+        game.Period = LakeTime.Afternoon;
+        Compare(F.CSM, Draw());
+        game.Travel(0);
+        game.Period = LakeTime.Sunset;
+        renderer.Toggle(F.RayTracing);
+        void Compare(F feature, Vector4[] basis, float threshold = .015f)
+        {
+            renderer.Toggle(feature);
+            var variant = Draw();
+            int diff = Changed(basis, variant, threshold);
+            Console.WriteLine($"[Settings] {feature} changed {diff} pixels");
+            Check(diff > 60, $"No visible difference for {feature}");
+            renderer.Toggle(feature);
+        }
+        var sunset = Draw();
+        foreach (var feature in new[] { F.AtmosphericScattering, F.Rayleigh, F.Mie, F.VolumetricCloud,
+            F.VolumetricFog, F.HeightFog, F.Bloom, F.LensFlare, F.Vignette, F.ColorGrading, F.Sharpen,
+            F.FFTOcean, F.GerstnerWave, F.IBL, F.GI, F.RTAO, F.AutoExposure })
+            Compare(feature, sunset);
+        // Isolate scattering by local lights and the projected cloud shadow from the sky itself.
+        sunset = Draw();
+        var sky = frame.Coast!.Sky;
+        float scatter = sky.LocalLightScattering;
+        sky.LocalLightScattering = 0;
+        var noLampMist = Draw();
+        sky.LocalLightScattering = scatter;
+        int haze = Changed(sunset, noLampMist, .002f);
+        Console.WriteLine($"[Settings] Local light scattering changed {haze} pixels");
+        Check(haze > 100);
+        // Use the overcast snow sky so a cloud is above the bridge. Keep flakes out of the comparison.
+        game.Period = LakeTime.Afternoon;
+        game.Conditions = Weather.Snow;
+        renderer.Set(F.GPUParticle, false);
+        var day = Draw();
+        float shadow = sky.CloudShadowStrength;
+        sky.CloudShadowStrength = 0;
+        var noShadow = Draw();
+        sky.CloudShadowStrength = shadow;
+        int shadows = Changed(day, noShadow, .002f);
+        Console.WriteLine($"[Settings] Cloud shadows changed {shadows} pixels");
+        Check(shadows > 100);
+        renderer.Set(F.GPUParticle, true);
+        game.Period = LakeTime.Sunset;
+        game.Conditions = Weather.Rain;
+        var wet = Draw();
+        Check(Changed(sunset, wet) > width * height / 4);
+        Compare(F.GPUParticle, wet);
+        Compare(F.Weather, wet);
+        game.Conditions = Weather.Clear;
+        var submerged = new Vector3(449.5f, 14.3f, 314.5f);
+        game.Travel(new Lookout("水下", submerged, Explorer.Spots[0].Aim));
+        Check(game.Eye == submerged);
+        Compare(F.Underwater, Draw());
+        game.Travel(0);
+        renderer.Set(F.MotionBlur, true);
+        Draw();
+        game.Turn(.035f, 0);
+        var blurred = Draw(1);
+        renderer.Set(F.MotionBlur, false);
+        game.Travel(0);
+        Draw();
+        game.Turn(.035f, 0);
+        Check(Changed(blurred, Draw(1), .01f) > 100);
+        game.Travel(0);
+        Vector4[]? lastPreset = null;
+        for (int preset = 0; preset < LakeRenderer.Presets.Length; ++preset)
+        {
+            renderer.ApplyPreset(preset);
+            var presetImage = Draw(5);
+            Check(device.ActiveCoast?.HardwareRays == (preset == 2 && device.SupportsPathTracing));
+            if (lastPreset != null) Check(Changed(lastPreset, presetImage) > 500);
+            lastPreset = presetImage;
+        }
+        renderer.Toggle(F.TAA);
+        renderer.Toggle(F.RayTracing);
         View("deferred");
         var gbuffer = Draw();
         Check(Changed(reference, gbuffer) > width * height / 2);

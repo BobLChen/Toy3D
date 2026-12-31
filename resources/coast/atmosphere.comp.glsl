@@ -124,6 +124,35 @@ vec3 beaconLight(vec3 eye, vec3 dir, float stop)
     return vec3(0.185,0.134,0.068)*beamPower*night*(0.37+haze)*scene.sky.z;
 }
 
+// Integrate inverse-square point light falloff through a finite segment of mist.
+// Clip the segment at opaque geometry or water to avoid halos through foreground objects.
+vec3 lampMist(vec3 eye,vec3 ray,float stop,float extinction)
+{
+    if (scene.precipitation.z<=0.0 || extinction<=0.0) return vec3(0);
+    vec3 sum=vec3(0);
+    for (int i=0;i<min(16,int(scene.lightCount.x));++i)
+    {
+        LocalLamp lamp=scene.lamps[i];
+        if (lamp.radianceOuter.w>-1.0) continue;
+        vec3 delta=lamp.positionRange.xyz-eye;
+        float along=dot(ray,delta);
+        float r=lamp.positionRange.w*0.52;
+        if (along<0.0 || along>stop+r) continue;
+        float d2=max(0.0,dot(delta,delta)-along*along);
+        if (d2>=r*r) continue;
+        float extent=sqrt(r*r-d2);
+        float a=max(0.0,along-extent);
+        float b=min(stop,along+extent);
+        if (a>=b) continue;
+        float d=sqrt(d2+0.19);
+        float integral=(atan((b-along)/d)-atan((a-along)/d))/d;
+        float falloff=1.0-d2/(r*r);
+        float height=exp(-0.028*max(0.0,lamp.positionRange.y));
+        sum+=lamp.radianceOuter.rgb*integral*falloff*falloff*height*exp(-extinction*a);
+    }
+    return sum*(scene.precipitation.z*extinction/(4.0*PI));
+}
+
 void main()
 {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
@@ -202,6 +231,7 @@ void main()
         float totalT=heightT*transmittance;
         s.rgb=s.rgb*totalT+haze*(1.0-totalT)+keyLight()*(0.022+0.06*phase)*
             (sunlight*heightT+0.55*(1.0-heightT));
+        s.rgb+=lampMist(eye,dir,s.a,densityScale);
         if (beaconEnabled() && densityScale>0.0) s.rgb+=beaconLight(eye,dir,s.a);
         if (inspecting(F_VolumetricCloud)) s.rgb=vec3(cloudOpacity,cloudSun,max(0.0,cloudOpacity-cloudSun));
         if (inspecting(F_HeightFog)) s.rgb=vec3(1.0-heightT);

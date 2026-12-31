@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Text.Json;
 using Toy3D.Assets;
+using Toy3D.Scenes;
 using Toy3D.Core.Geometry;
 
 namespace WestLake;
@@ -15,6 +16,8 @@ internal readonly record struct Cell(int X, int Y, int Z)
 internal readonly record struct Target(Cell Block, Cell Adjacent);
 internal readonly record struct Lookout(string Name, Vector3 Position, Vector3 Aim);
 internal readonly record struct Controls(float Right, float Forward, bool Up, bool Down, bool Fast);
+
+internal enum LakeTime { Afternoon, Sunset, Night, Morning }
 
 internal sealed class Explorer
 {
@@ -41,7 +44,19 @@ internal sealed class Explorer
     public float Yaw { get; private set; }
     public float Pitch { get; private set; }
     public int Selected, Visits;
-    public bool Flying = true, Snow, Evening, Dirty;
+    public bool Flying = true, Dirty;
+    public LakeTime Period { get; set; }
+    public Weather Conditions { get; set; }
+    public bool Snow
+    {
+        get => Conditions == Weather.Snow;
+        set => Conditions = value ? Weather.Snow : Weather.Clear;
+    }
+    public bool Evening
+    {
+        get => Period is LakeTime.Sunset or LakeTime.Night;
+        set => Period = value ? LakeTime.Sunset : LakeTime.Afternoon;
+    }
     public int Nearest { get; private set; }
     public string Message { get; private set; } = "";
     public float MessageTime { get; private set; }
@@ -67,8 +82,12 @@ internal sealed class Explorer
 
     public void Travel(int spot)
     {
-        var view = Spots[spot];
         Nearest = spot;
+        Travel(Spots[spot]);
+    }
+
+    internal void Travel(Lookout view)
+    {
         Flying = true;
         Eye = view.Position;
         while (Collides(Eye) && Eye.Y < Lake.Height - 2) Eye += Vector3.UnitY;
@@ -267,11 +286,12 @@ internal sealed class Explorer
     }
 
     private sealed record Save(int Version, float X, float Y, float Z, float Yaw, float Pitch, bool Flight, bool Snow,
-        bool Evening, int Visits, int Selected, Tile[] Slots, Dictionary<int, Tile> Changes);
+        bool Evening, int Visits, int Selected, Tile[] Slots, Dictionary<int, Tile> Changes, LakeTime? Period = null, bool Rain = false);
 
     public void Store(string file)
     {
-        var record = new Save(1, Eye.X, Eye.Y, Eye.Z, Yaw, Pitch, Flying, Snow, Evening, Visits, Selected, Slots, Edits);
+        var record = new Save(1, Eye.X, Eye.Y, Eye.Z, Yaw, Pitch, Flying, Snow, Evening, Visits, Selected, Slots, Edits,
+            Period, Conditions == Weather.Rain);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
         ProjectPaths.WriteAtomic(file, JsonSerializer.SerializeToUtf8Bytes(record));
         Dirty = false;
@@ -281,6 +301,7 @@ internal sealed class Explorer
     {
         var s = JsonSerializer.Deserialize<Save>(ProjectPaths.ReadBytes(file, 1048576));
         if (s is not { Version: 1, Slots.Length: 9, Visits: >= 0 and <= 15, Selected: >= 0 and < 9, Changes.Count: <= Limit } ||
+            s.Period is { } period && !Enum.IsDefined(period) || s.Rain && s.Snow ||
             s.Slots.Any(t => !Valid(t, false)) || !float.IsFinite(s.Yaw) || !(Math.Abs(s.Pitch) <= 1.56f) ||
             s.Changes.Any(e => (uint)e.Key >= World.Blocks.Length || e.Key < Lake.Plane || !Valid(e.Value, true)) ||
             _original.Count != 0) throw new InvalidDataException("Invalid lake save.");
@@ -299,6 +320,8 @@ internal sealed class Explorer
         foreach (var e in s.Changes) Edits.Add(e.Key, e.Value);
         s.Slots.CopyTo(Slots, 0);
         (Eye, Yaw, Pitch, Flying, Snow, Evening, Visits, Selected) = (eye, s.Yaw, s.Pitch, s.Flight, s.Snow, s.Evening, s.Visits, s.Selected);
+        if (s.Period.HasValue) Period = s.Period.Value;
+        if (s.Rain) Conditions = Weather.Rain;
         Dirty = false;
         static bool Valid(Tile t, bool liquid) => t <= Tile.Cloud && t != Tile.Bedrock && (liquid || t > Tile.Water);
     }

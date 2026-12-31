@@ -6,7 +6,7 @@
 
 ## 在 PC 上游览
 
-Windows x64 独立包解压后运行 `WestLake-RT/WestLake.exe`，保留同目录的地图、运行库和 `resources`。需要支持 Toy3D Vulkan 1.4 配置的驱动。直接游玩无需下载 Arnis、地图或其他游戏客户端。
+Windows x64 独立包解压后运行 `WestLake-Scenic/WestLake.exe`，保留同目录的地图、运行库和 `resources`。需要支持 Toy3D Vulkan 1.4 配置的驱动。直接游玩无需下载 Arnis、地图或其他游戏客户端。
 
 从源码启动时先按[根目录说明](../../README.md)准备构建环境。在 Visual Studio 里选择 **WestLake** 为启动项目，或在仓库根目录运行下面的命令。
 
@@ -24,23 +24,40 @@ dotnet run --project Examples/WestLake -c Release
 | 打开游览图、前往观景点 | M，点击标记或按 1–4 |
 | 移除、放置、拾取当前材质 | 鼠标左键、右键、中键 |
 | 选择材料、撤销本次游玩中的修改 | 1–9 或滚轮、Ctrl+Z |
-| 望远、切换雪景、切换暮色 | 按住 C、N、T |
+| 望远、切换落雪、切换烟雨、切换暮色 | 按住 C、N、R、T |
 | 打开画质面板、循环查看渲染结果、切换经典版 | F2、F3、F4 |
 | 切换界面、全屏、立即保存 | H、F11、F5 |
 | 帮助和暂停、继续、退出 | Esc、暂停时按 Enter 或 Q |
 
-本机进度位于 `%LOCALAPPDATA%\Toy3D\WestLake\lake.json`。每 12 秒、暂停及退出时保存位置、打卡进度、天气、工具栏和最多 20,000 处方块变化。原始地图只读。读档失败会进入只读模式，避免覆盖旧文件。两种画面模式共用这份存档，画质设置只在本次运行中有效。
+本机进度位于 `%LOCALAPPDATA%\Toy3D\WestLake\lake.json`。每 12 秒、暂停及退出时保存位置、打卡进度、天气、工具栏和最多 20,000 处方块变化。原始地图只读。读档失败会进入只读模式，避免覆盖旧文件。两种画面模式共用这份存档。旧版的暮色、残雪和方块改动可以继续读取。
 
 ## 画质与渲染
 
-开场按 **T** 切换暮色，接着按 **F2**。面板打开时相机和游戏时钟暂停，点击每一行即可在同一机位对比。按 **F3** 循环查看 G-Buffer、几何法线、粗糙度、光追贡献、环境光遮蔽、间接光照、反射、SSR 命中区域、层次深度、GPU 绘制统计和运动矢量。按 **F4** 可切换到[经典版画面](WestLake.png)，再次按 F4 返回。经典版使用[体素着色器](../../resources/westLake.shader)。
+开场按 **T** 切换暮色，接着按 **F2** 或从暂停界面进入画质设置。面板使用 Toy3D 的 [C# 游戏 UI](Hud.Settings.cs)，经 Vulkan 直接合成到游戏画面。打开时相机和游戏时钟暂停，点击每一行立即应用。按住 **空格** 隐藏面板预览，松开继续调整。点击“完成”或按 **Esc** 返回。
+
+![画质设置的天空与雾页面，左栏可切换五组特效](WestLake-Settings.png)
+
+用鼠标、滚轮、方向键或 Tab 切换分类。按 **1、2、3** 选择预设，也可以单独调整 [30 项开关](LakeRenderer.Quality.cs)。重选预设即可取消自定义。顶部可以切换午后、落日、月夜、晨曦和晴天、烟雨、落雪。建议分别试试月夜的桥灯、晨雾里的保俶塔和雨后的石阶。
+
+| 预设 | 渲染设置 |
+| --- | --- |
+| 流畅 | 保留大气散射、贴水低雾、宫灯、环境光照、泛光和时域抗锯齿，关闭体积云、体积雾、间接光和屏幕空间反射等 |
+| 均衡 | 加入 16 步体积云、12 步体积雾、级联阴影、屏幕空间间接光与反射、FFT 细浪等 |
+| 精致（默认） | 28 步体积云、20 步体积雾，启用光追、镜头光晕。自动曝光和运动模糊默认关闭，可单独开启 |
+
+正常游玩关闭面板或退出时，程序将画质偏好单独写入同目录的 `graphics.json`。读取失败时会保留原文件并临时使用精致预设。时辰、天气随游玩进度保存。关闭天气效果时，F2 面板顶部可以重新启用。
+
+按 **F3** 循环查看 G-Buffer、几何法线、粗糙度、光追贡献、环境光遮蔽、间接光照、反射、SSR 命中区域、层次深度、GPU 绘制统计和运动矢量。在画质面板点击“恢复画面”可从诊断视图直接回到最终画面。游览时按 **F4** 可切换到[经典版画面](WestLake.png)，再次按 F4 返回。经典版使用[体素着色器](../../resources/westLake.shader)。
 
 | 功能 | 在西湖里观察什么 |
 | --- | --- |
 | 多光源与硬件光追 | 桥灯和船灯使用点光源，断桥、亭榭和塔使用聚光灯。可见范围内最多选取 64 盏局部灯，其中最多 16 盏投影。支持 Vulkan Ray Query 时计算阴影、环境光遮蔽和一跳漫反射间接光。关闭或不支持硬件光追时使用 PCSS、GTAO 和屏幕空间效果。 |
 | 延迟渲染与 PBR | G-Buffer 四个象限分别显示基础色、法线、粗糙度与金属度、运动与深度。观察塔尖金属、瓦片、石材和木材的不同反光。 |
+| 天空、远山和雾 | 瑞利散射与米氏散射决定天空颜色，体积云投下随风变化的云影。高度雾集中在水面附近，体积雾沿视线采样光照和阴影，宫灯在雾中形成光晕。[三层远山](LakeHills.cs)属于地图外的艺术化背景，不参与碰撞和方块操作。 |
+| 材质与天气 | 干石采用较高粗糙度，雨天石面变暗并反射附近的景物，雨滴在湖面形成涟漪，雪天上表面积雪。天气改变时复用已有网格。 |
 | SSR 与水面 | 湖面叠加 FFT 和 Gerstner 波，结合反射、折射及水深吸收。SSR 命中视图用蓝色标示湖面上采到屏幕内物体的区域。移出屏幕的物体无法继续用 SSR 反射，水面会回退至天空采样。 |
-| TAA | 平移时观察桥栏、树冠和塔檐。切换机位、修改方块或切换天气后重置历史帧。 |
+| 光追降噪与 TAA | 对间接光和遮蔽信号使用两遍保边滤波，避免跨越台阶和墙角混色。反射命中时只替换原有的环境镜面光。平移时观察桥栏、树冠和塔檐。切换机位、修改方块或切换天气后重置历史帧。 |
+| 镜头色彩 | 泛光（Bloom）柔化灯火和水面高光，镜头光晕在太阳可见时出现。可以独立切换色彩分级、自动曝光、暗角和运动模糊。 |
 | GPU Driven、Hi-Z、PVS | 面板显示间接绘制的输入实例数、PVS 排除的实例数和 GPU 深度遮挡剔除数。关闭 GPU Driven 后，主相机使用 CPU 绘制队列，Hi-Z 遮挡剔除随之停用。 |
 
 [分区网格](LakeMesh.cs)按 96 × 96 列分区，跨区检查相邻方块，合并同向同材质的外露面。[材质表](LakeMaterials.cs)提供可重复贴图、粗糙度、金属度和自发光。每个不透明分区在每级阴影图中只提交一次。[场景渲染](LakeRenderer.cs)按编辑位置更新受影响的分区。网格拓扑改变时，光追加速结构需要重建，连续建造时可能出现帧时间波动。
@@ -79,17 +96,23 @@ dotnet run --project Examples/WestLake -c Release
 ```powershell
 dotnet run --project testcase/WestLake -c Release
 dotnet run --project testcase/WestLake -c Debug -- --gpu
+dotnet run --project testcase/WestLake -c Release -- --quality
+dotnet run --project testcase/WestLake -c Release -- --quality --4k
 dotnet run --project Examples/WestLake -c Release -- --frames 60 --evening --panel
-dotnet publish Examples/WestLake -c Release -r win-x64 --self-contained true -p:Toy3DShipping=true -p:DebugType=None -p:DebugSymbols=false -o bin/WestLake-RT
+dotnet publish Examples/WestLake -c Release -r win-x64 --self-contained true -p:Toy3DShipping=true -p:DebugType=None -p:DebugSymbols=false -o bin/WestLake-Scenic
 ```
 
 [自动化用例](../../testcase/WestLake/Program.cs) 覆盖地标、纹理打包、移动、建造、存档和地图点击。[渲染用例](../../testcase/WestLake/RenderingCases.cs)覆盖分区边界、材质、PVS 更新和画质面板。加上 `--gpu` 会实际渲染并读回像素，检查光照、材质、反射、时域历史、编辑和经典版切换，并对比五个机位在不同剔除设置下的法线。
 
-用 `--frames N` 或 `--capture 新文件.rdc` 验证画面时，程序不会捕获鼠标或读写玩家存档。可同时指定 `--spot 0` 至 `--spot 3`、`--walk`、`--map`、`--snow`、`--evening` 或 `--no-ui`。
+[画质回归](../../testcase/WestLake/QualityCases.cs)用固定机位检查石栏黑斑、花岗石色差、静止与转动时的帧间波动和转动后的残影。默认分辨率为 1536 × 822，另渲染四种时辰、湿桥、雨亭和雪景。`--4k` 专测 3832 × 2050 的桥面。需要保留实机图时，在 `--quality` 后加一个新的输出目录，已有同名 PNG 不会被覆盖。
+
+用 `--frames N` 或 `--capture 新文件.rdc` 验证画面时，程序不会捕获鼠标，也不会读写玩家存档和画质文件。可同时指定 `--spot 0` 至 `--spot 3`、`--walk`、`--map`、`--snow`、`--rain`、`--morning`、`--evening`、`--night` 或 `--no-ui`。
 
 | 命令行选项 | 作用 |
 | --- | --- |
 | `--panel` | 打开画质面板，与 `--map` 互斥 |
+| `--page 0` 至 `--page 4` | 打开指定的画质分类 |
+| `--preset 0` 至 `--preset 2` | 临时选择流畅、均衡或精致 |
 | `--view 名称` | 可选 `beauty`、`deferred`、`normal`、`roughness`、`rt`、`ao`、`gi`、`ssr`、`hits`、`hiz`、`gpu`、`motion` |
-| `--no-lights`、`--no-rt`、`--no-pbr`、`--no-taa`、`--no-ssr`、`--no-gpu`、`--no-hiz`、`--no-pvs` | 启动时关闭对应功能，可以组合 |
+| `--no-选项名` | 关闭对应开关，可以组合。例如 `--no-fog --no-mist --no-bloom`，完整选项名见[设置表](LakeRenderer.Quality.cs)。指定预设或画质开关的会话不会改写画质偏好 |
 | `--classic` | 只加载经典版，跳过分区网格和光追场景的初始化，不提供 F2–F4 切换 |

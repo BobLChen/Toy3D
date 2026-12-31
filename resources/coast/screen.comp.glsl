@@ -2,13 +2,14 @@
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
 #include "reflection.glsl"
+#include "environment.glsl"
 layout(local_size_x=8,local_size_y=8) in;
 
 vec4 indirectAt(ivec2 p, vec3 normal, float distance)
 {
     bool diffuse=scene.lighting.z>0.0 || (int(scene.lighting.w)&4)!=0;
     if (!diffuse && scene.lighting.x==0.0) return vec4(0,0,0,1);
-    if (scene.raySettings.w==0.0) return imageLoad(fogColor,p);
+    if (scene.raySettings.w==0.0 || (cmd.value.x==1u && distance<=115.0)) return imageLoad(fogColor,p);
     int radius=diffuse ? 2 : 1;
     float falloff=diffuse ? 0.38 : 1.0;
     vec4 sum=vec4(0);
@@ -46,19 +47,26 @@ void main()
         float ao=scene.lighting.x==0.0 ? 1.0 : incoming.a;
         float metal=texelFetch(normalMap,p,0).a;
         if (metal>=0.0) s.rgb=s.rgb*mix(0.28,1.0,ao)+gi*min(base.rgb,vec3(1))*(1.0-metal);
-        if ((int(scene.lighting.w)&1)!=0 && base.a<0.68 && metal>=0.0 && x.y>=scene.sea.x)
+        if (enabled(F_PBR) && (int(scene.lighting.w)&1)!=0 && base.a<0.68 && metal>=0.0 && x.y>=scene.sea.x)
         {
             ivec2 hit;
             vec3 direction = reflect(ray,n);
             if (march(x+n*0.036,direction,scene.raySettings.z,hit))
             {
-                float confidence=hitConfidence(hit)*(1.0-smoothstep(0.25,0.68,base.a));
+                float confidence=hitConfidence(hit)*(1.0-smoothstep(0.16,0.68,base.a));
                 vec3 reflected = imageLoad(directColor,hit).rgb;
                 reflection=reflected*confidence;
                 vec3 f0=mix(vec3(0.04),min(base.rgb,vec3(1)),metal);
-                vec3 f=f0+(1.0-f0)*pow(1.0-saturate(dot(n,-ray)),5.0);
-                vec3 env=(int(scene.lighting.w)&2)!=0 ? skyLookup(direction) : vec3(0);
-                s.rgb=max(vec3(0),s.rgb+(reflected-env)*f*confidence);
+                float nv=saturate(dot(n,-ray));
+                vec3 weight=f0+(1.0-f0)*pow(1.0-nv,5.0);
+                vec3 previous=vec3(0);
+                // A screen hit replaces only the specular IBL already in this pixel. Subtracting
+                // unfiltered sky at grazing angles can remove the entire diffuse contribution.
+                if ((int(scene.lighting.w)&2)!=0)
+                    previous=environmentSpecular(direction,f0,nv,base.a,weight);
+                float visibility=mix(0.28,1.0,ao);
+                vec3 replaceable=min(s.rgb,previous*visibility);
+                s.rgb+=confidence*(reflected*weight*visibility-replaceable);
             }
         }
         if (debug==8) s.rgb=vec3(ao);

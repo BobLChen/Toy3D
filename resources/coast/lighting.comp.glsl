@@ -5,6 +5,45 @@
 #include "material.glsl"
 #include "visibility.glsl"
 layout(local_size_x=8,local_size_y=8) in;
+float sunVisibility(ivec2 p, vec3 x, vec3 normal)
+{
+    float center=imageLoad(fogColor,p).r;
+    if (scene.raySettings.w==0.0) return center;
+    float sum=4.0*center, total=4.0;
+    float tolerance=max(0.006,0.0015*viewDistance(x));
+    for (int j=-1;j<=1;++j)
+    for (int i=-1;i<=1;++i)
+    {
+        ivec2 q=p+ivec2(i,j);
+        if ((i==0 && j==0) || any(lessThan(q,ivec2(0))) || any(greaterThanEqual(q,ivec2(scene.size.xy)))) continue;
+        if (dot(normal,texelFetch(normalMap,q,0).xyz)<0.97) continue;
+        vec3 point=worldAt((vec2(q)+0.5)/scene.size.xy,texelFetch(depthMap,q,0).r);
+        if (abs(dot(normal,point-x))>tolerance) continue;
+        float w=(i==0 || j==0) ? 2.0 : 1.0;
+        sum+=w*imageLoad(fogColor,q).r;
+        total+=w;
+    }
+    return sum/total;
+}
+
+// Project the first two density octaves of the moving cloud deck along the sun.
+float cloudTransmission(vec3 world,vec3 light)
+{
+    if (scene.precipitation.w<=0.0 || scene.sky.x<=0.0 || light.y<=0.03) return 1.0;
+    vec2 at=world.xz+light.xz*((805.0-world.y)/light.y)-scene.wind.xy*scene.eyeTime.w*2.0;
+    vec3 pos=vec3(at.x*0.00158,805.0*0.00232,at.y*0.00158);
+    float density=0.0;
+    for (int i=0;i<2;i++)
+    {
+        vec2 p=pos.xz+vec2(19.37,41.73)*floor(pos.y);
+        float v=mix(noise2(p),noise2(p+vec2(19.37,41.73)),smoothstep(0.0,1.0,fract(pos.y)));
+        density+=v*(i==0 ? 0.51 : 0.25);
+        pos*=2.17;
+    }
+    float limit=0.74-scene.sky.x*0.73-min(1.0,scene.sky.w)*0.19;
+    return 1.0-scene.precipitation.w*smoothstep(limit-0.08,limit+0.14,density);
+}
+
 void main()
 {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
@@ -41,7 +80,8 @@ void main()
         int layer = needsShadow ? cascade(x) : -1;
         float trace = scene.lighting.y==3.0 ? 1.0-smoothstep(70.0,84.0,dist) : 0.0;
         float shadow = trace==1.0 ? 0.0 : sampleShadow(x,normal,light,layer,vec2(p));
-        if (trace>0.0) shadow = mix(shadow,imageLoad(fogColor,p).r,trace);
+        if (trace>0.0) shadow = mix(shadow,sunVisibility(p,x,normal),trace);
+        shadow*=cloudTransmission(x+scene.origin.xyz,light);
         result = enabled(F_Deferred) ? shade(x,a,n,light,ray,shadow) : a.rgb;
         if (view==1 || view==11 || inspecting(F_Dissolve)) result = a.rgb;
         if (view==2) result = normal*0.5+0.5;

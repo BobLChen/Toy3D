@@ -133,7 +133,27 @@ internal sealed unsafe partial class CoastRenderer
 
     // Binding 22 holds ray visibility, then per-pixel irradiance, then fog after the bilateral reader.
     internal void Indirect() => Screen("indirect", _size);
-    internal void ScreenSpace() => Screen("screen", _size);
+    internal void ScreenSpace(Execution c)
+    {
+        var coast = c.Frame.Coast!;
+        // Reuse the not-yet-written surface target (16) and the last-use incident light (22).
+        // No persistent history or additional full-resolution targets are needed.
+        if (_graph.Features is { Rays: true, Indirect: true } && coast.Lighting.DenoiseIndirect &&
+            (coast.RayGI || coast.Occlusion == AmbientOcclusion.RayTraced) &&
+            (coast.FilmView || coast.World.View is CoastView.Occlusion or CoastView.Indirect or CoastView.Reflections ||
+             coast.World.DebugFeature is RenderFeature.GI or RenderFeature.RTAO or RenderFeature.SSGI or RenderFeature.SSR))
+        {
+            Push(0);
+            Screen("denoise", _size);
+            ComputeBarrier();
+            Push(1);
+            Screen("denoise", _size);
+            ComputeBarrier();
+        }
+        else Push(0);
+        // Pass one leaves cmd.x set so the composer can skip its narrower bilateral filter.
+        Screen("screen", _size);
+    }
 
     internal void Spectrum()
     {

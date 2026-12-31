@@ -52,6 +52,8 @@ public sealed class SunAndSky : Component
     [EngineProperty(Minimum = 0, Maximum = 5, Step = 0.01)] public float Haze { get; set; } = 0.6f;
     [EngineProperty(Minimum = 0, Maximum = 5, Step = 0.01)] public float HeightFog { get; set; } = 0.65f;
     [EngineProperty(Minimum = 0, Maximum = 5, Step = 0.01)] public float VolumeDensity { get; set; } = 0.7f;
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float CloudShadowStrength { get; set; }
+    [EngineProperty(Minimum = 0, Maximum = 4, Step = 0.05)] public float LocalLightScattering { get; set; }
     [EngineProperty(Minimum = 4, Maximum = 96)] public int CloudSteps { get; set; } = 24;
     [EngineProperty(Minimum = 4, Maximum = 96)] public int FogSteps { get; set; } = 16;
     [EngineProperty] public Weather Weather { get => field; set { field = value; _duration = 0; } }

@@ -8,7 +8,7 @@ using Toy3D.UI;
 
 namespace WestLake;
 
-internal sealed class Hud(Explorer game) : IDisposable
+internal sealed partial class Hud(Explorer game) : IDisposable
 {
     private static readonly UiColor Ink = new(12, 37, 41, 216), Cream = new(255, 250, 231),
         Gold = new(255, 212, 130), Mist = new(194, 223, 215), Jade = new(99, 213, 184);
@@ -34,11 +34,13 @@ internal sealed class Hud(Explorer game) : IDisposable
         float scale = Math.Min(2, Math.Min(w / 1180f, h / 676f));
         var size = new Vector2(w, h) / scale;
         var target = lighting != null ? focus : null;
-        if (panel || _panel || _lighting != lighting || target != _target || target != null && _camera != frame.Camera)
+        if (panel != _panel || _lighting != lighting || target != _target || target != null && _camera != frame.Camera)
             _canvas.Invalidate();
         _camera = frame.Camera;
         _lighting = lighting;
         _device = device;
+        if (panel && Page == 4 && (_lightCount != frame.LocalLightCount || _stats != Statistics()))
+            _canvas.Invalidate();
         _lightCount = frame.LocalLightCount;
         _target = target;
         _panel = panel;
@@ -76,7 +78,7 @@ internal sealed class Hud(Explorer game) : IDisposable
         _buttons.Clear();
         float x = c.Size.X / 2, y = c.Size.Y / 2;
         if (_panel && _lighting != null)
-            Settings(c, c.Size.X - 354, y - 289, _lighting);
+            Settings(c, x - 440, y - 299, _lighting);
         else if (_map || _paused)
         {
             c.Panel(c.Bounds, new(9, 28, 36, 142), 0);
@@ -148,46 +150,6 @@ internal sealed class Hud(Explorer game) : IDisposable
             c.Line(a.X, a.Y, b.X, b.Y, Ink, 2.8f);
             c.Line(a.X, a.Y, b.X, b.Y, Gold, 1.3f);
         }
-    }
-
-    private void Settings(UiCanvas c, float x, float y, LakeRenderer lighting)
-    {
-        var card = new Box(x, y, 330, 578);
-        c.Shadow(card, new(0, 16, 22, 105), 16, 11, new(0, 5));
-        c.Panel(card, new(11, 37, 42, 242), 16);
-        c.Panel(card, Mist.WithAlpha(85), 16, 1);
-        var title = new Box(x + 22, y + 16, 286, 38);
-        c.Label(title, "画质与渲染", 21, Cream, Face.Strong);
-        var close = new Box(x + 224, y + 16, 84, 38);
-        _buttons.Add((close, 101));
-        c.Label(close, "F2   收起", 13, Gold, Face.Strong, TextAlign.Right);
-        var view = new Box(x + 18, y + 66, 294, 43);
-        c.Panel(view, Cream.WithAlpha(25), 8);
-        _buttons.Add((view, 100));
-        c.Label(view.Inset(12, 0), LakeRenderer.Views[lighting.View].Title, 15, Cream, Face.Strong);
-        c.Label(view.Inset(12, 0), "F3   切换", 13, Jade, Face.Normal, TextAlign.Right);
-        for (int i = 0; i < LakeRenderer.Features.Length; ++i)
-        {
-            var (_, label, feature) = LakeRenderer.Features[i];
-            var row = new Box(x + 18, y + 120 + i * 42, 294, 42);
-            bool on = lighting.Enabled(feature);
-            bool fallback = feature == RenderFeature.RayTracing && _device?.SupportsPathTracing == false;
-            bool inactive = feature == RenderFeature.HiZ && !lighting.Enabled(RenderFeature.GPUDriven);
-            _buttons.Add((row, i));
-            c.Label(row.Inset(10, 0), label, 15, on ? Cream : Mist);
-            if (fallback || inactive)
-                c.Label(row.Inset(10, 0), fallback ? "回退" : "未启用", 13, Gold, Face.Normal, TextAlign.Right);
-            else
-            {
-                c.Panel(new(x + 259, row.Y + 11, 42, 20), on ? Jade : Mist.WithAlpha(70), 10);
-                c.Circle(x + (on ? 291 : 269), row.Y + 21, 7, on ? Ink : Cream);
-            }
-        }
-        c.Line(x + 26, y + 466, x + 304, y + 466, Mist.WithAlpha(65), 1);
-        c.Label(new(x + 28, y + 475, 276, 26), $"延迟渲染     /     局部光源   {_lightCount}", 14, Gold, Face.Strong);
-        c.Label(new(x + 28, y + 502, 276, 25),
-            $"间接实例  {_device?.IndirectInstances ?? 0}     PVS  {lighting.Hidden}     Hi-Z  {_device?.OccludedInstances ?? 0}", 13, Mist);
-        c.Label(new(x + 28, y + 535, 276, 24), "F4   对比经典版     /     Esc   返回游戏", 13, Mist);
     }
 
     private void Toolbar(UiCanvas c, float x, float y)
@@ -288,8 +250,15 @@ internal sealed class Hud(Explorer game) : IDisposable
     {
         Card(c, new(x, y, 544, 458), 18);
         c.Label(new(x + 32, y + 22, 480, 46), "烟雨西湖    /    暂停", 24, Cream, Face.Strong);
-        string[] controls = ["W A S D     Shift", "Tab     空格 / Ctrl", "鼠标左 / 右 / 中键", "1 – 9    /    滚轮", "B     /     Home", "M     /     C", "N     /     T", "H     /     F11", "Ctrl + Z     /     F5"];
-        string[] actions = ["移动     加速", "切换飞行     上升、跳跃 / 下降", "移除 / 放置 / 拾取材质", "选择建材", "落到桥边 / 回到初始观景点", "游览图 / 按住望远", "切换残雪 / 切换暮色", "隐藏界面 / 切换全屏", "撤销 / 保存进度"];
+        if (_lighting != null)
+        {
+            var graphics = new Box(x + 370, y + 28, 142, 36);
+            _buttons.Add((graphics, 2));
+            c.Panel(graphics, Jade.WithAlpha(35), 8);
+            c.Label(graphics, "F2    画质设置", 15, Jade, Face.Strong, TextAlign.Center);
+        }
+        string[] controls = ["W A S D     Shift", "Tab     空格 / Ctrl", "鼠标左 / 右 / 中键", "1 – 9    /    滚轮", "B     /     Home", "M     /     C", "N     /     R     /     T", "H     /     F11", "Ctrl + Z     /     F5"];
+        string[] actions = ["移动     加速", "切换飞行     上升、跳跃 / 下降", "移除 / 放置 / 拾取材质", "选择建材", "落到桥边 / 回到初始观景点", "游览图 / 按住望远", "残雪 / 烟雨 / 暮色", "隐藏界面 / 切换全屏", "撤销 / 保存进度"];
         for (int i = 0; i < actions.Length; ++i)
         {
             var row = new Box(x + 32, y + 84 + 31 * i, 480, 30);

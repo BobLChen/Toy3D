@@ -148,7 +148,10 @@ void main()
             vec3 n=normalize(texelFetch(normalMap,p,0).xyz);
             x+=n*max(0.021,dist*0.00045);
             vec3 light=scene.sun.y>=0.0 ? scene.sun.xyz : -scene.sun.xyz;
-            float phase=hash(vec2(p)+(scene.options.x==0.0?0.0:scene.jitter.z))*2.0*PI;
+            // Stratify adjacent rays and rotate the sequence only during temporal reconstruction.
+            float frame=scene.options.x==0.0 ? 0.0 : mod(scene.jitter.z,64.0);
+            float sequence=fract(52.982*fract(dot(vec2(p),vec2(0.06711056,0.00583715))));
+            float phase=fract(sequence+frame*0.618034+0.12*hash(vec2(p)))*2.0*PI;
             if (scene.lighting.y==3.0 && (dist<84.0 || inspecting(F_RayTracing)) && dot(n,light)>0.0)
             {
                 mat3 sunBasis=basis(light);
@@ -179,12 +182,16 @@ void main()
                     ao=1.0-float(covered)/float(samples);
                 }
                 if (gi)
-                for (int i=0;i<4;i++)
                 {
-                    float a=phase+float(i)*2.399963;
-                    float r=(float(i)+0.5)*0.25;
-                    vec3 dir=normals*vec3(sqrt(r)*vec2(cos(a),sin(a)),sqrt(1.0-r));
-                    indirect+=0.25*bounce(x,dir,light,vec2(p)+a);
+                    // An independent radial scramble avoids beats with the angular sequence on flat walls.
+                    float radial=fract(hash(vec2(p)+63.91)+frame*0.414214);
+                    for (int i=0;i<4;i++)
+                    {
+                        float a=phase+float(i)*2.399963;
+                        float r=(float(i)+radial)*0.25;
+                        vec3 dir=normals*vec3(sqrt(r)*vec2(cos(a),sin(a)),sqrt(1.0-r));
+                        indirect+=0.25*bounce(x,dir,light,vec2(p)+a);
+                    }
                 }
             }
             float fade=smoothstep(90.0,110.0,dist);

@@ -13,7 +13,7 @@ internal sealed class LakeMesh
     private const int Top = (int)Tile.Cloud + 1;
     private readonly record struct Face(Vector3 Position, Vector3 U, Vector3 V, int Axis, bool Positive);
     public readonly List<Cell> Lamps = [];
-    public readonly record struct Part(ProceduralSurface Dry, ProceduralSurface Snow);
+    public readonly record struct Part(ProceduralSurface Dry, ProceduralSurface Snow, ProceduralSurface Wet);
     public readonly Part[] Parts;
     public readonly int Triangles;
 
@@ -133,7 +133,19 @@ internal sealed class LakeMesh
         for (int i = 0; i < Parts.Length; ++i)
         {
             var dry = LakeMaterials.Make(mesh, i, (Tile)(keys[i] % Top));
-            Parts[i] = new(dry, keys[i] >= Top ? LakeMaterials.Make(mesh, i, Tile.Snow) : dry);
+            var wet = dry;
+            if (keys[i] >= Top)
+            {
+                // A film of rain darkens porous upward faces and reduces their roughness.
+                var surface = dry.Instance.Surface;
+                var tint = dry.Instance.Tint;
+                wet = dry with { Instance = dry.Instance with
+                {
+                    Surface = new(Math.Min(.34f, surface.X * .54f), surface.Y),
+                    Tint = new(tint.X * .68f, tint.Y * .72f, tint.Z * .76f, tint.W),
+                } };
+            }
+            Parts[i] = new(dry, keys[i] >= Top ? LakeMaterials.Make(mesh, i, Tile.Snow) : dry, wet);
         }
     }
 }

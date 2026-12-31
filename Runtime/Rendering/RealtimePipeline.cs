@@ -135,7 +135,7 @@ public sealed partial class CameraGraph
             Techniques: [F.GI, F.SSGI, F.SSAO, F.HBAO, F.GTAO, F.RTAO]),
             [Read("scene"), Read("lit"), new("gbuffer", State.Sampled), ..Optional(f.Rays, "ray visibility"),
             ..Optional(f.Rays, "ray GI"), Write("incident")]);
-        Add("ScreenSpace", new(Compute, static c => c.Coast.ScreenSpace(),
+        Add("ScreenSpace", new(Compute, static c => c.Coast.ScreenSpace(c),
             Techniques: [F.GI, F.SSGI, F.SSAO, F.HBAO, F.GTAO, F.RTAO, F.SSR]),
             [Read("scene"), Read("lit"), ..Optional(f.Indirect, "incident"), new("gbuffer", State.Sampled),
             ..Optional(f.HiZ, "pyramid"), Read("sky"), Write("indirect")]);

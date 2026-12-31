@@ -67,6 +67,19 @@ void main()
         if (t<s.a)
         {
             vec3 n = normalize(vec3(-wave.y,1,-wave.z));
+            // Short-lived expanding capillary rings on rainy water, in world coordinates.
+            if (scene.precipitation.x>0.0 && t<65.0)
+            {
+                vec2 grid=(x.xz+scene.origin.xz)*2.8;
+                vec2 cell=floor(grid);
+                vec2 jitter=vec2(hash(cell+8.3),hash(cell+31.9))-0.5;
+                vec2 d=fract(grid)-0.5-jitter*0.26;
+                float r=length(d);
+                float age=fract(scene.eyeTime.w*1.7+hash(cell));
+                float band=(r-0.33*age)*18.0;
+                float ripple=sin(band*2.8)*exp(-band*band)*sin(age*PI)*(1.0-smoothstep(0.3,0.37,r));
+                n.xz+=0.09*scene.precipitation.x*ripple*d/max(r,0.001)*(1.0-smoothstep(25.0,65.0,t));
+            }
             n = normalize(mix(n,vec3(0,1,0),0.89*smoothstep(100.0,820.0,t)));
             if (below) n=-n;
             float path = s.a-t;
@@ -94,7 +107,17 @@ void main()
                 vec3 outgoing=refract(ray,n,1.333);
                 refraction=fresnel==1.0 ? vec3(0) : skyLookup(outgoing);
             }
-            float sun = max(0.0,dot(reflected,light));
+            // Resolve short wind ripples in the sun glitter without destabilizing SSR hits.
+            vec3 specularRay=reflected;
+            if ((int(scene.sea.w)&1)!=0 && t<95.0 && dot(reflected,light)>0.83)
+            {
+                vec2 location=x.xz+scene.origin.xz;
+                vec2 slope=fourier(location*2.4+scene.eyeTime.w*0.45).yz;
+                slope+=fourier(location*6.1-scene.eyeTime.w*0.81).yz*0.55;
+                float fade=(1.0-smoothstep(28.0,95.0,t))*smoothstep(0.83,0.93,dot(reflected,light));
+                specularRay=reflect(ray,normalize(n-vec3(slope.x,0,slope.y)*min(0.55,2.4*scene.sea.y)*fade));
+            }
+            float sun = max(0.0,dot(specularRay,light));
             float visibility = sampleShadow(x,vec3(0,1,0),light,cascade(x),vec2(p));
             vec3 glint = keyLight()*(pow(sun,850.0)*3.7 + pow(sun,54.0)*0.055)*visibility;
             vec2 flow = x.xz + scene.origin.xz - scene.eyeTime.w*vec2(0.51,0.07);

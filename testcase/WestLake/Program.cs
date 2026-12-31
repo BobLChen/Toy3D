@@ -2,12 +2,18 @@ using System.Numerics;
 using System.Text.Json.Nodes;
 using Toy3D.Assets;
 using Toy3D.Rendering;
+using Toy3D.Scenes;
 using WestLake;
 using static Tests;
 
 using var temp = new TestDirectory();
 var path = Path.Combine(AppContext.BaseDirectory, "WestLake.vxl");
 var lake = Lake.Read(path);
+if (args.Length > 0 && args[0] == "--quality")
+{
+    Measure("West Lake image quality", () => QualityCases.Run(lake, args.Skip(1).FirstOrDefault(a => a != "--4k"), args.Contains("--4k")));
+    return;
+}
 var game = new Explorer(lake);
 var volume = new Volume(lake);
 game.Changed += cell => volume.Refresh(cell.X, cell.Y, cell.Z);
@@ -92,7 +98,7 @@ Measure("Viewpoints, walk over bridge, jump, fly and swim", () =>
     Check(game.Eye.Y < Lake.Height && game.Eye.Y > Lake.Height - 1);
 });
 
-Measure("Greedy mesh seams, materials and conservative PVS", () => RenderingCases.Geometry(lake));
+Measure("Greedy mesh seams, materials and conservative PVS", () => RenderingCases.Geometry(lake, temp.Root));
 if (args.Contains("--gpu"))
 {
 #if DEBUG
@@ -103,6 +109,36 @@ if (args.Contains("--gpu"))
     Check(Toy3D.Vulkan.VulkanContext.ValidationErrors == before);
 #endif
 }
+
+Measure("Time and weather roundtrip and previous save format", () =>
+{
+    string file = Path.Combine(temp.Root, "weather.json");
+    var fresh = new Explorer(lake);
+    var copy = new Explorer(lake);
+    foreach (var period in Enum.GetValues<LakeTime>())
+    foreach (var weather in Enum.GetValues<Weather>())
+    {
+        fresh.Period = period;
+        fresh.Conditions = weather;
+        fresh.Store(file);
+        copy.Restore(file);
+        Check(copy.Period == period && copy.Conditions == weather);
+    }
+    var json = JsonNode.Parse(File.ReadAllBytes(file))!.AsObject();
+    json.Remove("Period");
+    json.Remove("Rain");
+    json["Evening"] = true;
+    File.WriteAllText(file, json.ToJsonString());
+    copy.Restore(file);
+    Check(copy.Snow && copy.Period == LakeTime.Sunset);
+    json["Period"] = 99;
+    File.WriteAllText(file, json.ToJsonString());
+    Reject<InvalidDataException>(() => copy.Restore(file));
+    json["Period"] = 1;
+    json["Rain"] = true;
+    File.WriteAllText(file, json.ToJsonString());
+    Reject<InvalidDataException>(() => copy.Restore(file));
+});
 
 Measure("Ray picking, placement, removal, undo and local saves", () =>
 {

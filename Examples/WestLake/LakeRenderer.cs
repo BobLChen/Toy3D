@@ -5,19 +5,8 @@ using Toy3D.Scenes;
 
 namespace WestLake;
 
-internal sealed class LakeRenderer : IDisposable
+internal sealed partial class LakeRenderer : IDisposable
 {
-    internal static readonly (string Option, string Label, RenderFeature Feature)[] Features =
-    [
-        ("lights", "宫灯与景观照明", RenderFeature.None),
-        ("rt", "硬件光追", RenderFeature.RayTracing),
-        ("pbr", "PBR 材质", RenderFeature.PBR),
-        ("taa", "TAA 时域抗锯齿", RenderFeature.TAA),
-        ("ssr", "SSR 屏幕空间反射", RenderFeature.SSR),
-        ("gpu", "GPU Driven 间接绘制", RenderFeature.GPUDriven),
-        ("hiz", "Hi-Z 遮挡剔除", RenderFeature.HiZ),
-        ("pvs", "PVS 潜在可见集", RenderFeature.PVS),
-    ];
     internal static readonly (string Command, string Title, CoastView View, RenderFeature Debug)[] Views =
     [
         ("beauty", "最终画面", CoastView.Beauty, RenderFeature.None),
@@ -38,14 +27,20 @@ internal sealed class LakeRenderer : IDisposable
     private readonly Explorer _game;
     private readonly SunAndSky _sky;
     private readonly CoastFilm _film;
+    private readonly CoastLighting _lighting;
+    private readonly CoastEffects _wind;
+    private readonly Ocean _water;
     private readonly Coast _coast;
     private readonly LakeMesh[] _chunks = new LakeMesh[LakeMesh.Count];
+    private readonly ProceduralSurface[] _hills = LakeHills.Build();
     private readonly LakeVisibility _visibility;
     private readonly List<LocalLight> _lights = [];
     private readonly HashSet<int> _dirty = [];
     private ProceduralSurface[] _surfaces = [];
     private bool[]? _lastSet;
-    private bool _snow, _evening, _lamps = true, _reset = true;
+    private Weather _weather;
+    private LakeTime _period;
+    private bool _lamps = true, _reset = true;
     public int View { get; private set; }
     public int Hidden { get; private set; }
     public int Triangles { get; private set; }
@@ -59,33 +54,27 @@ internal sealed class LakeRenderer : IDisposable
         _coast.Animate = false;
         _coast.VariableRate = false;
         _sky = _scene.Add<SunAndSky>(root);
-        _sky.CloudCover = .32f;
-        _sky.HeightFog = .48f;
-        _sky.VolumeDensity = .38f;
-        _sky.FogSteps = 10;
-        _sky.CloudSteps = 16;
-        _sky.Intensity = .54f;
-        var lighting = _scene.Add<CoastLighting>(root);
-        lighting.Shadows = ShadowFilter.RayTraced;
-        lighting.Occlusion = AmbientOcclusion.RayTraced;
-        lighting.RayGI = true;
-        lighting.DiffuseBounces = 1;
-        lighting.OcclusionSamples = 2;
-        lighting.SunRadius = .015f;
-        var lake = _scene.Add<Ocean>(root);
-        lake.Swell = .07f;
-        lake.Foam = .09f;
-        lake.WaveSteepness = .3f;
-        lake.Absorption = new(.38f, .16f, .18f);
+        _lighting = _scene.Add<CoastLighting>(root);
+        _lighting.Shadows = ShadowFilter.RayTraced;
+        _lighting.RayGI = true;
+        _lighting.DiffuseBounces = 1;
+        _lighting.SunRadius = .016f;
+        _wind = _scene.Add<CoastEffects>(root);
+        _wind.Spray = _wind.Embers = _wind.Smoke = _wind.Trails = false;
+        _wind.Distortion = 0;
+        _water = _scene.Add<Ocean>(root);
+        _water.Foam = .09f;
+        _water.WaveSteepness = .34f;
+        _water.Absorption = new(.43f, .16f, .205f);
         _film = _scene.Add<CoastFilm>(root);
         _film.Reconstruction = Reconstruction.TAA;
-        _film.AutoExposure = false;
-        _film.MotionBlur = _film.FilmGrain = _film.ChromaticAberration = 0;
-        _film.LensFlare = .09f;
-        _film.Vignette = .18f;
-        _film.Saturation = 1.17f;
-        _film.Sharpen = .17f;
-        _film.BloomThreshold = 1.2f;
+        _film.MotionBlur = .14f;
+        _film.FilmGrain = _film.ChromaticAberration = 0;
+        _film.Vignette = .17f;
+        _film.Sharpen = .12f;
+        _film.Lift = new(.003f, .008f, .013f);
+        ApplyPreset(2);
+        PreferencesChanged = false;
         _visibility = new(game.World);
         Parallel.For(0, LakeMesh.Count, new ParallelOptions { MaxDegreeOfParallelism = 6 },
             i => _chunks[i] = new(game.World, i));
@@ -111,18 +100,40 @@ internal sealed class LakeRenderer : IDisposable
     {
         foreach (var index in _dirty) _chunks[index] = new(_game.World, index);
         _dirty.Clear();
-        Triangles = _chunks.Sum(c => c.Triangles);
-        _surfaces = new ProceduralSurface[_chunks.Sum(c => c.Parts.Length)];
+        Triangles = _chunks.Sum(c => c.Triangles) + LakeHills.Triangles;
+        _surfaces = new ProceduralSurface[_chunks.Sum(c => c.Parts.Length) + _hills.Length];
+        _hills.CopyTo(_surfaces, _surfaces.Length - _hills.Length);
         _lastSet = null;
         _reset = true;
     }
 
     private void LightScene()
     {
-        _sky.Hour = _evening ? 17.79f : 15.85f;
-        _sky.Azimuth = _evening ? -40 : -5;
-        _sky.Weather = _snow ? Weather.Snow : Weather.Clear;
-        _film.ExposureEV = _evening ? -.14f : -.24f;
+        bool evening = _period is LakeTime.Sunset or LakeTime.Night;
+        bool night = _period == LakeTime.Night;
+        bool rain = _weather == Weather.Rain;
+        bool snow = _weather == Weather.Snow;
+        (_sky.Hour, _sky.Azimuth, _sky.Haze, _sky.VolumeDensity, _sky.HeightFog, _film.ExposureEV) = _period switch
+        {
+            LakeTime.Sunset => (17.71f, -42f, .68f, .72f, .50f, -.38f),
+            LakeTime.Night => (19.02f, 126f, .36f, .98f, .37f, 1.15f),
+            LakeTime.Morning => (6.86f, 92f, .45f, 1.15f, 1.01f, -.14f),
+            _ => (15.85f, -5f, .41f, .62f, .43f, -.38f)
+        };
+        _sky.Weather = _weather;
+        _sky.Intensity = rain ? .78f : .54f;
+        _sky.CloudCover = rain ? .65f : snow ? .51f : night ? .20f : .35f;
+        _sky.CloudShadowStrength = rain ? .60f : .33f;
+        _sky.LocalLightScattering = night ? 1.3f : evening || rain ? .90f : .35f;
+        if (rain) { _sky.Haze = .88f; _sky.VolumeDensity = 1.14f; _sky.HeightFog = .88f; }
+        _film.Bloom = night ? .21f : evening || rain ? .155f : .092f;
+        _film.BloomThreshold = night ? .84f : evening ? 1.14f : 1.54f;
+        _film.LensFlare = evening && !night && !rain ? .065f : .022f;
+        _film.Gain = evening ? new(1.04f, .995f, 1.04f) : new(.99f, 1.02f, 1.015f);
+        _film.Saturation = rain ? .99f : 1.12f;
+        _film.Contrast = night ? 1f : 1.03f;
+        _wind.Wind = rain ? new(2.8f, 1.4f) : new(1.05f, .41f);
+        _water.Swell = rain ? .18f : evening ? .075f : .115f;
         int count = 0;
         if (_lamps)
         {
@@ -132,11 +143,11 @@ internal sealed class LakeRenderer : IDisposable
             {
                 var offset = Lake.Solid(_game.World.Get(p.X, p.Y - 1, p.Z))
                     ? new Vector3(.5f, .5f, 1.35f) : new Vector3(.5f, -.35f, .5f);
-                Add(p.Position + offset, null, 14, _evening ? 100 : 18);
+                Add(p.Position + offset, null, 14, night ? 45 : evening || rain ? 88 : 18);
             }
-            Add(new(429, 28, 294), new(414, 19, 281), 38, _evening ? 1240 : 370);
-            Add(new(433, 29, 202), new(441, 21, 214), 32, _evening ? 1800 : 600);
-            Add(new(80, 91, 27), new(65, 101, 12), 58, _evening ? 4300 : 1400);
+            Add(new(429, 28, 294), new(414, 19, 281), 38, night ? 590 : evening ? 1240 : 370);
+            Add(new(433, 29, 202), new(441, 21, 214), 32, night ? 780 : evening ? 1800 : 600);
+            Add(new(80, 91, 27), new(65, 101, 12), 58, night ? 1900 : evening ? 4300 : 1400);
         }
         for (int i = count; i < _lights.Count; ++i) _lights[i].Enabled = false;
 
@@ -158,16 +169,6 @@ internal sealed class LakeRenderer : IDisposable
         }
     }
 
-    public bool Enabled(RenderFeature feature) => feature == RenderFeature.None ? _lamps : _coast.IsEnabled(feature);
-
-    public void Toggle(RenderFeature feature)
-    {
-        if (feature == RenderFeature.None) _lamps = !_lamps;
-        else _coast.SetFeature(feature, !_coast.IsEnabled(feature));
-        _coast.OcclusionCulling = _coast.IsEnabled(RenderFeature.HiZ);
-        _reset = true;
-    }
-
     public void SetView(int index)
     {
         View = index % Views.Length;
@@ -179,10 +180,11 @@ internal sealed class LakeRenderer : IDisposable
     public void Build(SceneFrame frame, float aspect, bool zoom, float time)
     {
         if (_dirty.Count != 0) RefreshGeometry();
-        if (_reset || _snow != _game.Snow || _evening != _game.Evening)
+        var weather = Enabled(RenderFeature.Weather) ? _game.Conditions : Weather.Clear;
+        if (_reset || _weather != weather || _period != _game.Period)
         {
-            _snow = _game.Snow;
-            _evening = _game.Evening;
+            _weather = weather;
+            _period = _game.Period;
             LightScene();
             _lastSet = null;
             frame.InvalidateHistory();
@@ -193,13 +195,19 @@ internal sealed class LakeRenderer : IDisposable
             int offset = 0;
             foreach (var chunk in _chunks)
             foreach (ref readonly var part in chunk.Parts.AsSpan())
-                _surfaces[offset++] = _snow ? part.Snow : part.Dry;
+                _surfaces[offset++] = _weather switch
+                {
+                    Weather.Snow => part.Snow,
+                    Weather.Rain => part.Wet,
+                    _ => part.Dry,
+                };
         }
-        var hidden = Enabled(RenderFeature.PVS) ? _visibility.Hidden(_game.Eye, _surfaces) : Array.Empty<bool>();
+        var hidden = Enabled(RenderFeature.PVS) ? _visibility.Hidden(_game.Eye,
+            _surfaces.AsSpan(0, _surfaces.Length - _hills.Length)) : Array.Empty<bool>();
         if (_lastSet != hidden)
         {
             Hidden = 0;
-            for (int i = 0; i < _surfaces.Length; ++i)
+            for (int i = 0; i < _surfaces.Length - _hills.Length; ++i)
             {
                 bool skip = hidden.Length > 0 && hidden[i];
                 if (skip) ++Hidden;
