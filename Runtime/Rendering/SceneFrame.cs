@@ -35,6 +35,7 @@ public readonly record struct DrawBatch(ShaderVariant Shader, TextureData Textur
     int Part, int FirstInstance, int Count)
 {
     internal int ParticleBatch { get; init; }
+    internal bool AllParts { get; init; }
 }
 
 internal readonly record struct TraceObject(MeshData Mesh, int Part, InstanceData Instance,
@@ -52,8 +53,10 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         pipeline.CreatePipeline() ?? throw new InvalidOperationException("The asset returned no pipeline.");
     private Coast? _fallbackWorld;
 
-    private readonly record struct Key(ShaderVariant Shader, TextureData Texture, Sampling Sampler, MeshData Mesh, int Part);
-    private readonly record struct Item(int Group, Guid Node, InstanceData Data, Bounds Bounds, ParticleStream? Particles, EntityId Entity);
+    private readonly record struct Key(ShaderVariant Shader, TextureData Texture, Sampling Sampler, MeshData Mesh, int Part,
+        bool SolidMeshShadow = false);
+    private readonly record struct Item(int Group, Guid Node, InstanceData Data, Bounds Bounds, ParticleStream? Particles, EntityId Entity,
+        bool HiddenByPvs = false);
     internal readonly record struct ParticleBatch(ParticleStream Stream, InstanceData Material, MeshPart Part);
     internal List<ParticleBatch> ParticleBatches { get; } = [];
     internal Dictionary<ShaderVariant, ShaderVariant?> SurfacePrograms { get; } = [];
@@ -79,7 +82,10 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
     private static readonly TextureData White = new(1, 1, 1, false, [255, 255, 255, 255]);
     private readonly MeshStreaming _stream = new(assets);
     public MeshStreamStatus StreamStatus { get; private set; }
-    internal long StreamRevision => _stream.Revision;
+    private long _historyRevision;
+    internal long StreamRevision => unchecked(_stream.Revision + _historyRevision);
+    /// <summary>Discard temporal history after editing generated geometry or abruptly changing illumination.</summary>
+    public void InvalidateHistory() => _historyRevision++;
     private AssetCatalog? _catalog;
     private long _generation;
     private bool _disposed;
@@ -98,9 +104,15 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
     public IReadOnlyList<DrawBatch> Batches => _batches;
     public ReadOnlySpan<InstanceData> Instances => UploadInstances[.._visible.Count];
     internal ReadOnlySpan<InstanceData> UploadInstances => CollectionsMarshal.AsSpan(_instances);
+    private ref readonly Item OpaqueItem(int index)
+    {
+        if (index < _visible.Count) return ref CollectionsMarshal.AsSpan(_visible)[index];
+        return ref CollectionsMarshal.AsSpan(_casters)[index - _visible.Count];
+    }
+    internal bool HiddenByPvs(int index) => OpaqueItem(index).HiddenByPvs;
+    internal bool SolidMeshShadow(int index) => _keys[OpaqueItem(index).Group].SolidMeshShadow;
     internal int OpaqueCount => _visible.Count + _casters.Count;
-    internal Bounds OpaqueBounds(int index) =>
-        index < _visible.Count ? _visible[index].Bounds : _casters[index - _visible.Count].Bounds;
+    internal Bounds OpaqueBounds(int index) => OpaqueItem(index).Bounds;
     internal IReadOnlyList<DrawBatch> TransparentBatches => _transparentBatches;
     internal IReadOnlyList<DrawBatch> UploadBatches => _transparent.Count == 0 ? ShadowBatches : _uploads;
     internal IReadOnlyList<DrawBatch> ShadowBatches => _casters.Count == 0 ? _batches : _shadowBatches;
@@ -176,7 +188,8 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         BuildCamera(world, aspect, camera, lens);
     }
 
-    private void BuildCamera(SceneWorld world, float aspect, CameraView? camera, Camera? lens)
+    private void BuildCamera(SceneWorld world, float aspect, CameraView? camera, Camera? lens,
+        ReadOnlySpan<ProceduralSurface> surfaces = default)
     {
         var settings = world.Settings;
         var previous = Coast;
@@ -274,6 +287,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
             world.Entities.Run(world.Entities.Query.With<EntityVisual>(), new GatherEntities(this), workers: 1);
         if (Trace is { } config && hasLight) Trace = config with { Sun = radiance };
         Scene = new(Camera.ViewProjection, new(direction, 0), new(radiance, (float)world.SimulationTime));
+        if (!surfaces.IsEmpty) AddSurfaces(surfaces);
         Append(_visible, _batches);
         if (_casters.Count > 0)
         {
@@ -372,6 +386,10 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         var keywords => string.Join(' ', keywords.Order(StringComparer.Ordinal)),
     };
 
+    // The far cascade extends 800 m along the light and 380 m on either side, centred up to 236 m ahead.
+    private bool InShadowRange(Bounds bounds) =>
+        Vector3.DistanceSquared(_eye, Vector3.Clamp(_eye, bounds.Min, bounds.Max)) <= 1210 * 1210;
+
     private void Add(Guid node, MeshRenderer renderer, Matrix4x4 model, MeshData mesh, int index,
         Vector4? instanceTint = null, Matrix4x4? previousPose = null, string? shaderKeywords = null,
         ParticleStream? particles = null, EntityId entity = default)
@@ -381,9 +399,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
             !Coast.On(RenderFeature.FrustumCulling) || _relativeFrustum.Intersects(new(bounds.Min - _eye, bounds.Max - _eye));
         // A single emitter marker stands in for the whole indirect draw. Its bounds do not enclose the particles.
         if (particles != null) visible = true;
-        // The far cascade extends 800 m along the light and 380 m on either side, centred up to 236 m ahead.
-        bool caster = !visible && Coast != null &&
-            Vector3.DistanceSquared(_eye, Vector3.Clamp(_eye, bounds.Min, bounds.Max)) <= 1210 * 1210;
+        bool caster = !visible && Coast != null && InShadowRange(bounds);
         if (!visible) Culled++;
         if (!visible && !caster && Trace == null && Coast?.Rays != true) return;
         var part = mesh.Parts[index];

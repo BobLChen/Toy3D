@@ -94,6 +94,12 @@ void cullMesh(uint id)
     float radius=length(extent);
     bool large=radius>=0.15*length(center-scene.eyeTime.xyz);
     if ((phase==1u && !large) || (phase==2u && large)) return;
+    // Camera-invisible casters are still needed in the shadow draws and acceleration structure.
+    if ((draws.values[b+3u]&0x80000000u)!=0u)
+    {
+        atomicAdd(draws.values[107],1u);
+        return;
+    }
     mat4 planes=transpose(scene.vp);
     if (enabled(F_FrustumCulling))
     for (int i=0;i<6;i++)

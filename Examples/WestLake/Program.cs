@@ -6,12 +6,15 @@ using Silk.NET.Windowing;
 using Toy3D;
 using Toy3D.Assets;
 using Toy3D.Rendering;
+using Toy3D.Shaders;
 using Toy3D.Vulkan;
 using VulkanMemory;
 using WestLake;
 
 string? shot = null;
-int frames = 0, spot = 0;
+int frames = 0, spot = 0, debugView = 0;
+bool classic = false, panel = false;
+var disabled = new HashSet<int>();
 bool snow = false, evening = false, map = false, noHud = false, walk = false;
 for (int i = 0; i < args.Length; ++i)
 {
@@ -20,12 +23,24 @@ for (int i = 0; i < args.Length; ++i)
         case "--capture" when i + 1 < args.Length: shot = RenderDocCapture.CheckDestination(args[++i]); break;
         case "--frames" when i + 1 < args.Length && int.TryParse(args[++i], out frames) && frames is >= 1 and <= 10000: break;
         case "--spot" when i + 1 < args.Length && int.TryParse(args[++i], out spot) && spot is >= 0 and < 4: break;
+        case "--classic": classic = true; break;
+        case "--panel": panel = true; break;
+        case "--view" when i + 1 < args.Length:
+            string viewName = args[++i];
+            debugView = Array.FindIndex(LakeRenderer.Views, v => v.Command == viewName);
+            if (debugView < 0) throw new ArgumentException("Unknown render view.");
+            break;
+        case string flag when flag.StartsWith("--no-", StringComparison.Ordinal) && flag != "--no-ui":
+            int index = Array.FindIndex(LakeRenderer.Features, f => "--no-" + f.Option == flag);
+            if (index < 0) throw new ArgumentException("Unknown render option.");
+            disabled.Add(index);
+            break;
         case "--snow": snow = true; break;
         case "--evening": evening = true; break;
         case "--map": map = true; break;
         case "--no-ui": noHud = true; break;
         case "--walk": walk = true; break;
-        default: throw new ArgumentException("Use --frames N, --capture new.rdc, --spot 0..3, --walk, --snow, --evening, --map or --no-ui.");
+        default: throw new ArgumentException("Invalid argument. See Examples/WestLake/README.md.");
     }
 }
 if (shot != null)
@@ -33,6 +48,8 @@ if (shot != null)
     RenderDocCapture.Enable();
     if (frames == 0) frames = 12;
 }
+if (classic && (panel || disabled.Count != 0 || debugView != 0) || panel && map)
+    throw new ArgumentException("Incompatible rendering or overlay options.");
 bool testing = frames > 0;
 string save = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Toy3D", "WestLake", "lake.json");
 var game = new Explorer(Lake.Read(Path.Combine(AppContext.BaseDirectory, "WestLake.vxl")));
@@ -50,10 +67,16 @@ if (testing || spot != 0) game.Travel(spot);
 if (walk) game.LandOnBridge();
 if (snow) game.Snow = true;
 if (evening) game.Evening = true;
-var volume = new Volume(game.World);
-game.Changed += p => volume.Refresh(p.X, p.Y, p.Z);
+Volume? volume = null;
+game.Changed += p => volume?.Refresh(p.X, p.Y, p.Z);
 using var assets = new AssetManager();
-using var shader = assets.BuiltInShader("westLake");
+AssetLease<ShaderVariant>? shader = null;
+using var lighting = classic ? null : new LakeRenderer(game);
+if (lighting != null)
+{
+    foreach (int i in disabled) lighting.Toggle(LakeRenderer.Features[i].Feature);
+    lighting.SetView(debugView);
+}
 using var frame = new SceneFrame(assets);
 using var profile = new ProfileSession();
 var options = WindowOptions.DefaultVulkan;
@@ -93,7 +116,7 @@ void CaptureMouse()
     held = -1;
     if (!testing)
         foreach (var mouse in input.Mice)
-            mouse.Cursor.CursorMode = paused || !active || map ? CursorMode.Normal : CursorMode.Disabled;
+            mouse.Cursor.CursorMode = paused || !active || map || panel ? CursorMode.Normal : CursorMode.Disabled;
 }
 void Go(int index)
 {
@@ -105,7 +128,7 @@ void KeyPressed(Key key)
 {
     if (key == Key.Escape)
     {
-        if (map) map = false; else paused = !paused;
+        if (panel) panel = false; else if (map) map = false; else paused = !paused;
         if (paused) Save();
         CaptureMouse();
         return;
@@ -121,6 +144,31 @@ void KeyPressed(Key key)
         if (key == Key.Enter) { paused = false; CaptureMouse(); }
         return;
     }
+    if (!map && lighting != null)
+    {
+        if (key == Key.F4)
+        {
+            classic = !classic;
+            if (!classic)
+            {
+                volume = null;
+                shader?.Dispose();
+                shader = null;
+            }
+            panel = false;
+            frame.InvalidateHistory();
+            CaptureMouse();
+            return;
+        }
+        if (!classic && key == Key.F2) { panel = !panel; CaptureMouse(); return; }
+        if (!classic && key == Key.F3)
+        {
+            lighting.SetView(lighting.View + 1);
+            game.Notify(LakeRenderer.Views[lighting.View].Title);
+            return;
+        }
+    }
+    if (panel) return;
     if (key == Key.M) { map = !map; CaptureMouse(); return; }
     if (map)
     {
@@ -150,7 +198,7 @@ foreach (var mouse in input.Mice)
 {
     mouse.MouseMove += (_, point) =>
     {
-        if (paused || map || !active || testing) return;
+        if (paused || map || panel || !active || testing) return;
         if (previous is { } last)
         {
             float sensitivity = Down(Key.C) ? 0.00085f : 0.0021f;
@@ -161,18 +209,24 @@ foreach (var mouse in input.Mice)
     };
     mouse.Scroll += (_, scroll) =>
     {
-        if (paused || map || !active || testing) return;
+        if (paused || map || panel || !active || testing) return;
         game.Selected = (game.Selected + 9 - Math.Sign(scroll.Y)) % 9;
         game.Dirty = true;
     };
     mouse.MouseDown += (m, button) =>
     {
         if (!active || testing) return;
-        if (map || paused)
+        if (map || paused || panel)
         {
             if (button != MouseButton.Left) return;
             int item = ui.Click(m.Position, new(window.Size.X, window.Size.Y));
-            if (map && item is >= 0 and <= 3) Go(item);
+            if (panel && lighting != null)
+            {
+                if (item >= 0 && item < LakeRenderer.Features.Length) lighting.Toggle(LakeRenderer.Features[item].Feature);
+                else if (item == 100) lighting.SetView(lighting.View + 1);
+                else if (item == 101) { panel = false; CaptureMouse(); }
+            }
+            else if (map && item is >= 0 and <= 3) Go(item);
             else if (paused && item == 0) { paused = false; CaptureMouse(); }
             else if (paused && item == 1) window.Close();
             return;
@@ -191,7 +245,7 @@ window.FocusChanged += focused =>
 {
     if (testing) return;
     active = focused;
-    if (!focused) { paused = true; map = false; Save(); }
+    if (!focused) { paused = true; panel = map = false; Save(); }
     CaptureMouse();
 };
 CaptureMouse();
@@ -201,7 +255,7 @@ window.Render += delta =>
     int w = window.FramebufferSize.X, h = window.FramebufferSize.Y;
     if (w <= 0 || h <= 0) return;
     float dt = testing ? 1f / 60 : Math.Clamp((float)delta, 0, .085f);
-    if (!paused && !map && active)
+    if (!paused && !map && !panel && active)
     {
         time += dt;
         int Axis(Key positive, Key negative) => (Down(positive) ? 1 : 0) - (Down(negative) ? 1 : 0);
@@ -210,17 +264,29 @@ window.Render += delta =>
         if (held >= 0 && (timeout -= dt) <= 0) { game.Use(held); timeout = .16f; }
         if ((sinceSave += dt) > 12) Save();
     }
-    var view = game.Camera((float)w / h, Down(Key.C));
-    var focus = noHud || map || paused ? null : game.Pick();
-    var data = new InstanceData(view.World, new(focus?.Block.Position ?? new Vector3(-1), time),
-        new(game.Snow ? 1 : 0, game.Evening ? 1 : 0));
-    frame.BuildProcedural(view, shader.Value, volume.Texture, data);
-    if (!noHud || map || paused) ui.Draw(frame, w, h, map, paused, focus);
+    var focus = noHud || map || paused || panel ? null : game.Pick();
+    if (classic)
+    {
+        shader ??= assets.BuiltInShader("westLake");
+        volume ??= new Volume(game.World);
+        var view = game.Camera((float)w / h, Down(Key.C));
+        var data = new InstanceData(view.World, new(focus?.Block.Position ?? new Vector3(-1), time),
+            new(game.Snow ? 1 : 0, game.Evening ? 1 : 0));
+        frame.BuildProcedural(view, shader.Value, volume.Texture, data);
+    }
+    else lighting!.Build(frame, (float)w / h, Down(Key.C), time);
+    if (!noHud || map || paused || panel) ui.Draw(frame, w, h, map, paused, focus, classic ? null : lighting, renderer, panel);
     if (shot != null && renderer.FramesPresented == frames - 1) renderer.CaptureFrame(frame, w, h, shot);
     else renderer.Render(frame, w, h);
     if (testing && renderer.FramesPresented >= frames) window.Close();
 };
-Console.WriteLine($"[WestLake] {renderer.DeviceName} · {volume.Bricks} bricks · {volume.Texture.Pixels.Length} bytes");
-window.Run();
+Console.WriteLine($"[WestLake] {renderer.DeviceName} · {lighting?.Triangles ?? 0} triangles · {lighting?.Parts ?? 0} parts");
+try { window.Run(); }
+finally { shader?.Dispose(); }
 Console.WriteLine($"[WestLake] {renderer.FramesPresented} frames · GPU {renderer.Statistics.GpuMilliseconds:F2} ms · {renderer.Statistics.DrawCalls} draws");
+if (!classic)
+{
+    Console.WriteLine($"[WestLake] {renderer.ActiveCoast}");
+    Console.WriteLine($"[WestLake] lights {frame.LocalLightCount} · shadowed {frame.LocalShadowCount} · rays {renderer.RayTriangles} · indirect {renderer.IndirectInstances} · PVS {lighting!.Hidden} · occluded {renderer.OccludedInstances}");
+}
 if (shot != null && !File.Exists(shot)) throw new IOException("Frame capture did not complete.");

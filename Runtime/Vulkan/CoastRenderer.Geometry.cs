@@ -188,6 +188,13 @@ internal sealed unsafe partial class CoastRenderer
         for (int i = 0; i < batches.Count; i++)
         {
             var batch = batches[i];
+            // Fully opaque generated meshes share a transform across material parts. Keep
+            // independent primary draws and issue one full index range per shadow cascade.
+            if (pass == "ObjectShadow" && frame.SolidMeshShadow(batch.FirstInstance))
+            {
+                if (batch.Part != 0) continue;
+                batch = batch with { AllParts = true };
+            }
             // Particle commands bypass the two-phase culler. Draw them once with the detail pass.
             if (occluders && batch.ParticleBatch != 0) continue;
             Pipeline next;

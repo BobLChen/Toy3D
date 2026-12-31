@@ -56,8 +56,8 @@ internal sealed class Explorer
         Dirty = false;
     }
 
-    public CameraView Camera(float aspect, bool zoom) =>
-        new(Matrix4x4.CreateWorld(Eye, Forward, Vector3.UnitY), aspect, 0.15f, 1400, float.DegreesToRadians(zoom ? 28 : 67));
+    public CameraView Camera(float aspect, bool zoom, Vector3 origin = default) =>
+        new(Matrix4x4.CreateWorld(Eye - origin, Forward, Vector3.UnitY), aspect, 0.15f, 1400, float.DegreesToRadians(zoom ? 28 : 67));
 
     public void Notify(string text)
     {

@@ -92,6 +92,18 @@ Measure("Viewpoints, walk over bridge, jump, fly and swim", () =>
     Check(game.Eye.Y < Lake.Height && game.Eye.Y > Lake.Height - 1);
 });
 
+Measure("Greedy mesh seams, materials and conservative PVS", () => RenderingCases.Geometry(lake));
+if (args.Contains("--gpu"))
+{
+#if DEBUG
+    int before = Toy3D.Vulkan.VulkanContext.ValidationErrors;
+#endif
+    Measure("West Lake Vulkan deferred, lights, RT, TAA, SSR, GPU draws and visibility", () => RenderingCases.Gpu(lake));
+#if DEBUG
+    Check(Toy3D.Vulkan.VulkanContext.ValidationErrors == before);
+#endif
+}
+
 Measure("Ray picking, placement, removal, undo and local saves", () =>
 {
     game.LandOnBridge();

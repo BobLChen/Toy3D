@@ -33,6 +33,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
     public bool DlssActive => _coast?.DlssActive == true;
     public int GeneratedFrames => _coast?.GeneratedCount ?? 0;
     public bool IsGeneratedFrame => _coast?.GeneratedFrame == true;
+    public int IndirectInstances => _coast?.IndirectInstances ?? 0;
     public int OccludedInstances => _coast?.Occluded ?? 0;
     public int Impostors => _coast?.Impostors ?? 0;
     public int GrassClusters => _coast?.GrassClusters ?? 0;

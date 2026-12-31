@@ -58,7 +58,9 @@ internal sealed unsafe partial class CoastRenderer
             for (int i = batch.FirstInstance; i < batch.FirstInstance + batch.Count; i++)
             {
                 var box = frame.OpaqueBounds(i);
-                _bounds[i] = new(box.Center - _world.Origin, word, box.Extents, (uint)batch.FirstInstance);
+                // Offset is in 32-bit words. Its top bit is free in the storage buffer address range.
+                uint tagged = frame.HiddenByPvs(i) ? word | 0x80000000u : word;
+                _bounds[i] = new(box.Center - _world.Origin, tagged, box.Extents, (uint)batch.FirstInstance);
             }
         }
         Upload(3, MemoryMarshal.AsBytes(_bounds.AsSpan(0, _meshCount)), stage, _meshStart);

@@ -1,5 +1,8 @@
 using System.Numerics;
+using Toy3D;
 using Toy3D.Core;
+using Toy3D.Core.Geometry;
+using Toy3D.Scenes;
 using Toy3D.Rendering;
 using Toy3D.UI;
 
@@ -9,27 +12,36 @@ internal sealed class Hud(Explorer game) : IDisposable
 {
     private static readonly UiColor Ink = new(12, 37, 41, 216), Cream = new(255, 250, 231),
         Gold = new(255, 212, 130), Mist = new(194, 223, 215), Jade = new(99, 213, 184);
-    private static readonly int[] Colors =
-    [
-        0xb9e0df,0x459b9d,0x84b454,0x947359,0x929299,0x747984,0xe9cfa0,0x498743,0x296849,0xfe9eb5,
-        0x8cba43,0x734836,0xc3915d,0xc8c3ae,0x9f9d96,0xeee8d4,0x354855,0xb53e2d,0xf1b941,0xffc651,
-        0x737779,0x66979f,0xb97155,0xece8da,0x539044,0xfb7e9a,0x96b650,0xbe8056,0x50342c,0x498c88,
-        0x40404a,0xf3f9fa,0x989595,0x62844a,0xf6f3e8
-    ];
     private readonly UiCanvas _canvas = new();
     private readonly Dictionary<Tile, CanvasTexture> _icons = [];
     private readonly List<(Box Area, int Index)> _buttons = [];
     private CanvasTexture? _terrain;
     private static readonly string[] Bearings = ["北", "东北", "东", "东南", "南", "西南", "西", "西北"];
     private int _heading;
+    private LakeRenderer? _lighting;
+    private SceneRenderer? _device;
+    private bool _panel;
+    private int _lightCount;
+    private Target? _target;
+    private CameraView _camera;
     private bool _map, _paused, _focus;
     private string _message = "";
     private (int, int, int, int, bool, bool, bool, bool, bool, string, Tile) _last;
 
-    public void Draw(SceneFrame frame, int w, int h, bool map, bool paused, Target? focus)
+    public void Draw(SceneFrame frame, int w, int h, bool map, bool paused, Target? focus,
+        LakeRenderer? lighting = null, SceneRenderer? device = null, bool panel = false)
     {
         float scale = Math.Min(2, Math.Min(w / 1180f, h / 676f));
         var size = new Vector2(w, h) / scale;
+        var target = lighting != null ? focus : null;
+        if (panel || _panel || _lighting != lighting || target != _target || target != null && _camera != frame.Camera)
+            _canvas.Invalidate();
+        _camera = frame.Camera;
+        _lighting = lighting;
+        _device = device;
+        _lightCount = frame.LocalLightCount;
+        _target = target;
+        _panel = panel;
         _map = map;
         _paused = paused;
         _focus = focus != null;
@@ -63,7 +75,9 @@ internal sealed class Hud(Explorer game) : IDisposable
     {
         _buttons.Clear();
         float x = c.Size.X / 2, y = c.Size.Y / 2;
-        if (_map || _paused)
+        if (_panel && _lighting != null)
+            Settings(c, c.Size.X - 354, y - 289, _lighting);
+        else if (_map || _paused)
         {
             c.Panel(c.Bounds, new(9, 28, 36, 142), 0);
             if (_map) Map(c, x - 429, y - 280);
@@ -95,10 +109,12 @@ internal sealed class Hud(Explorer game) : IDisposable
                 c.Line(x + offset, 37, x + offset, 42, Mist.WithAlpha(190), 1.3f);
             }
 
-            Card(c, new(c.Size.X - 269, 22, 245, 42));
+            Card(c, new(c.Size.X - 332, 22, 308, 42));
             string mode = game.Flying ? "飞行" : game.Swimming ? "游泳" : "步行";
-            c.Circle(c.Size.X - 249, 43, 4, Jade);
-            c.Label(new(c.Size.X - 236, 22, 205, 42), mode + "   /   M  地图   /   Esc  帮助", 14, Cream);
+            c.Circle(c.Size.X - 312, 43, 4, Jade);
+            string graphics = _lighting == null ? "经典版" : "F2  画质";
+            c.Label(new(c.Size.X - 298, 22, 265, 42), $"{mode}   /   M  地图   /   {graphics}   /   Esc  帮助", 14, Cream);
+            if (_target is { } target) Highlight(c, target);
             c.Circle(x, y, 5, Ink, 3.5f);
             c.Circle(x, y, 5, _focus ? Gold : Cream, 1.8f);
             c.Circle(x, y, 1, Cream);
@@ -106,6 +122,72 @@ internal sealed class Hud(Explorer game) : IDisposable
         }
         c.Label(new(c.Size.X - 239, c.Size.Y - 29, 225, 21), "© OpenStreetMap contributors", 11, Ink, Face.Strong, TextAlign.Right);
         c.Label(new(c.Size.X - 240, c.Size.Y - 30, 225, 21), "© OpenStreetMap contributors", 11, Cream, Face.Strong, TextAlign.Right);
+    }
+
+    private void Highlight(UiCanvas c, Target hit)
+    {
+        Vector3 face = hit.Adjacent.Position - hit.Block.Position;
+        if (face == Vector3.Zero) return;
+        var p = hit.Block;
+        float height = LakeMesh.Height(game.World.Get(p.X, p.Y, p.Z));
+        var extent = new Vector3(.5f, .5f * height, .5f);
+        var center = p.Position + extent + extent * face - LakeRenderer.Origin;
+        var u = face.X != 0 ? Vector3.UnitZ * .5f : Vector3.UnitX * .5f;
+        var v = face.Y != 0 ? Vector3.UnitZ * .5f : Vector3.UnitY * extent.Y;
+        Span<Vector3> corners = [center - u - v, center + u - v, center + u + v, center - u + v];
+        Span<Vector2> points = stackalloc Vector2[4];
+        for (int i = 0; i < 4; ++i)
+        {
+            var clip = Vector4.Transform(new Vector4(corners[i], 1), _camera.ViewProjection);
+            if (clip.W < .15f) return;
+            points[i] = (new Vector2(clip.X, clip.Y) / clip.W + Vector2.One) * .5f * c.Size;
+        }
+        for (int i = 0; i < 4; ++i)
+        {
+            Vector2 a = points[i], b = points[(i + 1) % 4];
+            c.Line(a.X, a.Y, b.X, b.Y, Ink, 2.8f);
+            c.Line(a.X, a.Y, b.X, b.Y, Gold, 1.3f);
+        }
+    }
+
+    private void Settings(UiCanvas c, float x, float y, LakeRenderer lighting)
+    {
+        var card = new Box(x, y, 330, 578);
+        c.Shadow(card, new(0, 16, 22, 105), 16, 11, new(0, 5));
+        c.Panel(card, new(11, 37, 42, 242), 16);
+        c.Panel(card, Mist.WithAlpha(85), 16, 1);
+        var title = new Box(x + 22, y + 16, 286, 38);
+        c.Label(title, "画质与渲染", 21, Cream, Face.Strong);
+        var close = new Box(x + 224, y + 16, 84, 38);
+        _buttons.Add((close, 101));
+        c.Label(close, "F2   收起", 13, Gold, Face.Strong, TextAlign.Right);
+        var view = new Box(x + 18, y + 66, 294, 43);
+        c.Panel(view, Cream.WithAlpha(25), 8);
+        _buttons.Add((view, 100));
+        c.Label(view.Inset(12, 0), LakeRenderer.Views[lighting.View].Title, 15, Cream, Face.Strong);
+        c.Label(view.Inset(12, 0), "F3   切换", 13, Jade, Face.Normal, TextAlign.Right);
+        for (int i = 0; i < LakeRenderer.Features.Length; ++i)
+        {
+            var (_, label, feature) = LakeRenderer.Features[i];
+            var row = new Box(x + 18, y + 120 + i * 42, 294, 42);
+            bool on = lighting.Enabled(feature);
+            bool fallback = feature == RenderFeature.RayTracing && _device?.SupportsPathTracing == false;
+            bool inactive = feature == RenderFeature.HiZ && !lighting.Enabled(RenderFeature.GPUDriven);
+            _buttons.Add((row, i));
+            c.Label(row.Inset(10, 0), label, 15, on ? Cream : Mist);
+            if (fallback || inactive)
+                c.Label(row.Inset(10, 0), fallback ? "回退" : "未启用", 13, Gold, Face.Normal, TextAlign.Right);
+            else
+            {
+                c.Panel(new(x + 259, row.Y + 11, 42, 20), on ? Jade : Mist.WithAlpha(70), 10);
+                c.Circle(x + (on ? 291 : 269), row.Y + 21, 7, on ? Ink : Cream);
+            }
+        }
+        c.Line(x + 26, y + 466, x + 304, y + 466, Mist.WithAlpha(65), 1);
+        c.Label(new(x + 28, y + 475, 276, 26), $"延迟渲染     /     局部光源   {_lightCount}", 14, Gold, Face.Strong);
+        c.Label(new(x + 28, y + 502, 276, 25),
+            $"间接实例  {_device?.IndirectInstances ?? 0}     PVS  {lighting.Hidden}     Hi-Z  {_device?.OccludedInstances ?? 0}", 13, Mist);
+        c.Label(new(x + 28, y + 535, 276, 24), "F4   对比经典版     /     Esc   返回游戏", 13, Mist);
     }
 
     private void Toolbar(UiCanvas c, float x, float y)
@@ -146,7 +228,7 @@ internal sealed class Hud(Explorer game) : IDisposable
 
     private static void Color(byte[] pixels, int index, Tile tile, float shade)
     {
-        int rgb = Colors[(int)tile];
+        int rgb = LakeMaterials.Colors[(int)tile];
         for (int i = 0; i < 3; ++i)
             pixels[index * 4 + i] = (byte)Math.Min(255, ((rgb >> (16 - 8 * i)) & 255) * shade);
         pixels[index * 4 + 3] = 255;

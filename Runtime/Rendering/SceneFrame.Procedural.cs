@@ -6,8 +6,52 @@ using Toy3D.Shaders;
 
 namespace Toy3D.Rendering;
 
+/// <summary>Generated surface. The owner keeps meshes and textures alive through submission.
+/// Opt into SolidMeshShadow only when submitting every part with the same transform and
+/// fully opaque alpha. Part zero then casts one shadow for the complete mesh.</summary>
+public readonly record struct ProceduralSurface(MeshData Mesh, int Part, InstanceData Instance, TextureData Albedo,
+    Sampling Sampling, bool HiddenByPvs = false, bool SolidMeshShadow = false);
+
 public sealed partial class SceneFrame
 {
+    /// <summary>Feed generated geometry into the same deferred, shadow and ray queues as scene objects.</summary>
+    public void BuildProcedural(SceneWorld world, CameraView camera, ReadOnlySpan<ProceduralSurface> surfaces)
+    {
+        BeginBuild();
+        TrimViews(0);
+        BuildCamera(world, MathF.Abs(camera.Projection.M22 / camera.Projection.M11), camera, null, surfaces);
+    }
+
+    private void AddSurfaces(ReadOnlySpan<ProceduralSurface> surfaces)
+    {
+        if (Coast == null) throw new InvalidOperationException("Generated surfaces require the realtime pipeline.");
+        var shader = _shaders.Get((Guid.Empty, ""), _generation, assets, static (a, _) => a.BuiltInShader("mesh"));
+        _programs.TryAdd(shader, _programs.Count);
+        bool cull = Coast.On(RenderFeature.FrustumCulling), pvs = Coast.World.UsePvs && Coast.On(RenderFeature.PVS);
+        foreach (ref readonly var surface in surfaces)
+        {
+            var (mesh, part, data, texture, sampler, hidden, solid) = surface;
+            var bounds = mesh.Bounds[part].Transform(data.Model);
+            hidden &= pvs;
+            bool visible = !hidden && (!cull || _relativeFrustum.Intersects(new(bounds.Min - _eye, bounds.Max - _eye)));
+            if (!visible) Culled++;
+            // PVS restricts the primary camera only. Unseen geometry still casts shadows and bounces light.
+            if (Coast.Rays)
+                TraceObjects.Add(new(mesh, part, data, data.Surface.Y > 0.5f ? SurfaceModel.Metal : SurfaceModel.Diffuse,
+                    data.Surface.X, 1.5f, data.Emission, texture, sampler, null, 0, null, null));
+            if (!solid && !visible && !InShadowRange(bounds)) continue;
+            var key = new Key(shader, texture, sampler, mesh, part, solid);
+            if (!_groups.TryGetValue(key, out int group))
+            {
+                _groups.Add(key, group = _keys.Count);
+                _keys.Add(key);
+                _images.TryAdd(texture, _images.Count);
+            }
+            (visible ? _visible : _casters).Add(new(group, Guid.Empty, data, bounds, null, default, hidden));
+            if (visible) Triangles += mesh.Parts[part].IndexCount / 3;
+        }
+    }
+
     /// <summary>Single forward quad for a procedural view. The caller owns the shader and data texture through submission.</summary>
     public void BuildProcedural(CameraView camera, ShaderVariant shader, TextureData texture, InstanceData parameters)
     {

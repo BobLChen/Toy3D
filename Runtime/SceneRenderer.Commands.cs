@@ -159,6 +159,8 @@ public sealed unsafe partial class SceneRenderer
             return;
         }
         var part = batch.Mesh.Parts[batch.Part];
-        _vk.CmdDrawIndexed(command, (uint)part.IndexCount, (uint)batch.Count, (uint)part.FirstIndex, 0, (uint)batch.FirstInstance);
+        uint count = (uint)(batch.AllParts ? batch.Mesh.Indices.Length : part.IndexCount);
+        uint first = batch.AllParts ? 0 : (uint)part.FirstIndex;
+        _vk.CmdDrawIndexed(command, count, (uint)batch.Count, first, 0, (uint)batch.FirstInstance);
     }
 }
