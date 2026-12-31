@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <SilkVersion>2.23.0</SilkVersion>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Tools/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../UI/Toy3D.UI.csproj" />
@@ -16,6 +17,7 @@
     <None Include="../../LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="Toy3D.WestLake.Tests" />
   </ItemGroup>
+  <Import Project="../../Shaders/Toy3D.Shaders.targets" />
   <Target Name="ExcludeOptionalUpscaler" AfterTargets="ComputeFilesToPublish">
     <ItemGroup>
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"

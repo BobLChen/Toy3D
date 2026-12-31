@@ -6,10 +6,10 @@
 
 ## 启动与操作
 
-Windows x64 需要 Vulkan 1.4 驱动和中文字体。解压发布包后打开 `Starfall.exe`。从源码启动需要 .NET 11 SDK 和 PATH 中的 `glslc`，在仓库根目录执行下列命令。
+Windows x64 需要 Vulkan 1.4 驱动和中文字体。解压发布包后打开 `Starfall.exe`。从源码启动时按[根目录说明](../../README.md#从源码启动)准备环境。在 Visual Studio 中直接打开 [Starfall.csproj](Starfall.csproj)，或在仓库根目录运行下面的命令。
 
 ```powershell
-dotnet run --project Examples/Starfall -c Release
+dotnet run --project Game/Starfall -c Release
 ```
 
 | 操作 | 按键或鼠标 |
@@ -75,9 +75,9 @@ dotnet run --project Examples/Starfall -c Release
 ```powershell
 dotnet run --project testcase/Starfall -c Release -- --gpu --device
 dotnet run --project testcase/Starfall -c Release -- --room-test
-dotnet run --project Examples/Starfall -c Release -- --endless-demo
-dotnet run --project Examples/Starfall -c Release -- --compact --moves ULRD --frames 90
-dotnet publish Examples/Starfall/Starfall.csproj -c Release -r win-x64 --self-contained true -p:Toy3DShipping=true -p:DebugType=None -p:DebugSymbols=false -o bin/Starfall-PC
+dotnet run --project Game/Starfall -c Release -- --endless-demo
+dotnet run --project Game/Starfall -c Release -- --compact --moves ULRD --frames 90
+dotnet publish Game/Starfall/Starfall.csproj -c Release -r win-x64 --self-contained true -p:Toy3DShipping=true -p:DebugType=None -p:DebugSymbols=false -o bin/Starfall-PC
 ```
 
 [规则和输入测试](../../testcase/Starfall/Program.cs) 覆盖合并顺序、星能救场、胜负、连续输入、损坏存档和声音数据。[无尽模式测试](../../testcase/Starfall/EndlessCases.cs) 检查跨越 2048、掉落档位、百万次幂合并、32 步撤销和旧存档升级。[音频测试](../../testcase/Starfall/SoundCases.cs) 检查循环接缝、音效时机、混音和静音，`--device` 可额外检查 Windows 静音输出。[对战测试](../../testcase/Starfall/DuelCases.cs) 用本机 TCP 端点和模拟时钟验证整场比赛。单独运行 `--room-test` 会在回环地址的默认端口验证[开房、拒绝和重新申请、满员、手动加入及双进程自动发现、开赛、操作同步和认输](../../testcase/Starfall/RoomCases.cs)。追加 `--gpu` 后，[渲染测试](../../testcase/Starfall/GpuCases.cs) 读回 128 个代表等级、闪电、宽窄窗口的对手棋盘和弹窗画面。`--gpu --duel-png <新文件.png>` 还会在本机开测试房间，保存宽窄窗口、大厅、等待、申请、就位画面。

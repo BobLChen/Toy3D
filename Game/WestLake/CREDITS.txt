@@ -11,8 +11,8 @@ Geographic data © OpenStreetMap contributors, https://www.openstreetmap.org/cop
 The derived geographic database, including the local map edits, is available under
 the Open Database License 1.0, https://opendatacommons.org/licenses/odbl/1-0/
 Download the editable data and generation instructions from
-https://github.com/BobLChen/Toy3D/tree/main/Examples/WestLake
-https://github.com/BobLChen/Toy3D/tree/main/Tools/WestLake
+https://github.com/BobLChen/Toy3D/tree/main/Game/WestLake
+https://github.com/BobLChen/Toy3D/tree/main/Game/WestLake/Tools
 
 Land cover © ESA WorldCover project 2021. Contains modified Copernicus Sentinel
 data (2021) processed by ESA WorldCover consortium. CC BY 4.0.

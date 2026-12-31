@@ -1,19 +1,39 @@
 # Toy3D
 
-Toy3D 使用 C#、.NET 11 CoreCLR 和 Silk.NET 2.23.0 渲染 Vulkan 1.4 三维场景，保留原三角形工作区和单文件示例。独立 Player 和 Avalonia Editor 共用 [Toy3D.Runtime](Runtime/Toy3D.Runtime.csproj) 中的顶点数据、着色器、绘制管线和显存分配器。
+Toy3D 是一款基于 C#、.NET 11 CoreCLR、Silk.NET 2.23.0 和 Vulkan 1.4 的游戏引擎。独立 Player、Avalonia Editor 和下方两款游戏共用 [Toy3D.Runtime](Runtime/Toy3D.Runtime.csproj) 渲染器。学习 Vulkan 基础可以从[单文件三角形](Examples/Triangle/Triangle.cs)开始。
+
+## 使用 Toy3D 开发的游戏
+
+| [星屿 · Starfall](Game/Starfall/README.md) | [烟雨西湖 · WestLake](Game/WestLake/README.md) |
+| --- | --- |
+| [![星屿的星石合并与星能换位](Game/Starfall/Starfall.png)](Game/Starfall/README.md) | [![烟雨西湖的断桥、白堤和湖面倒影](Game/WestLake/WestLake-RT.png)](Game/WestLake/README.md) |
+| 在 4 × 4 棋盘上合并星石，攒满星能后可交换两格。支持无尽模式和[局域网双人对战](Game/Starfall/README.md#双人局域网对战)。 | 探索杭州西湖断桥与白堤，在方块世界中建造，切换时辰和天气。支持延迟渲染与硬件光追。 |
+| 方向键或拖动移动，**空格** 换位，**L** 打开联机大厅。 | **B** 上桥，**M** 打开地图，**F2** 调画质，**F3** 查渲染结果，**F4** 切换经典版。 |
+| [游戏工程](Game/Starfall/Starfall.csproj) · [对战画面](Game/Starfall/Duel.png) · [测试](testcase/Starfall) | [游戏工程](Game/WestLake/WestLake.csproj) · [地图生成工具](Game/WestLake/Tools) · [测试](testcase/WestLake) |
+
+[Game](Game) 下的两个工程都引用 [Toy3D.Runtime](Runtime/Toy3D.Runtime.csproj) 和 [Toy3D.UI](UI/Toy3D.UI.csproj)。每款游戏都有自己的入口、资源和存档，可以单独构建、运行和发布。
+
+### 从源码启动
+
+安装 .NET 11 SDK、Vulkan 1.4 驱动和 Vulkan SDK，将包含 `glslc` 的 SDK `Bin` 目录加入 PATH。共享场景模块会构建 [NVIDIA PhysX 5.9.1](Examples/Physics/README.md)。Windows x64 安装 Visual Studio 的 C++ 桌面开发工具和 CMake 工具，确保有 CMake 3.24 以上版本和 Ninja。首次构建需要联网获取校验过的 SDK 源码，后续复用 `Scene/obj/physx`。
+
+在仓库根目录选择一条命令运行。
+
+```powershell
+dotnet run --project Game/Starfall -c Release
+dotnet run --project Game/WestLake -c Release
+```
+
+在 Visual Studio 2026 中打开 [Toy3D.slnx](Toy3D.slnx)，展开 **Game**，将 **Starfall** 或 **WestLake** 设为启动项目，按 **F5**。也可以单独打开对应的 `.csproj`。
 
 ## 启动 Player 和 Editor
 
-安装 .NET 11 SDK、Vulkan 1.4 驱动和 Vulkan SDK，将包含 `glslc` 的 SDK `Bin` 目录加入 PATH。在仓库根目录运行下列命令，或在 Visual Studio 2026 中打开 [Toy3D.slnx](Toy3D.slnx)，将对应项目设为启动项目后按 F5。
+在仓库根目录运行下列命令，或在 Visual Studio 中将对应项目设为启动项目后按 F5。
 
 | 启动项目 | 命令 | 窗口和渲染方式 |
 | --- | --- | --- |
 | [Toy3D](Toy3D.csproj) | `dotnet run -c Release` | 海岬灯塔与[渲染控制面板](UI/README.md)，通过 Silk.NET 窗口和 Vulkan 交换链呈现 |
 | [Toy3D.Editor](Editor/Toy3D.Editor.csproj) | `dotnet run --project Editor/Toy3D.Editor.csproj -c Release` | Avalonia 桌面窗口，Scene 显示 Runtime 的离屏渲染结果 |
-| [星屿 · Starfall](Examples/Starfall/README.md) | `dotnet run --project Examples/Starfall -c Release` | 数字合并游戏，支持无尽模式和局域网双人对战。L 联机，方向键或鼠标拖动，空格换位，B 切换音乐 |
-| [WestLake](Examples/WestLake/README.md) | `dotnet run --project Examples/WestLake -c Release` | 西湖断桥方块沙盒，支持延迟渲染和硬件光追，按 B 上桥、M 打开地图、F2 调画质、F3 看渲染结果、F4 对比经典版 |
-
-Player 和 Editor 的场景模块会构建 [NVIDIA PhysX 5.9.1](Examples/Physics/README.md)。Windows x64 安装 Visual Studio 的 C++ 桌面开发工具和 CMake 工具，确保有 CMake 3.24 以上版本和 Ninja。首次构建需要联网获取校验过的 SDK 源码，后续复用 `Scene/obj/physx`。
 
 构建 Editor 和 AssetBuilder 还需要 C11 编译器来编译随仓库提供的 ufbx。Windows 可安装 Visual Studio 的 C++ 桌面开发工具或 clang。详见[资源导入要求](Assets/README.md)。
 

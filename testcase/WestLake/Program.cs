@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Toy3D.Assets;
 using Toy3D.Rendering;
 using Toy3D.Scenes;
+using Toy3D.Testing;
 using WestLake;
 using static Tests;
 
@@ -102,11 +103,11 @@ Measure("Greedy mesh seams, materials and conservative PVS", () => RenderingCase
 if (args.Contains("--gpu"))
 {
 #if DEBUG
-    int before = Toy3D.Vulkan.VulkanContext.ValidationErrors;
+    int before = RenderTestTarget.ValidationErrors;
 #endif
     Measure("West Lake Vulkan deferred, lights, RT, TAA, SSR, GPU draws and visibility", () => RenderingCases.Gpu(lake));
 #if DEBUG
-    Check(Toy3D.Vulkan.VulkanContext.ValidationErrors == before);
+    Check(RenderTestTarget.ValidationErrors == before);
 #endif
 }
 

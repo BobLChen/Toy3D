@@ -1,11 +1,10 @@
 using System.Numerics;
-using RuntimeProfiling;
 using SkiaSharp;
 using Toy3D;
 using Toy3D.Assets;
 using Toy3D.Rendering;
 using Toy3D.Scenes;
-using VulkanMemory;
+using Toy3D.Testing;
 using WestLake;
 using static Tests;
 
@@ -18,8 +17,8 @@ internal static class QualityCases
         using var renderer = new LakeRenderer(game);
         using var assets = new AssetManager();
         using var frame = new SceneFrame(assets);
-        using var device = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
-        using var target = new FloatRenderTarget(device, w, h);
+        using var device = RenderTestTarget.CreateDevice();
+        using var target = new RenderTestTarget(device, w, h);
         float time = .5f;
         Vector4[] Draw(string name, int samples = 16)
         {
@@ -47,7 +46,7 @@ internal static class QualityCases
         game.Turn(.0035f, .001f);
         time += 1f / 60;
         var moving = Draw("moving", 1);
-        Check(!device.Landscape!.HistoryReset);
+        Check(!target.HistoryReset);
         time += 1f / 60;
         Analyse(moving, Draw("after", 1), w, h);
         // Compare the rotating frame with a converged view at the same pose, excluding the moving sky.

@@ -51,7 +51,7 @@ for (int i = 0; i < args.Length; ++i)
         case "--map": map = true; break;
         case "--no-ui": noHud = true; break;
         case "--walk": walk = true; break;
-        default: throw new ArgumentException("Invalid argument. See Examples/WestLake/README.md.");
+        default: throw new ArgumentException("Invalid argument. See Game/WestLake/README.md.");
     }
 }
 if (shot != null)

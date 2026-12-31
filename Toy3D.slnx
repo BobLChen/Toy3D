@@ -1,9 +1,14 @@
 <Solution>
   <Folder Name="/Examples/">
     <Project Path="Examples/Profiling/ProfilingExample.csproj" />
-    <Project Path="Examples/Starfall/Starfall.csproj" />
     <Project Path="Examples/Triangle/Triangle.csproj" />
-    <Project Path="Examples/WestLake/WestLake.csproj" />
+  </Folder>
+  <Folder Name="/Game/">
+    <Project Path="Game/Starfall/Starfall.csproj" />
+    <Project Path="Game/WestLake/WestLake.csproj" />
+  </Folder>
+  <Folder Name="/Game/Tools/">
+    <Project Path="Game/WestLake/Tools/Toy3D.WestLake.Bake.csproj" />
   </Folder>
   <Folder Name="/Scripts/">
     <Project Path="Scripts/Editor/Toy3D.EditorTools.csproj" />
@@ -14,7 +19,6 @@
     <Project Path="Tools/AssetBuilder/Toy3D.AssetBuilder.csproj" />
     <Project Path="Tools/ShaderCompiler/Toy3D.ShaderCompiler.csproj" />
     <Project Path="Tools/StackSampler/Toy3D.StackSampler.csproj" />
-    <Project Path="Tools/WestLake/Toy3D.WestLake.Bake.csproj" />
   </Folder>
   <Folder Name="/testcase/">
     <Project Path="testcase/Assets/Toy3D.AssetTests.csproj" />
@@ -24,6 +28,7 @@
     <Project Path="testcase/Physics/Toy3D.PhysicsTests.csproj" />
     <Project Path="testcase/Profiling/Toy3D.ProfilingTests.csproj" />
     <Project Path="testcase/Rendering/Toy3D.RenderingTests.csproj" />
+    <Project Path="testcase/RenderSupport/Toy3D.RenderTestSupport.csproj" />
     <Project Path="testcase/Scene/Toy3D.SceneTests.csproj" />
     <Project Path="testcase/Shaders/Toy3D.ShaderTests.csproj" />
     <Project Path="testcase/Starfall/Toy3D.Starfall.Tests.csproj" />

@@ -8,10 +8,10 @@
 
 Windows x64 独立包解压后运行 `WestLake-Scenic/WestLake.exe`，保留同目录的地图、运行库和 `resources`。需要支持 Toy3D Vulkan 1.4 配置的驱动。直接游玩无需下载 Arnis、地图或其他游戏客户端。
 
-从源码启动时先按[根目录说明](../../README.md)准备构建环境。在 Visual Studio 里选择 **WestLake** 为启动项目，或在仓库根目录运行下面的命令。
+从源码启动时先按[根目录说明](../../README.md#从源码启动)准备构建环境。在 Visual Studio 中直接打开 [WestLake.csproj](WestLake.csproj)，或在仓库根目录运行下面的命令。
 
 ```powershell
-dotnet run --project Examples/WestLake -c Release
+dotnet run --project Game/WestLake -c Release
 ```
 
 开场在断桥东南侧上空。按 **B** 落到白堤，按住 **W** 可以沿石阶走过断桥。按 **M** 选择观景点，从该处靠近地标即可打卡。试试同时开启 **N** 和 **T**，再按 **H** 隐藏界面欣赏暮色里的断桥残雪。
@@ -47,7 +47,7 @@ dotnet run --project Examples/WestLake -c Release
 
 正常游玩关闭面板或退出时，程序将画质偏好单独写入同目录的 `graphics.json`。读取失败时会保留原文件并临时使用精致预设。时辰、天气随游玩进度保存。关闭天气效果时，F2 面板顶部可以重新启用。
 
-按 **F3** 循环查看 G-Buffer、几何法线、粗糙度、光追贡献、环境光遮蔽、间接光照、反射、SSR 命中区域、层次深度、GPU 绘制统计和运动矢量。在画质面板点击“恢复画面”可从诊断视图直接回到最终画面。游览时按 **F4** 可切换到[经典版画面](WestLake.png)，再次按 F4 返回。经典版使用[体素着色器](../../resources/westLake.shader)。
+按 **F3** 循环查看 G-Buffer、几何法线、粗糙度、光追贡献、环境光遮蔽、间接光照、反射、SSR 命中区域、层次深度、GPU 绘制统计和运动矢量。在画质面板点击“恢复画面”可从诊断视图直接回到最终画面。游览时按 **F4** 可切换到[经典版画面](WestLake.png)，再次按 F4 返回。经典版使用[体素着色器](resources/westLake.shader)。
 
 | 功能 | 在西湖里观察什么 |
 | --- | --- |
@@ -79,17 +79,19 @@ dotnet run --project Examples/WestLake -c Release
 
 范围为东经 120.14270–120.15010、北纬 30.25730–30.26345，约 711 × 684 米。包含断桥、西湖北岸与白堤东段。每格约 1 米，地势取自 Mapterhorn 提供的 GLO-30，植被参考 ESA WorldCover 2021。地图只适合游览，建筑、植被、地标比例和远山经过艺术化处理。
 
-[生成工具](../../Tools/WestLake/Generate.ps1) 附带 [OpenStreetMap 数据快照](../../Tools/WestLake/WestLake.osm.gz)，合并了[区域数据](https://api.openstreetmap.org/api/0.6/map?bbox=120.14270,30.25730,120.15010,30.26345)和[西湖完整水域关系](https://www.openstreetmap.org/relation/2308774)，去掉编辑者、名称、联系方式和地址标签。地图数据 © OpenStreetMap contributors，适用 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)。其他数据来源和许可见 [CREDITS.txt](CREDITS.txt)。
+游戏自带 [WestLake.vxl](WestLake.vxl)，只有重新生成地图时才需要构建[地图工具](Tools/Toy3D.WestLake.Bake.csproj)。
+
+[生成脚本](Tools/Generate.ps1) 附带 [OpenStreetMap 数据快照](Tools/WestLake.osm.gz)，合并了[区域数据](https://api.openstreetmap.org/api/0.6/map?bbox=120.14270,30.25730,120.15010,30.26345)和[西湖完整水域关系](https://www.openstreetmap.org/relation/2308774)，去掉编辑者、名称、联系方式和地址标签。地图数据 © OpenStreetMap contributors，适用 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)。其他数据来源和许可见 [CREDITS.txt](CREDITS.txt)。
 
 下载官方 Windows 版 Arnis 3.6.0 后，在 PowerShell 7 下指定它的位置与一个全新的输出目录。脚本会核对程序的 SHA-256。首次运行时 Arnis 仍需联网读取地势和地表覆盖数据。
 
 ```powershell
-./Tools/WestLake/Generate.ps1 -Arnis "$env:USERPROFILE\Downloads\arnis-windows.exe" -Output ./bin/WestLake-Generated
+./Game/WestLake/Tools/Generate.ps1 -Arnis "$env:USERPROFILE\Downloads\arnis-windows.exe" -Output ./bin/WestLake-Generated
 ```
 
 生成结果在新目录的 `Output` 中，包括可直接导入的 ZIP、解压后的 Java 世界和 `WestLake.vxl`。原始 Arnis 世界、生成日志和解压后的 OSM 文件保留在输出目录中，方便比对。脚本不会改动工程地图或游戏客户端的存档目录。上游地形数据更新后，生成结果可能变化。
 
-[地标生成代码](../../Tools/WestLake/Landmarks.cs) 以[断桥](https://www.openstreetmap.org/way/28538289)和[白堤](https://www.openstreetmap.org/way/28538286)的位置为基准，补齐堤身、单孔石拱、桃柳、亭榭、船只与七层塔。[转换程序](../../Tools/WestLake/Anvil.cs) 处理 1,935 个区块，回读写好的 Java 存档，把底部 144 层归为 35 类方块并逐格核对。Toy3D 的 Y 坐标等于 Java 版 Y 加 64。两种渲染器的材质、光照和水面表现不同。
+[地标生成代码](Tools/Landmarks.cs) 以[断桥](https://www.openstreetmap.org/way/28538289)和[白堤](https://www.openstreetmap.org/way/28538286)的位置为基准，补齐堤身、单孔石拱、桃柳、亭榭、船只与七层塔。[转换程序](Tools/Anvil.cs) 处理 1,935 个区块，回读写好的 Java 存档，把底部 144 层归为 35 类方块并逐格核对。Toy3D 的 Y 坐标等于 Java 版 Y 加 64。两种渲染器的材质、光照和水面表现不同。
 
 ## 验证与打包
 
@@ -98,8 +100,8 @@ dotnet run --project testcase/WestLake -c Release
 dotnet run --project testcase/WestLake -c Debug -- --gpu
 dotnet run --project testcase/WestLake -c Release -- --quality
 dotnet run --project testcase/WestLake -c Release -- --quality --4k
-dotnet run --project Examples/WestLake -c Release -- --frames 60 --evening --panel
-dotnet publish Examples/WestLake -c Release -r win-x64 --self-contained true -p:Toy3DShipping=true -p:DebugType=None -p:DebugSymbols=false -o bin/WestLake-Scenic
+dotnet run --project Game/WestLake -c Release -- --frames 60 --evening --panel
+dotnet publish Game/WestLake -c Release -r win-x64 --self-contained true -p:Toy3DShipping=true -p:DebugType=None -p:DebugSymbols=false -o bin/WestLake-Scenic
 ```
 
 [自动化用例](../../testcase/WestLake/Program.cs) 覆盖地标、纹理打包、移动、建造、存档和地图点击。[渲染用例](../../testcase/WestLake/RenderingCases.cs)覆盖分区边界、材质、PVS 更新和画质面板。加上 `--gpu` 会实际渲染并读回像素，检查光照、材质、反射、时域历史、编辑和经典版切换，并对比五个机位在不同剔除设置下的法线。

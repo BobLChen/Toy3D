@@ -7,7 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="fNbt" Version="2.1.0" />
-    <None Include="../../Examples/WestLake/CREDITS.txt" Link="CREDITS.txt" CopyToOutputDirectory="PreserveNewest" />
-    <Compile Include="../../Examples/WestLake/Lake.cs" Link="Lake.cs" />
+    <None Include="../CREDITS.txt" Link="CREDITS.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../Lake.cs" Link="Lake.cs" />
   </ItemGroup>
 </Project>

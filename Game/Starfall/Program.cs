@@ -30,7 +30,7 @@ for (int i = 0; i < args.Length; i++)
         case "--endless-demo": endlessDemo = true; break;
         case "--lan-panel": lanPanel = true; break;
         case "--help-panel": help = true; break;
-        default: throw new ArgumentException("Invalid argument. See Examples/Starfall/README.md.");
+        default: throw new ArgumentException("Invalid argument. See Game/Starfall/README.md.");
     }
 }
 if (capture != null)

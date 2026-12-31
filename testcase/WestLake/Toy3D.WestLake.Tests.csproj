@@ -7,7 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="SkiaSharp" Version="3.119.4" />
-    <ProjectReference Include="../../Examples/WestLake/WestLake.csproj" />
+    <ProjectReference Include="../../Game/WestLake/WestLake.csproj" />
+    <ProjectReference Include="../RenderSupport/Toy3D.RenderTestSupport.csproj" />
     <Compile Include="../TestSupport.cs" Link="TestSupport.cs" />
   </ItemGroup>
 </Project>

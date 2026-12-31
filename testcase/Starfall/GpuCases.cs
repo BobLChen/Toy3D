@@ -1,13 +1,12 @@
 using System.Net;
 using System.Numerics;
 using SkiaSharp;
-using RuntimeProfiling;
 using Starfall;
 using Toy3D;
 using Toy3D.Assets;
 using Toy3D.Rendering;
 using Toy3D.Scenes;
-using VulkanMemory;
+using Toy3D.Testing;
 using static Tests;
 
 internal static class GpuCases
@@ -15,11 +14,11 @@ internal static class GpuCases
     internal static void Run(string? preview)
     {
 #if DEBUG
-        int errors = Toy3D.Vulkan.VulkanContext.ValidationErrors;
+        int errors = RenderTestTarget.ValidationErrors;
 #endif
         Render(preview);
 #if DEBUG
-        Check(Toy3D.Vulkan.VulkanContext.ValidationErrors == errors);
+        Check(RenderTestTarget.ValidationErrors == errors);
 #endif
     }
 
@@ -30,8 +29,8 @@ internal static class GpuCases
         world.Settings.Background = Vector4.UnitW;
         using var assets = new AssetManager();
         using var frame = new SceneFrame(assets);
-        using var device = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
-        using var target = new FloatRenderTarget(device, width, height);
+        using var device = RenderTestTarget.CreateDevice();
+        using var target = new RenderTestTarget(device, width, height);
         Vector4[] Draw(GameView view)
         {
             frame.Build(world, (float)width / height);
@@ -116,7 +115,7 @@ internal static class GpuCases
             Save("", live);
             Check(!player.Layout.Compact && player.Layout.Duel);
             const int w = 600, h = 880;
-            using (var compact = new FloatRenderTarget(device, w, h))
+            using (var compact = new RenderTestTarget(device, w, h))
             {
                 frame.Build(world, (float)w / h);
                 view.Draw(frame, w, h);

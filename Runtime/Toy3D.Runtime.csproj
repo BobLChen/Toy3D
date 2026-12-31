@@ -6,20 +6,17 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <SilkNetVersion>2.23.0</SilkNetVersion>
-    <VulkanShaderCompiler Condition="'$(VulkanShaderCompiler)' == ''">glslc</VulkanShaderCompiler>
+    <VulkanShaderRoot>../resources</VulkanShaderRoot>
   </PropertyGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Toy3D.ShaderTests" />
     <InternalsVisibleTo Include="Toy3D.RenderingTests" />
-    <InternalsVisibleTo Include="Toy3D.Starfall.Tests" />
-    <InternalsVisibleTo Include="Toy3D.WestLake.Tests" />
+    <InternalsVisibleTo Include="Toy3D.RenderTestSupport" />
     <ProjectReference Include="../Assets/Toy3D.Assets.csproj" />
     <ProjectReference Include="../Core/Toy3D.Core.csproj" />
     <ProjectReference Include="../Scene/Toy3D.SceneGraph.csproj" />
     <ProjectReference Include="../Shaders/Toy3D.Shaders.csproj" />
-    <ProjectReference Include="../Tools/ShaderCompiler/Toy3D.ShaderCompiler.csproj"
-                      ReferenceOutputAssembly="false" Private="false" OutputItemType="ShaderCompilerPath" />
     <ProjectReference Include="../Profiling/RuntimeProfiling.csproj" />
     <ProjectReference Include="../VulkanMemory/VulkanMemory.csproj" />
     <PackageReference Include="Silk.NET.Maths" Version="$(SilkNetVersion)" />
@@ -32,38 +29,12 @@
     <None Include="obj/NGX/bin/Toy3DNGX.dll;obj/NGX/bin/nvngx_dlss.dll" Link="%(Filename)%(Extension)"
           Condition="Exists('obj/NGX/bin/Toy3DNGX.dll') And Exists('obj/NGX/bin/nvngx_dlss.dll')"
           CopyToOutputDirectory="PreserveNewest" />
-    <VulkanShader Include="../resources/*.shader" />
-    <ShaderLibrarySource Include="../Shaders/*.cs" />
-    <VulkanSource Include="../resources/**/*.glsl;../resources/**/*.inc" />
-    <None Condition="'$(Toy3DShipping)' != 'true'" Include="@(VulkanSource)" Link="resources/%(RecursiveDir)%(Filename)%(Extension)"
-          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Condition="'$(Toy3DShipping)' != 'true'" Include="@(VulkanShader)" Link="resources/%(Filename)%(Extension)"
-          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../resources/vulkan-profiles.json" Link="resources/%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" />
-    <UpToDateCheckInput Include="@(VulkanShader);@(VulkanSource)" />
   </ItemGroup>
 
-  <Target Name="CollectVulkanShaderOutputs" BeforeTargets="AssignTargetPaths;CollectUpToDateCheckBuiltDesignTime">
-    <ItemGroup>
-      <ShaderOutput Include="@(VulkanShader->'$(IntermediateOutputPath)resources/%(Filename).vert.spv');
-                             @(VulkanShader->'$(IntermediateOutputPath)resources/%(Filename).frag.spv');
-                             @(VulkanShader->'$(IntermediateOutputPath)resources/%(Filename).variants')" />
-      <None Include="@(ShaderOutput)" TargetPath="resources/%(Filename)%(Extension)"
-            CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-      <UpToDateCheckBuilt Include="@(ShaderOutput->'$(TargetDir)resources/%(Filename)%(Extension)')" />
-      <FileWrites Include="@(ShaderOutput)" />
-    </ItemGroup>
-  </Target>
-
-  <Target Name="CompileVulkanShaders" AfterTargets="ResolveProjectReferences"
-          DependsOnTargets="CollectVulkanShaderOutputs"
-          Condition="'$(DesignTimeBuild)' != 'true'"
-          Inputs="@(VulkanShader);@(VulkanSource);@(ShaderCompilerPath);$(MSBuildProjectFullPath);@(ShaderLibrarySource)"
-          Outputs="@(ShaderOutput)">
-    <Exec Command="dotnet &quot;@(ShaderCompilerPath)&quot; &quot;%(VulkanShader.FullPath)&quot; &quot;$(IntermediateOutputPath)resources&quot; --glslc &quot;$(VulkanShaderCompiler)&quot;" />
-  </Target>
+  <Import Project="../Shaders/Toy3D.Shaders.targets" />
 
   <ItemGroup>
     <Kernel Include="../resources/coast/*.comp.glsl" Stage="comp" />

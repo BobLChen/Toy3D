@@ -1,11 +1,10 @@
 using System.Numerics;
-using RuntimeProfiling;
 using Toy3D;
 using Toy3D.Assets;
 using Toy3D.Core.Geometry;
 using Toy3D.Rendering;
 using Toy3D.Scenes;
-using VulkanMemory;
+using Toy3D.Testing;
 using WestLake;
 using F = Toy3D.Scenes.RenderFeature;
 using static Tests;
@@ -57,17 +56,18 @@ internal static class RenderingCases
         using var renderer = new LakeRenderer(game);
         using var assets = new AssetManager();
         using var frame = new SceneFrame(assets);
+        var probe = new FrameProbe(frame);
         void Build() => renderer.Build(frame, 16f / 9, false, 0);
         Build();
-        Check(frame.Coast is { Rays: true, GpuDriven: true, HiZ: true, Cull: true });
+        Check(probe.Features is { Rays: true, GpuDriven: true, HiZ: true, Cull: true });
         Check(frame.LocalLightCount > 3 && frame.LocalShadowCount > 0);
-        Check(frame.OpaqueCount == renderer.Parts && renderer.Hidden > 0);
-        Check(frame.TraceObjects.Count == renderer.Parts && frame.Instances.Length < renderer.Parts);
-        Check(frame.TraceObjects.Sum(o => o.Mesh.Parts[o.Part].IndexCount / 3) == renderer.Triangles);
-        Check(Enumerable.Range(0, renderer.Parts).Count(frame.HiddenByPvs) == renderer.Hidden);
-        long history = frame.StreamRevision;
+        Check(probe.OpaqueCount == renderer.Parts && renderer.Hidden > 0);
+        Check(probe.TraceCount == renderer.Parts && frame.Instances.Length < renderer.Parts);
+        Check(probe.TraceTriangles == renderer.Triangles);
+        Check(probe.HiddenCount == renderer.Hidden);
+        long history = probe.StreamRevision;
         Build();
-        Check(frame.StreamRevision == history);
+        Check(probe.StreamRevision == history);
         Check(LakeRenderer.Features.Length == LakeRenderer.Pages.Length * LakeRenderer.PerPage);
         Check(LakeRenderer.Features.DistinctBy(f => f.Option).Count() == LakeRenderer.Features.Length);
         Check(LakeRenderer.Features.DistinctBy(f => f.Feature).Count() == LakeRenderer.Features.Length);
@@ -158,16 +158,16 @@ internal static class RenderingCases
         int triangles = renderer.Triangles;
         Check(game.Use(1));
         Build();
-        Check(renderer.Triangles != triangles && frame.StreamRevision != history);
+        Check(renderer.Triangles != triangles && probe.StreamRevision != history);
         Check(frame.LocalLightCount == lamps + 1);
         game.Undo();
         Build();
         Check(renderer.Triangles == triangles && frame.LocalLightCount == lamps);
         game.Snow = true;
-        var meshes = frame.TraceObjects.Select(o => o.Mesh).ToArray();
+        var meshes = probe.TraceMeshes.ToArray();
         Build();
-        Check(frame.TraceObjects.Select(o => o.Mesh).SequenceEqual(meshes));
-        Check(frame.Coast?.Sky.Weather == Weather.Snow);
+        Check(probe.TraceMeshes.SequenceEqual(meshes));
+        Check(probe.Sky.Weather == Weather.Snow);
     }
 
     public static void Gpu(Lake lake)
@@ -177,8 +177,8 @@ internal static class RenderingCases
         using var renderer = new LakeRenderer(game);
         using var assets = new AssetManager();
         using var frame = new SceneFrame(assets);
-        using var device = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
-        using var target = new FloatRenderTarget(device, width, height);
+        using var device = RenderTestTarget.CreateDevice();
+        using var target = new RenderTestTarget(device, width, height);
         Vector4[] Draw(int samples = 2)
         {
             renderer.Build(frame, (float)width / height, false, .5f);
@@ -194,7 +194,7 @@ internal static class RenderingCases
         Check(device.ActiveCoast is { Deferred: true, GpuDriven: true, Active: Reconstruction.TAA });
         Check(device.ActiveCoast?.HardwareRays == device.SupportsPathTracing);
         if (device.SupportsPathTracing) Check(device.RayTriangles == renderer.Triangles);
-        Check(device.IndirectInstances == renderer.Parts && !device.Landscape!.HistoryReset);
+        Check(device.IndirectInstances == renderer.Parts && !target.HistoryReset);
         Check(device.Statistics.DrawCalls < 2 * renderer.Parts + 3 * LakeMesh.Count + 100);
         Console.WriteLine($"[WestLake] {device.DeviceName} · RT {device.RayTriangles} · indirect {device.IndirectInstances} · lights {frame.LocalLightCount} · draws {device.Statistics.DrawCalls}");
         renderer.Toggle(RenderFeature.RayTracing);
@@ -247,7 +247,7 @@ internal static class RenderingCases
             Compare(feature, sunset);
         // Isolate scattering by local lights and the projected cloud shadow from the sky itself.
         sunset = Draw();
-        var sky = frame.Coast!.Sky;
+        var sky = new FrameProbe(frame).Sky;
         float scatter = sky.LocalLightScattering;
         sky.LocalLightScattering = 0;
         var noLampMist = Draw();
@@ -340,11 +340,11 @@ internal static class RenderingCases
         var initial = Draw(3);
         Check(game.Use(1));
         var edited = Draw(1);
-        Check(device.Landscape!.HistoryReset && Changed(initial, edited) > 500);
+        Check(target.HistoryReset && Changed(initial, edited) > 500);
         if (device.SupportsPathTracing) Check(device.RayTriangles == renderer.Triangles);
         game.Undo();
         Draw(3);
-        Check(!device.Landscape.HistoryReset);
+        Check(!target.HistoryReset);
         using var classic = assets.BuiltInShader("westLake");
         var volume = new Volume(lake);
         var view = game.Camera((float)width / height, false);
