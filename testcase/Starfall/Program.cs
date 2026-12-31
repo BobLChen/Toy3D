@@ -8,14 +8,23 @@ using Toy3D.Scenes;
 using static Tests;
 using Button = Starfall.Button;
 
+if (args.Contains("--lan-peer")) { RoomCases.Guest(); return; }
+if (args.Contains("--room-test")) { Measure("Two-process LAN controls", RoomCases.Host); return; }
+
 using var temp = new TestDirectory();
 Measure("Rank compression, pair order and all directions", Lines);
 Measure("Swap, undo, win, continue, rescue and loss", Outcomes);
 Measure("Endless progression, huge values and legacy saves", () => EndlessCases.Run(temp.Root));
 Measure("Random play, persistence and damage rejection", () => Saves(temp.Root));
+int mix = Array.IndexOf(args, "--mix");
+Measure("Toy3D soundtrack, impact timing, mix and looping", () =>
+    SoundCases.Run(temp.Root, args.Contains("--device"), mix >= 0 ? args[mix + 1] : null));
+Measure("LAN pairing, input replay, scoring and disconnection", DuelCases.Run);
 Measure("Cue envelopes and PCM wave headers", Tones);
 if (OperatingSystem.IsWindows()) Measure("Keyboard, queued slides, drag and modal controls", Input);
-if (args.Contains("--gpu")) Measure("Vulkan glyph contrast, motion and dialogs", GpuCases.Run);
+int preview = Array.IndexOf(args, "--duel-png");
+if (args.Contains("--gpu")) Measure("Vulkan glyphs, lightning, dialogs and LAN scoreboards", () =>
+    GpuCases.Run(preview >= 0 ? args[preview + 1] : null));
 
 static Game Make(BigInteger[] cells, int energy = 0) => new(new Turn(cells, 4, energy, 0, 0, 12345, false));
 

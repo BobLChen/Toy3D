@@ -4,8 +4,8 @@ using Toy3D.UI;
 
 namespace Starfall;
 
-internal enum Popup { None, Help, Restart, Win, Loss }
-internal enum Button { None, Help, Sound, Swap, Undo, New, Accept, Back }
+internal enum Popup { None, Help, Restart, Win, Loss, Lan, Join, Room, Leave }
+internal enum Button { None, Help, Sound, Music, Swap, Undo, New, Accept, Back, Lan, Host, Join, Cycle, Address, Code, Leave }
 internal enum Cue { Step, Merge, Charge, Swap, Undo, Win, Click }
 
 internal readonly record struct Layout(Vector2 Size, float Scale, bool Compact, Vector2 Origin)
@@ -29,7 +29,9 @@ internal readonly record struct Layout(Vector2 Size, float Scale, bool Compact, 
     }
 }
 
-internal sealed class Session(Game game)
+internal readonly record struct Strike(int From, int To, float Time, bool Charged);
+
+internal sealed partial class Session(Game game) : IDisposable
 {
     internal const float Travel = .112f;
     private readonly Queue<Direction> _buffer = new();
@@ -39,7 +41,9 @@ internal sealed class Session(Game game)
     private float _noticeTime;
     private string _notice = "";
     internal readonly List<(Box Area, Button Action)> Buttons = [];
-    internal Game Game { get; } = game;
+    internal readonly List<Strike> Strikes = [];
+    internal Game Solo { get; } = game;
+    internal Game Game => Match?.Local ?? Solo;
     internal Layout Layout { get; set; }
     internal Vector2 Pointer { get; private set; } = new(-1);
     internal float Time { get; private set; }
@@ -48,7 +52,8 @@ internal sealed class Session(Game game)
     internal bool Selecting { get; private set; }
     internal int Selected { get; private set; } = -1;
     internal string Notice => _noticeTime > 0 ? _notice : "";
-    internal Popup Modal => _popup != Popup.None ? _popup : Age < .3f ? Popup.None :
+    internal Popup Modal => Match is { Phase: not Phase.Running } ? Popup.Room :
+        _popup != Popup.None ? _popup : Match != null || Age < .3f ? Popup.None :
         Game.Won ? Popup.Win : Game.Lost ? Popup.Loss : Popup.None;
     internal event Action<Cue, int>? Sound;
 
@@ -60,15 +65,28 @@ internal sealed class Session(Game game)
 
     private void Play(Cue cue, int rank = 0)
     {
-        if (!Game.Muted) Sound?.Invoke(cue, rank);
+        if (!Solo.Muted) Sound?.Invoke(cue, rank);
     }
 
     internal void Tick(float seconds)
     {
+        bool travelling = Age < Travel;
         Time += seconds;
         Age += seconds;
         _noticeTime -= seconds;
-        if (Age >= Travel + .035f && _buffer.TryDequeue(out var direction)) Slide(direction);
+        for (int i = Strikes.Count - 1; i >= 0; --i)
+            if (Time - Strikes[i].Time >= .38f) Strikes.RemoveAt(i);
+        if (travelling && Age >= Travel && Last is { Merges.Length: > 0 } turn)
+        {
+            foreach (int cell in turn.Merges)
+            {
+                var source = turn.Pieces.Last(p => p.To == cell);
+                Strikes.Add(new(source.From, cell, Time - Age + Travel, turn.Merges.Length > 1));
+            }
+            int rank = (int)Math.Min(int.MaxValue, turn.Merges.Max(i => Game.Current.Cells[i].GetBitLength() - 1));
+            Play(Game.Won ? Cue.Win : turn.Merges.Length > 1 ? Cue.Charge : Cue.Merge, rank);
+        }
+        if (Modal == Popup.None && Age >= Travel + .035f && _buffer.TryDequeue(out var direction)) Slide(direction);
     }
 
     private void Show(Transition change)
@@ -76,19 +94,14 @@ internal sealed class Session(Game game)
         Last = change;
         Age = _noticeTime = 0;
         if (Game.Won || Game.Lost) _buffer.Clear();
-        if (Game.Won) Play(Cue.Win);
-        else if (change.Spawn < 0) Play(Cue.Swap);
+        if (change.Spawn < 0) Play(Cue.Swap);
         else if (change.Merges.Length == 0) Play(Cue.Step);
-        else
-        {
-            int top = (int)Math.Min(int.MaxValue, change.Merges.Max(i => Game.Current.Cells[i].GetBitLength() - 1));
-            Play(change.Merges.Length > 1 ? Cue.Charge : Cue.Merge, top);
-        }
     }
 
     private void Slide(Direction direction)
     {
-        if (Game.Slide(direction) is { } result) Show(result);
+        var result = Match != null ? Match.Slide(direction) : Game.Slide(direction);
+        if (result != null) Show(result);
         else if (Game.Charged && Game.Stuck) Tell("使用星能换位，腾出合并机会");
     }
 
@@ -104,13 +117,16 @@ internal sealed class Session(Game game)
 
     internal void KeyDown(Key key)
     {
+        if (RoomKey(key)) return;
         if (key == Key.Escape)
         {
             if (Selecting) CancelSelection();
             else if (_popup != Popup.None) Activate(Button.Back);
-            else if (Modal == Popup.None) Activate(Button.Help);
+            else if (Modal == Popup.None) Activate(Match == null ? Button.Help : Button.Leave);
             return;
         }
+        if (key == Key.L) { Activate(Button.Lan); return; }
+        if (key == Key.B) { Activate(Button.Music); return; }
         if (key == Key.M) { Activate(Button.Sound); return; }
         if (key == Key.Enter && Modal != Popup.None) { Activate(Button.Accept); return; }
         if (key is Key.Z or Key.Backspace && Modal is Popup.None or Popup.Loss)
@@ -141,6 +157,7 @@ internal sealed class Session(Game game)
     private void ClearAnimation()
     {
         Last = null;
+        Strikes.Clear();
         Age = 1;
         CancelSelection();
     }
@@ -150,6 +167,7 @@ internal sealed class Session(Game game)
         if (button == Button.None) return;
         _buffer.Clear();
         var popup = Modal;
+        if (RoomAction(button)) return;
         switch (button)
         {
             case Button.Help:
@@ -157,7 +175,10 @@ internal sealed class Session(Game game)
                 _popup = Popup.Help;
                 break;
             case Button.Sound:
-                Game.ToggleSound();
+                Solo.ToggleSound();
+                break;
+            case Button.Music:
+                Solo.ToggleMusic();
                 break;
             case Button.Swap:
                 if (Selecting) CancelSelection();
@@ -196,7 +217,8 @@ internal sealed class Session(Game game)
         if (index < 0) return;
         if (Selected == index) { Selected = -1; return; }
         if (Selected < 0) { Selected = index; Play(Cue.Click); return; }
-        if (Game.Swap(Selected, index) is { } change)
+        var change = Match != null ? Match.Swap(Selected, index) : Game.Swap(Selected, index);
+        if (change != null)
         {
             CancelSelection();
             Show(change);

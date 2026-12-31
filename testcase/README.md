@@ -1,6 +1,6 @@
 # Toy3D 测试用例
 
-[星屿](Starfall/Program.cs) 用 `dotnet run --project testcase/Starfall -c Release` 测试四向合并、星能换位、输入、撤销、存档和音效数据。[无尽模式](Starfall/EndlessCases.cs) 覆盖百万次幂合并和存档迁移。追加 `-- --gpu` 在 Vulkan 设备上读回 128 个代表等级的数字、移动动画和弹窗画面。
+[星屿](Starfall/Program.cs) 用 `dotnet run --project testcase/Starfall -c Release` 测试四向合并、星能换位、输入、撤销、存档和音效数据。[无尽模式](Starfall/EndlessCases.cs) 覆盖百万次幂合并和存档迁移。[对战](Starfall/DuelCases.cs) 测试房间配对、双向输入和计分，[音频](Starfall/SoundCases.cs) 测试循环配乐和合并音效。追加 `-- --gpu` 读回数字、闪电和对战画面，单独追加 `-- --room-test` 启动两个进程测试房间流程。
 
 [BufferMemory](BufferMemory/BufferMemory.csproj) 集中测试 TLSF、First Fit、Linear 和 Buddy，包含原来的 Buffer 回归测试。[本机实测报告](BufferMemory/RESULTS.md) 包含分配、释放、内存占用和 GPU 读回结果。
 

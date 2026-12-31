@@ -1,4 +1,6 @@
+using System.Net;
 using System.Numerics;
+using SkiaSharp;
 using RuntimeProfiling;
 using Starfall;
 using Toy3D;
@@ -10,18 +12,18 @@ using static Tests;
 
 internal static class GpuCases
 {
-    internal static void Run()
+    internal static void Run(string? preview)
     {
 #if DEBUG
         int errors = Toy3D.Vulkan.VulkanContext.ValidationErrors;
 #endif
-        Render();
+        Render(preview);
 #if DEBUG
         Check(Toy3D.Vulkan.VulkanContext.ValidationErrors == errors);
 #endif
     }
 
-    private static void Render()
+    private static void Render(string? preview)
     {
         const int width = 1280, height = 800;
         using var world = new SceneWorld();
@@ -74,7 +76,11 @@ internal static class GpuCases
         Check(Changed(initial, moving) > 10000);
         input.Tick(.11f);
         var merging = Draw(board);
-        Check(Changed(moving, merging) > 10000);
+        Check(Changed(moving, merging) > 10000 && input.Strikes.Count == 1);
+        var strike = input.Strikes.Single();
+        input.Strikes.Clear();
+        Check(Changed(merging, Draw(board)) > 800);
+        input.Strikes.Add(strike);
         input.Tick(.6f);
         var settled = Draw(board);
         Check(Changed(merging, settled) > 1000 && game.Current.Score == 4);
@@ -82,5 +88,30 @@ internal static class GpuCases
         Check(Changed(settled, Draw(board)) > 100000);
         input.Activate(Button.Accept);
         Check(Changed(settled, Draw(board)) == 0);
+        input.Activate(Button.Lan);
+        var lan = Draw(board);
+        Check(Changed(settled, lan) > 100000 && input.Buttons.Any(b => b.Action == Button.Host));
+        input.Activate(Button.Join);
+        Check(Changed(lan, Draw(board)) > 20000 && input.Buttons.Any(b => b.Action == Button.Code));
+        DuelCases.Play(IPAddress.Loopback, player =>
+        {
+            using var view = new GameView(player);
+            var live = Draw(view);
+            Check(player.Buttons.Any(b => b.Action == Button.Leave) &&
+                player.Buttons.All(b => b.Action is not (Button.New or Button.Undo)));
+            if (preview != null)
+            {
+                using var bitmap = new SKBitmap(width, height);
+                static byte Channel(float x) => (byte)Math.Round(Math.Clamp(x <= .0031308f ? 12.92f * x :
+                    1.055f * MathF.Pow(x, 1 / 2.4f) - .055f, 0, 1) * 255);
+                bitmap.Pixels = Array.ConvertAll(live, p => new SKColor(Channel(p.X), Channel(p.Y), Channel(p.Z)));
+                using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+                using var stream = new FileStream(preview, FileMode.CreateNew, FileAccess.Write);
+                png.SaveTo(stream);
+            }
+            player.Activate(Button.Leave);
+            Check(Changed(live, Draw(view)) > 100000);
+            player.Activate(Button.Back);
+        });
     }
 }

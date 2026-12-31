@@ -14,6 +14,7 @@
     <PackageReference Include="Silk.NET.Windowing" Version="$(SilkVersion)" />
     <PackageReference Include="StbImageSharp" Version="2.30.16" />
     <EmbeddedResource Include="Observatory.png" />
+    <EmbeddedResource Include="Audio/*.t3a" />
     <None Include="../../LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="Toy3D.Starfall.Tests" />
   </ItemGroup>

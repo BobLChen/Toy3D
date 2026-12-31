@@ -13,7 +13,7 @@ using VulkanMemory;
 using Button = Starfall.Button;
 
 int frames = 0;
-bool compact = false, help = false, endlessDemo = false;
+bool compact = false, help = false, endlessDemo = false, lanPanel = false;
 string? capture = null, sequence = null;
 for (int i = 0; i < args.Length; i++)
 {
@@ -28,6 +28,7 @@ for (int i = 0; i < args.Length; i++)
             break;
         case "--compact": compact = true; break;
         case "--endless-demo": endlessDemo = true; break;
+        case "--lan-panel": lanPanel = true; break;
         case "--help-panel": help = true; break;
         default: throw new ArgumentException("Invalid argument. See Examples/Starfall/README.md.");
     }
@@ -62,15 +63,20 @@ catch (Exception e) when (e is IOException or UnauthorizedAccessException or Jso
     writable = false;
     game = new Game(Session.NewSeed());
 }
+using var session = new Session(game);
 if (sequence != null)
+{
     foreach (char input in sequence)
-        game.Slide(input switch { 'U' => Direction.Up, 'D' => Direction.Down, 'L' => Direction.Left, _ => Direction.Right });
-
-var session = new Session(game);
+    {
+        session.Tick(1);
+        session.Move(input switch { 'U' => Direction.Up, 'D' => Direction.Down, 'L' => Direction.Left, _ => Direction.Right });
+    }
+}
 if (!writable && !isolated) session.Tell("存档无法读取，本局不会覆盖原文件", 6);
 if (help) session.Activate(Button.Help);
-using var audio = new Chimes();
-if (!testing) session.Sound += audio.Play;
+else if (lanPanel) session.Activate(Button.Lan);
+using var audio = testing ? null : new Soundtrack(output: true);
+if (audio != null) session.Sound += audio.Play;
 void Save()
 {
     if (!writable || !game.Dirty) return;
@@ -109,6 +115,7 @@ foreach (var keyboard in devices.Keyboards)
             window.WindowState = window.WindowState == WindowState.Fullscreen ? WindowState.Normal : WindowState.Fullscreen;
         else session.KeyDown(key);
     };
+    keyboard.KeyChar += (_, c) => { if (!testing && active) session.Type(c); };
     keyboard.KeyUp += (_, key, _) => held.Remove(key);
 }
 foreach (var mouse in devices.Mice)
@@ -128,14 +135,20 @@ foreach (var mouse in devices.Mice)
 window.FocusChanged += focused =>
 {
     active = focused;
+    audio?.Update(0, game.Muted, game.MusicMuted, active);
     if (!active) { session.CancelInput(); held.Clear(); Save(); }
 };
 window.Closing += Save;
+window.Update += dt =>
+{
+    session.PumpDuel();
+    audio?.Update(dt, game.Muted, game.MusicMuted, active);
+};
 window.Render += delta =>
 {
     int w = window.FramebufferSize.X, h = window.FramebufferSize.Y;
     if (w < 1 || h < 1) return;
-    if (testing || active) session.Tick(testing ? 1f / 60 : Math.Min(.085f, (float)delta));
+    if (testing || active || session.Match != null) session.Tick(testing ? 1f / 60 : Math.Min(.085f, (float)delta));
     Save();
     frame.Build(world, (float)w / h);
     view.Draw(frame, w, h);

@@ -86,6 +86,7 @@ internal sealed partial class GameView
             if (turn != null && age < .54f)
                 foreach (int index in turn.Merges) Burst(c, layout.Cell(index).Center, age - Session.Travel);
         }
+        foreach (var strike in session.Strikes) Lightning(c, layout, strike, session.Time - strike.Time);
         if (session.Selecting)
         {
             int hover = layout.Index(session.Pointer);
@@ -108,7 +109,7 @@ internal sealed partial class GameView
         for (int j = 0; j < 10; ++j)
         {
             float angle = j * MathF.Tau / 10 + .28f;
-            float distance = (76 + 4 * (j % 4)) * (1 - MathF.Pow(1 - t, 3));
+            float distance = 45 + (38 + 4 * (j % 4)) * (1 - MathF.Pow(1 - t, 3));
             var p = center + new Vector2(MathF.Cos(angle) * distance, MathF.Sin(angle) * distance + 32 * t * t);
             Spark(c, p.X, p.Y, 8 * (1 - t), (j % 2 == 0 ? Gold : White).WithAlpha((byte)(255 * (1 - t))));
         }

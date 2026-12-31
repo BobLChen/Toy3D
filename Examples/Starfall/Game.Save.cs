@@ -8,7 +8,7 @@ internal sealed partial class Game
 {
     internal const int MaxSaveBytes = 16 * 1024 * 1024;
     private const int MaxValues = (Count + 3) * (HistoryLimit + 1) + 1;
-    private sealed record Save(int Version, SavedTurn Board, SavedTurn[] History, long Best, bool Muted, List<byte[]> Values);
+    private sealed record Save(int Version, SavedTurn Board, SavedTurn[] History, long Best, bool Muted, bool MusicMuted, List<byte[]> Values);
     private sealed record SavedTurn(long[] Cells, long Next, int Energy, long Score, long Moves, uint Seed, bool Continued);
     private sealed record LegacyTurn(byte[] Cells, byte Next, int Energy, long Score, int Moves, uint Seed, bool Continued);
 
@@ -30,7 +30,7 @@ internal sealed partial class Game
         SavedTurn Pack(Turn turn) => new(Array.ConvertAll(turn.Cells, Encode), Encode(turn.Next), turn.Energy,
             Encode(turn.Score), Encode(turn.Moves), turn.Seed, turn.Continued);
 
-        var data = new Save(2, Pack(Current), _history.Select(Pack).ToArray(), Encode(Best), Muted, values);
+        var data = new Save(2, Pack(Current), _history.Select(Pack).ToArray(), Encode(Best), Muted, MusicMuted, values);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(data);
         if (bytes.Length > MaxSaveBytes) throw new IOException("Starfall save exceeds the file size limit.");
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
@@ -96,7 +96,8 @@ internal sealed partial class Game
             var game = new Game(ReadTurn(root.GetProperty("Board"), version, values))
             {
                 Best = Decode(root.GetProperty("Best").GetInt64(), values),
-                Muted = root.GetProperty("Muted").GetBoolean()
+                Muted = root.GetProperty("Muted").GetBoolean(),
+                MusicMuted = root.TryGetProperty("MusicMuted", out var music) && music.GetBoolean()
             };
             var step = game.Current.Moves - history.GetArrayLength();
             foreach (var item in history.EnumerateArray())

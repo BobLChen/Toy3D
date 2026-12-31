@@ -17,6 +17,7 @@ internal sealed partial class Game
     public Turn Current { get; private set; }
     public BigInteger Best { get; private set; }
     public bool Muted { get; private set; }
+    public bool MusicMuted { get; private set; }
     public bool Dirty { get; private set; }
     public bool CanUndo => _history.Count > 0;
     public bool Charged => Current.Energy == Capacity;
@@ -193,6 +194,12 @@ internal sealed partial class Game
     public void ToggleSound()
     {
         Muted = !Muted;
+        Dirty = true;
+    }
+
+    public void ToggleMusic()
+    {
+        MusicMuted = !MusicMuted;
         Dirty = true;
     }
 

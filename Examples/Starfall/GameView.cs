@@ -15,7 +15,7 @@ internal sealed partial class GameView(Session session) : IDisposable
     private static UiColor Sky => new(96, 220, 248);
     private readonly UiCanvas _canvas = new(fonts: new FontAtlas(strong: Font("segoeuib.ttf"), mono: Font("simkai.ttf")));
     private readonly CanvasTexture _sky = LoadSky();
-    private readonly Game _game = session.Game;
+    private Game _game => session.Game;
 
     private static byte[] Font(string name)
     {
@@ -63,7 +63,8 @@ internal sealed partial class GameView(Session session) : IDisposable
             c.Label(tip, text, 17, Gold, Face.Strong, TextAlign.Center);
         }
         else Goal(c, b);
-        if (session.Modal != Popup.None) Dialog(c, session.Modal);
+        if (session.Modal is Popup.Lan or Popup.Join or Popup.Room or Popup.Leave) RoomDialog(c);
+        else if (session.Modal != Popup.None) Dialog(c, session.Modal);
     }
 
     private void Background(UiCanvas c, Layout layout)
@@ -136,7 +137,9 @@ internal sealed partial class GameView(Session session) : IDisposable
         }
         c.Line(mid, sy + 11, mid, sy + (small ? 64 : 72), Ice.WithAlpha(77));
         Score(mid - width / 2, "本局得分", _game.Current.Score, White);
-        Score(mid + width / 2, "最高分", _game.Best, Gold);
+        var rival = session.Match?.Rival;
+        Score(mid + width / 2, rival != null ? "对手得分" : "最高分", rival?.Current.Score ?? _game.Best, Gold);
+        if (!small && rival != null) Opponent(c, new(mid - 166, y + 299, 332, 385), rival);
         if (session.Last is { } last && last.Points.Sign > 0 && session.Age < .74f)
         {
             float t = session.Age / .74f;
