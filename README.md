@@ -10,6 +10,7 @@ Toy3D 使用 C#、.NET 11 CoreCLR 和 Silk.NET 2.23.0 渲染 Vulkan 1.4 三维�
 | --- | --- | --- |
 | [Toy3D](Toy3D.csproj) | `dotnet run -c Release` | 海岬灯塔与[渲染控制面板](UI/README.md)，通过 Silk.NET 窗口和 Vulkan 交换链呈现 |
 | [Toy3D.Editor](Editor/Toy3D.Editor.csproj) | `dotnet run --project Editor/Toy3D.Editor.csproj -c Release` | Avalonia 桌面窗口，Scene 显示 Runtime 的离屏渲染结果 |
+| [WestLake](Examples/WestLake/README.md) | `dotnet run --project Examples/WestLake -c Release` | 使用 Arnis 地图的西湖断桥方块沙盒，按 B 到桥上步行，M 打开游览图 |
 
 Player 和 Editor 的场景模块会构建 [NVIDIA PhysX 5.9.1](Examples/Physics/README.md)。Windows x64 安装 Visual Studio 的 C++ 桌面开发工具和 CMake 工具，确保有 CMake 3.24 以上版本和 Ninja。首次构建需要联网获取校验过的 SDK 源码，后续复用 `Scene/obj/physx`。
 

@@ -1,0 +1,25 @@
+杭州西湖 · 断桥与白堤   /   West Lake, Hangzhou
+120.14270–120.15010 E, 30.25730–30.26345 N
+
+An unofficial user-made world. No affiliation with Mojang or Microsoft.
+The game code and the map data have separate terms. No game client is included.
+Arnis 3.6.0 generated the base world. https://github.com/louis-e/arnis
+Toy3D added a causeway, stone arch, lakeside pavilions, pagoda, trees and boats.
+The buildings and vegetation are stylized. This map is for play only.
+
+Geographic data © OpenStreetMap contributors, https://www.openstreetmap.org/copyright
+The derived geographic database, including the local map edits, is available under
+the Open Database License 1.0, https://opendatacommons.org/licenses/odbl/1-0/
+Download the editable data and generation instructions from
+https://github.com/BobLChen/Toy3D/tree/main/Examples/WestLake
+https://github.com/BobLChen/Toy3D/tree/main/Tools/WestLake
+
+Land cover © ESA WorldCover project 2021. Contains modified Copernicus Sentinel
+data (2021) processed by ESA WorldCover consortium. CC BY 4.0.
+https://doi.org/10.5281/zenodo.7254221
+https://creativecommons.org/licenses/by/4.0/
+
+Elevation via Mapterhorn, https://mapterhorn.com/attribution/
+Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence
+and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA.
+All rights reserved. https://doi.org/10.5270/ESA-c5d3d65

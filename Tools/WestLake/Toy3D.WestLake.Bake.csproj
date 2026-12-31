@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="fNbt" Version="2.1.0" />
+    <None Include="../../Examples/WestLake/CREDITS.txt" Link="CREDITS.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../../Examples/WestLake/Lake.cs" Link="Lake.cs" />
+  </ItemGroup>
+</Project>

@@ -2,6 +2,7 @@
   <Folder Name="/Examples/">
     <Project Path="Examples/Profiling/ProfilingExample.csproj" />
     <Project Path="Examples/Triangle/Triangle.csproj" />
+    <Project Path="Examples/WestLake/WestLake.csproj" />
   </Folder>
   <Folder Name="/Scripts/">
     <Project Path="Scripts/Editor/Toy3D.EditorTools.csproj" />
@@ -12,6 +13,7 @@
     <Project Path="Tools/AssetBuilder/Toy3D.AssetBuilder.csproj" />
     <Project Path="Tools/ShaderCompiler/Toy3D.ShaderCompiler.csproj" />
     <Project Path="Tools/StackSampler/Toy3D.StackSampler.csproj" />
+    <Project Path="Tools/WestLake/Toy3D.WestLake.Bake.csproj" />
   </Folder>
   <Folder Name="/testcase/">
     <Project Path="testcase/Assets/Toy3D.AssetTests.csproj" />
@@ -23,6 +25,7 @@
     <Project Path="testcase/Rendering/Toy3D.RenderingTests.csproj" />
     <Project Path="testcase/Scene/Toy3D.SceneTests.csproj" />
     <Project Path="testcase/Shaders/Toy3D.ShaderTests.csproj" />
+    <Project Path="testcase/WestLake/Toy3D.WestLake.Tests.csproj" />
   </Folder>
   <Project Path="Assets/Toy3D.Assets.csproj" />
   <Project Path="Core/Toy3D.Core.csproj" />
