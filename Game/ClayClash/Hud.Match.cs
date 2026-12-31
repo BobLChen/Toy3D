@@ -39,7 +39,7 @@ internal sealed partial class Hud
             Sticker(c, new(X - 206, Y - 118, 412, 167), caption, 119, Gold, 8);
             Banner(c, "击出擂台或耗尽对手体力   ·   先赢两局");
         }
-        else if (game.Phase == Phase.Fighting && game.PhaseTime < .52f)
+        else if (game.Phase == Phase.Fighting && game.PhaseTime < .52f && game.Effects.Count == 0)
             Sticker(c, new(X - 274, Y - 138, 548, 122), "开打！", 84, Gold, 7);
         else if (game.Phase == Phase.Break)
         {
@@ -102,7 +102,7 @@ internal sealed partial class Hud
     private void Marker(UiCanvas c, Fighter f)
     {
         if (f.Action is Move.Held or Move.Throw) return;
-        var p = At(new(f.Position.X + f.Lean.X, f.Height + (f.Index == 0 ? 2.54f : 2.75f) * f.Stretch, f.Position.Y + f.Lean.Y));
+        var p = At(new(f.Position.X + f.Lean.X, f.Height + f.Top + .09f, f.Position.Y + f.Lean.Y));
         float x = p.X, y = Math.Max(153, p.Y - 43);
         if (p.Y < y + 28) x += (f.Index == 0 ? -1 : 1) * 103;
         else if (Math.Abs(game.A.Position.X - game.B.Position.X) < .74f) x += (f.Index == 0 ? -1 : 1) * 50;
@@ -129,6 +129,28 @@ internal sealed partial class Hud
         Text(c, box, message, 21, Paper);
     }
 
+    private void Droplets(UiCanvas c, Burst hit, float t)
+    {
+        bool landing = hit.Kind == Cue.Land;
+        var tint = hit.Side == 0 ? new UiColor(247, 66, 26) : new UiColor(0, 184, 248);
+        var edge = hit.Side == 0 ? new UiColor(179, 41, 18) : new UiColor(14, 98, 177);
+        for (int i = 0; i < (landing ? 11 : 6); i++)
+        {
+            float a = i * 2.4f + hit.Start;
+            float lift = 2.2f + i * 71 % 13 * .18f;
+            var side = new Vector3(MathF.Cos(a), 0, MathF.Sin(a));
+            float y = t * (lift - 10.6f * t);
+            if (y < 0) continue;
+            Vector3 point = hit.Point + side * (.46f + (3.3f + i % 3) * t) + Vector3.UnitY * y;
+            var p = At(point);
+            float r = (landing ? 8 : 6) * (.56f + .17f * (i % 4)) * Math.Min(1, 6 * y);
+            if (r < .5f) continue;
+            c.Circle(p.X, p.Y, r, edge.WithAlpha(191));
+            c.Circle(p.X, p.Y - r * .15f, r * .87f, tint.WithAlpha(219));
+            c.Circle(p.X - .23f * r, p.Y - r * .45f, r * .25f, White.WithAlpha(236));
+        }
+    }
+
     private void Burst(UiCanvas c, Burst burst)
     {
         float t = game.Clock - burst.Start;
@@ -136,15 +158,19 @@ internal sealed partial class Hud
         bool confetti = burst.Kind == Cue.Win;
         if (!confetti && t > .46f) return;
         var origin = At(burst.Point);
-        bool dust = burst.Kind is Cue.Land or Cue.Dash;
+        if (burst.Kind is Cue.Land or Cue.Dash)
+        {
+            Droplets(c, burst, t);
+            return;
+        }
         var ink = burst.Kind == Cue.Parry ? Blue : Gold;
         if (!confetti)
         {
             float a = 1 - t / .46f;
-            c.Circle(origin.X, origin.Y, 25 + 130 * (1 - a), Paper.WithAlpha((byte)(a * 185)), 7 * a);
-            if (!dust && t < .19f) Spark(c, origin.X, origin.Y, (1 - t / .19f) * 79, Paper);
+            c.Circle(origin.X, origin.Y, 22 + 114 * (1 - a), Paper.WithAlpha((byte)(a * 118)), 4 * a);
+            if (t < .15f) Spark(c, origin.X, origin.Y, (1 - t / .15f) * 58, Paper);
         }
-        for (int i = 0; i < (confetti ? 98 : 16); i++)
+        for (int i = 0; i < (confetti ? 98 : 10); i++)
         {
             float angle = i * 2.4f, rate = 235 + (i * 149 % 231);
             var v = new Vector2(MathF.Cos(angle), MathF.Sin(angle));
@@ -158,7 +184,6 @@ internal sealed partial class Hud
                 var end = p + new Vector2(MathF.Cos(t * 9 + i), MathF.Sin(i + 8 * t)) * 13;
                 c.Line(p.X, p.Y, end.X, end.Y, col.WithAlpha((byte)(244 * fade)), 7);
             }
-            else if (dust) c.Circle(p.X, origin.Y + (p.Y - origin.Y) * .24f, fade * 19, Paper.WithAlpha((byte)(fade * 152)));
             else if (i % 3 == 0) Spark(c, p.X, p.Y, 18 * fade, col);
             else c.Line(p.X, p.Y, p.X + 31 * fade * v.X, p.Y + 31 * fade * v.Y, i % 2 == 0 ? Paper : ink, 9 * fade);
         }

@@ -60,13 +60,15 @@ vec3 grandstand(vec3 ray)
     }
     return mix(c,vec3(.58,.61,.952),.22);
 }
-float shadow(vec2 uv,vec4 pos,vec4 bend)
+float shadow(vec2 uv,vec4 pos,vec4 bend,vec4 contact)
 {
     vec2 p=uv-pos.xz;
     float h=max(0.,pos.y);
     vec2 v=p-.16*bend.xy+sun.xz*(.83+h);
-    return (.34*exp(-dot(p,p)*2.5)/(1.+h*4.)+.24*exp(-dot(v,v)*1.47)/(1.+h*.38))*
-        smoothstep(-.6,0.,pos.y);
+    vec2 tail=p-contact.xy;
+    float w=pow(bend.z,.71);
+    return (.46*exp(-dot(p,p)*2.19*w)/(1.+h*6.)+.18*exp(-dot(v,v)*1.47*w)/(1.+h*.38)
+        +.24*exp(-dot(tail,tail)*6.8)*contact.z)*smoothstep(-.6,0.,pos.y);
 }
 vec3 matColor(vec2 p,float r)
 {
@@ -99,7 +101,7 @@ vec3 matColor(vec2 p,float r)
     c*=1.-.13*exp(-abs(edge)*5.);
     c+=.12*exp(-abs(edge-.05)*47.);
     if(radius<4.34) c=mix(c,lemon,.48*(1.+sin(stage.x*11.))*aa(edge-.25,w));
-    c*=1.-min(.82,shadow(p,r0,r1)+shadow(p,u0,u1));
+    c*=1.-min(.82,shadow(p,r0,r1,r3)+shadow(p,u0,u1,u3));
     float grainMask=texelFetch(grain,ivec2(floor(91.*p))&127,0).y;
     return c+vec3(.026*(grainMask-.5))+.055*(1.-r/radius);
 }

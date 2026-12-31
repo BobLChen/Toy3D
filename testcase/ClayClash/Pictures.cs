@@ -83,11 +83,20 @@ internal static class Pictures
         Steps(340);
         game.A.Position = new(-.74f, 0);
         game.B.Position = new(.74f, 0);
-        Steps(41, new(default, Grab: true), new(default, Block: true));
+        Steps(22, new(default, Grab: true), new(default, Block: true));
+        Check(game.B.Height > .1f && game.B.Tack > .2f);
+        Draw("Peel");
+        Steps(19, new(default, Grab: true), new(default, Block: true));
         Check(game.B.Action == Move.Held);
         Draw("Toss");
         Steps(45);
         Draw("Slam");
+        Steps(24);
+        float flat = game.B.Stretch;
+        var puddle = Draw("Flatten");
+        Steps(68);
+        Check(flat < .45f && game.B.Stretch > flat + .17f);
+        Check(Changed(puddle, Draw("Rise")) > 18000);
         hud.Press(Key.Escape);
         Draw("Paused");
         hud.Press(Key.Q);
@@ -98,6 +107,17 @@ internal static class Pictures
         Steps(5500);
         Check(game.Phase == Phase.Result);
         Draw("Result");
+        game.Start(Mode.Duo);
+        Steps(350);
+        Steps(16, new(-Vector2.UnitY, Dash: true), new(Vector2.UnitX, Dash: true));
+        Check(game.A.Trail.Length() > 1 && game.B.Trail.Length() > 1);
+        Draw("Drag");
+        game.Start(Mode.Duo);
+        Steps(335);
+        Steps(64, new(Vector2.UnitX), new(-Vector2.UnitX));
+        Steps(23, new(-Vector2.UnitX), new(Vector2.UnitX));
+        Check(Math.Abs(game.Bond) > 0);
+        Draw("Pull");
         Console.WriteLine($"[ClayClash] {device.DeviceName}, {device.Statistics.DrawCalls} draws, GPU {device.Statistics.GpuMilliseconds:F2} ms");
     }
 }

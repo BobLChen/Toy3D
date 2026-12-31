@@ -95,6 +95,7 @@ Shader "ClayClash/Arena"
                 vec3 c=arena(rd,far);
                 fighter(rd,far,c,r0,r1,r2,r3,0,power.x,power.z);
                 fighter(rd,far,c,u0,u1,u2,u3,1,power.y,power.w);
+                sticky(rd,far,c);
                 float dust=texelFetch(grain,ivec2(gl_FragCoord.xy)&127,0).r-.5;
                 c*=1.02-.061*dot(screen,screen);
                 color=vec4(pow(clamp(c+dust*.013,0.,1.),vec3(2.2)),1.);

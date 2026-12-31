@@ -5,6 +5,7 @@ using static Tests;
 
 Measure("Local controls, simultaneous actions, NPC and pause", Modes);
 Measure("Elastic punches, blocks, dashes and grabs", Fights);
+Measure("Clinging, peeling, slumping and self-righting", Gel);
 Measure("Ring outs, timer, draws, shrink and best of three", Rounds);
 Measure("AI matches and fixed time step", Bots);
 Measure("Original music and impact voices", Mix);
@@ -73,9 +74,9 @@ static void Fights()
     Run(game, 5, jab);
     Run(game, 18);
     int small = game.B.Health;
-    Check(small < 100 && game.B.Hurt > 0 && game.A.Connected);
+    Check(small < 100 && game.B.Hurt > 0 && game.A.Connected && game.Bond > 0);
     Run(game, 100);
-    Check(game.B.Health == small);
+    Check(game.B.Health == small && game.Bond == 0);
     game = Duet(2.55f);
     Run(game, 5, jab);
     Run(game, 65);
@@ -98,8 +99,8 @@ static void Fights()
         lean = Math.Max(lean, game.B.Lean.Length());
     }
     Console.WriteLine($"[elastic] Stretch {minimum:F2} to {maximum:F2}, peak lift {height:F2}, lean {lean:F2}");
-    Check(game.B.Health < small && minimum < .82f && maximum > 1.09f && height > .34f && lean > .17f);
-    Check(!game.B.Fallen && Math.Abs(game.B.Stretch - 1) < .08f);
+    Check(game.B.Health < small && minimum < .4f && maximum > .89f && height > .34f && lean > .17f);
+    Check(!game.B.Fallen && game.B.Height == 0 && game.B.Stretch > minimum + .18f);
     game = Duet();
     Run(game, 2, jab, guard);
     Run(game, 22, default, guard);
@@ -126,6 +127,57 @@ static void Fights()
     Check(game.B.Health == 100 && game.B.Cooldown > 0 && game.B.Position.Y > 1);
     Run(game, 1, default, new(Vector2.UnitY, Dash: true));
     Check(!game.B.Dodging);
+}
+
+static void Gel()
+{
+    var game = Duet(4);
+    float low = 1, high = 0;
+    for (int i = 0; i < 300; i++)
+    {
+        Run(game, 1);
+        low = Math.Min(low, game.A.Stretch);
+        high = Math.Max(high, game.A.Stretch);
+    }
+    Check(high - low > .22f && high < 1 && low < .66f);
+    Vector2 anchor = game.A.Position;
+    Run(game, 10, new(Vector2.UnitX, Dash: true));
+    float stretch = game.A.Trail.Length();
+    Check(stretch > .6f && game.A.Tack == 1);
+    Check(Vector2.Distance(game.A.Position + game.A.Trail, anchor) < .04f);
+    Run(game, 15);
+    Check(game.A.Tack < .4f && game.A.Trail.X < 0);
+    Run(game, 225);
+    Check(game.A.Tack == 1 && game.A.Trail.Length() < .04f);
+
+    game = Duet();
+    Run(game, 46, new(Vector2.UnitX), new(-Vector2.UnitX));
+    Check(Math.Abs(game.Bond) > .9f && game.A.Health == 100 && game.B.Health == 100);
+    Run(game, 22, new(-Vector2.UnitX), new(Vector2.UnitX));
+    Check(Math.Abs(game.Bond) is > 0 and < 1 && game.B.Position.X - game.A.Position.X > 2);
+    Run(game, 24);
+    Check(game.Bond == 0 && game.A.Velocity.X == -game.B.Velocity.X);
+
+    game = Duet();
+    Run(game, 1, new(default, Grab: true));
+    bool adhered = false, released = false, landed = false;
+    float flat = 1;
+    for (int i = 0; i < 170; i++)
+    {
+        Run(game, 1);
+        var b = game.B;
+        if (b.Height > .12f && b.Tack > .75f) adhered = true;
+        if (b.Height > 1.2f && b.Tack < .1f) released = true;
+        if (b.Height == 0 && released) landed = true;
+        if (landed)
+        {
+            Check(b.Height == 0);
+            flat = Math.Min(flat, b.Stretch);
+        }
+    }
+    Console.WriteLine($"[gel] Idle {low:F2} to {high:F2}, stuck {stretch:F2}, landing {flat:F2}, recovered {game.B.Stretch:F2}");
+    Check(adhered && released && landed && flat < .39f);
+    Check(game.B.Stretch > flat + .19f && game.B.Tack == 1);
 }
 
 static void Rounds()
@@ -180,8 +232,9 @@ static void Bots()
                 game.Advance(Arena.Step);
                 if (tick % 60 == 0)
                 {
-                    Check(game.A.Stretch is >= .6f and <= 1.37f && game.B.Stretch is >= .6f and <= 1.37f);
+                    Check(game.A.Stretch is >= .305f and <= 1.24f && game.B.Stretch is >= .305f and <= 1.24f);
                     Check(float.IsFinite(game.A.Position.Length() + game.B.Position.Length()));
+                    Check(game.A.Trail.Length() < 1.601f && game.B.Trail.Length() < 1.601f);
                 }
             }
             elapsed += game.Clock - time;

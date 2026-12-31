@@ -4,7 +4,7 @@ namespace ClayClash;
 
 internal enum Mode { Menu, Solo, Duo, Demo }
 internal enum Phase { Ready, Fighting, Break, Result }
-internal enum Cue { Swing, Smack, Dash, Slam, Bell, Win, Parry, Land, Throw, Out }
+internal enum Cue { Swing, Smack, Dash, Slam, Bell, Win, Parry, Land, Throw, Out, Peel }
 internal enum Verdict { None, RingOut, Knockout, Time, Draw }
 internal readonly record struct Burst(Cue Kind, Vector3 Point, int Side, float Start, float Strength);
 
@@ -15,6 +15,9 @@ internal sealed class Arena
     internal readonly List<Burst> Effects = [];
     private readonly Brain _red = new(72), _blue = new(163);
     private float _debt, _freeze, _phaseTime;
+    private float _bondTime;
+    private Fighter? _striker;
+    internal float Bond => (_striker == A ? 1 : -1) * Math.Clamp(_bondTime / .32f, 0, 1);
     internal int Difficulty = 1;
     internal Mode Mode { get; private set; }
     internal Phase Phase { get; private set; }
@@ -49,7 +52,7 @@ internal sealed class Arena
         Winner = null;
         Round++;
         Seconds = Duration;
-        Shake = _phaseTime = _freeze = 0;
+        Shake = _phaseTime = _freeze = _bondTime = 0;
         Reason = Verdict.None;
         Effects.Clear();
         Phase = Phase.Ready;
@@ -79,6 +82,7 @@ internal sealed class Arena
             if (Clock - Effects[i].Start > 1.6f) Effects.RemoveAt(i);
         if (_freeze > 0) { _freeze -= Step; return; }
         _phaseTime += Step;
+        PullApart();
         if (Mode == Mode.Menu)
         {
             A.Deform(Clock, false, true);
@@ -122,17 +126,46 @@ internal sealed class Arena
                 else Next();
             }
         }
-        A.Deform(Clock, Winner == A);
-        B.Deform(Clock, Winner == B);
+        Deform(A);
+        Deform(B);
+    }
+
+    private void Deform(Fighter f)
+    {
+        float tack = f.Tack;
+        f.Deform(Clock, Winner == f);
+        if (tack > .5f && f.Tack <= .5f && !f.Fallen && (f.Height > .15f || f.Dodge > .3f))
+            Sound?.Invoke(Cue.Peel);
     }
 
     private void Settle(Fighter f)
     {
         if (f.Height < -6) return;
         f.Velocity *= .91f;
-        if (f == Winner && f.Height <= 0 && f.Lift == 0 && _phaseTime % .74f < .03f)
-            f.Lift = 5.4f;
+        if (f == Winner && Phase == Phase.Break && f.Height <= 0 && f.Lift == 0 && _phaseTime % .74f < .03f)
+            f.Lift = 4.25f;
         f.Integrate(this);
+    }
+
+    private void Stick(Fighter hand)
+    {
+        _striker = hand;
+        _bondTime = .32f;
+    }
+
+    private void PullApart()
+    {
+        if (_bondTime <= 0) return;
+        var gap = B.Position - A.Position;
+        float distance = gap.Length();
+        _bondTime = Math.Max(0, _bondTime - Step * (distance > 2.9f ? 3 : 1));
+        if (_bondTime <= 0 && distance > 1.92f) Sound?.Invoke(Cue.Peel);
+        if (distance < 1.6f || Phase != Phase.Fighting || A.Fallen || B.Fallen ||
+            A.Action == Move.Held || B.Action == Move.Held) return;
+        // The ligament resists separation equally in both directions.
+        var pull = gap / distance * (Step * 8 * Math.Min(1, distance - 1.6f) * Math.Abs(Bond));
+        A.Velocity += pull;
+        B.Velocity -= pull;
     }
 
     private void Separate()
@@ -144,6 +177,13 @@ internal sealed class Arena
         float push = (1.29f - d) * .5f;
         A.Position -= n * push;
         B.Position += n * push;
+        // Even a gentle shove joins the skins. Keep the bond alive while
+        // pressed together and let either player stretch it by pulling away.
+        if (A.Action == Move.Idle && B.Action == Move.Idle && A.Height == 0 && B.Height == 0)
+        {
+            if (_bondTime <= 0) _striker = A.Velocity.LengthSquared() >= B.Velocity.LengthSquared() ? A : B;
+            _bondTime = .32f;
+        }
         float speed = Vector2.Dot(A.Velocity - B.Velocity, n);
         if (speed <= 0) return;
         A.Velocity -= n * speed * .59f;
@@ -204,6 +244,7 @@ internal sealed class Arena
             Pop(Cue.Throw, other);
             return;
         }
+        Stick(f);
         float power = f.Power;
         if (other.Brace > 0)
         {
@@ -242,6 +283,7 @@ internal sealed class Arena
         other.Position = f.Position + f.Face * (.99f + .32f * t - .68f * MathF.Sin(t * MathF.PI));
         other.Height = 1.78f * MathF.Sin(t * MathF.PI * .83f);
         if (t < 1) return;
+        Stick(f);
         other.Health = Math.Max(0, other.Health - 19);
         Recoil(other, f.Face, 9.55f - .028f * other.Health, .43f);
         other.Lift = -6.4f;
@@ -276,7 +318,7 @@ internal sealed class Arena
     internal void Pop(Cue cue, Fighter f, float power = 0)
     {
         Sound?.Invoke(cue);
-        float y = cue is Cue.Land or Cue.Dash ? .07f : f.Height + 1.12f;
+        float y = cue is Cue.Land or Cue.Dash ? .07f : f.Height + f.Stretch * .89f;
         Effects.Add(new(cue, new(f.Position.X, y, f.Position.Y), f.Index, Clock, power));
         if (cue is Cue.Slam or Cue.Smack or Cue.Parry)
         {

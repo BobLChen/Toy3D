@@ -22,7 +22,7 @@ internal sealed class ArenaAudio : IAssetStore, IDisposable
     public ArenaAudio(bool output)
     {
         var catalog = new List<AssetRecord>();
-        foreach (string name in new[] { "Bounce", "Punch", "Boing", "Snap", "Pop", "Bell", "Slam" })
+        foreach (string name in new[] { "Bounce", "Punch", "Boing", "Snap", "Pop", "Bell", "Slam", "Tack", "Splat", "Squish", "Peel" })
         {
             using var stream = typeof(ArenaAudio).Assembly.GetManifestResourceStream($"ClayClash.Audio.{name}.t3a")
                 ?? throw new InvalidDataException($"Missing track {name}.");
@@ -66,15 +66,16 @@ internal sealed class ArenaAudio : IAssetStore, IDisposable
         switch (cue)
         {
             case Cue.Swing: Start("Snap", .44f, 1.38f); break;
-            case Cue.Smack: Start("Punch", .78f, 1.17f); Start("Boing", .57f, 1.05f); break;
-            case Cue.Dash: Start("Boing", .46f, 1.48f); break;
-            case Cue.Slam: Start("Slam", .85f, .93f); Start("Pop", .42f, 1.47f); break;
+            case Cue.Smack: Start("Punch", .56f, 1.17f); Start("Tack", .79f, .93f); break;
+            case Cue.Dash: Start("Squish", .46f, 1.34f); break;
+            case Cue.Slam: Start("Slam", .68f, .93f); Start("Tack", .71f, .83f); break;
             case Cue.Out: Start("Boing", .8f, .59f); break;
             case Cue.Win: Start("Bell", .56f, 1.21f); Start("Pop", .71f, 1); break;
             case Cue.Bell: Start("Bell", .59f, 1); break;
             case Cue.Parry: Start("Punch", .36f, 1.83f); Start("Snap", .72f, .7f); break;
-            case Cue.Land: Start("Slam", .34f, 1.28f); break;
-            case Cue.Throw: Start("Boing", .74f, .87f); break;
+            case Cue.Land: Start("Splat", .72f, .92f); break;
+            case Cue.Throw: Start("Squish", .74f, .83f); Start("Boing", .29f, .84f); break;
+            case Cue.Peel: Start("Peel", .36f, 1.13f); break;
         }
     }
 
