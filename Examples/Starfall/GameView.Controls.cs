@@ -9,14 +9,14 @@ internal sealed partial class GameView
     {
         var board = layout.Board;
         float x = board.X, y = board.Bottom + 23;
-        var match = session.Match;
+        var match = layout.Duel ? session.Match : null;
         if (match == null) Control(c, new(x, y, 150, 56), Button.Undo, "撤销", _game.CanUndo);
         else
         {
             var time = new Box(x, y, 150, 56);
             c.Panel(time, Navy.WithAlpha(227), 16);
             c.Panel(time, Ice.WithAlpha(135), 16, 1);
-            int sec = match.Seconds;
+            int sec = match.Phase == Phase.Countdown ? Duel.Duration : match.Seconds;
             c.Label(time, $"{sec / 60:00}:{sec % 60:00}", 26, sec <= 15 ? new(255, 155, 133) : Gold,
                 Face.Strong, TextAlign.Center);
         }
@@ -35,8 +35,16 @@ internal sealed partial class GameView
         {
             c.Panel(hint, Navy.WithAlpha(211), 24);
             c.Panel(hint, Ice.WithAlpha(80), 24, 1);
-            c.Label(hint, _game.Lost ? "已锁分，等待对手" : match.Rival?.Lost == true ? "对手已锁分" : "双人竞分  ·  对战中",
-                17, Sky, Face.Strong, TextAlign.Center);
+            string status = match.Phase switch
+            {
+                Phase.Countdown => "双人竞分  ·  倒计时",
+                Phase.Result => "对战结束",
+                Phase.Error => "对战中断",
+                _ when _game.Lost => "已锁分，等待对手",
+                _ when match.Rival?.Lost == true => "对手已锁分",
+                _ => "双人竞分  ·  对战中"
+            };
+            c.Label(hint, status, 17, Sky, Face.Strong, TextAlign.Center);
         }
     }
 

@@ -5,21 +5,25 @@ using Toy3D.UI;
 namespace Starfall;
 
 internal enum Popup { None, Help, Restart, Win, Loss, Lan, Join, Room, Leave }
-internal enum Button { None, Help, Sound, Music, Swap, Undo, New, Accept, Back, Lan, Host, Join, Cycle, Address, Code, Leave }
+internal enum Button
+{
+    None, Help, Sound, Music, Swap, Undo, New, Accept, Back, Lan, Host, Join, Cycle, Address, Code, Leave,
+    Room1, Room2, Room3, Previous, Next, Approve, Decline
+}
 internal enum Cue { Step, Merge, Charge, Swap, Undo, Win, Click }
 
-internal readonly record struct Layout(Vector2 Size, float Scale, bool Compact, Vector2 Origin)
+internal readonly record struct Layout(Vector2 Size, float Scale, bool Compact, Vector2 Origin, bool Duel)
 {
-    public static Layout Fit(float width, float height)
+    public static Layout Fit(float width, float height, bool duel = false)
     {
         bool compact = width / height < 1.17f;
-        Vector2 design = compact ? new(660, 970) : new(1200, 800);
+        Vector2 design = compact ? new(660, duel ? 1100 : 970) : new(1200, 800);
         float scale = Math.Min(width / design.X, height / design.Y);
         var size = new Vector2(width, height) / scale;
-        return new(size, scale, compact, (size - design) * .5f);
+        return new(size, scale, compact, (size - design) * .5f, duel);
     }
 
-    public Box Board => new(Origin.X + (Compact ? 30 : 528), Origin.Y + (Compact ? 196 : 97), 600, 600);
+    public Box Board => new(Origin.X + (Compact ? 30 : 528), Origin.Y + (Compact ? Duel ? 326 : 196 : 97), 600, 600);
     public Box Cell(int index) => new(Board.X + 18 + index % 4 * 144, Board.Y + 18 + index / 4 * 144, 132, 132);
     public int Index(Vector2 p)
     {
@@ -239,6 +243,7 @@ internal sealed partial class Session(Game game) : IDisposable
     {
         Pointer = point;
         _pressed = Hit(point);
+        _pressedRoom = RoomAt(_pressed);
         _down = point;
     }
 
@@ -249,7 +254,7 @@ internal sealed partial class Session(Game game) : IDisposable
         _down = null;
         if (_pressed != Button.None)
         {
-            if (Hit(point) == _pressed) Activate(_pressed);
+            if (Hit(point) == _pressed && _pressedRoom == RoomAt(_pressed)) Activate(_pressed);
             return;
         }
         if (Modal != Popup.None || !Layout.Board.Contains(start)) return;

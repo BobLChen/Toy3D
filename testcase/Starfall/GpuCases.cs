@@ -41,6 +41,20 @@ internal static class GpuCases
             return image;
         }
 
+        void Save(string suffix, Vector4[] pixels, int w = width, int h = height)
+        {
+            if (preview == null) return;
+            string path = suffix.Length == 0 ? preview :
+                Path.Combine(Path.GetDirectoryName(Path.GetFullPath(preview))!, Path.GetFileNameWithoutExtension(preview) + "-" + suffix + ".png");
+            using var bitmap = new SKBitmap(w, h);
+            static byte Channel(float x) => (byte)Math.Round(Math.Clamp(x <= .0031308f ? 12.92f * x :
+                1.055f * MathF.Pow(x, 1 / 2.4f) - .055f, 0, 1) * 255);
+            bitmap.Pixels = Array.ConvertAll(pixels, p => new SKColor(Channel(p.X), Channel(p.Y), Channel(p.Z)));
+            using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+            using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+            png.SaveTo(stream);
+        }
+
         foreach (int first in new[] { 1, 17, 57, 121, 249, 1017, 4089, 65529 })
         {
             var cells = Enumerable.Range(first, 16).Select(i => BigInteger.One << i).ToArray();
@@ -65,7 +79,7 @@ internal static class GpuCases
         }
 
         var game = new Game(new Turn([2,0,0,2, 0,0,0,0, 0,0,0,0, 0,0,0,0], 2, 0, 0, 0, 123, false));
-        var input = new Session(game);
+        using var input = new Session(game);
         using var board = new GameView(input);
         static int Changed(Vector4[] a, Vector4[] b) =>
             a.Zip(b, (x, y) => Vector4.DistanceSquared(x, y)).Count(v => v > .01f);
@@ -99,19 +113,32 @@ internal static class GpuCases
             var live = Draw(view);
             Check(player.Buttons.Any(b => b.Action == Button.Leave) &&
                 player.Buttons.All(b => b.Action is not (Button.New or Button.Undo)));
-            if (preview != null)
+            Save("", live);
+            Check(!player.Layout.Compact && player.Layout.Duel);
+            const int w = 600, h = 880;
+            using (var compact = new FloatRenderTarget(device, w, h))
             {
-                using var bitmap = new SKBitmap(width, height);
-                static byte Channel(float x) => (byte)Math.Round(Math.Clamp(x <= .0031308f ? 12.92f * x :
-                    1.055f * MathF.Pow(x, 1 / 2.4f) - .055f, 0, 1) * 255);
-                bitmap.Pixels = Array.ConvertAll(live, p => new SKColor(Channel(p.X), Channel(p.Y), Channel(p.Z)));
-                using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
-                using var stream = new FileStream(preview, FileMode.CreateNew, FileAccess.Write);
-                png.SaveTo(stream);
+                frame.Build(world, (float)w / h);
+                view.Draw(frame, w, h);
+                var narrow = compact.DrawScene(frame).ToArray();
+                Check(player.Layout.Compact && player.Layout.Duel && player.Layout.Board.Y > 300);
+                Check(narrow.Take(w * 190).Count(p => p.X > .55f) > 2000, "Missing compact rival tiles");
+                Check(player.Buttons.Any(b => b.Action == Button.Leave));
+                Save("compact", narrow, w, h);
             }
             player.Activate(Button.Leave);
             Check(Changed(live, Draw(view)) > 100000);
             player.Activate(Button.Back);
         });
+        if (preview != null)
+        {
+            var saved = new HashSet<string>();
+            RoomCases.Workflow((label, session) =>
+            {
+                using var view = new GameView(session);
+                var image = Draw(view);
+                if (saved.Add(label)) Save(label, image);
+            });
+        }
     }
 }

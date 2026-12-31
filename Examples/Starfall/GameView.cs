@@ -34,7 +34,7 @@ internal sealed partial class GameView(Session session) : IDisposable
 
     internal void Draw(SceneFrame frame, int w, int h)
     {
-        var layout = Layout.Fit(w, h);
+        var layout = Layout.Fit(w, h, session.Match?.Rival != null);
         session.Layout = layout;
         _canvas.Invalidate();
         var mesh = _canvas.Render(layout.Size, layout.Scale, Paint);
@@ -101,6 +101,11 @@ internal sealed partial class GameView(Session session) : IDisposable
     {
         float x = layout.Origin.X, y = layout.Origin.Y;
         bool small = layout.Compact;
+        if (small && session.Match is { Rival: not null } duel)
+        {
+            CompactDuel(c, layout, duel);
+            return;
+        }
         float cx = x + (small ? 130 : 237);
         float cy = y + (small ? 56 : 104);
         float k = small ? .65f : 1;
@@ -139,7 +144,13 @@ internal sealed partial class GameView(Session session) : IDisposable
         Score(mid - width / 2, "本局得分", _game.Current.Score, White);
         var rival = session.Match?.Rival;
         Score(mid + width / 2, rival != null ? "对手得分" : "最高分", rival?.Current.Score ?? _game.Best, Gold);
-        if (!small && rival != null) Opponent(c, new(mid - 166, y + 299, 332, 385), rival);
+        if (rival != null)
+        {
+            var lead = new Box(mid, sy + 91, width, 26);
+            c.Panel(lead, Navy.WithAlpha(192), 12);
+            c.Label(lead, Difference(rival), 16, Sky, Face.Strong, TextAlign.Center);
+            Opponent(c, new(mid - 180, y + 300, 360, 402), session.Match!);
+        }
         if (session.Last is { } last && last.Points.Sign > 0 && session.Age < .74f)
         {
             float t = session.Age / .74f;

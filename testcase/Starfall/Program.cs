@@ -8,8 +8,13 @@ using Toy3D.Scenes;
 using static Tests;
 using Button = Starfall.Button;
 
-if (args.Contains("--lan-peer")) { RoomCases.Guest(); return; }
-if (args.Contains("--room-test")) { Measure("Two-process LAN controls", RoomCases.Host); return; }
+if (args.Contains("--lan-peer")) { RoomCases.Guest(uint.Parse(args[^1])); return; }
+if (args.Contains("--room-test"))
+{
+    Measure("Room discovery, rejection, rejoining and manual entry", () => RoomCases.Workflow());
+    Measure("Two-process LAN discovery, host approval and play", RoomCases.Host);
+    return;
+}
 
 using var temp = new TestDirectory();
 Measure("Rank compression, pair order and all directions", Lines);

@@ -15,6 +15,8 @@ internal static class DuelCases
         Check(!Duel.Private(IPAddress.Parse("203.0.113.2")) && Duel.Private(IPAddress.Parse("192.168.0.1")));
         Reject<ArgumentException>(() => new Duel(IPAddress.Any));
         Reject<ArgumentException>(() => new Duel(IPAddress.Loopback, 0));
+        Reject<ArgumentException>(() => Duel.Request(new Listing(IPAddress.Loopback, 999)));
+        Reject<ArgumentException>(() => Duel.Request(new Listing(IPAddress.Any, 1234)));
         using (var form = new Session(new Game(7)))
         {
             form.KeyDown(Key.L);
@@ -93,8 +95,12 @@ internal static class DuelCases
         Check(host.Seconds == 180 && guest.Seconds == 180);
         for (int i = 0; i < Route.Length; i++)
         {
-            pair.Round(Route[i], i < 32 ? Route[i] : null);
-            if (i == 53) capture?.Invoke(pair.Host);
+            pair.Round(Route[i], i is >= 22 and < 54 ? Route[i - 22] : null);
+            if (i == 53)
+            {
+                Check(host.RivalLast != null && host.RivalAge < .55f && host.Rival!.Current.Moves == 32);
+                capture?.Invoke(pair.Host);
+            }
         }
         Check(host.Local.Current.Score == 1132 && host.Local.Charged && host.Local.Current.Moves == 94);
         pair.Host.KeyDown(Key.Z);
@@ -168,6 +174,8 @@ internal static class DuelCases
             Check(Host.Match!.Rival!.Current.Cells.SequenceEqual(Guest.Game.Current.Cells));
             Check(Guest.Match!.Rival!.Current.Cells.SequenceEqual(Host.Game.Current.Cells));
             Check(Guest.Match.Rival.Current.Score == Host.Game.Current.Score && Host.Match.Rival.Current.Score == Guest.Game.Current.Score);
+            Check(Host.Match.Rival.Current.Energy == Guest.Game.Current.Energy && Host.Match.Rival.Peak == Guest.Game.Peak);
+            Check(Guest.Match.Rival.Current.Energy == Host.Game.Current.Energy && Guest.Match.Rival.Peak == Host.Game.Peak);
         }
 
         public void Dispose() { Host.Dispose(); Guest.Dispose(); }

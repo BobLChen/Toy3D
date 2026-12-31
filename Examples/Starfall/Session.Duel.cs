@@ -8,7 +8,35 @@ namespace Starfall;
 internal sealed partial class Session
 {
     private IPAddress[] _addresses = [IPAddress.Loopback];
-    private int _adapter;
+    private int _adapter, _page;
+    private RoomDirectory? _directory;
+    private Listing? _pressedRoom;
+    internal int RoomCount => _directory?.Count ?? 0;
+    internal int PageCount => Math.Max(1, (RoomCount + 2) / 3);
+    internal int Page => Math.Min(_page, PageCount - 1);
+    internal bool Discoverable => _directory?.Online == true;
+
+    internal Listing? RoomAt(Button action)
+    {
+        if (action is < Button.Room1 or > Button.Room3) return null;
+        int index = 3 * Page + (action - Button.Room1);
+        return index < RoomCount ? _directory![index] : null;
+    }
+
+    private void UpdateDirectory()
+    {
+        _directory?.Dispose();
+        _directory = null;
+        try
+        {
+            if (Match is { Host: true, Phase: Phase.Waiting, Endpoint.Port: Duel.Port } room)
+                _directory = new RoomDirectory(new Listing(room.Endpoint.Address, room.RoomNumber));
+            else if (_popup == Popup.Lan && Match == null) _directory = new RoomDirectory();
+            _directory?.Pump();
+        }
+        catch (SocketException) { /* Direct address and code still work without UDP. */ }
+    }
+
     internal IPAddress LocalAddress => _addresses[_adapter];
     internal bool HasAdapters => _addresses.Length > 1;
     internal Duel? Match { get; private set; }
@@ -34,9 +62,12 @@ internal sealed partial class Session
         if (key is Key.M or Key.B || Modal is not (Popup.Lan or Popup.Join or Popup.Room or Popup.Leave)) return false;
         if (Modal == Popup.Room && Match?.Phase == Phase.Countdown) return true;
         if (key == Key.Escape) Activate(Button.Back);
+        else if (Modal == Popup.Lan && key == Key.Left) Activate(Button.Previous);
+        else if (Modal == Popup.Lan && key == Key.Right) Activate(Button.Next);
         else if (key == Key.Enter)
         {
             if (Modal == Popup.Join && !EditingCode) EditingCode = true;
+            else if (Match is { Phase: Phase.Pending, Host: true }) Activate(Button.Approve);
             else Activate(Button.Accept);
         }
         else if (Modal == Popup.Join)
@@ -61,7 +92,8 @@ internal sealed partial class Session
         {
             CancelSelection();
             _popup = Popup.Lan;
-            _adapter = 0;
+            _adapter = _page = 0;
+            UpdateDirectory();
             Problem = "";
             try { _addresses = Duel.Addresses(); }
             catch (NetworkInformationException) { _addresses = [IPAddress.Loopback]; }
@@ -81,23 +113,43 @@ internal sealed partial class Session
         }
         if (Modal == Popup.Room && Match is { } duel)
         {
-            if (action == Button.Back || action == Button.Accept && duel.Phase is Phase.Result or Phase.Error)
+            if (duel is { Host: true, Phase: Phase.Pending })
+            {
+                if (action == Button.Approve) duel.Approve();
+                else if (action is Button.Back or Button.Decline) duel.Decline();
+                UpdateDirectory();
+            }
+            else if (action == Button.Back || action == Button.Accept && duel.Phase is Phase.Result or Phase.Error)
             {
                 duel.Dispose();
                 Match = null;
-                _popup = Popup.None;
+                _popup = action == Button.Back && duel.Phase != Phase.Result ? Popup.Lan : Popup.None;
                 ClearAnimation();
+                UpdateDirectory();
             }
-            else if (action == Button.Accept) duel.Begin();
+            else if (action == Button.Accept)
+            {
+                duel.Begin();
+                if (duel.Phase == Phase.Waiting && _directory == null) UpdateDirectory();
+            }
             return true;
         }
         if (Modal is not (Popup.Lan or Popup.Join)) return false;
         Problem = "";
         switch (action)
         {
-            case Button.Back: _popup = Modal == Popup.Join ? Popup.Lan : Popup.None; break;
+            case Button.Back:
+                _popup = Modal == Popup.Join ? Popup.Lan : Popup.None;
+                UpdateDirectory();
+                break;
+            case Button.Previous: _page = Math.Max(0, Page - 1); break;
+            case Button.Next: _page = Math.Min(PageCount - 1, Page + 1); break;
+            case >= Button.Room1 and <= Button.Room3 when RoomAt(action) is { } listing:
+                try { Attach(Duel.Request(listing)); }
+                catch (SocketException) { Problem = "连接失败，请重试或手动加入"; }
+                break;
             case Button.Cycle: _adapter = (_adapter + 1) % _addresses.Length; break;
-            case Button.Join: _popup = Popup.Join; Code = ""; EditingCode = false; break;
+            case Button.Join: _popup = Popup.Join; Code = ""; EditingCode = false; UpdateDirectory(); break;
             case Button.Address: EditingCode = false; break;
             case Button.Code: EditingCode = true; break;
             case Button.Host when Modal == Popup.Lan: OpenRoom(LocalAddress, null); break;
@@ -131,14 +183,17 @@ internal sealed partial class Session
         _popup = Popup.None;
         CancelInput();
         ClearAnimation();
+        UpdateDirectory();
     }
 
     internal void PumpDuel()
     {
+        _directory?.Pump();
         if (Match == null) return;
         var phase = Match.Phase;
         Match.Pump();
         if (phase == Match.Phase) return;
+        UpdateDirectory();
         CancelInput();
         if (Match.Phase is Phase.Result or Phase.Error or Phase.Countdown or Phase.Running)
         {
@@ -147,5 +202,10 @@ internal sealed partial class Session
         }
     }
 
-    public void Dispose() => Match?.Dispose();
+    public void Dispose()
+    {
+        _directory?.Dispose();
+        _directory = null;
+        Match?.Dispose();
+    }
 }

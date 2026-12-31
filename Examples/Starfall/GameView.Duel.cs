@@ -1,4 +1,3 @@
-using System.Net;
 using System.Numerics;
 using Toy3D.UI;
 
@@ -6,20 +5,96 @@ namespace Starfall;
 
 internal sealed partial class GameView
 {
-    private static void Opponent(UiCanvas c, Box panel, Game rival)
+    private string Difference(Game rival)
     {
-        c.Shadow(panel, Navy.WithAlpha(130), 22, 12, new(0, 7));
-        c.Gradient(panel, new(24, 52, 116, 237), new(7, 17, 53, 236), Vector2.UnitY, 22);
-        c.Panel(panel, Ice.WithAlpha(120), 22, 1.5f);
-        c.Label(new(panel.X + 19, panel.Y + 7, 134, 41), "对手棋盘", 17, White, Face.Strong);
-        c.Label(new(panel.X + 146, panel.Y + 7, 165, 41), rival.Lost ? "已锁分" : $"最高  {NumberText.Tile(rival.Peak)}",
+        var lead = _game.Current.Score - rival.Current.Score;
+        return lead.IsZero ? "比分持平" : (lead.Sign > 0 ? "领先 " : "落后 ") + NumberText.Score(BigInteger.Abs(lead)) + " 分";
+    }
+
+    private static void Opponent(UiCanvas c, Box panel, Duel duel)
+    {
+        var rival = duel.Rival!;
+        ProgressPanel(c, panel);
+        c.Label(new(panel.X + 22, panel.Y + 7, 134, 36), "对手棋盘", 18, White, Face.Strong);
+        c.Label(new(panel.X + 145, panel.Y + 7, 193, 36),
+            rival.Lost ? "已锁分" : $"{rival.Current.Moves} 步    ·    最高 {NumberText.Tile(rival.Peak)}",
             16, Gold, Face.Strong, TextAlign.Right);
+        RivalGrid(c, new(panel.Center.X - 147, panel.Y + 48), 294, duel);
+        Progress(c, new(panel.X + 20, panel.Bottom - 49, panel.Width - 40, 36), rival);
+    }
+
+    private void CompactDuel(UiCanvas c, Layout layout, Duel duel)
+    {
+        var rival = duel.Rival!;
+        float x = layout.Origin.X + 30, y = layout.Origin.Y + 16;
+        ProgressPanel(c, new(x, y, 600, 222));
+        RivalGrid(c, new(x + 12, y + 12), 198, duel);
+        float left = x + 229;
+        c.Label(new(left, y + 9, 166, 33), "对手棋盘", 18, White, Face.Strong);
+        c.Label(new(left + 144, y + 9, 208, 33), rival.Lost ? "已锁分" :
+            $"{rival.Current.Moves} 步   ·   最高 {NumberText.Tile(rival.Peak)}", 16, Gold, Face.Strong, TextAlign.Right);
+        Progress(c, new(left, y + 42, 350, 32), rival);
+        c.Line(left, y + 82, left + 350, y + 82, Ice.WithAlpha(67));
+        Column(left, "你的得分", _game.Current.Score, White);
+        Column(left + 180, "对手得分", rival.Current.Score, Gold);
+        c.Line(left + 175, y + 99, left + 175, y + 158, Ice.WithAlpha(95));
+        var diff = new Box(left + 45, y + 174, 260, 32);
+        c.Panel(diff, Navy.WithAlpha(163), 16);
+        c.Label(diff, Difference(rival), 17, Sky, Face.Strong, TextAlign.Center);
+
+        void Column(float px, string label, BigInteger value, UiColor ink)
+        {
+            c.Label(new(px, y + 92, 170, 28), label, 16, Ice, Face.Normal, TextAlign.Center);
+            string score = NumberText.Score(value);
+            float font = Math.Min(32, 158 / c.Measure(score, 1, Face.Strong));
+            c.Label(new(px, y + 118, 170, 45), score, font, ink, Face.Strong, TextAlign.Center);
+        }
+    }
+
+    private static void ProgressPanel(UiCanvas c, Box panel)
+    {
+        c.Shadow(panel, Navy.WithAlpha(140), 22, 12, new(0, 7));
+        c.Gradient(panel, new(24, 52, 116, 241), new(7, 17, 53, 242), Vector2.UnitY, 22);
+        c.Panel(panel, Ice.WithAlpha(130), 22, 1.5f);
+    }
+
+    private static void Progress(UiCanvas c, Box region, Game rival)
+    {
+        float x = region.X, y = region.Center.Y;
+        c.Label(new(x, region.Y, 91, region.Height), $"目标 {NumberText.Tile(rival.Target)}", 14, Ice, Face.Normal);
+        // The first ten segments track tile ranks up to 2048. In endless mode the
+        // target doubles, so use the value left over after reserving the highest tile.
+        long filled = rival.Peak.GetBitLength() - 2;
+        if (rival.Current.Continued)
+        {
+            BigInteger total = 0;
+            foreach (var cell in rival.Current.Cells) total += cell;
+            filled = (long)BigInteger.Min(10, (total - rival.Peak) * 10 / rival.Peak);
+        }
+        float segment = (region.Width - 177) / 10;
+        for (int i = 0; i < 10; i++)
+            c.Panel(new(x + 90 + i * segment, y - 3, segment - 3, 6), i < filled ? Sky : Ice.WithAlpha(51), 3);
+        c.Label(new(region.Right - 79, region.Y, 79, region.Height), $"星能 {rival.Current.Energy}/3",
+            15, rival.Charged ? Gold : Ice, Face.Strong, TextAlign.Right);
+    }
+
+    private static void RivalGrid(UiCanvas c, Vector2 origin, float size, Duel duel)
+    {
+        float gap = size < 220 ? 4 : 6;
+        float side = (size - 3 * gap) / 4;
+        float age = duel.RivalAge;
         for (int i = 0; i < Game.Count; ++i)
         {
-            var box = new Box(panel.X + 15 + i % 4 * 77, panel.Y + 54 + i / 4 * 77, 71, 71);
-            var number = rival.Current.Cells[i];
+            var box = new Box(origin.X + i % 4 * (side + gap), origin.Y + i / 4 * (side + gap), side, side);
+            var number = duel.Rival!.Current.Cells[i];
             if (number.IsZero) c.Panel(box, Navy, 9);
             else Tile(c, box, number, true);
+            if (age < .55f && duel.RivalLast is { } turn && (turn.Spawn == i || turn.Merges.Contains(i) ||
+                turn.Spawn < 0 && turn.Pieces.Any(p => p.To == i && p.From != p.To)))
+            {
+                var ink = i == turn.Spawn ? Sky : Gold;
+                c.Panel(box.Inset(-1, -1), ink.WithAlpha((byte)(250 * (1 - age / .55f))), 11, 3);
+            }
         }
     }
 
@@ -27,12 +102,14 @@ internal sealed partial class GameView
     {
         session.Buttons.Clear();
         c.Panel(c.Bounds, new(2, 6, 25, 181), 0);
-        var box = new Box((c.Size.X - 566) / 2, (c.Size.Y - 420) / 2, 566, 420);
+        if (session.Modal == Popup.Lan) { Lobby(c); return; }
+        if (session.Modal == Popup.Room && session.Match is { Phase: Phase.Waiting or Phase.Pending or Phase.Ready } room)
+        {
+            Seats(c, room);
+            return;
+        }
+        var box = RoomPanel(c, 566, 420);
         float x = box.X, y = box.Y, cx = box.Center.X;
-        c.Shadow(box, new(1, 7, 27, 210), 27, 28, new(0, 18));
-        c.Gradient(box, new(31, 60, 125), new(8, 17, 50), Vector2.UnitY, 28);
-        c.Panel(box, Ice.WithAlpha(191), 28, 1.5f);
-        c.Panel(box.Inset(6, 6), Ice.WithAlpha(50), 22, 1);
         Spark(c, cx, y + 36, 15, Gold);
         c.Line(cx - 82, y + 36, cx - 28, y + 36, Gold.WithAlpha(146));
         c.Line(cx + 28, y + 36, cx + 82, y + 36, Gold.WithAlpha(146));
@@ -61,24 +138,6 @@ internal sealed partial class GameView
         void Hint(string text) => Text(259, session.Problem.Length == 0 ? text : session.Problem,
             16, session.Problem.Length == 0 ? Ice : new(255, 168, 146));
 
-        if (session.Modal == Popup.Lan)
-        {
-            Text(55, "局域网对战", 29, White);
-            Text(113, "双人竞分    ·    同一开局    ·    3 分钟", 20, Gold);
-            Text(158, "可使用星能换位，不能撤销。无路可走时锁定得分。", 16, Ice);
-            var address = new Box(x + 62, y + 214, 442, 44);
-            c.Panel(address, Navy.WithAlpha(170), 11);
-            c.Label(address.Inset(17, 0), $"本机   {session.LocalAddress}", 17, White, Face.Strong);
-            if (session.HasAdapters)
-            {
-                c.Label(address.Inset(17, 0), "切换网卡  ›", 16, Sky, Face.Strong, TextAlign.Right);
-                session.Buttons.Add((address, Button.Cycle));
-            }
-            Hint(IPAddress.IsLoopback(session.LocalAddress) ? "此地址仅限本机双开对战" : "仅在可信局域网内使用，原单人棋局将保留");
-            Pair("加入房间", "创建房间", Button.Join, Button.Host);
-            Control(c, new(box.Right - 62, y + 22, 39, 39), Button.Back, "×");
-            return;
-        }
         if (session.Modal == Popup.Join)
         {
             Text(55, "加入房间", 29, White);
@@ -99,24 +158,10 @@ internal sealed partial class GameView
         var duel = session.Match!;
         switch (duel.Phase)
         {
-            case Phase.Waiting:
-                Text(55, "等待对手加入", 29, White);
-                Text(116, $"房主地址    {duel.Endpoint.Address}", 21, Ice);
-                Text(171, $"{duel.Code / 1000:D3}  {duel.Code % 1000:D3}", 40, Gold);
-                Hint("请对手在「加入房间」输入上述地址和六位房间码");
-                Single("取消房间");
-                break;
             case Phase.Connecting:
                 Text(55, "正在连接", 29, White);
                 Text(165, duel.Endpoint.Address.ToString(), 26, Gold);
                 Single("取消");
-                break;
-            case Phase.Ready:
-                Text(55, "对手已就位", 29, White);
-                Text(148, "3 分钟内，得分高的一方获胜", 21, Gold);
-                Text(205, duel.Host ? "按回车开始倒计时" : "等待房主开始对战", 17, Ice);
-                if (duel.Host) Pair("离开房间", "开始对战");
-                else Single("离开房间");
                 break;
             case Phase.Countdown:
                 Text(55, "准备开始", 29, White);
@@ -130,10 +175,10 @@ internal sealed partial class GameView
                 Single("返回单人棋局", Button.Accept);
                 break;
             case Phase.Error:
-                Text(55, "对战已中断", 29, White);
+                Text(55, duel.Local != null ? "对战已中断" : duel.Host ? "房间已关闭" : "未能加入房间", 29, White);
                 Text(158, duel.Message, 19, Gold);
-                Text(224, $"请确认两台设备可通过 TCP {Duel.Port} 通信", 16, Ice);
-                Single("返回单人棋局", Button.Accept);
+                Text(224, duel.Local == null ? "返回大厅可重新选择房间" : "本局未计入单人进度", 16, Ice);
+                Pair("返回大厅", "返回单人棋局");
                 break;
         }
     }
