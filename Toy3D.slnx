@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/Examples/">
     <Project Path="Examples/Profiling/ProfilingExample.csproj" />
+    <Project Path="Examples/Starfall/Starfall.csproj" />
     <Project Path="Examples/Triangle/Triangle.csproj" />
     <Project Path="Examples/WestLake/WestLake.csproj" />
   </Folder>
@@ -25,6 +26,7 @@
     <Project Path="testcase/Rendering/Toy3D.RenderingTests.csproj" />
     <Project Path="testcase/Scene/Toy3D.SceneTests.csproj" />
     <Project Path="testcase/Shaders/Toy3D.ShaderTests.csproj" />
+    <Project Path="testcase/Starfall/Toy3D.Starfall.Tests.csproj" />
     <Project Path="testcase/WestLake/Toy3D.WestLake.Tests.csproj" />
   </Folder>
   <Project Path="Assets/Toy3D.Assets.csproj" />

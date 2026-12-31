@@ -12,6 +12,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Toy3D.ShaderTests" />
     <InternalsVisibleTo Include="Toy3D.RenderingTests" />
+    <InternalsVisibleTo Include="Toy3D.Starfall.Tests" />
     <InternalsVisibleTo Include="Toy3D.WestLake.Tests" />
     <ProjectReference Include="../Assets/Toy3D.Assets.csproj" />
     <ProjectReference Include="../Core/Toy3D.Core.csproj" />
