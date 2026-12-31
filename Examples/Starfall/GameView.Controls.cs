@@ -144,7 +144,7 @@ internal sealed partial class GameView
         if (popup == Popup.Help)
         {
             Row(134, "移动", "方向键、WASD 或在棋盘上拖动");
-            Row(177, "合并", "相同数字相撞翻倍，合成 2048 即获胜");
+            Row(177, "合并", "相同数字相撞翻倍，合成 2048 可进入无尽");
             Row(220, "星能", "一手合并多组，每多一组获得一点星能");
             Row(263, "换位", "集满三点按空格，依次点击两格交换");
             Row(306, "快捷键", "Z 撤销    R 重开    M 声音    F11 全屏");
@@ -152,13 +152,16 @@ internal sealed partial class GameView
             return;
         }
         string message = popup == Popup.Restart ? "当前棋局会被替换，最高分仍会保留。" :
-            $"得分   {_game.Current.Score}        最高星石   {1 << _game.Peak}        步数   {_game.Current.Moves}";
-        c.Label(new(x, y + 128, 540, 48), message, 18, Ice, Face.Normal, TextAlign.Center);
+            $"得分  {NumberText.Score(_game.Current.Score)}      最高星石  {NumberText.Tile(_game.Peak)}      步数  {NumberText.Score(_game.Current.Moves)}";
+        float font = Math.Min(18, 478 / c.Measure(message, 1));
+        c.Label(new(x, y + 128, 540, 48), message, font, Ice, Face.Normal, TextAlign.Center);
+        if (popup == Popup.Win)
+            c.Label(new(x, y + 172, 540, 32), "进入无尽后，目标和新星石会随最高数字提升", 16, Gold, Face.Normal, TextAlign.Center);
         if (popup == Popup.Loss)
             Control(c, new(x + 46, bottom, 210, 54), Button.Undo, "撤销", _game.CanUndo);
         else Control(c, new(x + 46, bottom, 210, 54), popup == Popup.Win ? Button.New : Button.Back,
             popup == Popup.Win ? "新一局" : "取消");
-        Control(c, new(x + 277, bottom, 217, 54), Button.Accept, popup == Popup.Win ? "继续挑战" : "开始新局", gold: true);
+        Control(c, new(x + 277, bottom, 217, 54), Button.Accept, popup == Popup.Win ? "进入无尽" : "开始新局", gold: true);
 
         void Row(float top, string key, string text)
         {

@@ -56,15 +56,15 @@ internal sealed partial class GameView
                     var d = Vector2.Normalize(to.Center - from.Center);
                     position += new Vector2(-d.Y, d.X) * (MathF.Sin(t * MathF.PI) * 25);
                 }
-                Tile(c, new(position.X - 66, position.Y - 66, 132, 132), motion.Rank);
+                Tile(c, new(position.X - 66, position.Y - 66, 132, 132), motion.Value);
             }
         }
         else
         {
             for (int i = 0; i < Game.Count; ++i)
             {
-                int rank = _game.Current.Cells[i];
-                if (rank == 0) continue;
+                var value = _game.Current.Cells[i];
+                if (value.IsZero) continue;
                 var cell = layout.Cell(i);
                 if (turn != null && age < .55f)
                 {
@@ -81,7 +81,7 @@ internal sealed partial class GameView
                         c.Shadow(cell, Gold.WithAlpha((byte)(140 * Math.Max(0, 1 - t / .36f))), 18, 15, default);
                     }
                 }
-                Tile(c, cell, rank);
+                Tile(c, cell, value);
             }
             if (turn != null && age < .54f)
                 foreach (int index in turn.Merges) Burst(c, layout.Cell(index).Center, age - Session.Travel);
@@ -114,11 +114,12 @@ internal sealed partial class GameView
         }
     }
 
-    private static void Tile(UiCanvas c, Box box, int rank, bool preview = false)
+    private static void Tile(UiCanvas c, Box box, BigInteger number, bool preview = false)
     {
         if (box.Width < 3) return;
+        long rank = number.GetBitLength() - 1;
         var (light, dark, rim, ink) = Colors[(rank - 1) % Colors.Length];
-        float unit = box.Width / 132, radius = Math.Min(15 * unit, box.Width / 5);
+        float unit = box.Height / 132, radius = Math.Min(15 * unit, box.Width / 5);
         if (preview) radius = 10;
         if (rank >= 7 && !preview) c.Shadow(box, light.WithAlpha(96), radius, 10, default);
         var face = box with { Height = box.Height - 6 * unit };
@@ -142,10 +143,11 @@ internal sealed partial class GameView
             Spark(c, x + 19 * unit, y + 20 * unit, 6 * unit, White.WithAlpha(213));
             Spark(c, x + 109 * unit, y + 30 * unit, 3.5f * unit, White.WithAlpha(188));
             c.Circle(x + 30 * unit, y + 14 * unit, 1.3f * unit, White);
-            if (rank >= Game.Goal) c.Panel(face.Inset(5, 5), White, radius - 3, 1.5f);
+            if (number >= Game.Goal) c.Panel(face.Inset(5, 5), White, radius - 3, 1.5f);
         }
-        string value = (1 << rank).ToString();
-        float font = Math.Min(preview ? 25 : 63 * unit, (box.Width - 19 * unit) / c.Measure(value, 1, Face.Strong));
+        string value = NumberText.Tile(number);
+        float padding = preview ? 10 : (number >= Game.Goal ? 29 : 19) * unit;
+        float font = Math.Min(preview ? 23 : 63 * unit, (box.Width - padding) / c.Measure(value, 1, Face.Strong));
         var label = face with { Y = face.Y - (preview ? 0 : 4 * unit) };
         c.Label(label with { Y = label.Y + 2 * unit }, value, font,
             rank < 5 ? White.WithAlpha(123) : Navy.WithAlpha(70), Face.Strong, TextAlign.Center);

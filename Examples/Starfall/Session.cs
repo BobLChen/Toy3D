@@ -81,7 +81,7 @@ internal sealed class Session(Game game)
         else if (change.Merges.Length == 0) Play(Cue.Step);
         else
         {
-            int top = change.Merges.Max(i => Game.Current.Cells[i]);
+            int top = (int)Math.Min(int.MaxValue, change.Merges.Max(i => Game.Current.Cells[i].GetBitLength() - 1));
             Play(change.Merges.Length > 1 ? Cue.Charge : Cue.Merge, top);
         }
     }

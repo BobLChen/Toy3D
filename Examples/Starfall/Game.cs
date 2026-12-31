@@ -1,30 +1,30 @@
-using System.Text.Json;
-using Toy3D.Assets;
+using System.Numerics;
 
 namespace Starfall;
 
 internal enum Direction { Left, Right, Up, Down }
-internal readonly record struct Motion(int From, int To, byte Rank);
-internal sealed record Turn(byte[] Cells, byte Next, int Energy, long Score, int Moves, uint Seed, bool Continued);
-internal sealed record Transition(Motion[] Pieces, int[] Merges, int Spawn, long Points);
+internal readonly record struct Motion(int From, int To, BigInteger Value);
+internal sealed record Turn(BigInteger[] Cells, BigInteger Next, int Energy, BigInteger Score, BigInteger Moves, uint Seed, bool Continued);
+internal sealed record Transition(Motion[] Pieces, int[] Merges, int Spawn, BigInteger Points);
 
-// A rank is the exponent of two. Zero denotes an empty square.
+// Store actual powers of two. Zero denotes an empty square.
 // A turn owns its immutable board and generator state, including the visible next piece.
-internal sealed class Game
+internal sealed partial class Game
 {
-    public const int Side = 4, Count = Side * Side, Capacity = 3, Goal = 11;
-    private const int HistoryLimit = 32, MaxRank = 30;
+    public const int Side = 4, Count = Side * Side, Capacity = 3, Goal = 2048;
+    private const int HistoryLimit = 32;
     private readonly List<Turn> _history = [];
     public Turn Current { get; private set; }
-    public long Best { get; private set; }
+    public BigInteger Best { get; private set; }
     public bool Muted { get; private set; }
     public bool Dirty { get; private set; }
     public bool CanUndo => _history.Count > 0;
     public bool Charged => Current.Energy == Capacity;
-    public int Peak => Current.Cells.Max();
+    public BigInteger Peak => Current.Cells.Max();
+    public BigInteger Target => Current.Continued ? Peak << 1 : Goal;
     public bool Won => !Current.Continued && Peak >= Goal;
     public bool Stuck => !CanSlide(Current.Cells);
-    public bool Lost => Stuck && (!Charged || Current.Cells.All(x => x == Current.Cells[0]));
+    public bool Lost => Stuck && !Charged;
 
     public Game(uint seed) : this(Opening(seed)) { }
 
@@ -38,10 +38,10 @@ internal sealed class Game
     private static Turn Opening(uint seed)
     {
         if (seed == 0) seed = 1;
-        var cells = new byte[Count];
-        ReadOnlySpan<byte> ranks = [1, 1, 2, 2, 3];
-        foreach (var rank in ranks) Spawn(cells, rank, ref seed);
-        byte next = Draw(ref seed);
+        var cells = new BigInteger[Count];
+        ReadOnlySpan<int> opening = [2, 2, 4, 4, 8];
+        foreach (int value in opening) Spawn(cells, value, ref seed);
+        var next = Draw(cells, ref seed);
         return new(cells, next, 0, 0, 0, seed, false);
     }
 
@@ -53,15 +53,29 @@ internal sealed class Game
         return (int)(((ulong)seed * (uint)size) >> 32);
     }
 
-    private static byte Draw(ref uint seed) => Pick(ref seed, 20) switch { < 15 => 1, < 19 => 2, _ => 3 };
-
-    private static int Spawn(Span<byte> cells, byte rank, ref uint seed)
+    private static BigInteger Draw(BigInteger[] cells, ref uint seed)
     {
-        int n = Pick(ref seed, cells.Count((byte)0));
+        var floor = BigInteger.Max(2, cells.Max() >> 10);
+        if (floor > 2)
+        {
+            // Merging preserves the sum. Its lowest set bit is the smallest unmatched
+            // value after pairing all smaller tiles. Supply its partner before moving up.
+            BigInteger total = 0;
+            foreach (var cell in cells) total += cell;
+            var partner = total & -total;
+            if (partner < floor) return partner;
+        }
+        int offset = Pick(ref seed, 20) switch { < 15 => 0, < 19 => 1, _ => 2 };
+        return floor << offset;
+    }
+
+    private static int Spawn(Span<BigInteger> cells, BigInteger value, ref uint seed)
+    {
+        int n = Pick(ref seed, cells.Count(BigInteger.Zero));
         for (int i = 0; i < cells.Length; ++i)
         {
             if (cells[i] != 0 || n-- != 0) continue;
-            cells[i] = rank;
+            cells[i] = value;
             return i;
         }
         throw new InvalidOperationException("A successful slide must leave an empty square.");
@@ -74,13 +88,13 @@ internal sealed class Game
         Dirty = true;
     }
 
-    internal static bool CanSlide(ReadOnlySpan<byte> cells)
+    internal static bool CanSlide(ReadOnlySpan<BigInteger> cells)
     {
         for (int i = 0; i < Count; i++)
         {
-            byte rank = cells[i];
-            if (rank == 0 || rank < MaxRank && (i % Side != 0 && cells[i - 1] == rank ||
-                i >= Side && cells[i - Side] == rank)) return true;
+            var value = cells[i];
+            if (value.IsZero || i % Side != 0 && cells[i - 1] == value ||
+                i >= Side && cells[i - Side] == value) return true;
         }
         return false;
     }
@@ -99,12 +113,12 @@ internal sealed class Game
             _ => throw new ArgumentOutOfRangeException(nameof(direction))
         };
         var before = Current.Cells;
-        var cells = new byte[Count];
-        Span<Motion> motions = stackalloc Motion[Count];
+        var cells = new BigInteger[Count];
+        var motions = new List<Motion>(Count);
         Span<int> merges = stackalloc int[Count / 2];
         Span<int> indices = stackalloc int[Side];
-        int moved = 0, pairs = 0;
-        long gain = 0;
+        int pairs = 0;
+        BigInteger gain = 0;
         for (int row = 0; row < Side; row++)
         {
             int first = origin + line * row, n = 0;
@@ -117,31 +131,32 @@ internal sealed class Game
             for (int i = 0; i < n; dest += stride)
             {
                 int src = indices[i++];
-                byte rank = before[src];
-                motions[moved++] = new(src, dest, rank);
-                if (rank < MaxRank && i < n && before[indices[i]] == rank)
+                var value = before[src];
+                motions.Add(new(src, dest, value));
+                if (i < n && before[indices[i]] == value)
                 {
-                    motions[moved++] = new(indices[i++], dest, rank);
+                    motions.Add(new(indices[i++], dest, value));
                     merges[pairs++] = dest;
-                    gain += 1L << ++rank;
+                    value <<= 1;
+                    gain += value;
                 }
-                cells[dest] = rank;
+                cells[dest] = value;
             }
         }
         if (cells.AsSpan().SequenceEqual(before)) return null;
         uint seed = Current.Seed;
         int spawn = Spawn(cells, Current.Next, ref seed);
-        byte next = Draw(ref seed);
+        var next = Draw(cells, ref seed);
         int energy = Math.Min(Capacity, Current.Energy + Math.Max(0, pairs - 1));
         Commit(new(cells, next, energy, Current.Score + gain, Current.Moves + 1, seed, Current.Continued));
-        return new(motions[..moved].ToArray(), merges[..pairs].ToArray(), spawn, gain);
+        return new(motions.ToArray(), merges[..pairs].ToArray(), spawn, gain);
     }
 
     public Transition? Swap(int a, int b)
     {
-        byte[] before = Current.Cells;
+        var before = Current.Cells;
         if (Won || !Charged || (uint)a >= Count || (uint)b >= Count || before[a] == before[b]) return null;
-        var cells = (byte[])before.Clone();
+        var cells = (BigInteger[])before.Clone();
         (cells[a], cells[b]) = (cells[b], cells[a]);
         var pieces = new List<Motion>(Count);
         for (int i = 0; i < Count; ++i)
@@ -154,7 +169,7 @@ internal sealed class Game
     {
         if (_history.Count == HistoryLimit) _history.RemoveAt(0);
         _history.Add(Current);
-        Best = Math.Max(Best, next.Score);
+        Best = BigInteger.Max(Best, next.Score);
         Current = next;
         Dirty = true;
     }
@@ -181,38 +196,15 @@ internal sealed class Game
         Dirty = true;
     }
 
-    private sealed record Save(int Version, Turn Board, Turn[] History, long Best, bool Muted);
-
     private static void Validate(Turn? turn)
     {
-        if (turn is not { Cells.Length: Count, Next: >= 1 and <= 3, Energy: >= 0 and <= Capacity,
-                Moves: >= 0 and <= 1_000_000_000, Score: >= 0 and <= 1_000_000_000_000_000, Seed: > 0 } ||
-            turn.Cells.Any(x => x > MaxRank) || !turn.Cells.Any(x => x > 0) ||
-            turn.Continued && turn.Cells.Max() < Goal)
+        static bool Tile(BigInteger n) => n >= 2 && BigInteger.IsPow2(n);
+        if (turn is not { Cells.Length: Count, Energy: >= 0 and <= Capacity, Seed: > 0 } ||
+            turn.Moves.Sign < 0 || turn.Score.Sign < 0 || !Tile(turn.Next) ||
+            turn.Cells.Any(n => !n.IsZero && !Tile(n)))
             throw new InvalidDataException("Invalid Starfall board.");
-    }
-
-    public static Game Load(string path)
-    {
-        var data = JsonSerializer.Deserialize<Save>(ProjectPaths.ReadBytes(path, 32 * 1024));
-        if (data is not { Version: 1, History.Length: <= HistoryLimit, Best: >= 0 and <= 1_000_000_000_000_000 })
-            throw new InvalidDataException("Invalid Starfall save.");
-        var game = new Game(data.Board) { Best = data.Best, Muted = data.Muted };
-        int step = data.Board.Moves - data.History.Length;
-        foreach (var turn in data.History)
-        {
-            Validate(turn);
-            if (turn.Moves != step++ || turn.Score > data.Best) throw new InvalidDataException("Invalid undo history.");
-            game._history.Add(turn);
-        }
-        if (data.Best < data.Board.Score) throw new InvalidDataException("Invalid high score.");
-        return game;
-    }
-
-    public void Store(string path)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        ProjectPaths.WriteAtomic(path, JsonSerializer.SerializeToUtf8Bytes(new Save(1, Current, [.. _history], Best, Muted)));
-        Dirty = false;
+        var peak = turn.Cells.Max();
+        if (peak.IsZero || turn.Continued && peak < Goal || turn.Next > BigInteger.Max(8, peak >> 8))
+            throw new InvalidDataException("Invalid Starfall progression.");
     }
 }

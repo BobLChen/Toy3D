@@ -13,7 +13,7 @@ using VulkanMemory;
 using Button = Starfall.Button;
 
 int frames = 0;
-bool compact = false, help = false;
+bool compact = false, help = false, endlessDemo = false;
 string? capture = null, sequence = null;
 for (int i = 0; i < args.Length; i++)
 {
@@ -27,6 +27,7 @@ for (int i = 0; i < args.Length; i++)
                 throw new ArgumentException("Use U, D, L and R for --moves.");
             break;
         case "--compact": compact = true; break;
+        case "--endless-demo": endlessDemo = true; break;
         case "--help-panel": help = true; break;
         default: throw new ArgumentException("Invalid argument. See Examples/Starfall/README.md.");
     }
@@ -37,14 +38,24 @@ if (capture != null)
     if (frames == 0) frames = 32;
 }
 bool testing = frames > 0;
-bool isolated = testing || sequence != null;
+bool isolated = testing || sequence != null || endlessDemo;
 var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
     "Toy3D", "Starfall", "game.json");
 bool writable = !isolated;
 Game game;
 try
 {
-    game = !isolated && File.Exists(file) ? Game.Load(file) : new Game(isolated ? 0x8a3762a9u : Session.NewSeed());
+    if (endlessDemo)
+    {
+        // A playable high-value fixture. Its scores and moves never enter the player's save.
+        game = new Game(new Turn([
+            1048576, 1048576, 524288, 262144,
+              16384,   32768,  65536, 131072,
+               8192,    4096,   2048,      0,
+               1024,    1024,      0,      0
+        ], 2048, 0, 0, 0, 0x8a3762a9u, true));
+    }
+    else game = !isolated && File.Exists(file) ? Game.Load(file) : new Game(isolated ? 0x8a3762a9u : Session.NewSeed());
 }
 catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
 {
@@ -135,4 +146,4 @@ window.Render += delta =>
 window.Run();
 if (capture != null && !File.Exists(capture)) throw new IOException("RenderDoc capture failed.");
 Console.WriteLine($"[Starfall] {renderer.DeviceName} | {renderer.FramesPresented} frames | {renderer.Statistics.GpuMilliseconds:F2} ms | {renderer.Statistics.DrawCalls} draws");
-Console.WriteLine($"[Starfall] Score {game.Current.Score} | moves {game.Current.Moves} | energy {game.Current.Energy} | peak {1 << game.Peak}");
+Console.WriteLine($"[Starfall] Score {game.Current.Score} | moves {game.Current.Moves} | energy {game.Current.Energy} | peak {game.Peak}");

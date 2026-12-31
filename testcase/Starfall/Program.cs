@@ -11,12 +11,13 @@ using Button = Starfall.Button;
 using var temp = new TestDirectory();
 Measure("Rank compression, pair order and all directions", Lines);
 Measure("Swap, undo, win, continue, rescue and loss", Outcomes);
+Measure("Endless progression, huge values and legacy saves", () => EndlessCases.Run(temp.Root));
 Measure("Random play, persistence and damage rejection", () => Saves(temp.Root));
 Measure("Cue envelopes and PCM wave headers", Tones);
 if (OperatingSystem.IsWindows()) Measure("Keyboard, queued slides, drag and modal controls", Input);
 if (args.Contains("--gpu")) Measure("Vulkan glyph contrast, motion and dialogs", GpuCases.Run);
 
-static Game Make(byte[] cells, int energy = 0) => new(new Turn(cells, 2, energy, 0, 0, 12345, false));
+static Game Make(BigInteger[] cells, int energy = 0) => new(new Turn(cells, 4, energy, 0, 0, 12345, false));
 
 static void Lines()
 {
@@ -32,7 +33,7 @@ static void Lines()
         // Reference model pushes each incoming rank onto a stack. A negative entry
         // denotes that the receiving tile has already merged in this move.
         int digits = code;
-        var cells = new byte[16];
+        var cells = new BigInteger[16];
         var result = new List<int>();
         long expectedScore = 0;
         int pieces = 0, pairs = 0;
@@ -42,7 +43,7 @@ static void Lines()
             digits /= 5;
             if (rank == 0) continue;
             ++pieces;
-            cells[Index(i)] = (byte)rank;
+            cells[Index(i)] = 1 << rank;
             if (result.Count > 0 && result[^1] == rank)
             {
                 result[^1] = -(rank + 1);
@@ -51,8 +52,8 @@ static void Lines()
             }
             else result.Add(rank);
         }
-        var expected = new byte[16];
-        for (int i = 0; i < result.Count; ++i) expected[Index(i)] = (byte)Math.Abs(result[i]);
+        var expected = new BigInteger[16];
+        for (int i = 0; i < result.Count; ++i) expected[Index(i)] = 1 << Math.Abs(result[i]);
         var game = Make(cells);
         var original = game.Current;
         var outcome = game.Slide(direction);
@@ -65,7 +66,7 @@ static void Lines()
         Check(outcome!.Points == expectedScore && game.Current.Score == expectedScore);
         Check(outcome.Merges.Length == pairs && outcome.Pieces.Length == pieces);
         Check(outcome.Pieces.DistinctBy(p => p.From).Count() == pieces);
-        Check(outcome.Pieces.All(p => cells[p.From] == p.Rank && expected[p.To] > 0));
+        Check(outcome.Pieces.All(p => cells[p.From] == p.Value && expected[p.To] > 0));
         Check(expected[outcome.Spawn] == 0 && game.Current.Moves == 1);
         expected[outcome.Spawn] = original.Next;
         Check(expected.SequenceEqual(game.Current.Cells));
@@ -77,28 +78,28 @@ static void Lines()
 
 static void Outcomes()
 {
-    var game = Make(Enumerable.Repeat((byte)1, 16).ToArray());
+    var game = Make(Enumerable.Repeat(new BigInteger(2), 16).ToArray());
     var move = game.Slide(Direction.Left)!;
     Check(move.Merges.Length == 8 && game.Charged && game.Current.Score == 32);
     Check(game.Swap(0, 0) == null && game.Swap(-1, 0) == null && game.Swap(0, 1) == null);
     var before = game.Current;
-    int free = Array.IndexOf(before.Cells, (byte)0);
+    int free = Array.IndexOf(before.Cells, BigInteger.Zero);
     Check(game.Swap(free, 0) is { Spawn: -1 } && !game.Charged);
-    Check(game.Current.Cells[free] == 2 && game.Current.Cells[0] == 0 && game.Current.Seed == before.Seed);
+    Check(game.Current.Cells[free] == 4 && game.Current.Cells[0] == 0 && game.Current.Seed == before.Seed);
     Check(game.Undo() && game.Current == before && game.Charged);
     Check(game.Undo() && !game.Charged && game.Best == 32 && game.Current.Score == 0);
     Check(game.Swap(0, 1) == null);
-    byte[] blocked = [1,2,1,2, 2,1,2,1, 1,2,1,2, 2,1,2,1];
+    BigInteger[] blocked = [2,4,2,4, 4,2,4,2, 2,4,2,4, 4,2,4,2];
     var loss = Make(blocked);
     Check(loss.Lost && Enum.GetValues<Direction>().All(d => loss.Slide(d) == null));
     var rescue = Make(blocked, Game.Capacity);
     Check(!rescue.Lost && rescue.Stuck && rescue.Swap(0, 1) != null);
     Check(!rescue.Stuck && !rescue.Charged && rescue.Slide(Direction.Up) != null);
-    var winner = Make([10,0,10,0, 0,0,0,0, 0,0,0,0, 0,0,0,0]);
+    var winner = Make([1024,0,1024,0, 0,0,0,0, 0,0,0,0, 0,0,0,0]);
     Check(winner.Slide(Direction.Left)!.Points == 2048 && winner.Won && winner.Peak == Game.Goal);
     Check(winner.Slide(Direction.Right) == null);
     winner.Continue();
-    Check(!winner.Won && winner.Slide(Direction.Down) != null);
+    Check(!winner.Won && winner.Target == 4096 && winner.Slide(Direction.Down) != null);
     winner.Restart(0);
     Check(winner.Best == 2048 && winner.Current.Score == 0 && !winner.CanUndo && !winner.Won);
 }
@@ -126,9 +127,9 @@ static void Saves(string root)
             var result = game.Slide(direction);
             if (result == null) { Check(prior == game.Current); continue; }
             advanced++;
-            static long Total(Turn t) => t.Cells.Sum(x => x == 0 ? 0 : 1L << x);
-            Check(Total(game.Current) == Total(prior) + (1 << prior.Next));
-            Check(game.Current.Next is 1 or 2 or 3 && game.Best >= game.Current.Score);
+            static BigInteger Total(Turn t) => t.Cells.Aggregate(BigInteger.Zero, (a, b) => a + b);
+            Check(Total(game.Current) == Total(prior) + prior.Next);
+            Check(BigInteger.IsPow2(game.Current.Next) && game.Current.Next >= 2 && game.Best >= game.Current.Score);
             Check(prior.Cells.Count(x => x != 0) + 1 - result.Merges.Length == game.Current.Cells.Count(x => x != 0));
         }
         game.ToggleSound();
@@ -157,14 +158,14 @@ static void Saves(string root)
         var invalid = json.DeepClone();
         var board = invalid["Board"]!;
         if (property == "Cells") board[property] = "AA==";
-        else board[property] = property switch { "Energy" => 4, "Next" => 8, "Score" => -1, _ => 0 };
+        else board[property] = property switch { "Energy" => 4, "Next" => 16, "Score" => -1, _ => 0 };
         File.WriteAllText(broken, invalid.ToJsonString());
         Reject<InvalidDataException>(() => Game.Load(broken));
     }
     json["History"]![0] = null;
     File.WriteAllText(broken, json.ToJsonString());
     Reject<InvalidDataException>(() => Game.Load(broken));
-    File.WriteAllBytes(broken, new byte[32 * 1024 + 1]);
+    using (var output = File.Create(broken)) output.SetLength(Game.MaxSaveBytes + 1L);
     Reject<InvalidDataException>(() => Game.Load(broken));
 }
 
@@ -187,7 +188,7 @@ static void Input()
     using var assets = new AssetManager();
     using var frame = new SceneFrame(assets);
     using var world = new SceneWorld();
-    var game = Make(Enumerable.Repeat((byte)1, 16).ToArray());
+    var game = Make(Enumerable.Repeat(new BigInteger(2), 16).ToArray());
     var session = new Session(game);
     using var view = new GameView(session);
     foreach (var (w, h) in new[] { (1280, 800), (600, 880), (3840, 2160) })
@@ -212,7 +213,7 @@ static void Input()
         Press(Button.Swap);
         Check(session.Selecting);
         Click(session.Layout.Cell(0).Center);
-        Click(session.Layout.Cell(Array.IndexOf(game.Current.Cells, (byte)0)).Center);
+        Click(session.Layout.Cell(Array.IndexOf(game.Current.Cells, BigInteger.Zero)).Center);
         Check(!game.Charged && !session.Selecting && game.Current.Moves == 2);
         Press(Button.Undo);
         Check(game.Charged);

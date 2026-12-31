@@ -39,10 +39,10 @@ internal static class GpuCases
             return image;
         }
 
-        foreach (int first in new[] { 1, 15 })
+        foreach (int first in new[] { 1, 17, 57, 121, 249, 1017, 4089, 65529 })
         {
-            var cells = Enumerable.Range(first, 16).Select(i => (byte)i).ToArray();
-            var session = new Session(new Game(new Turn(cells, 1, 3, 0, 0, 123, true)));
+            var cells = Enumerable.Range(first, 16).Select(i => BigInteger.One << i).ToArray();
+            var session = new Session(new Game(new Turn(cells, cells[^1] >> 10, 3, cells[^1] * 3, 50, 123, true)));
             using var view = new GameView(session);
             var image = Draw(view);
             for (int i = 0; i < cells.Length; ++i)
@@ -58,11 +58,11 @@ internal static class GpuCases
                     darkest = Math.Min(darkest, value);
                     brightest = Math.Max(brightest, value);
                 }
-                Check(brightest - darkest > .18f, $"Low contrast on {1 << cells[i]} ({darkest:F2}..{brightest:F2})");
+                Check(brightest - darkest > .18f, $"Low contrast on 2^{first + i} ({darkest:F2}..{brightest:F2})");
             }
         }
 
-        var game = new Game(new Turn([1,0,0,1, 0,0,0,0, 0,0,0,0, 0,0,0,0], 1, 0, 0, 0, 123, false));
+        var game = new Game(new Turn([2,0,0,2, 0,0,0,0, 0,0,0,0, 0,0,0,0], 2, 0, 0, 0, 123, false));
         var input = new Session(game);
         using var board = new GameView(input);
         static int Changed(Vector4[] a, Vector4[] b) =>

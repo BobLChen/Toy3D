@@ -137,19 +137,21 @@ internal sealed partial class GameView(Session session) : IDisposable
         c.Line(mid, sy + 11, mid, sy + (small ? 64 : 72), Ice.WithAlpha(77));
         Score(mid - width / 2, "本局得分", _game.Current.Score, White);
         Score(mid + width / 2, "最高分", _game.Best, Gold);
-        if (session.Last is { Points: > 0 } last && session.Age < .74f)
+        if (session.Last is { } last && last.Points.Sign > 0 && session.Age < .74f)
         {
             float t = session.Age / .74f;
-            var bonus = new Box(mid - width + (small ? 94 : 113), sy + 15 - t * 32, 86, 28);
-            c.Label(bonus, $"+{last.Points}", 17, Gold.WithAlpha((byte)(255 * (1 - t))), Face.Strong, TextAlign.Center);
+            string points = "+" + NumberText.Score(last.Points, false);
+            var bonus = new Box(mid - width, sy + (small ? 78 : 91) - t * 16, width, 26);
+            c.Panel(bonus, Navy.WithAlpha((byte)(185 * (1 - t))), 12);
+            c.Label(bonus, points, 17, Gold.WithAlpha((byte)(255 * (1 - t))), Face.Strong, TextAlign.Center);
         }
 
-        void Score(float center, string name, long score, UiColor ink)
+        void Score(float center, string name, BigInteger score, UiColor ink)
         {
             var label = new Box(center - width / 2, sy, width, 25);
             c.Label(label, name, small ? 15 : 17, Ice, Face.Normal, TextAlign.Center);
-            string number = score.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
-            float font = Math.Min(small ? 34 : 42, (width - 16) / c.Measure(number, 1, Face.Strong));
+            string number = NumberText.Score(score);
+            float font = Math.Min(small ? 34 : 42, (width - 26) / c.Measure(number, 1, Face.Strong));
             c.Label(new(label.X, sy + 20, width, small ? 48 : 58), number, font, ink, Face.Strong, TextAlign.Center);
         }
     }
@@ -158,17 +160,38 @@ internal sealed partial class GameView(Session session) : IDisposable
     {
         float x = b.X, y = b.Y - 42;
         Spark(c, x + 19, y, 12, Gold);
-        c.Label(new(x + 41, y - 20, 44, 40), "目标", 17, Ice);
-        c.Label(new(x + 90, y - 23, 88, 46), "2048", 28, Gold, Face.Strong);
-        int peak = Math.Clamp(_game.Peak - 1, 0, Game.Goal - 1);
-        for (int i = 0; i < Game.Goal - 1; i++)
+        if (_game.Current.Continued)
         {
-            var segment = new Box(x + 178 + 22 * i, y - 3.5f, 18, 7);
-            if (i < peak) c.Gradient(segment, Gold, new(255, 175, 80), Vector2.UnitY, 4);
-            else c.Panel(segment, new(113, 146, 217, 61), 4);
+            c.Label(new(x + 41, y - 20, 48, 40), "无尽", 18, Gold, Face.Strong);
+            c.Line(x + 101, y - 11, x + 101, y + 11, Ice.WithAlpha(130));
+            c.Label(new(x + 121, y - 20, 45, 40), "最高", 17, Ice);
+            Number(x + 165, _game.Peak, White);
+            c.Label(new(x + 280, y - 20, 45, 40), "目标", 17, Ice);
+            Number(x + 324, _game.Target, Gold);
         }
-        c.Label(new(b.Right - 144, y - 17, 78, 34), "下一颗", 17, Ice, Face.Normal, TextAlign.Right);
-        Tile(c, new(b.Right - 49, y - 21, 42, 42), _game.Current.Next, true);
+        else
+        {
+            c.Label(new(x + 41, y - 20, 44, 40), "目标", 17, Ice);
+            Number(x + 90, _game.Target, Gold);
+            long peak = _game.Peak.GetBitLength() - 2;
+            for (int i = 0; i < 10; i++)
+            {
+                var segment = new Box(x + 178 + 22 * i, y - 3.5f, 18, 7);
+                if (i < peak) c.Gradient(segment, Gold, new(255, 175, 80), Vector2.UnitY, 4);
+                else c.Panel(segment, new(113, 146, 217, 61), 4);
+            }
+        }
+        float width = Math.Clamp(14 + c.Measure(NumberText.Tile(_game.Current.Next), 20, Face.Strong), 42, 95);
+        float left = b.Right - 7 - width;
+        c.Label(new(left - 95, y - 17, 78, 34), "下一颗", 17, Ice, Face.Normal, TextAlign.Right);
+        Tile(c, new(left, y - 21, width, 42), _game.Current.Next, true);
+
+        void Number(float start, BigInteger value, UiColor color)
+        {
+            string text = NumberText.Tile(value);
+            float font = Math.Min(28, 97 / c.Measure(text, 1, Face.Strong));
+            c.Label(new(start, y - 23, 98, 46), text, font, color, Face.Strong);
+        }
     }
 
     private static void Spark(UiCanvas c, float x, float y, float r, UiColor ink)
