@@ -8,6 +8,7 @@ internal static class MixerCases
 {
     internal static void Run()
     {
+        ExpiredTail();
         Occlusion();
         foreach (bool streaming in new[] { false, true })
         foreach (int channels in new[] { 1, 2 })
@@ -17,6 +18,63 @@ internal static class MixerCases
         foreach (int channels in new[] { 1, 2 })
         foreach (int frames in new[] { 1, 3, 7, 31, 512, 1024, 1031 })
             Compare(channels, frames, streaming);
+    }
+
+    private static void ExpiredTail()
+    {
+        const int head = 3073, tail = 2 * AudioMixer.SampleRate;
+        var id = Guid.NewGuid();
+        using var assets = Sound(id, 1, 1);
+        using var world = new SceneWorld();
+        var voice = world.Add<AudioSource>(world.Create("Impulse"));
+        voice.Sound = id;
+        voice.Spatial = false;
+        voice.PlayOnStart = false;
+        voice.ReverbSend = 1;
+        // Keep the same delay lines live across two impulses.
+        var quiet = world.Add<AudioSource>(world.Create("Silent loop"));
+        quiet.Sound = id;
+        quiet.Spatial = false;
+        quiet.Volume = 0;
+        quiet.ReverbSend = 1;
+        quiet.Loop = true;
+        using var host = new EngineHost();
+        host.Add(new SceneSimulation(world, assets));
+        host.Start();
+        var mixer = world.Audio;
+        var silence = new float[12 * 1024];
+        foreach (var layout in Enum.GetValues<SpeakerLayout>())
+        {
+            int stride = (int)layout;
+            var first = new float[head * stride];
+            var again = new float[first.Length];
+            for (int pass = 0; pass < 2; pass++)
+            {
+                voice.Play();
+                mixer.Mix(pass == 0 ? first : again, layout);
+                Check(!voice.Playing && mixer.ReverbActive && first[1423 * stride] != 0);
+                for (int frames = tail - head - 1; frames > 0; frames -= 1024)
+                    mixer.Mix(silence.AsSpan(0, stride * Math.Min(frames, 1024)), layout);
+                Check(mixer.ReverbActive);
+                mixer.Mix(silence.AsSpan(0, stride), layout);
+                Check(!mixer.ReverbActive);
+                mixer.Mix(silence.AsSpan(0, stride * 127), layout);
+                Check(!silence.AsSpan(0, stride * 127).ContainsAnyExcept(0f));
+            }
+            float residual = 0;
+            for (int i = 0; i < first.Length; i++) residual = Math.Max(residual, Math.Abs(first[i] - again[i]));
+            Console.WriteLine($"[Reverb] {layout} after tail expiry, largest difference {residual:G6}");
+            Check(again.SequenceEqual(first) && mixer.ReverbBufferBytes == 7100 * sizeof(float));
+        }
+        quiet.Stop();
+        mixer.Mix(silence);
+        Check(mixer.ReverbBufferBytes == 0);
+        voice.Play();
+        mixer.Mix(silence.AsSpan(0, 2));
+        Check(mixer.Voices == 0 && mixer.ReverbActive && mixer.ReverbBufferBytes > 0);
+        for (int frames = tail - 1; frames > 0; frames -= 1024)
+            mixer.Mix(silence.AsSpan(0, 2 * Math.Min(frames, 1024)));
+        Check(mixer.ReverbBufferBytes == 0 && !mixer.ReverbActive);
     }
 
     private static void Occlusion()

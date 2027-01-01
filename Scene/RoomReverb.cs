@@ -9,7 +9,15 @@ internal sealed class RoomReverb
         private float _previous;
         private int _index;
 
+        public int Bytes => _buffer.Length * sizeof(float);
         public float Read() => _previous += 0.58f * (_buffer[_index] - _previous);
+
+        public void Reset()
+        {
+            Array.Clear(_buffer);
+            _previous = 0;
+            _index = 0;
+        }
 
         public void Write(float input, float feedback)
         {
@@ -21,6 +29,7 @@ internal sealed class RoomReverb
     private readonly Delay _a = new(1423), _b = new(1669), _c = new(1871), _d = new(2137);
     private int _tail;
     public bool Active => _tail > 0;
+    public int BufferedBytes => _a.Bytes + _b.Bytes + _c.Bytes + _d.Bytes;
 
     public void Mix(ReadOnlySpan<float> send, Span<float> samples, int stride)
     {
@@ -54,7 +63,14 @@ internal sealed class RoomReverb
                 samples[offset + 10] += (a - d) * 0.08f;
                 samples[offset + 11] += (b + c) * 0.08f;
             }
-            _tail--;
+            if (--_tail == 0)
+            {
+                // The next send may start in this block, long after this room went silent.
+                _a.Reset();
+                _b.Reset();
+                _c.Reset();
+                _d.Reset();
+            }
         }
     }
 }

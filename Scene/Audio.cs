@@ -160,6 +160,7 @@ public sealed partial class AudioMixer
     private double _retry;
     private RoomReverb? _room;
     public bool ReverbActive { get { lock (Gate) return _room?.Active == true; } }
+    public int ReverbBufferBytes { get { lock (Gate) return _room?.BufferedBytes ?? 0; } }
     private EngineHost? _engine;
     private SceneWorld? _world;
     internal AudioListener? Listener;
@@ -248,6 +249,10 @@ public sealed partial class AudioMixer
             voice.Stop();
             if (message != null) _engine?.Log(LogSeverity.Warning, "Audio", $"Stopped damaged stream: {message}");
         }
+        // Pump may go idle without another Publish once the last tail expires.
+        if (_voices.Count == 0 && _room != null)
+            lock (Gate)
+                if (!_room.Active) _room = null;
     }
 
     // Evaluate the scene graph and PhysX only on the simulation thread. Publish one coherent block.
@@ -256,7 +261,7 @@ public sealed partial class AudioMixer
         if (!(Master is >= 0 and <= 2)) throw new ArgumentException("Invalid master gain.");
         Span<MixParameters> states = stackalloc MixParameters[_voices.Count];
         states.Clear();
-        var room = _room;
+        RoomReverb? room = null;
         var ear = Listener?.Node ?? _world?.ActiveCamera?.Node;
         var listener = ear?.World ?? Matrix4x4.Identity;
         var right = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitX, listener));
@@ -300,7 +305,7 @@ public sealed partial class AudioMixer
             }
             // Allocate delay lines on the simulation thread before publishing
             // the first wet block. The output worker must not allocate them.
-            if (voice.ReverbSend > 0) room ??= new();
+            if (voice.ReverbSend > 0) room ??= _room ?? new();
             bool timed = voice.TimelineOwner != null;
             double step = (double)rate * (timed ? voice.TimelineRate : voice.Pitch) / SampleRate;
             states[v] = new(true, !timed && voice.Loop, voice.Spatial, voice.Occluded, leftGain, rightGain,
@@ -315,7 +320,7 @@ public sealed partial class AudioMixer
                 if (!voice.Spatial) voice.Binaural = null;
                 else if (Headphones && states[i].Active) voice.Binaural ??= new();
             }
-            _room = room;
+            if (room != null || _room?.Active != true) _room = room;
             _outputGain = Master;
         }
     }
@@ -401,7 +406,8 @@ public sealed partial class AudioMixer
     {
         samples.Clear();
         int stride = (int)layout;
-        Span<float> send = stackalloc float[samples.Length / stride];
+        int frameCount = samples.Length / stride;
+        Span<float> send = _room == null ? [] : stackalloc float[frameCount];
         send.Clear();
         Span<float> bed = stackalloc float[(int)SpeakerLayout.Surround714];
         bool active = _room?.Active == true;
@@ -468,7 +474,7 @@ public sealed partial class AudioMixer
                     }
                     if (a >= ready)
                     {
-                        Interlocked.Add(ref voice.Starved, send.Length - frame);
+                        Interlocked.Add(ref voice.Starved, frameCount - frame);
                         break;
                     }
                 }
@@ -500,8 +506,11 @@ public sealed partial class AudioMixer
                 }
                 bool multichannel = channels > 2 && !parameters.Spatial;
                 if (!multichannel) dry = (left + rightSample) * 0.5f;
-                float wet = multichannel ? dry * gain : (left * leftGain + rightSample * rightGain) * 0.5f;
-                send[frame] += wet * parameters.ReverbSend;
+                if (parameters.ReverbSend > 0)
+                {
+                    float wet = multichannel ? dry * gain : (left * leftGain + rightSample * rightGain) * 0.5f;
+                    send[frame] += wet * parameters.ReverbSend;
+                }
                 if (binaural != null)
                     binaural.Mix(dry * gain, ref samples[i], ref samples[i + 1]);
                 else
