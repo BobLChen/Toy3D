@@ -81,6 +81,7 @@ public sealed partial class SceneWorld : IDisposable
     internal long ScriptRevision, ActivationRevision;
     private readonly ObjectStore _store;
     private readonly HashSet<Material> _prefabMaterials = [];
+    private readonly Dictionary<Type, EnginePropertyInfo[]> _nodeReferences = [];
     private readonly List<GameObject> _nodes = [];
     private long _nextOrder;
     public SceneSchema Schema { get; }
@@ -258,9 +259,15 @@ public sealed partial class SceneWorld : IDisposable
             {
                 var script = owner.Components[i];
                 if (script is not (ScriptComponent or TimelineTrack)) continue;
-                foreach (var field in Schema.Types.Get(script.GetType()).Properties)
-                    if (field.ValueType == typeof(GameObject) && field.AllowsNull && !field.ReadOnly &&
-                        field.GetValue(script) is GameObject linked && Contains(linked)) field.SetValue(script, null);
+                var type = script.GetType();
+                if (!_nodeReferences.TryGetValue(type, out var fields))
+                {
+                    fields = Schema.Types.Get(type).Properties.Where(static field =>
+                        field.ValueType == typeof(GameObject) && field.AllowsNull && !field.ReadOnly).ToArray();
+                    _nodeReferences.Add(type, fields);
+                }
+                foreach (var field in fields)
+                    if (field.GetValue(script) is GameObject linked && Contains(linked)) field.SetValue(script, null);
             }
             if (owner.Get<Joint>() is { Connected: { } target } joint && Contains(target))
             {
@@ -578,6 +585,7 @@ public sealed partial class SceneWorld : IDisposable
         Physics.Stop();
         ClearEntities();
         _indices.Clear();
+        _nodeReferences.Clear();
         _store.Dispose();
     }
 }

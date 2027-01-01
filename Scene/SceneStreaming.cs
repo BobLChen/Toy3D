@@ -53,6 +53,7 @@ public sealed class SceneStreaming
     private readonly List<StreamingCell?> _cells = [];
     private int _detached;
     private readonly List<StreamingCell> _queue = new(MaxPending);
+    private readonly List<StreamingCell> _evictions = [];
     private readonly List<Request> _pending = [];
     private readonly HashSet<GameObject> _roots = [];
     public int Count => _cells.Count - _detached;
@@ -124,19 +125,38 @@ public sealed class SceneStreaming
         }
     }
 
-    private void Unload(StreamingCell cell)
+    private void Unload(StreamingCell cell, bool defer = false)
     {
         if (cell.State == CellState.Loading)
             foreach (var read in _pending)
                 if (read.Cell == cell) read.Cancelled = true;
         if (cell.Instance is { } root)
         {
-            _roots.Remove(root);
-            if (root.IsAlive) cell.Node.Scene.Delete(root);
-            cell.Instance = null;
+            if (defer && root.IsAlive) _evictions.Add(cell);
+            else
+            {
+                if (root.IsAlive) cell.Node.Scene.Delete(root);
+                _roots.Remove(root);
+                cell.Instance = null;
+            }
         }
         cell.State = CellState.Unloaded;
         cell.Error = null;
+    }
+
+    private void Evict(SceneWorld world)
+    {
+        if (_evictions.Count == 0) return;
+        // Resolve every marker against the same scene, then sweep references and
+        // transient materials once, before activating any replacement instances.
+        if (_evictions.Count == 1) world.Delete(_evictions[0].Instance!);
+        else world.DeleteMany(_evictions.Select(static cell => cell.Instance!));
+        foreach (var cell in _evictions)
+        {
+            _roots.Remove(cell.Instance!);
+            cell.Instance = null;
+        }
+        _evictions.Clear();
     }
 
     internal void Update(SceneWorld world)
@@ -151,7 +171,7 @@ public sealed class SceneStreaming
             if (!cell.IsAlive || !cell.Enabled || !cell.Node.ActiveInHierarchy || cell.Prefab == Guid.Empty ||
                 observer is not { ActiveInHierarchy: true })
             {
-                if (cell.State != CellState.Unloaded) Unload(cell);
+                if (cell.State != CellState.Unloaded) Unload(cell, defer: true);
                 continue;
             }
             var delta = observer.World.Translation - cell.Node.World.Translation;
@@ -160,14 +180,14 @@ public sealed class SceneStreaming
             float radius = cell.LoadDistance + (cell.State == CellState.Unloaded ? 0 : cell.UnloadMargin);
             if (cell.DistanceSquared > radius * radius)
             {
-                if (cell.State != CellState.Unloaded) Unload(cell);
+                if (cell.State != CellState.Unloaded) Unload(cell, defer: true);
                 continue;
             }
             AssetRecord? record = null;
             assets?.Catalog.TryGet(cell.Prefab, out record);
             if (cell.Requested != cell.Prefab || cell.Revision != record?.Revision || cell.Instance is { IsAlive: false })
             {
-                Unload(cell);
+                Unload(cell, defer: true);
                 cell.Requested = cell.Prefab;
                 cell.Revision = record?.Revision;
             }
@@ -194,6 +214,7 @@ public sealed class SceneStreaming
             }
         }
 
+        Evict(world);
         // Cancelled jobs retain their slots until they actually stop, including during rapid teleports.
         bool activated = false;
         for (int i = 0; i < _pending.Count;)
@@ -265,6 +286,7 @@ public sealed class SceneStreaming
         }
         _pending.Clear();
         _queue.Clear();
+        _evictions.Clear();
         foreach (var cell in _cells)
             if (cell != null) cell.StreamingIndex = -1;
         _cells.Clear();

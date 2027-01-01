@@ -216,10 +216,12 @@ internal static class StreamingCases
 
     private static void LargeDistrict(AssetManager assets, Guid id)
     {
-        const int count = 16384, frames = 16;
+        const int count = 16384, frames = 32;
         using var lease = assets.Acquire(id);
         using var world = new SceneWorld();
         var observer = world.Create("Observer");
+        var link = world.Add<StreamingCell>(world.Create("Reference"));
+        link.Enabled = false;
         var cells = new StreamingCell[count];
         for (int i = 0; i < count; i++)
         {
@@ -259,9 +261,37 @@ internal static class StreamingCases
         for (int i = 0; i < count; i++)
             Check(cells[i].State == (i < manager.Loaded ? CellState.Loaded :
                 i < manager.Loaded + manager.Pending ? CellState.Loading : CellState.Queued));
+        link.Observer = first.Children[0];
         observer.Transform.Position = new(count * 3, 0, 0);
+        var jit = System.Runtime.JitInfo.GetCompilationTime(currentThread: true);
+        var pauses = GC.GetTotalPauseDuration();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        start = Stopwatch.GetTimestamp();
         host.Tick(0);
-        Check(manager.Pending == 0 && manager.Loaded == 0);
+        var unload = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long retired = GC.GetAllocatedBytesForCurrentThread() - before;
+        jit = System.Runtime.JitInfo.GetCompilationTime(currentThread: true) - jit;
+        pauses = GC.GetTotalPauseDuration() - pauses;
+        Console.WriteLine($"[Teleport] unload {frames + 3} instances, {unload:F2} ms, {retired} B, " +
+            $"thread JIT {jit.TotalMilliseconds:F2} ms, GC pause {pauses.TotalMilliseconds:F2} ms");
+        Check(manager.Pending == 0 && manager.Loaded == 0 && !world.Materials.Any() && link.Observer == null);
+        Check(cells.All(cell => cell.State == CellState.Unloaded && cell.Instance == null));
+        Check(!first.IsAlive && !second.IsAlive && !material.IsAlive && !other.IsAlive);
+        double repeated = 0;
+        for (int cycle = 0; cycle < 3; cycle++)
+        {
+            observer.Transform.Position = new(cycle * 3072, 0, 0);
+            for (int i = 0; i < frames + 4; i++) host.Tick(0);
+            Check(manager.Loaded == frames + 3 && cells[cycle * 3072].Instance != null);
+            observer.Transform.Position = new(count * 3, 0, 0);
+            before = GC.GetAllocatedBytesForCurrentThread();
+            start = Stopwatch.GetTimestamp();
+            host.Tick(0);
+            repeated += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            Check(GC.GetAllocatedBytesForCurrentThread() - before < 65536);
+            Check(manager.Loaded == 0 && manager.Pending == 0 && !world.Materials.Any() && world.Nodes.Count == count + 2);
+        }
+        Console.WriteLine($"[Teleport] repeat unload {repeated / 3:F2} ms");
         for (int i = 0; i < count; i += 2) cells[i].Enabled = false;
         start = Stopwatch.GetTimestamp();
         host.Tick(0);
