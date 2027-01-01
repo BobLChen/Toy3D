@@ -26,6 +26,11 @@ public sealed unsafe class VmaDevice : IDisposable
 
     public VmaDevice(Vk api, Instance instance, PhysicalDevice physicalDevice, Device device, uint apiVersion,
         bool bufferDeviceAddress = false, bool memoryBudget = false)
+        : this(api, instance, physicalDevice, device, apiVersion, bufferDeviceAddress, memoryBudget, 0) { }
+
+    /// <param name="preferredBlockMB">Preferred VMA block size for large heaps in MiB. Zero selects VMA's default.</param>
+    public VmaDevice(Vk api, Instance instance, PhysicalDevice physicalDevice, Device device, uint apiVersion,
+        bool bufferDeviceAddress, bool memoryBudget, uint preferredBlockMB)
     {
         ArgumentNullException.ThrowIfNull(api);
         if (instance.Handle == 0 || physicalDevice.Handle == 0 || device.Handle == 0)
@@ -41,6 +46,7 @@ public sealed unsafe class VmaDevice : IDisposable
             PhysicalDevice = physicalDevice,
             Device = device,
             VulkanApiVersion = apiVersion,
+            PreferredLargeHeapBlockSize = (ulong)preferredBlockMB << 20,
             Flags = (uint)((bufferDeviceAddress ? AllocatorCreateFlagBits.BufferDeviceAddressBit : 0) |
                            (memoryBudget ? AllocatorCreateFlagBits.ExtMemoryBudgetBit : 0)),
         };

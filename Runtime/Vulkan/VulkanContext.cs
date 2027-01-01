@@ -86,8 +86,9 @@ internal sealed unsafe partial class VulkanContext : IDisposable
                 profile.Features.Contains(VulkanFeature.BufferDeviceAddress) &&
                 profile.Features.Contains(VulkanFeature.FragmentStoresAndAtomics) &&
                 profile.Features.Contains(VulkanFeature.ShaderSampledImageArrayNonUniformIndexing);
+            // Keep the first reservation on each heap small while leaving room for frame targets.
             _memory = new VmaDevice(Api, _instance, _physicalDevice, Device, profileConfiguration.ApiVersion,
-                profile.Features.Contains(VulkanFeature.BufferDeviceAddress), _memoryBudgetEnabled);
+                profile.Features.Contains(VulkanFeature.BufferDeviceAddress), _memoryBudgetEnabled, preferredBlockMB: 64);
         }
         catch
         {

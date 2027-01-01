@@ -3,9 +3,9 @@ using System.Runtime.InteropServices;
 using BufferRanges;
 using VulkanMemory;
 
-if (args is not ([] or ["--gpu"] or ["--gpu-allocations"] or ["--pool"] or ["--first-fit"]))
+if (args is not ([] or ["--gpu"] or ["--gpu-allocations"] or ["--gpu-sizing"] or ["--pool"] or ["--first-fit"]))
 {
-    throw new ArgumentException("Expected no arguments, --pool, --first-fit, --gpu-allocations or --gpu.");
+    throw new ArgumentException("Expected no arguments, --pool, --first-fit, --gpu-allocations, --gpu-sizing or --gpu.");
 }
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 Console.WriteLine("# Buffer 分配算法实测\n");
@@ -17,7 +17,7 @@ Console.WriteLine("Release 构建，关闭分层编译。\n");
 Console.WriteLine($"{RuntimeInformation.FrameworkDescription} · {RuntimeInformation.OSDescription} · {RuntimeInformation.ProcessArchitecture} · {Environment.ProcessorCount} 个逻辑处理器\n");
 AllocationStrategy[] strategies =
     [BufferAlgorithms.Tlsf, BufferAlgorithms.FirstFit, BufferAlgorithms.Linear, BufferAlgorithms.Buddy];
-if (args is ["--gpu-allocations"]) { GpuCopy.Run(strategies, allocationsOnly: true); return; }
+if (args is ["--gpu-allocations" or "--gpu-sizing"]) { GpuCopy.Run(strategies, args[0]); return; }
 if (args is [] or ["--gpu"] or ["--first-fit"]) FirstFitCases.Run();
 if (args is ["--first-fit"]) return;
 foreach (var strategy in strategies)

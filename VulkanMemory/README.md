@@ -24,7 +24,7 @@ Buddy 按申请长度和对齐值中的较大者向上取整到 2 的幂。释�
 
 ### 使用
 
-在创建逻辑设备之后构造 [VmaDevice](VmaDevice.cs)，传入实际使用的 Vulkan API 版本。只有在设备启用了相应能力时，才把 `bufferDeviceAddress` 或 `memoryBudget` 设为 `true`。Runtime 的 [VulkanContext](../Runtime/Vulkan/VulkanContext.cs) 已完成初始化。
+在创建逻辑设备之后构造 [VmaDevice](VmaDevice.cs)，传入实际使用的 Vulkan API 版本。只有在设备启用了相应能力时，才把 `bufferDeviceAddress` 或 `memoryBudget` 设为 `true`。Runtime 的 [VulkanContext](../Runtime/Vulkan/VulkanContext.cs) 对大堆使用 64 MB 的首选显存块大小。该值是给 VMA 的分配偏好，实际块大小会随资源和堆变化。单独使用 `VmaDevice` 时，保留原构造方式或将 `preferredBlockMB` 设为 0 都会采用 VMA 默认值。详情见[分配量和预留容量对比](../testcase/BufferMemory/RESULTS.md#vma-显存块大小)。
 
 ```csharp
 using var pool = memory.CreatePool(64 * 1024, BufferUsageFlags.VertexBufferBit,
@@ -63,6 +63,7 @@ pool.SwitchStrategy(strategy);
 ```powershell
 dotnet run --project testcase/BufferMemory/BufferMemory.csproj -c Release
 dotnet run --project testcase/BufferMemory/BufferMemory.csproj -c Release -- --gpu
+dotnet run --project testcase/BufferMemory/BufferMemory.csproj -c Release -- --gpu-sizing
 dotnet run --project testcase/BufferMemory/BufferMemory.csproj -c Release -- --pool
 dotnet run --project testcase/BufferMemory/BufferMemory.csproj -c Release -- --first-fit
 ```

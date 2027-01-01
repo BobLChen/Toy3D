@@ -50,6 +50,73 @@ internal static class GpuAllocationCases
         SharingMode = SharingMode.Exclusive,
     };
 
+    internal static void Sizing(VmaDevice memory, uint preferredMB)
+    {
+        string label = preferredMB == 0 ? "auto" : preferredMB + "MB";
+        var images = new List<VmaDevice.ImageBlock>(1024);
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            for (int i = 0; i < 1024; i++) images.Add(memory.CreateImage(Info(1u << (i % 9))));
+            Report("sprites", 1024);
+            Reset();
+
+            const ulong mb = 1024 * 1024;
+            using var device = memory.CreatePool(4 * mb, BufferUsageFlags.StorageBufferBit, BufferAccess.Device, BufferAlgorithms.Tlsf);
+            using var upload = memory.CreatePool(mb, BufferUsageFlags.TransferSrcBit, BufferAccess.Upload, BufferAlgorithms.Tlsf);
+            using var readback = memory.CreatePool(mb, BufferUsageFlags.TransferDstBit, BufferAccess.Readback, BufferAlgorithms.Tlsf);
+            try
+            {
+                for (int i = 0; i < 4; i++) device.Retire(device.Allocate(4 * mb), 1);
+                for (int i = 0; i < 3; i++) upload.Retire(upload.Allocate(mb), 1);
+                readback.Retire(readback.Allocate(1280 * 720 * 4), 1);
+                Report("buffers", 8);
+                foreach (uint width in new uint[] { 1280, 2560, 1280 })
+                {
+                    uint height = width * 9 / 16;
+                    for (int i = 0; i < 10; i++)
+                    {
+                        var info = Info(width);
+                        uint scale = i >= 7 ? 2u : 1u;
+                        info.Extent = new(width / scale, height / scale, 1);
+                        if (i >= 3) info.Format = Format.R16G16B16A16Sfloat;
+                        info.Usage |= ImageUsageFlags.ColorAttachmentBit;
+                        images.Add(memory.CreateImage(info));
+                    }
+                    Report($"{width}x{height}", 18);
+                    Reset();
+                }
+            }
+            finally
+            {
+                device.Collect(1);
+                upload.Collect(1);
+                readback.Collect(1);
+            }
+            device.TrimIdle();
+            upload.TrimIdle();
+            readback.TrimIdle();
+            Report("released", 0);
+        }
+        finally { Reset(); }
+
+        void Reset()
+        {
+            foreach (var image in images) image.Dispose();
+            images.Clear();
+        }
+
+        void Report(string stage, uint expected)
+        {
+            var state = memory.GetMemoryUsage();
+            Check(state.AllocationCount == expected && state.BlockBytes >= state.AllocationBytes &&
+                (state.AllocationBytes == 0) == (expected == 0));
+            Console.WriteLine($"[VMA] {label} {stage} {state.AllocationCount} allocations, {state.AllocationBytes} B " +
+                $"in {state.BlockCount} blocks, {state.BlockBytes} B reserved");
+        }
+        Console.WriteLine($"[VMA] {label} {System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds:F2} ms");
+    }
+
     private static void Images(VmaDevice memory)
     {
         const int count = 1024;
