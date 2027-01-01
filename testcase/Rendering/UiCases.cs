@@ -19,6 +19,7 @@ internal static class UiCases
     public static void Widgets()
     {
         TextEditing();
+        RebuildInput();
         using var ui = new UiCanvas();
         bool check = false;
         int presses = 0, menu = 0;
@@ -100,6 +101,67 @@ internal static class UiCases
         foreach (var placement in new[] { world, CanvasPlacement.Screen(viewport, size, new(22, 35), 1.75f) })
         foreach (var p in new[] { Vector2.Zero, size / 2, size, new Vector2(72, 23) })
             Check(placement.TryLocal(placement.Project(p), out var local) && Vector2.Distance(p, local) < 0.01f);
+    }
+
+    private static void RebuildInput()
+    {
+        using var ui = new UiCanvas();
+        Vector2 size = new(220, 180);
+        Box row = new(4, 4, 160, 36);
+        int calls = 0, choice = -1;
+        string text = "initial";
+        void Draw(Action<UiCanvas> draw)
+        {
+            ui.Invalidate();
+            ui.Render(size, 1, draw);
+        }
+
+        Draw(c => c.TextBox("name", row, text, _ => calls++));
+        Check(ui.Focus("name") && ui.Input("ab"));
+        Draw(c => c.TextBox("name", row, text, value => text = value, limit: 3));
+        Check(ui.Input("c") && ui.Input("d") && ui.Key(UiKey.Enter));
+        Check(text == "abc" && calls == 0);
+        Check(ui.Focus("name"));
+        Draw(c => c.TextBox("name", row, "external", _ => calls++));
+        Check(ui.Key(UiKey.Enter) && calls == 0);
+        Check(ui.Focus("name") && ui.Input("cancel"));
+        Draw(c => c.Button("name", row, "Replaced", () => calls++));
+        Check(!ui.Editing && !ui.HasFocus && !ui.Input("ignored") && !ui.Key(UiKey.Enter));
+
+        Draw(c => c.DropDown("list", row, ["a", "b", "c"], 2, _ => calls++));
+        Check(ui.Focus("list") && ui.Key(UiKey.Enter) && ui.MenuOpen);
+        Draw(c => c.DropDown("list", row, ["only"], 0, i => choice = i));
+        Check(ui.Key(UiKey.Enter) && !ui.MenuOpen && choice == 0 && calls == 0);
+        var items = new List<string> { "one", "two" };
+        Draw(c => c.DropDown("list", row, items, 1, _ => calls++));
+        Check(ui.Key(UiKey.Enter));
+        items.Clear();
+        Check(ui.Key(UiKey.Enter) && !ui.MenuOpen && calls == 0);
+
+        Draw(c => c.Button("action", row, "Press", () => calls++));
+        ui.Down(row.Center);
+        Check(ui.Captured);
+        Reject<IOException>(() => Draw(c =>
+        {
+            c.Button("action", row, "Partial", () => calls++);
+            throw new IOException("Draw aborted");
+        }));
+        Check(ui.Dirty && !ui.HasFocus && !ui.Captured && ui.BoundsOf("action") == null);
+        Check(!ui.Up(row.Center) && !ui.Focus("action") && !ui.Key(UiKey.Enter) && calls == 0);
+        int drags = 0;
+        Draw(c => c.Slider("slider", row, 0, 0, 1, 0.1, _ => { if (++drags == 2) c.Blur(false); }));
+        Check(ui.Down(row.Center) && ui.Up(new(210, 170)) && !ui.Captured && drags == 2);
+        Draw(c => c.TextBox("save", row, "", _ => throw new IOException("Save failed")));
+        Check(ui.Focus("save") && ui.Input("message"));
+        Draw(c => c.TextBox("save", row, "", _ => throw new IOException("Save failed")));
+        Check(!ui.Dirty);
+        Reject<IOException>(() => ui.Blur());
+        Check(ui.Dirty && !ui.HasFocus && !ui.Editing);
+        Draw(c => c.Button("ok", row, "OK", () => calls++));
+        Check(ui.Down(row.Center) && ui.Up(row.Center) && calls == 1);
+        ui.Down(row.Center);
+        ui.Dispose();
+        Check(!ui.HasFocus && !ui.Captured && !ui.MenuOpen && !ui.Up(row.Center));
     }
 
     private static void TextEditing()

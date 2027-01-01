@@ -54,6 +54,7 @@ public sealed partial class UiCanvas
     private void Register(string id, Box box, Action? click = null, Action<Vector2>? drag = null,
         Action<UiKey>? key = null, TextField? field = null)
     {
+        if (!_drawing) throw new InvalidOperationException("Draw from inside UiCanvas.Render.");
         _hits.Add(new(id, box, _clip, click, drag, key, field, _scroll, _inPopup, _mask));
         if (_keyboard && _focus == id) Panel(box.Inset(1, 1), Theme.Accent, 5, 1);
     }
@@ -88,19 +89,35 @@ public sealed partial class UiCanvas
         Invalidate();
     }
 
+    private void ResetInput()
+    {
+        _hits.Clear();
+        _areas.Clear();
+        _hover = null;
+        _popup = null;
+        Blur(false);
+    }
+
+    private void CloseMenu()
+    {
+        _menu = null;
+        _select = null;
+        _choiceCount = 0;
+    }
+
     public void Blur(bool commit = true)
     {
         var field = _editing;
         string text = _text;
-        _capture = _focus = _menu = null;
+        _capture = _focus = null;
+        CloseMenu();
         _editing = null;
         _highSurrogate = default;
         _stops.Clear();
         if (_stops.Capacity > 4096) _stops.TrimExcess();
         _text = "";
-        _select = null;
-        if (field != null && !field.Live && commit && field.Value != text) field.Changed(text);
         Invalidate();
+        if (field != null && !field.Live && commit && field.Value != text) field.Changed(text);
     }
 
     public bool Move(Vector2 point)
@@ -114,8 +131,8 @@ public sealed partial class UiCanvas
         }
         if (_capture != null && Find(_capture)?.Drag is { } drag)
         {
-            drag(point);
             Invalidate();
+            drag(point);
         }
         return _capture != null || _menu != null || Bounds.Contains(point);
     }
@@ -126,7 +143,7 @@ public sealed partial class UiCanvas
         var hit = At(point);
         if (_menu != null && hit == null)
         {
-            _menu = null;
+            CloseMenu();
             Invalidate();
             return true;
         }
@@ -146,13 +163,13 @@ public sealed partial class UiCanvas
 
     public bool Up(Vector2 point)
     {
-        if (_capture == null) return false;
+        if (_capture is not { } captured) return false;
         Move(point);
+        if (_capture != captured) return true; // A drag callback can cancel or replace capture.
         var hit = At(point);
-        string captured = _capture;
         _capture = null;
-        if (!_selectOnPress && hit?.Id == captured) hit.Click?.Invoke();
         Invalidate();
+        if (!_selectOnPress && hit?.Id == captured) hit.Click?.Invoke();
         return true;
     }
 
@@ -166,7 +183,7 @@ public sealed partial class UiCanvas
                 _choice = (_choice + (key == UiKey.Up ? -1 : 1) + _choiceCount) % _choiceCount;
             else if (key == UiKey.Home) _choice = 0;
             else if (key == UiKey.End) _choice = _choiceCount - 1;
-            else _menu = null;
+            else CloseMenu();
             _keyboard = true;
             Invalidate();
             return true;
@@ -275,8 +292,8 @@ public sealed partial class UiCanvas
         _caret = 0;
         while (_stops[_caret].Offset < start + insert.Length) _caret++;
         _anchor = _caret;
-        if (_editing is { Live: true } field) field.Changed(_text);
         Invalidate();
+        if (_editing is { Live: true } field) field.Changed(_text);
     }
 
     private void EditKey(UiKey key, bool shift)

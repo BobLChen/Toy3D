@@ -103,6 +103,14 @@ public sealed partial class UiCanvas
     {
         if (limit < 0) throw new ArgumentOutOfRangeException(nameof(limit));
         bool active = _focus == id && _editing != null;
+        // Follow model changes while the field is clean, preserving any uncommitted edit.
+        if (active && _text == _editing!.Value && _text != value)
+        {
+            _text = value;
+            LayoutText(face);
+            _caret = _stops.Count - 1;
+            _anchor = 0;
+        }
         Panel(box, active ? Theme.Field : Fill(id));
         if (active) Panel(box, Theme.Accent, 6, 1);
         var inside = box.Inset(padding, 0);
@@ -138,14 +146,25 @@ public sealed partial class UiCanvas
         float x = box.Right - 16, y = box.Center.Y;
         Line(x - 4, y - 2, x, y + 2, Theme.Muted, 1.5f);
         Line(x, y + 2, x + 4, y - 2, Theme.Muted, 1.5f);
+        void Select(int index)
+        {
+            if (_menu != id) return;
+            CloseMenu();
+            Invalidate();
+            if ((uint)index < options.Count) changed(index);
+        }
         Register(id, box, () =>
         {
+            if ((uint)selected >= options.Count) return;
             _choice = selected;
             _choiceCount = options.Count;
             _menu = id;
-            _select = index => { _menu = null; changed(index); };
+            _select = Select;
         });
         if (_menu != id) return;
+        _choiceCount = options.Count;
+        _choice = Math.Min(_choice, _choiceCount - 1);
+        _select = Select;
         _popup = () =>
         {
             _inPopup = true;
@@ -178,8 +197,8 @@ public sealed partial class UiCanvas
         if (range > 0) _areas.Add(area);
         var previous = _scroll;
         _scroll = area;
-        Clip(box, () => draw(new(box.X, box.Y - area.Offset, box.Width - 10, contentHeight)));
-        _scroll = previous;
+        try { Clip(box, () => draw(new(box.X, box.Y - area.Offset, box.Width - 10, contentHeight))); }
+        finally { _scroll = previous; }
         if (range <= 0) return;
         float thumb = Math.Min(box.Height, Math.Max(22, box.Height * box.Height / contentHeight));
         float travel = box.Height - thumb;

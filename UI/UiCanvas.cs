@@ -88,6 +88,7 @@ public sealed partial class UiCanvas : IDisposable
     public CanvasMesh Render(Vector2 size, float scale, Action<UiCanvas> draw)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(draw);
 #if DEBUG
         int generation = Volatile.Read(ref _generation);
         if (_painted != generation) { _painted = generation; Invalidate(); }
@@ -105,6 +106,7 @@ public sealed partial class UiCanvas : IDisposable
         _popup = null;
         _dirty = false;
         _mesh?.Expire();
+        _mesh = null;
         BeginMesh();
         _drawing = true;
         try
@@ -112,13 +114,24 @@ public sealed partial class UiCanvas : IDisposable
             draw(this);
             _popup?.Invoke();
             FinishBatch();
+            if (_focus != null)
+            {
+                var focused = Find(_focus);
+                if (focused == null || (focused.Text == null) != (_editing == null)) Blur(false);
+                else _editing = focused.Text;
+            }
+            if (_capture != null && Find(_capture) == null) _capture = null;
+            if (_menu != null && _popup == null) CloseMenu();
+            return _mesh = new((int)w, (int)h, _vertices, _indices, _styles, _batches);
         }
-        catch { Invalidate(); throw; }
-        finally { _drawing = false; _inPopup = false; _scroll = null; }
-        if (_focus != null && Find(_focus) == null) Blur(false);
-        if (_capture != null && Find(_capture) == null) _capture = null;
-        if (_menu != null && _popup == null) _menu = null;
-        return _mesh = new((int)w, (int)h, _vertices, _indices, _styles, _batches);
+        catch
+        {
+            // An incomplete draw cannot serve as an input target.
+            ResetInput();
+            BeginMesh();
+            throw;
+        }
+        finally { _drawing = false; _inPopup = false; _scroll = null; _popup = null; }
     }
 
     public void Dispose()
@@ -135,13 +148,9 @@ public sealed partial class UiCanvas : IDisposable
         _vertices.TrimExcess();
         _indices.TrimExcess();
         _styles.TrimExcess();
-        _hits.Clear();
-        _areas.Clear();
-        _popup = null;
-        _select = null;
-        _editing = null;
-        _text = "";
-        _stops.Clear();
+        ResetInput();
+        _hits.TrimExcess();
+        _areas.TrimExcess();
         _stops.TrimExcess();
         _texture = _batchMask = null;
         _batches.Clear();
