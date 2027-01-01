@@ -4,51 +4,104 @@ using Toy3D.Core.Geometry;
 
 namespace Toy3D.Scenes;
 
+// One chain per FBX control point, shared by skin and morph binding. Store index + 1
+// so zero denotes an empty chain. Sparse source IDs never determine allocation size.
+internal sealed class ControlPointMap
+{
+    private readonly int[] _heads = [];
+    private readonly Dictionary<uint, int>? _sparse;
+    private readonly int[] _next;
+
+    public int Count => _next.Length;
+
+    public ControlPointMap(uint[] points)
+    {
+        _next = new int[points.Length];
+        if (points.Length == 0) return;
+        uint max = points.Max();
+        if (max < 2L * points.Length && max < Array.MaxLength)
+        {
+            _heads = new int[max + 1];
+            for (int i = points.Length - 1; i >= 0; i--)
+            {
+                _next[i] = _heads[points[i]];
+                _heads[points[i]] = i + 1;
+            }
+        }
+        else
+        {
+            _sparse = new();
+            for (int i = points.Length - 1; i >= 0; i--)
+            {
+                _next[i] = _sparse.GetValueOrDefault(points[i]);
+                _sparse[points[i]] = i + 1;
+            }
+        }
+    }
+
+    public int First(uint point) => point < _heads.Length ? _heads[point] - 1 :
+        _sparse != null ? _sparse.GetValueOrDefault(point) - 1 : -1;
+    public int Next(int vertex) => _next[vertex] - 1;
+}
+
 /// <summary>Linear blend skinning. FBX weights address control points, including every UV or normal split.</summary>
 public sealed class SkinDeformer
 {
-    private readonly record struct Influence(int Bone, int Vertex, float Weight);
     internal readonly record struct Weight(int Bone, float Value);
     internal int[] Offsets { get; }
     internal Weight[] Weights { get; }
     internal int MaximumWeights { get; }
     private readonly Matrix4x4[] _normals;
 
-    public SkinDeformer(uint[] points, SkinCluster[] clusters)
+    public SkinDeformer(uint[] points, SkinCluster[] clusters) : this(new ControlPointMap(points), clusters) { }
+
+    internal SkinDeformer(ControlPointMap vertices, SkinCluster[] clusters)
     {
-        var vertices = Enumerable.Range(0, points.Length).ToLookup(i => points[i]);
-        var totals = new float[points.Length];
-        var weights = new List<Influence>();
-        for (int bone = 0; bone < clusters.Length; bone++)
+        VertexCount = vertices.Count;
+        _normals = new Matrix4x4[clusters.Length];
+        Offsets = new int[VertexCount + 1];
+        if (clusters.Length == 0) { Weights = []; return; }
+
+        int count = 0;
+        var totals = new float[VertexCount];
+        foreach (var cluster in clusters)
         {
-            var cluster = clusters[bone];
             if (cluster.Weights.Length != cluster.ControlPoints.Length) throw new InvalidDataException("Bad skin cluster.");
             for (int i = 0; i < cluster.Weights.Length; i++)
             {
                 float w = cluster.Weights[i];
+                if (!float.IsFinite(w)) throw new InvalidDataException("Non-finite skin weight.");
                 if (w <= 0) continue;
-                foreach (var vertex in vertices[cluster.ControlPoints[i]])
+                for (int v = vertices.First(cluster.ControlPoints[i]); v >= 0; v = vertices.Next(v))
                 {
-                    if (weights.Count >= 8_000_000 || !float.IsFinite(totals[vertex] += w))
+                    if (++count > 8_000_000 || !float.IsFinite(totals[v] += w))
                         throw new InvalidDataException("Invalid skin weight data.");
-                    weights.Add(new(bone, vertex, w));
+                    Offsets[v]++;
                 }
             }
         }
-        // One contiguous range per split vertex. Keep the original accumulation order.
-        Offsets = new int[points.Length + 1];
-        foreach (var item in weights) Offsets[item.Vertex + 1]++;
-        for (int i = 1; i < Offsets.Length; i++)
+
+        // Compute exclusive ends, then fill backwards. The cursors become start offsets
+        // and each vertex retains its original bone order without an intermediate influence list.
+        for (int v = 0, end = 0; v < VertexCount; v++)
         {
-            MaximumWeights = Math.Max(MaximumWeights, Offsets[i]);
-            Offsets[i] += Offsets[i - 1];
+            MaximumWeights = Math.Max(MaximumWeights, Offsets[v]);
+            end += Offsets[v];
+            Offsets[v] = end;
         }
-        Weights = new Weight[weights.Count];
-        var cursor = (int[])Offsets.Clone();
-        foreach (var item in weights)
-            Weights[cursor[item.Vertex]++] = new(item.Bone, item.Weight / totals[item.Vertex]);
-        _normals = new Matrix4x4[clusters.Length];
-        VertexCount = points.Length;
+        Offsets[VertexCount] = count;
+        Weights = new Weight[count];
+        for (int bone = clusters.Length - 1; bone >= 0; bone--)
+        {
+            var cluster = clusters[bone];
+            for (int i = cluster.Weights.Length - 1; i >= 0; i--)
+            {
+                float w = cluster.Weights[i];
+                if (w <= 0) continue;
+                for (int v = vertices.First(cluster.ControlPoints[i]); v >= 0; v = vertices.Next(v))
+                    Weights[--Offsets[v]] = new(bone, w / totals[v]);
+            }
+        }
     }
 
     public int VertexCount { get; }
@@ -98,16 +151,16 @@ internal sealed partial class SkinInstance : IDisposable
         _palette = new Matrix4x4[2 * _bones.Length];
         _morphs = new MorphBinding[elements?.Count ?? 0];
         _morphed = _morphs.Length > 0 ? new Vertex[points.Length] : [];
+        var indices = new ControlPointMap(points);
         if (elements != null)
         {
-            var indices = Enumerable.Range(0, points.Length).ToLookup(i => points[i]);
             for (int i = 0; i < elements.Count; i++)
             {
                 int id = elements[i];
                 _morphs[i] = new(channels[id], definitions[id], indices, data, assets, ref budget);
             }
         }
-        _deformer = new(points, clusters);
+        _deformer = new(indices, clusters);
         _mesh = assets.AcquireMesh(filter.Mesh);
     }
 

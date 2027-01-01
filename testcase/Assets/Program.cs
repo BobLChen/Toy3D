@@ -11,6 +11,11 @@ if (args is ["--merge-project", var mergeDirectory])
     MergeCases.Create(mergeDirectory);
     return;
 }
+if (args is ["--skin"])
+{
+    Measure("Skin weight expansion and normalized poses", SkinBindingCases.Run);
+    return;
+}
 if (args is ["--catalog"])
 {
     Measure("Catalog depth, cycle detection and reverse references", CatalogCases.Run);
@@ -153,6 +158,7 @@ if (args is ["--verify-imports", var root])
 }
 Measure("FBX and source-independent imports", ImportCases.RoundTrip);
 Measure("FBX skin and progressive morph import", Rig);
+Measure("Skin weight expansion and normalized poses", SkinBindingCases.Run);
 Measure("FK transfer, joint mapping, motion and FBX export", RetargetCases.Run);
 if (args is ["--imports"]) return;
 Measure("Tagged assets and legacy readers", ArchiveCases.Format);

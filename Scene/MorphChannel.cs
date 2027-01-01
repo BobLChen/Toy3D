@@ -40,7 +40,7 @@ internal sealed class MorphBinding
     private float _last = float.NaN;
     public bool Changed => _last != _channel.Weight;
 
-    public MorphBinding(MorphChannel channel, ModelMorphChannel data, ILookup<uint, int> indices,
+    public MorphBinding(MorphChannel channel, ModelMorphChannel data, ControlPointMap indices,
         ModelSceneData model, AssetManager assets, ref int remaining)
     {
         _channel = channel;
@@ -57,7 +57,7 @@ internal sealed class MorphBinding
                 var normal = shape.Normals.Length == 0 ? default : shape.Normals[i] * multiplier;
                 if (!float.IsFinite(position.LengthSquared() + normal.LengthSquared()))
                     throw new InvalidDataException("Non-finite morph offset.");
-                foreach (int index in indices[shape.ControlPoints[i]])
+                for (int index = indices.First(shape.ControlPoints[i]); index >= 0; index = indices.Next(index))
                 {
                     if (--remaining < 0) throw new InvalidDataException("Too many morph offsets.");
                     offsets.Add(new(index, position, normal));
