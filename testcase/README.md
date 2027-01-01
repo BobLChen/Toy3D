@@ -14,6 +14,8 @@
 
 [实体调度](Core/EntityCases.cs) 用 `dotnet run --project testcase/Core -c Release -- entities` 比较 262,144 个实体逐行的串行和并行结果、线程分配、列迁移和异常恢复。为减少即时编译影响，可对编译好的测试程序设置 `DOTNET_TieredCompilation=0`。用 `dotnet run --project testcase/Rendering -c Debug -- --entities` 检查实例渲染、材质、剔除和实体拾取，可追加空目录保存图片。[Editor 测试](Editor/SceneSmokeTest.cs) 使用 `--scene (Resolve-Path Examples/Physics/Assets/Field.toy3d).Path --smoke-test`。
 
+[资源依赖](Assets/CatalogCases.cs) 用 `dotnet run --project testcase/Assets -c Release -- --catalog` 检查 128 层依赖上限、不同清单顺序、循环、缺失资源与并发反向查询。首次调用 `AssetCatalog.Dependents` 才构建当前清单的反向索引，返回顺序与清单一致。同一来源多次引用只返回一条。读取 `AssetRecord.Dependencies` 得到独立快照，修改依赖请用 `with` 构造新记录并重建目录。
+
 [实时协作](Assets/LiveCases.cs) 用 `dotnet run --project testcase/Assets -c Release -- --live` 检查并发写入、过期版本、预制体根和 64 步撤销重做。[双进程测试](Editor/LiveSmoke.cs) 用下方的 `--merge-project` 生成测试工程，在两个终端将 `TOY3D_TEST_LIVE` 设为同一个新的 .toylive 绝对路径。先运行 `dotnet run --project Editor -c Release -- --project 测试工程绝对路径 --smoke-test --live-host`，文件出现后在另一个终端用 `--live-guest` 代替 `--live-host` 启动。只对新生成的测试工程运行。
 
 [场景合并](Assets/MergeCases.cs) 用 `dotnet run --project testcase/Assets -c Release -- --merge` 检查对象和字段合并、分区预制体、冲突选择、引用校验、并发保存和撤销。用 `--merge-project 新目录` 生成 Editor 测试项目。在环境变量 `TOY3D_TEST_OUTPUT` 指向空目录时，通过 `--project 测试项目 --smoke-test` 检查冲突 UI，测试会编辑生成的场景和预制体。

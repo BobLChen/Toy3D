@@ -20,13 +20,29 @@ public sealed record ImportSettings(Guid Id, bool Srgb = true, bool GenerateMips
     TextureUsage Usage = TextureUsage.Auto, TextureFormat Format = TextureFormat.Auto,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] AudioCodec Codec = AudioCodec.Pcm);
 public sealed record AssetRecord(Guid Id, string Path, AssetKind Kind, string Revision, string Blob, int Length, Guid[] Dependencies,
-    AssetStorage Storage = AssetStorage.Legacy);
+    AssetStorage Storage = AssetStorage.Legacy)
+{
+    // Keep the serialized array contract without allowing a caller to change
+    // a validated graph (and its reverse index) through an array alias.
+    private Guid[] _dependencies = Copy(Dependencies);
+    public Guid[] Dependencies
+    {
+        get => _dependencies.AsSpan().ToArray();
+        init => _dependencies = Copy(value);
+    }
+    internal ReadOnlySpan<Guid> References => _dependencies;
+    private static Guid[] Copy(Guid[] ids) => ids == null
+        ? throw new InvalidDataException("Missing asset dependency list.") : ids.AsSpan().ToArray();
+}
+
 public sealed record AssetManifest(int Version, AssetRecord[] Entries);
 
 public sealed class AssetCatalog
 {
-    private readonly Dictionary<Guid, AssetRecord> _byId = [];
-    private readonly Dictionary<string, AssetRecord> _byPath = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxDepth = 128;
+    private readonly Lazy<Dictionary<Guid, IReadOnlyList<AssetRecord>>> _dependents;
+    private readonly Dictionary<Guid, AssetRecord> _byId;
+    private readonly Dictionary<string, AssetRecord> _byPath;
     public IEnumerable<AssetRecord> Entries => _byId.Values;
     public AssetRecord this[Guid id] => _byId.TryGetValue(id, out var record) ? record :
         throw new InvalidDataException($"Unknown asset {id}.");
@@ -41,30 +57,54 @@ public sealed class AssetCatalog
 
     public AssetCatalog(AssetManifest manifest)
     {
-        if (manifest.Version != 1 || manifest.Entries == null) throw new InvalidDataException("Unsupported asset catalog.");
+        if (manifest is not { Version: 1, Entries: not null }) throw new InvalidDataException("Unsupported asset catalog.");
+        _byId = new(manifest.Entries.Length);
+        _byPath = new(manifest.Entries.Length, StringComparer.OrdinalIgnoreCase);
         foreach (var item in manifest.Entries)
         {
-            if (item == null || item.Id == Guid.Empty || item.Dependencies == null || !Enum.IsDefined(item.Kind) || !Enum.IsDefined(item.Storage) ||
+            if (item == null || item.Id == Guid.Empty || !Enum.IsDefined(item.Kind) || !Enum.IsDefined(item.Storage) ||
                 item.Length is < 0 or > ProjectPaths.MaxFile || !ValidDigest(item.Revision) || !ValidDigest(item.Blob) ||
                 !_byId.TryAdd(item.Id, item) || !_byPath.TryAdd(ProjectPaths.Normalize(item.Path), item))
                 throw new InvalidDataException("Invalid or duplicate asset.");
         }
-        var visited = new HashSet<Guid>();
-        var stack = new HashSet<Guid>();
-        foreach (var id in _byId.Keys) Visit(id);
+        // A visited bit loses the depth of shared suffixes. Record the longest
+        // path starting at each asset, with zero denoting the active DFS stack.
+        var heights = new Dictionary<Guid, int>(_byId.Count);
+        foreach (var id in _byId.Keys) Visit(id, 0);
+        _dependents = new(BuildDependents);
 
-        void Visit(Guid id)
+        int Visit(Guid id, int depth)
         {
-            if (visited.Contains(id)) return;
-            if (stack.Count >= 128 || !stack.Add(id)) throw new InvalidDataException("Invalid asset dependency graph.");
-            foreach (var other in this[id].Dependencies) Visit(other);
-            stack.Remove(id);
-            visited.Add(id);
+            if (depth >= MaxDepth) throw new InvalidDataException("Asset dependency graph too deep.");
+            if (heights.TryGetValue(id, out int height))
+            {
+                if (height == 0) throw new InvalidDataException("Cyclic asset dependency.");
+                if (height > MaxDepth - depth) throw new InvalidDataException("Asset dependency graph too deep.");
+                return height;
+            }
+            heights.Add(id, 0);
+            height = 1;
+            foreach (var other in this[id].References) height = Math.Max(height, 1 + Visit(other, depth + 1));
+            return heights[id] = height;
         }
     }
 
     public static AssetCatalog Open(ProjectPaths paths) => new(ProjectPaths.ReadJson<AssetManifest>(paths.Manifest));
-    public IEnumerable<AssetRecord> Dependents(Guid id) => Entries.Where(r => r.Dependencies.Contains(id));
+    public IEnumerable<AssetRecord> Dependents(Guid id) => _dependents.Value.GetValueOrDefault(id) ?? [];
+
+    private Dictionary<Guid, IReadOnlyList<AssetRecord>> BuildDependents()
+    {
+        var reverse = new Dictionary<Guid, List<AssetRecord>>();
+        foreach (var record in _byId.Values)
+        foreach (var id in record.References)
+        {
+            if (!reverse.TryGetValue(id, out var list)) reverse.Add(id, list = []);
+            // Multiple references from the same asset count only once.
+            if (list.Count == 0 || !ReferenceEquals(list[^1], record)) list.Add(record);
+        }
+        return reverse.ToDictionary(pair => pair.Key, pair => (IReadOnlyList<AssetRecord>)pair.Value.AsReadOnly());
+    }
+
     private static bool ValidDigest(string text) => text is { Length: 64 } && text.All(char.IsAsciiHexDigit);
 }
 

@@ -11,6 +11,11 @@ if (args is ["--merge-project", var mergeDirectory])
     MergeCases.Create(mergeDirectory);
     return;
 }
+if (args is ["--catalog"])
+{
+    Measure("Catalog depth, cycle detection and reverse references", CatalogCases.Run);
+    return;
+}
 if (args is ["--cache"])
 {
     Measure("cache", Cache);
@@ -150,6 +155,7 @@ Measure("Block compression and channel mapping", ArchiveCases.Textures);
 Measure("VFS range reads and lease budget", ArchiveCases.Vfs);
 Measure("cache", Cache);
 CacheCases.Run();
+Measure("Catalog depth, cycle detection and reverse references", CatalogCases.Run);
 Measure("project", Project);
 Measure("PNG, JPEG and mipmaps", GraphicsCases.Texture);
 Measure("Material texture graphs and cooked inputs", TextureGraphCases.Run);
