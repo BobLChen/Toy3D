@@ -52,6 +52,12 @@ frame.Overlays.Add(place.Layer(canvas.Render(size, 1, Draw)));
 
 ![自研图元、裁剪、透明叠加和中英文距离场文字](Primitives.png)
 
+## 文本输入
+
+[TextBox](UiCanvas.Widgets.cs) 首次点击全选，再次点击定位光标。左右移动、按住 Shift 选取、Backspace 和 Delete 都以 Unicode 字素簇为单位，组合重音和连在一起的表情可以一次选取或删除。聚焦时缓存边界和文字宽度，点击用二分查找定位。
+
+[UiCanvas.Input](UiCanvas.Input.cs) 接受逐个 UTF-16 字符，也接受一次完整的单行文本。逐字符输入时会等到代理项配对再修改文本。长度上限 `limit` 按 UTF-16 代码单元计算，超限时保留原选区和内容。运行 `dotnet run --project testcase/Rendering -c Release -- --ui-input` 检查输入和长文本点击开销。
+
 ## 字体
 
 [TrueType 解析器](TrueType.cs) 读取 `.ttf` 文件或 `.ttc` 集合中的第一套字体，支持简单和复合轮廓，跳过字体提示指令。默认从系统读取字体。Windows 优先使用 Segoe UI、Segoe UI Semibold 和 Consolas，中文优先回退到微软雅黑。Linux 可使用 DejaVu 和 Droid Sans Fallback。程序不附带系统字体。可将有授权的字体文件字节传给 `new FontAtlas(regular, strong, mono, fallback)`，同一 UI 线程上的多个画布可以通过 `new UiCanvas(fonts: atlas)` 共享缓存。当前支持 TrueType 的 `glyf` 轮廓，尚未实现 CFF、复杂文字塑形和双向排版。

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using RuntimeProfiling;
 using Toy3D;
@@ -17,6 +18,7 @@ internal static class UiCases
 
     public static void Widgets()
     {
+        TextEditing();
         using var ui = new UiCanvas();
         bool check = false;
         int presses = 0, menu = 0;
@@ -98,6 +100,103 @@ internal static class UiCases
         foreach (var placement in new[] { world, CanvasPlacement.Screen(viewport, size, new(22, 35), 1.75f) })
         foreach (var p in new[] { Vector2.Zero, size / 2, size, new Vector2(72, 23) })
             Check(placement.TryLocal(placement.Project(p), out var local) && Vector2.Distance(p, local) < 0.01f);
+    }
+
+    private static void TextEditing()
+    {
+        using var ui = new UiCanvas();
+        string text = new('w', 2048);
+        int limit = 4096;
+        void Draw() => ui.Render(new(300, 48), 1, c =>
+            c.TextBox("path", new(0, 0, 300, 40), text, s => text = s, limit: limit));
+        void Click()
+        {
+            ui.Down(new(275, 20));
+            ui.Up(new(275, 20));
+        }
+        Draw();
+        Check(ui.Focus("path"));
+        Draw();
+        Click();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < 8; i++) Click();
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[UI caret] 2048 characters, eight clicks {ms:F4} ms, {bytes} B");
+        Check(bytes == 0);
+        ui.Key(UiKey.Escape);
+
+        void Begin(string initial, int max = 4096)
+        {
+            text = initial;
+            limit = max;
+            ui.Invalidate();
+            Draw();
+            Check(ui.Focus("path"));
+        }
+        void Commit(string expected)
+        {
+            Check(ui.Key(UiKey.Enter) && !ui.Editing && text == expected);
+        }
+
+        // A redraw between press and release must not cancel the initial selection.
+        text = "old";
+        Draw();
+        ui.Down(new(30, 18));
+        Draw();
+        ui.Up(new(30, 18));
+        Check(ui.Input("新值"));
+        Commit("新值");
+
+        const string family = "👩‍👩‍👦", accent = "e\u0301";
+        Begin("A" + family + accent + "B");
+        ui.Key(UiKey.End);
+        ui.Key(UiKey.Left);
+        ui.Key(UiKey.Backspace);
+        ui.Key(UiKey.Left, true);
+        Check(ui.Input("🚀"));
+        Commit("A🚀B");
+        Begin("A" + family + accent + "B");
+        ui.Key(UiKey.Home);
+        ui.Key(UiKey.Right);
+        ui.Key(UiKey.Delete);
+        ui.Key(UiKey.Right);
+        ui.Input('C');
+        Commit("A" + accent + "CB");
+
+        Begin("replace", 3);
+        Check(!ui.Input("\uD83D!") && !ui.Input("a\nb") && !ui.Input('\uDE80'));
+        foreach (char c in "🚀AB") Check(ui.Input(c));
+        Commit("🚀A");
+        Begin("A", 2);
+        ui.Key(UiKey.End);
+        Check(ui.Input("🚀"));
+        Commit("A");
+        Begin("A");
+        Check(ui.Input('\uD83D'));
+        ui.Key(UiKey.End);
+        Check(!ui.Input('\uDE80'));
+        Commit("A");
+
+        Begin("A" + family + "B");
+        Draw();
+        float x = 9 + ui.Measure("A") + ui.Measure(family) * 0.72f;
+        ui.Down(new(x, 20));
+        ui.Up(new(x, 20));
+        ui.Input('!');
+        Commit("A" + family + "!B");
+
+        ui.Invalidate();
+        ui.Render(new(280, 60), 1, c =>
+        {
+            c.TextBox("tiny", new(0, 0, 10, 20), "A", _ => { });
+            c.Button("next", new(25, 0, 100, 22), "Next", () => { });
+        });
+        Check(ui.Key(UiKey.Tab, true) && ui.Focused == "next");
+        Check(ui.Key(UiKey.Tab) && ui.Focused == "tiny");
+        ui.Render(new(280, 60), 1, c => c.TextBox("tiny", new(0, 0, 10, 20), "A", _ => { }));
+        Check(ui.Key(UiKey.Tab, true) && ui.Focused == "tiny");
     }
 
     public static void Controls()

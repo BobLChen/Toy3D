@@ -115,7 +115,8 @@ public sealed partial class UiCanvas
         TextAlign align = TextAlign.Left)
     {
         if (text.Length == 0 || !Visible(box)) return;
-        float width = Measure(text, size, face);
+        if (!float.IsFinite(size) || size <= 0) throw new ArgumentOutOfRangeException(nameof(size));
+        float width = align == TextAlign.Left ? 0 : Measure(text, size, face);
         float x = align == TextAlign.Left ? box.X : align == TextAlign.Center ? box.Center.X - width / 2 : box.Right - width;
         float y = MathF.Round((box.Center.Y + Fonts.Baseline(face) * size) * _scale) / _scale;
         var ink = color ?? Theme.Text;

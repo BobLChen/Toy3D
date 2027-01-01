@@ -101,35 +101,33 @@ public sealed partial class UiCanvas
     public void TextBox(string id, Box box, string value, Action<string> changed, string placeholder = "",
         bool live = false, int limit = 128, Face face = Face.Normal, float padding = 9)
     {
-        bool active = _focus == id;
+        if (limit < 0) throw new ArgumentOutOfRangeException(nameof(limit));
+        bool active = _focus == id && _editing != null;
         Panel(box, active ? Theme.Field : Fill(id));
         if (active) Panel(box, Theme.Accent, 6, 1);
         var inside = box.Inset(padding, 0);
         string text = active ? _text : value;
-        float Width(int index) => Measure(text[..index], 13, face);
-        float caret = active ? Width(_caret) : 0;
+        if (active && face != _textFace) LayoutText(face);
+        float caret = active ? _stops[_caret].X : 0;
         if (active)
-            _textOffset = Math.Clamp(_textOffset, Math.Max(0, caret - inside.Width + 1), caret);
+            _textOffset = Math.Clamp(_textOffset, Math.Max(0, caret - Math.Max(0, inside.Width - 1)), caret);
         float x = inside.X - (active ? _textOffset : 0);
         Clip(inside, () =>
         {
             if (active && _anchor != _caret)
             {
-                float anchor = Width(_anchor);
+                float anchor = _stops[_anchor].X;
                 Panel(new(x + Math.Min(caret, anchor), inside.Center.Y - 9, Math.Abs(caret - anchor), 18),
                     Theme.Accent.WithAlpha(80), 1);
             }
             if (text.Length == 0) Label(inside, placeholder, 13, Theme.Muted);
-            else Label(new(x, inside.Y, Math.Max(inside.Width, Measure(text, 13, face) + 3), inside.Height), text, 13, face: face);
+            else Label(new(x, inside.Y, inside.Right - x, inside.Height), text, 13, face: face);
             if (active) Line(x + caret, inside.Center.Y - 8, x + caret, inside.Center.Y + 8, Theme.Accent);
         });
         Register(id, box, click: () =>
         {
-            if (!active) return; // First click selects the whole value for replacement.
-            int index = 0;
-            while (index < text.Length && Width(index + 1) < _pointer.X - x + 3) index++;
-            _caret = _anchor = index;
-        }, field: new(value, changed, live, limit));
+            if (_focus == id && _editing != null) _caret = _anchor = NearestStop(_pointer.X - x);
+        }, field: new(value, changed, live, limit, face));
     }
 
     public void DropDown(string id, Box box, IReadOnlyList<string> options, int selected, Action<int> changed)

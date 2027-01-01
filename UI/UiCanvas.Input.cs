@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 
 namespace Toy3D.UI;
@@ -19,6 +20,10 @@ public sealed partial class UiCanvas
     private string _text = "";
     private int _caret, _anchor;
     private float _textOffset;
+    private readonly List<(int Offset, float X)> _stops = [];
+    private Face _textFace;
+    private char _highSurrogate;
+    private bool _selectOnPress;
 
     public bool Editing => _editing != null;
     public bool HasFocus => _focus != null;
@@ -28,7 +33,12 @@ public sealed partial class UiCanvas
     public bool Hovered(string id) => _hover == id && (_capture == null || _capture == id);
     public bool Pressed(string id) => _capture == id;
     public Box? BoundsOf(string id) => Find(id)?.Bounds;
-    private Hit? Find(string id) => _hits.Find(h => h.Id == id);
+    private Hit? Find(string id)
+    {
+        foreach (var hit in _hits)
+            if (hit.Id == id) return hit;
+        return null;
+    }
 
     private Hit? At(Vector2 point)
     {
@@ -65,7 +75,8 @@ public sealed partial class UiCanvas
             _focus = hit.Id;
             _editing = hit.Text;
             _text = _editing?.Value ?? "";
-            _caret = _text.Length;
+            if (_editing != null) LayoutText(_editing.Face);
+            _caret = Math.Max(0, _stops.Count - 1);
             _anchor = 0;
             _textOffset = 0;
         }
@@ -83,6 +94,9 @@ public sealed partial class UiCanvas
         string text = _text;
         _capture = _focus = _menu = null;
         _editing = null;
+        _highSurrogate = default;
+        _stops.Clear();
+        if (_stops.Capacity > 4096) _stops.TrimExcess();
         _text = "";
         _select = null;
         if (field != null && !field.Live && commit && field.Value != text) field.Changed(text);
@@ -121,6 +135,8 @@ public sealed partial class UiCanvas
             Blur();
             return Bounds.Contains(point);
         }
+        _selectOnPress = hit.Text != null && _focus != hit.Id;
+        _highSurrogate = default;
         if (!hit.Popup) SetFocus(hit, false);
         _capture = hit.Id;
         hit.Drag?.Invoke(point);
@@ -135,13 +151,14 @@ public sealed partial class UiCanvas
         var hit = At(point);
         string captured = _capture;
         _capture = null;
-        if (hit?.Id == captured) hit.Click?.Invoke();
+        if (!_selectOnPress && hit?.Id == captured) hit.Click?.Invoke();
         Invalidate();
         return true;
     }
 
     public bool Key(UiKey key, bool shift = false)
     {
+        _highSurrogate = default;
         if (_menu != null)
         {
             if (key == UiKey.Enter || key == UiKey.Space) _select?.Invoke(_choice);
@@ -156,12 +173,19 @@ public sealed partial class UiCanvas
         }
         if (key == UiKey.Tab)
         {
-            var items = _hits.Where(h => !h.Popup && (h.Click != null || h.Key != null || h.Text != null)).ToList();
-            if (items.Count == 0) return false;
-            int index = items.FindIndex(h => h.Id == _focus);
-            if (index < 0) index = shift ? 0 : -1;
-            SetFocus(items[(index + (shift ? -1 : 1) + items.Count) % items.Count], true);
-            return true;
+            int current = -1;
+            for (int i = 0; i < _hits.Count; i++)
+                if (_hits[i].Id == _focus) { current = i; break; }
+            int index = current < 0 && shift ? 0 : current;
+            for (int i = 0; i < _hits.Count; i++)
+            {
+                index = (index + (shift ? -1 : 1) + _hits.Count) % _hits.Count;
+                var item = _hits[index];
+                if (item.Popup || item.Click == null && item.Key == null && item.Text == null) continue;
+                SetFocus(item, true);
+                return true;
+            }
+            return false;
         }
         if (_focus == null || Find(_focus) is not { } hit) return false;
         if (key == UiKey.Escape) { Blur(false); return true; }
@@ -173,21 +197,84 @@ public sealed partial class UiCanvas
         return true;
     }
 
-    private sealed record TextField(string Value, Action<string> Changed, bool Live, int Limit);
+    private sealed record TextField(string Value, Action<string> Changed, bool Live, int Limit, Face Face);
+
+    // Caret and anchor are indices into grapheme boundaries, including the end.
+    // Keep advances in the same order and units as Label.
+    private void LayoutText(Face face)
+    {
+        _textFace = face;
+        _stops.Clear();
+        _stops.Add((0, 0));
+        float x = 0;
+        for (int i = 0; i < _text.Length;)
+        {
+            int length = StringInfo.GetNextTextElementLength(_text.AsSpan(i));
+            foreach (var rune in _text.AsSpan(i, length).EnumerateRunes())
+                x += Fonts.Get(rune.Value, face, false).Advance * 13;
+            i += length;
+            _stops.Add((i, x));
+        }
+    }
+
+    private int NearestStop(float x)
+    {
+        int low = 0, high = _stops.Count - 1;
+        while (low < high)
+        {
+            int mid = (low + high) >> 1;
+            if (x < (_stops[mid].X + _stops[mid + 1].X) * 0.5f) high = mid;
+            else low = mid + 1;
+        }
+        return low;
+    }
 
     public bool Input(char c)
     {
-        if (_editing == null || char.IsControl(c) || char.IsSurrogate(c)) return false;
-        if (_text.Length - Math.Abs(_caret - _anchor) >= _editing.Limit) return true;
-        ReplaceSelection(c.ToString());
+        char high = _highSurrogate;
+        _highSurrogate = default;
+        if (_editing == null || char.IsControl(c)) return false;
+        if (char.IsHighSurrogate(c))
+        {
+            _highSurrogate = c;
+            return true;
+        }
+        if (char.IsLowSurrogate(c))
+        {
+            if (high == default) return false;
+            ReplaceSelection([high, c]);
+        }
+        else ReplaceSelection([c]);
         return true;
     }
 
-    private void ReplaceSelection(string insert)
+    /// <summary>Insert a complete, single-line UTF-16 text event without splitting surrogate pairs.</summary>
+    public bool Input(ReadOnlySpan<char> text)
     {
-        int start = Math.Min(_caret, _anchor);
-        _text = _text.Remove(start, Math.Abs(_caret - _anchor)).Insert(start, insert);
-        _anchor = _caret = start + insert.Length;
+        _highSurrogate = default;
+        if (_editing == null || text.IsEmpty) return false;
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (char.IsControl(c) || char.IsLowSurrogate(c)) return false;
+            if (char.IsHighSurrogate(c) && (++i == text.Length || !char.IsLowSurrogate(text[i]))) return false;
+        }
+        ReplaceSelection(text);
+        return true;
+    }
+
+    private void ReplaceSelection(ReadOnlySpan<char> insert)
+    {
+        int start = _stops[Math.Min(_caret, _anchor)].Offset;
+        int end = _stops[Math.Max(_caret, _anchor)].Offset;
+        if (!insert.IsEmpty && insert.Length > _editing!.Limit - (_text.Length - (end - start))) return;
+        if (insert.IsEmpty && start == end) return;
+        _text = string.Concat(_text.AsSpan(0, start), insert, _text.AsSpan(end));
+        // Adjacent text can become a single grapheme after insertion or deletion.
+        LayoutText(_textFace);
+        _caret = 0;
+        while (_stops[_caret].Offset < start + insert.Length) _caret++;
+        _anchor = _caret;
         if (_editing is { Live: true } field) field.Changed(_text);
         Invalidate();
     }
@@ -197,14 +284,14 @@ public sealed partial class UiCanvas
         switch (key)
         {
             case UiKey.Enter: Blur(); return;
-            case UiKey.SelectAll: _anchor = 0; _caret = _text.Length; return;
+            case UiKey.SelectAll: _anchor = 0; _caret = _stops.Count - 1; return;
             case UiKey.Home: _caret = 0; break;
-            case UiKey.End: _caret = _text.Length; break;
+            case UiKey.End: _caret = _stops.Count - 1; break;
             case UiKey.Left: _caret = Math.Max(0, _caret - 1); break;
-            case UiKey.Right: _caret = Math.Min(_text.Length, _caret + 1); break;
+            case UiKey.Right: _caret = Math.Min(_stops.Count - 1, _caret + 1); break;
             case UiKey.Backspace:
             case UiKey.Delete:
-                if (_caret == _anchor) _anchor = Math.Clamp(_caret + (key == UiKey.Backspace ? -1 : 1), 0, _text.Length);
+                if (_caret == _anchor) _anchor = Math.Clamp(_caret + (key == UiKey.Backspace ? -1 : 1), 0, _stops.Count - 1);
                 ReplaceSelection("");
                 return;
             default: return;

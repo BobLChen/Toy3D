@@ -140,6 +140,9 @@ public sealed partial class UiCanvas : IDisposable
         _popup = null;
         _select = null;
         _editing = null;
+        _text = "";
+        _stops.Clear();
+        _stops.TrimExcess();
         _texture = _batchMask = null;
         _batches.Clear();
     }
