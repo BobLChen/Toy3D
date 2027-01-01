@@ -26,6 +26,37 @@ internal sealed partial class SceneSmokeTest(MainWindow window, Workspace host)
         var commands = fileMenu.Items.OfType<MenuItem>().Select(m => m.Header as string).ToArray();
         Check(commands.Contains("Build Windows player…") && commands.Contains("Build Windows player (ReadyToRun)…"),
             "Standard and precompiled Windows exports");
+        if (saveCopy && Environment.GetCommandLineArgs().Contains("--test-cancel-build"))
+        {
+            var cancel = fileMenu.Items.OfType<MenuItem>().Single(m => m.Header as string == "Cancel Windows build");
+            var root = studio.Project!.Root;
+            string target = Path.Combine(root, "CanceledBuild");
+            Check(!cancel.IsVisible, "Cancel hidden when idle");
+            var job = window.PublishWindows(target, true);
+            Check(cancel.IsVisible && cancel.IsEnabled && !job.IsCompleted, "ReadyToRun build started");
+            bool rejected = false;
+            try { await window.PublishWindows(target, false); }
+            catch (InvalidOperationException) { rejected = true; }
+            Check(rejected, "Concurrent build rejected");
+            bool Staged() => Directory.EnumerateDirectories(root, ".toy-build-*")
+                .Any(path => File.Exists(Path.Combine(path, "Content", ProjectPaths.SettingsFile)));
+            for (int i = 0; !job.IsCompleted && !Staged() && i < 500; i++) await Task.Delay(10);
+            Check(Staged(), "Cook completed");
+            long rendered = host.Frames;
+            studio.Navigate(14, -18, false);
+            await Frame(rendered);
+            Check(!job.IsCompleted, "Editor responsive during publish");
+            cancel.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await job.WaitAsync(TimeSpan.FromSeconds(30));
+            Check(!cancel.IsVisible && !Directory.Exists(target) && !Directory.EnumerateDirectories(root, ".toy-build-*").Any(),
+                "Publish canceled without residual files");
+            Check(host.Messages.All(m => m.Level != LogLevel.Error), "Cancel is not an error");
+            Console.WriteLine("[Publish] Canceled a running build and released its staging directory");
+            _ = window.PublishWindows(target, false);
+            Check(cancel.IsVisible, "Publish allowed after cancellation");
+            window.Close();
+            return;
+        }
         var inspector = window.GetVisualDescendants().OfType<StudioInspector>().Single();
         Check(inspector.GetVisualDescendants().OfType<TextBox>().Any(), "Inspector");
         if (studio.Project?.Settings.Name == "Scene merge smoke test" &&

@@ -134,6 +134,7 @@ public sealed partial class MainWindow
                         Item("Import assets…", ImportAssets), Item("Project settings", () => studio.Select(null)),
                         Item("Build Windows player…", () => RunStudio(() => BuildWindows(false))),
                         Item("Build Windows player (ReadyToRun)…", () => RunStudio(() => BuildWindows(true))),
+                        CancelBuildMenu(),
                         Item("Triangle sample", () => RunStudio(() => ChangeScene(null, null, triangle: true))),
                         new Separator(), Item("Exit", Close),
                     },
@@ -236,27 +237,75 @@ public sealed partial class MainWindow
         }
     });
 
-    private bool _publishing;
+    private CancellationTokenSource? _buildCancellation;
+    private Task _publication = Task.CompletedTask;
+    private MenuItem? _cancelBuild;
 
-    private async Task BuildWindows(bool readyToRun)
+    private MenuItem CancelBuildMenu()
     {
-        if (_publishing) throw new InvalidOperationException("A build is already in progress.");
+        _cancelBuild = Item("Cancel Windows build", () => RunStudio(CancelWindowsBuild));
+        _cancelBuild.IsVisible = _buildCancellation != null;
+        _cancelBuild.IsEnabled = _buildCancellation?.IsCancellationRequested != true;
+        return _cancelBuild;
+    }
+
+    private async Task CancelWindowsBuild()
+    {
+        if (_buildCancellation is not { } cancellation) return;
+        var pending = _publication;
+        if (_cancelBuild != null) _cancelBuild.IsEnabled = false;
+        try { await cancellation.CancelAsync(); }
+        catch (AggregateException error) { _workspace.Log(error.GetBaseException().Message, LogLevel.Error); }
+        await pending;
+    }
+
+    private StudioSession BuildProject()
+    {
+        if (_buildCancellation != null) throw new InvalidOperationException("A build is already in progress.");
         if (_workspace.Studio is not { Project: not null } studio) throw new InvalidOperationException("Open a project first.");
         if (studio.Document.Playing || studio.Document.Editing || studio.Dirty)
             throw new InvalidOperationException("Stop playback and save changes before building.");
+        return studio;
+    }
+
+    private async Task BuildWindows(bool readyToRun)
+    {
+        var studio = BuildProject();
         using var folder = (await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
             Title = "Choose a parent folder for a new Windows build", AllowMultiple = false,
         })).FirstOrDefault();
-        if (folder?.TryGetLocalPath() is not { } path || _shuttingDown) return;
-        _publishing = true;
-        try
+        if (folder?.TryGetLocalPath() is not { } path || _shuttingDown || studio != _workspace.Studio) return;
+        await PublishWindows(Path.Combine(path, $"Windows-{DateTime.Now:yyyyMMdd-HHmmss}"), readyToRun);
+    }
+
+    internal Task PublishWindows(string destination, bool readyToRun)
+    {
+        var studio = BuildProject();
+        return _publication = Publish();
+
+        async Task Publish()
         {
-            _workspace.Log(readyToRun ? "Building Windows x64 player with ReadyToRun…" : "Building Windows x64 player…");
-            var game = await studio.BuildWindowsAsync(Path.Combine(path, $"Windows-{DateTime.Now:yyyyMMdd-HHmmss}"), readyToRun);
-            if (!_shuttingDown) _workspace.Log($"Built {game}", LogLevel.Ready);
+            using var cancellation = new CancellationTokenSource();
+            _buildCancellation = cancellation;
+            if (_cancelBuild != null) _cancelBuild.IsVisible = _cancelBuild.IsEnabled = true;
+            try
+            {
+                _workspace.Log(readyToRun ? "Building Windows x64 player with ReadyToRun…" : "Building Windows x64 player…");
+                var game = await studio.BuildWindowsAsync(destination, readyToRun, cancellation.Token);
+                if (!_shuttingDown) _workspace.Log($"Built {game}", LogLevel.Ready);
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            {
+                if (!_shuttingDown) _workspace.Log("Windows build canceled.");
+            }
+            catch (Exception error) { _workspace.Log(error.GetBaseException().Message, LogLevel.Error); }
+            finally
+            {
+                _buildCancellation = null;
+                if (_cancelBuild != null) _cancelBuild.IsVisible = false;
+            }
         }
-        finally { _publishing = false; }
     }
 
     private void SaveStudio(bool saveAs) => RunStudio(async () => { await SaveAsync(saveAs); });

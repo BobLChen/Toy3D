@@ -49,6 +49,8 @@ internal static class CookingCases
         using var canceled = new CancellationTokenSource();
         canceled.Cancel();
         Reject<OperationCanceledException>(() => builder.Cook(destination, canceled.Token));
+        Reject<OperationCanceledException>(() => builder.PublishWindowsAsync(destination, canceled.Token).GetAwaiter().GetResult());
+        Reject<OperationCanceledException>(() => builder.PublishWindowsAsync(destination, canceled.Token, true).GetAwaiter().GetResult());
         Check(!Directory.Exists(destination));
         Reject<IOException>(() => builder.Cook(Path.Combine(project.Sources, "Build")));
         // Exercise both repeated output drains and additional input blocks.

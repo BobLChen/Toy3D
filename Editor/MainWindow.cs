@@ -194,7 +194,7 @@ public sealed partial class MainWindow : Window
                 new MenuItem
                 {
                     Header = "_File",
-                    Items = { NewProjectMenu(), OpenProjectMenu(), NewSceneMenu(), DemoMenu(), new Separator(), open, save, new MenuItem { Header = "Reset scene", Command = _workspace.ResetSceneCommand }, new Separator(), exit },
+                    Items = { NewProjectMenu(), OpenProjectMenu(), NewSceneMenu(), DemoMenu(), new Separator(), open, save, new MenuItem { Header = "Reset scene", Command = _workspace.ResetSceneCommand }, CancelBuildMenu(), new Separator(), exit },
                 },
                 new MenuItem
                 {
@@ -327,6 +327,7 @@ public sealed partial class MainWindow : Window
         if (!await CanLeave()) { _shuttingDown = false; return; }
         try
         {
+            await CancelWindowsBuild();
             _tools.Dispose();
             await _workspace.ShutdownAsync();
         }

@@ -24,10 +24,33 @@ internal static class ReleaseCases
         }
 
         string a = Package("A", false), b = Package("B", true), patch = Folder("Patch"), installed = Folder("Installed");
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        Reject<OperationCanceledException>(() => GameRelease.Create(a, canceled.Token));
+        Check(!File.Exists(Path.Combine(a, GameRelease.Index)));
         var first = GameRelease.Create(a);
         var second = GameRelease.Create(b);
         Check(first != second && GameRelease.Verify(a) == first && GameRelease.Verify(b) == second);
         Reject<IOException>(() => GameRelease.Create(a));
+        Check(!Directory.EnumerateFiles(a, "*.tmp").Any());
+        var large = Package("Blocks", false);
+        var random = new Random(71);
+        foreach (int size in new[] { 0, 1, 131071, 131072, 131073, 1048579 })
+        {
+            byte[] data = new byte[size];
+            random.NextBytes(data);
+            File.WriteAllBytes(Path.Combine(large, $"File{size}"), data);
+        }
+        var digest = GameRelease.Create(large);
+        var index = File.ReadAllBytes(Path.Combine(large, GameRelease.Index));
+        Check(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(index)) == digest);
+        foreach (var item in JsonNode.Parse(index)!["Files"]!.AsArray())
+        {
+            string file = Path.Combine(large, item!["Path"]!.GetValue<string>());
+            var hash = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file));
+            Check(item["Hash"]!.GetValue<string>() == Convert.ToHexString(hash));
+        }
+        Check(GameRelease.Verify(large) == digest);
         Reject<IOException>(() => GameRelease.CreatePatch(a, b, Path.Combine(b, "nested")));
         Check(GameRelease.CreatePatch(a, b, patch) == 1);
         string payload = Directory.EnumerateFiles(Path.Combine(patch, "Objects")).Single();

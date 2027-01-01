@@ -13,7 +13,10 @@ public sealed partial class ProjectBuilder
         PublishWindowsAsync(output, token, readyToRun: false);
 
     /// <summary>Optionally precompile the self-contained player as a composite ReadyToRun image.</summary>
-    public async Task<string> PublishWindowsAsync(string output, CancellationToken token, bool readyToRun)
+    public Task<string> PublishWindowsAsync(string output, CancellationToken token, bool readyToRun) =>
+        Task.Run(() => PublishPlayer(output, token, readyToRun), token);
+
+    private async Task<string> PublishPlayer(string output, CancellationToken token, bool readyToRun)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Build on Windows x64.");
         token.ThrowIfCancellationRequested();
@@ -22,7 +25,8 @@ public sealed partial class ProjectBuilder
             .Single(a => a.Key == "PlayerProject").Value!;
         if (!File.Exists(player)) throw new FileNotFoundException("Rebuild AssetBuilder in the engine checkout.", player);
         var staging = publication.Staging;
-        await Task.Run(() => CookInto(Path.Combine(staging.FullName, "Content"), token), token);
+        CookInto(Path.Combine(staging.FullName, "Content"), token);
+        token.ThrowIfCancellationRequested();
         var info = new ProcessStartInfo("dotnet")
         {
             WorkingDirectory = Path.GetDirectoryName(player)!, UseShellExecute = false, CreateNoWindow = true,
@@ -37,8 +41,8 @@ public sealed partial class ProjectBuilder
         }
         using var process = Process.Start(info) ?? throw new IOException("Cannot run dotnet publish.");
         using var cancel = token.Register(() => { try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } });
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
+        var stdout = ReadBuildLog(process.StandardOutput);
+        var stderr = ReadBuildLog(process.StandardError);
         await process.WaitForExitAsync();
         string log = await stderr + await stdout;
         token.ThrowIfCancellationRequested();
@@ -47,9 +51,21 @@ public sealed partial class ProjectBuilder
             if (!File.Exists(ProjectPaths.Resolve(staging.FullName, file))) throw new IOException($"Missing {file}.");
         if (readyToRun && !File.Exists(ProjectPaths.Resolve(staging.FullName, "Toy3D.r2r.dll")))
             throw new IOException("The requested composite ReadyToRun image was not produced.");
-        GameRelease.Create(staging.FullName);
+        GameRelease.Create(staging.FullName, token);
         publication.Commit(token);
         return Path.Combine(publication.Target, "Toy3D.exe");
+    }
+
+    // Keep draining both pipes to avoid blocking the child, but retain only the
+    // prefix of each stream that can reach the diagnostic shown in the editor.
+    private static async Task<string> ReadBuildLog(StreamReader reader)
+    {
+        const int limit = 2048;
+        var buffer = new char[2 * limit];
+        int kept = 0, read;
+        while ((read = await reader.ReadAsync(buffer.AsMemory(kept, limit))) != 0)
+            kept = Math.Min(limit, kept + read);
+        return new(buffer, 0, kept);
     }
 
     // Stage beside the target so a failed validation or cancellation never leaves

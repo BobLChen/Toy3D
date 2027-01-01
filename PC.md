@@ -26,6 +26,8 @@ dotnet run --project Tools/AssetBuilder -c Release -- --publish Examples/Physics
 
 需要减少首次执行时的即时编译开销时，在 File 菜单选择 **Build Windows player (ReadyToRun)…**，或给上面的 `--publish` 命令追加 `--ready-to-run`。此选项使用组合式 ReadyToRun 预编译，输出目录中会包含 `Toy3D.r2r.dll`。首次构建可能需要还原对应 SDK 的 Crossgen2 工具包。构建耗时和包体会增加，持续运行时的帧耗时也可能变化。建议在目标机器上分别测量首次加载和稳定运行的帧时间。普通发布命令和菜单仍采用默认编译方式。
 
+发布期间可以在 File 菜单选择 **Cancel Windows build**。关闭编辑器时也会请求取消仍在进行的构建，等待打包进程退出并清理临时目录。已经完成的发布目录会保留。
+
 发布机需要本工程的构建工具链。分发整个输出目录，玩家需要兼容 Vulkan 的驱动。导出收集所有场景、预制体、材质和它们的依赖，排除未引用文件和已编译的 shader include。运行时通过路径动态查找且未被这些入口引用的资源不会自动打包。工具在独立目录完成构建和校验后才将结果移至目标目录。测试见 [资源用例](testcase/Assets/Program.cs)。
 
 ### 选择发布包内的场景

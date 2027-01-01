@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -13,12 +14,15 @@ public static partial class GameRelease
     private sealed record Manifest(int Format, Entry[] Files);
     private sealed record Patch(string From, Manifest Target);
 
-    public static string Create(string folder)
+    public static string Create(string folder) => Create(folder, default);
+
+    public static string Create(string folder, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         string root = DirectoryRoot(folder);
-        var manifest = Scan(root);
-        Write(ProjectPaths.Resolve(root, Index), manifest);
-        return Id(manifest);
+        var manifest = Scan(root, token);
+        var bytes = Write(ProjectPaths.Resolve(root, Index), manifest, token);
+        return Convert.ToHexString(SHA256.HashData(bytes));
     }
 
     public static string Verify(string folder) => Id(Read(DirectoryRoot(folder)));
@@ -35,10 +39,14 @@ public static partial class GameRelease
         return Path.TrimEndingDirectorySeparator(info.FullName);
     }
 
-    private static Manifest Scan(string root)
+    private static Manifest Scan(string root, CancellationToken token = default)
     {
         var files = new List<Entry>();
-        ScanFolder(new DirectoryInfo(root));
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = ArrayPool<byte>.Shared.Rent(128 * 1024);
+        try { ScanFolder(new DirectoryInfo(root)); }
+        finally { ArrayPool<byte>.Shared.Return(buffer); }
+        token.ThrowIfCancellationRequested();
         files.Sort(static (a, b) => StringComparer.Ordinal.Compare(a.Path, b.Path));
         var result = new Manifest(1, files.ToArray());
         Validate(result);
@@ -48,12 +56,24 @@ public static partial class GameRelease
         {
             foreach (var item in folder.EnumerateFileSystemInfos())
             {
+                token.ThrowIfCancellationRequested();
                 if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException("Unexpected link in build.");
                 if (item is DirectoryInfo sub) { ScanFolder(sub); continue; }
                 string relative = Path.GetRelativePath(root, item.FullName).Replace('\\', '/');
                 if (relative == Index) continue;
-                using var data = File.OpenRead(item.FullName);
-                files.Add(new(relative, data.Length, Convert.ToHexString(SHA256.HashData(data))));
+                using var data = new FileStream(item.FullName, FileMode.Open, FileAccess.Read, FileShare.Read,
+                    1, FileOptions.SequentialScan);
+                long length = data.Length;
+                for (long left = length; left > 0;)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var block = buffer.AsSpan(0, (int)Math.Min(buffer.Length, left));
+                    data.ReadExactly(block);
+                    hash.AppendData(block);
+                    left -= block.Length;
+                }
+                if (data.Length != length) throw new IOException($"Release file changed during the scan: {relative}");
+                files.Add(new(relative, length, Convert.ToHexString(hash.GetHashAndReset())));
             }
         }
     }
@@ -96,12 +116,13 @@ public static partial class GameRelease
         return manifest;
     }
 
-    private static void Write<T>(string name, T value)
+    private static byte[] Write<T>(string name, T value, CancellationToken token = default)
     {
         var data = JsonSerializer.SerializeToUtf8Bytes(value, ProjectPaths.Json);
         if (data.Length > 16 * 1024 * 1024) throw new InvalidDataException("Release manifest too large.");
-        using var stream = new FileStream(name, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        stream.Write(data);
+        token.ThrowIfCancellationRequested();
+        ProjectPaths.WriteAtomic(name, data, overwrite: false);
+        return data;
     }
 
     public static int CreatePatch(string oldFolder, string newFolder, string output)

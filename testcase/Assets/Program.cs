@@ -23,6 +23,11 @@ if (args is [] or ["--clip-io"]) Measure("Animation storage, cues and legacy rea
 if (args is ["--clip-io"]) return;
 if (args is [] or ["--sparse-poses"]) Measure("Sparse animation playback and track handoff", SparsePoseCases.Run);
 if (args is ["--sparse-poses"]) return;
+if (args is ["--release"])
+{
+    Measure("Windows release verification, ZIP and content patch", ReleaseCases.Run);
+    return;
+}
 if (args is [] or ["--cook"]) Measure("Verified game content and publication", CookingCases.Run);
 if (args is ["--cook"]) return;
 if (args is [] or ["--rescan"]) Measure("Project path lookups and incremental scans", RescanCases.Run);

@@ -25,8 +25,8 @@ internal sealed partial class StudioSession
         Refresh();
     }
 
-    public Task<string> BuildWindowsAsync(string destination, bool readyToRun = false) =>
-        (_builder ?? throw new InvalidOperationException("Open a project first.")).PublishWindowsAsync(destination, default, readyToRun);
+    public Task<string> BuildWindowsAsync(string destination, bool readyToRun, CancellationToken token) =>
+        (_builder ?? throw new InvalidOperationException("Open a project first.")).PublishWindowsAsync(destination, token, readyToRun);
 
     public async Task RebuildAsync()
     {
