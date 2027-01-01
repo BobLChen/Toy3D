@@ -229,6 +229,10 @@ if (args is ["--bathroom", var reference])
     return;
 }
 
+if (args is [] or ["--cpu"] or ["--picking"])
+    Measure("Dense mesh picking and spatial index lifetime", PickingCases.Run);
+if (args is ["--picking"]) return;
+
 Measure("Render graph", Graph);
 Measure("Graph and feature settings", VisibilityCases.Graph);
 Measure("Queue, culling and picking", Queue);

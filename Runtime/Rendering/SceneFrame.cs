@@ -300,6 +300,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
             _uploads.AddRange(ShadowBatches);
             _uploads.AddRange(_transparentBatches);
         }
+        TrimPickIndices();
         StreamStatus = _stream.End();
         _models.Trim(_generation);
         _textures.Trim(_generation);
@@ -515,21 +516,16 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
 
         void Hit(List<Item> items)
         {
-            foreach (var item in items)
+            foreach (ref readonly var item in CollectionsMarshal.AsSpan(items))
             {
                 if (item.Particles != null || !ray.Intersect(item.Bounds, out float entry) || entry > closest) continue;
                 var key = _keys[item.Group];
                 var mesh = Skins.TryGetValue(key.Mesh, out var skin) ? skin.CpuMesh : key.Mesh;
-                var part = mesh.Parts[key.Part];
-                for (int i = part.FirstIndex; i < part.FirstIndex + part.IndexCount; i += 3)
-                {
-                    if (!ray.Intersect(Position(i), Position(i + 1), Position(i + 2), out var distance) || distance >= closest)
-                        continue;
-                    closest = distance;
-                    hit = item.Node;
-                    selected = item.Entity;
-                }
-                Vector3 Position(int i) => Vector3.Transform(mesh.Vertices[mesh.Indices[i]].Position, item.Data.Model);
+                float distance = PickMesh(mesh, key.Part, item.Data.Model, ray, closest);
+                if (distance >= closest) continue;
+                closest = distance;
+                hit = item.Node;
+                selected = item.Entity;
             }
         }
     }
@@ -550,6 +546,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         _uploads.Clear();
         _shadowBatches.Clear();
         TrimViews(0);
+        ClearPickIndices();
         _stream.Reset();
         StreamStatus = default;
         _models.Trim(-1);

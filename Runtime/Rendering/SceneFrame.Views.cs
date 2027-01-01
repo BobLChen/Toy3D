@@ -86,6 +86,7 @@ public sealed partial class SceneFrame
                 lens.Orthographic ? lens.Height : float.DegreesToRadians(lens.FieldOfViewDegrees), lens.Orthographic);
             var child = _views[i];
             child.GpuSkinning = GpuSkinning;
+            child.PickIndexBudget = PickIndexBudget;
             child.TransparentBackground = TransparentBackground;
             child.BeginBuild();
             child.BuildCamera(world, ratio, camera, lens);

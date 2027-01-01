@@ -69,6 +69,7 @@ public sealed partial class SceneFrame
         _instances.Add(parameters);
         _batches.Add(new(shader, texture, sampler, mesh, 0, 0, 1));
         Triangles = 2;
+        ClearPickIndices();
         _models.Trim(_generation);
         _textures.Trim(_generation);
         _shaders.Trim(_generation);

@@ -67,6 +67,7 @@ internal static class SplitCases
                 Check(graph.Height == (int)(h * (v.Y + v.W)) - (int)(h * v.Y));
                 Check(!graph.Composite && graph.Passes.Any(p => p.Name == "Forward"));
                 Check(frame.View(i).Camera.World == cameras[i].Node.World);
+                Check(frame.View(i).PickIndexBudget == frame.PickIndexBudget);
                 Check(frame.Pick(new(v.X + v.Z / 2, v.Y + v.W / 2)) == cards[i].Id);
                 for (int y = (int)(h * v.Y); y < (int)(h * (v.Y + v.W)); y++)
                 for (int x = (int)(w * v.X); x < (int)(w * (v.X + v.Z)); x++)
@@ -81,7 +82,10 @@ internal static class SplitCases
             if (name != null && directory != null) VisibilityCases.Save(directory, name, data, w, h);
         }
 
+        frame.PickIndexBudget = 512 * 1024;
         Draw(odd, 4, "four");
+        frame.PickIndexBudget = 0;
+        Check(frame.View(3).PickIndexBudget == 0);
         ulong four = gpu.Statistics.ImageBytes;
         Check(frame.Pick(new(-0.1f, 0)) == null && frame.Pick(Vector2.One) == null);
         Reject<ArgumentOutOfRangeException>(() => frame.Viewport(-1));

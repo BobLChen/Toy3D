@@ -24,6 +24,8 @@
 
 [RenderDoc 回放](Rendering/RenderDoc.ps1) 需要 Windows、已安装的 RenderDoc Vulkan 层和 Release 构建。执行 `./testcase/Rendering/RenderDoc.ps1 新目录` 验证分屏、相机和通道分组、绘制与计算命令、缩略图及一次回放。可加 `-Player 已打包的SignalRun程序路径`。Editor 用例在环境变量 `TOY3D_TEST_RENDERDOC` 指向新 .rdc 文件时运行 `dotnet run --project Editor -c Release -- --project (Resolve-Path Examples/Relay).Path --smoke-test --renderdoc`，核对未保存分屏、同名保护和继续播放。
 
+[网格拾取](Rendering/PickingCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --picking` 对照逐三角形结果，测量 131,072 个三角形在顺序和打乱索引时的耗时、分配量和索引占用。每个视角默认给 [SceneFrame](../Runtime/Rendering/SceneFrame.Picking.cs) 的拾取索引留出最多 32 MB，`PickIndexBytes` 只统计实际使用的数组容量。设置 `PickIndexBudget = 0` 可释放索引并使用直接检测。首次查询、少于 256 个三角形的子网格或预算不足时也会直接检测。重复拾取会按需细分包围盒，实例共用同一网格的子网格索引。更新顶点或拓扑时须提交新的 `MeshData`，下一帧不再提交的网格会释放对应索引。
+
 [Rendering](Rendering/Program.cs) 用 `dotnet run --project testcase/Rendering -c Debug` 检查渲染图、1,001 个对象的剔除和批处理、三角面拾取、Vulkan 浮点目标的像素、深度、纹理热更新、分配算法切换、变体预热与资源回收。[MeshStreamingCases](Rendering/MeshStreamingCases.cs) 用带外部材质的双子网格 glTF 验证按需预取、冻结、负坐标、快速折返、目录刷新、错误资源隔离和 24 份贴图的并发加载与回收。加 `-- --cpu` 只执行 CPU 检查。窗口缩放测试使用 `dotnet run -c Debug -- --demo --profile-frames 60 --exercise`。
 
 [UiCases](Rendering/UiCases.cs) 用 `dotnet run --project testcase/Rendering -c Debug -- --ui` 测试 UI 控件、光标和焦点、裁剪、缩放、世界空间投影与深度拾取。逐项点击 84 个开关和对应诊断按钮，核对场景、相机与 Vulkan 渲染状态，再修改并恢复灯塔场景的 95 个参数控件。[UiGpuCases](Rendering/UiGpuCases.cs) 覆盖 32 位索引、字体图集增量上传、图元像素、嵌套遮罩、透明合批顺序和四种分配算法切换。用 Release 构建测量静止面板 32 帧的 GPU 耗时和悬停上传量。末尾可追加一个新目录，保存 `ui-primitives.png`、`headland-ui.png` 和 `headland-world.png`。用 `dotnet run -c Release -- --showcase --profile-frames 60 --exercise` 检查 Player 在交换链重建后继续呈现。
