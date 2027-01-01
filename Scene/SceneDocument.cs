@@ -298,7 +298,7 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
     {
         if (_play == null) return;
         var world = _play;
-        world.CheckCanStop();
+        world.CheckAccess();
         Exception? error = null;
         try { _engine?.Dispose(); }
         catch (Exception failure) when (_engine?.State == EngineState.Stopped) { error = failure; }

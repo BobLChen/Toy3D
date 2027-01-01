@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Toy3D.Core;
+using Toy3D.Core.Entities;
 using Toy3D.Core.Reflection;
 using Toy3D.Scenes;
 using static Tests;
@@ -11,6 +12,7 @@ internal static class ScriptCases
     {
         SchemaIsolation();
         HostOwnership();
+        BusyWorld();
         Disposal();
         Mutations();
         StopFailure();
@@ -134,6 +136,53 @@ internal static class ScriptCases
         restart.Start();
         restart.Tick(0);
         Check(counter.Starts == 2 && counter.Updates == 3);
+    }
+
+    private readonly record struct CheckJob(Action Check) : IEntityJob
+    {
+        public void Execute(EntityChunk chunk) => Check();
+    }
+
+    private static void BusyWorld()
+    {
+        var schema = new SceneSchema();
+        schema.Types.Register<ScriptProbe>();
+        using var world = new SceneWorld(schema);
+        var node = world.Create("Busy");
+        world.Add<Collider>(node);
+        var script = world.Add<ScriptProbe>(node);
+        var store = world.Entities;
+        var entity = store.Create();
+        using var engine = new EngineHost();
+        engine.Add(new SceneSimulation(world));
+        engine.Start();
+        var ran = false;
+        engine.Post(() => ran = true);
+        int attempts = 0;
+        void CheckBusy()
+        {
+            attempts++;
+            Reject<InvalidOperationException>(() => engine.Tick(0));
+            Reject<InvalidOperationException>(engine.Dispose);
+            Check(engine.State == EngineState.Running && !engine.Stopping.IsCancellationRequested);
+            Check(!ran && engine.Time.Frame == 0);
+            Check(world.Physics.Loaded);
+        }
+        store.Run(store.Query, new CheckJob(CheckBusy));
+        script.Destroying = CheckBusy;
+        world.Remove(script);
+        Check(attempts == 2 && store.Alive(entity));
+        engine.Tick(0);
+        Check(ran && engine.Time.Frame == 1);
+        engine.Dispose();
+        Check(engine.State == EngineState.Stopped && !world.Physics.Loaded && world.EntityCount == 0);
+
+        using var other = new EngineHost();
+        other.Add(new SceneSimulation(world));
+        var next = world.Entities;
+        var id = next.Create();
+        next.Run(next.Query, new CheckJob(() => Reject<InvalidOperationException>(other.Start)));
+        Check(other.State == EngineState.Stopped && !world.Physics.Loaded && next.Alive(id));
     }
 
     private static void Disposal()

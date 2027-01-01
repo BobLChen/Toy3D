@@ -19,6 +19,13 @@ public interface IEngineModule
     void Stop() { }
 }
 
+// Engine-owned modules can reject entry while their scene is in a lifecycle
+// callback or a structural job. Failure unwinding still calls Stop unconditionally.
+internal interface IEngineAccess
+{
+    void CheckAccess();
+}
+
 /// <summary>One owner thread per host. Only Post and the cancellation token cross thread boundaries.</summary>
 public sealed class EngineHost : IDisposable
 {
@@ -167,6 +174,7 @@ public sealed class EngineHost : IDisposable
         CheckOwner();
         if (State != EngineState.Running || _ticking) throw new InvalidOperationException("Expected a running, idle engine.");
         if (single && !Paused) throw new InvalidOperationException("Pause before single-stepping.");
+        CheckModuleAccess();
         // Snapshot the clock. Changes made by callbacks apply on the following tick.
         bool frozen = !single && (Paused || TimeScale == 0);
         double delta = single ? Time.FixedDeltaSeconds : frozen ? 0 : seconds * TimeScale;
@@ -215,7 +223,14 @@ public sealed class EngineHost : IDisposable
         if (State == EngineState.Stopped) return;
         if (_ticking || State is EngineState.Starting or EngineState.Stopping)
             throw new InvalidOperationException("Cannot stop inside an engine callback.");
+        CheckModuleAccess();
         Shutdown(null);
+    }
+
+    private void CheckModuleAccess()
+    {
+        for (int i = 0; i < _started; i++)
+            if (_order[i] is IEngineAccess module) module.CheckAccess();
     }
 
     private void Shutdown(Exception? failure)

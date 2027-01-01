@@ -4,7 +4,7 @@ namespace Toy3D.Scenes;
 
 /// <summary>Changes made by scripts are picked up at the next update boundary.</summary>
 public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager? assets = null,
-    Multiplayer? network = null) : IEngineModule
+    Multiplayer? network = null) : IEngineModule, IEngineAccess
 {
     private readonly List<ScriptComponent> _active = [];
     private readonly ScriptSchedule _schedule = new();
@@ -17,6 +17,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
     private bool _startedPhysics;
 
     void IEngineModule.ValidateStart(EngineHost engine) => world.RequireIdle();
+    void IEngineAccess.CheckAccess() => world.CheckAccess();
 
     public void Start(EngineHost engine)
     {

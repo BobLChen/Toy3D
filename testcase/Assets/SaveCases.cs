@@ -17,6 +17,7 @@ internal static class SaveCases
         [EngineProperty] public bool Fail { get; set; }
         [EngineProperty] public bool RejectDisposal { get; set; }
         public int Presses, FixedPresses;
+        public Action? Destroying;
         public override void Start()
         {
             if (!Fail) return;
@@ -42,6 +43,7 @@ internal static class SaveCases
 
         protected override void OnDestroyed()
         {
+            Destroying?.Invoke();
             if (RejectDisposal) throw new InvalidOperationException("Failed disposal");
         }
     }
@@ -50,6 +52,16 @@ internal static class SaveCases
     {
         var live = game.World;
         live.Schema.Types.Register<TransitionFault>();
+        var observer = live.Add<TransitionFault>(live.Create("In callback"));
+        bool attempted = false;
+        observer.Destroying = () =>
+        {
+            attempted = true;
+            Reject<InvalidOperationException>(() => host.Tick(0));
+            Reject<InvalidOperationException>(host.Dispose);
+        };
+        live.Delete(observer.Node);
+        Check(attempted && host.State == EngineState.Running && live.Session == game);
         var probe = live.Add<TransitionFault>(live.Create("Fault test"));
         probe.Fail = probe.RejectDisposal = true;
         game.Save(2);

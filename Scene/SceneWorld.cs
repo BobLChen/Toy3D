@@ -632,7 +632,7 @@ public sealed partial class SceneWorld : IDisposable
     internal void RequireIdle()
     {
         ThrowIfDisposed();
-        Physics.RequireIdle();
+        CheckCanDispose();
     }
 
     // Check before a document swaps worlds. An active owner must keep its live handles.
@@ -640,13 +640,13 @@ public sealed partial class SceneWorld : IDisposable
     {
         if (_disposed) return;
         Physics.RequireIdle();
-        CheckCanStop();
+        CheckAccess();
     }
 
-    internal void CheckCanStop()
+    internal void CheckAccess()
     {
         _store.CheckWritable();
-        _entities?.CheckCanDispose();
+        _entities?.CheckAccess();
     }
 
     /// <summary>Stop the owning engine first. A stopped scene can be played again until disposed.</summary>

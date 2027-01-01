@@ -21,7 +21,7 @@ public sealed record DesktopSettings(int Width = 1600, int Height = 900, int Fra
 }
 
 /// <summary>One local game across scene changes. The caller owns the initial world and asset manager.</summary>
-public sealed class GameSession : IEngineModule
+public sealed class GameSession : IEngineModule, IEngineAccess
 {
     private readonly SceneWorld _initial;
     private readonly AssetManager _assets;
@@ -79,6 +79,7 @@ public sealed class GameSession : IEngineModule
     }
 
     void IEngineModule.ValidateStart(EngineHost engine) => RequireIdle();
+    void IEngineAccess.CheckAccess() => World.CheckAccess();
 
     private void RequireIdle()
     {
