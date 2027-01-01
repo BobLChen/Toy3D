@@ -45,6 +45,7 @@ internal static class HierarchyCases
         Stress();
         Bulk();
         NestedSelection();
+        ReferenceCases.Run();
         FailingDestroy();
         ValidateComponents();
     }

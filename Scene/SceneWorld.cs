@@ -104,7 +104,6 @@ public sealed partial class SceneWorld : IDisposable
     internal long ScriptRevision, ActivationRevision;
     private readonly ObjectStore _store;
     private readonly HashSet<Material> _prefabMaterials = [];
-    private readonly Dictionary<Type, EnginePropertyInfo[]> _nodeReferences = [];
     private readonly List<GameObject> _nodes = [];
     private long _nextOrder;
     private bool _disposed;
@@ -203,6 +202,7 @@ public sealed partial class SceneWorld : IDisposable
     private void Bind(GameObject node, Component part)
     {
         node.Bind(part);
+        IndexReferences(part);
         if (_indices.TryGetValue(part.GetType(), out var index)) index.Add(part);
         if (part is ScriptComponent) ScriptRevision++;
         if (part is Collider collider) Physics.Register(collider);
@@ -215,6 +215,7 @@ public sealed partial class SceneWorld : IDisposable
         if (component is Collider collider) Physics.Unregister(collider);
         if (component is ScriptComponent) ScriptRevision++;
         if (_indices.TryGetValue(component.GetType(), out var index)) index.Remove(component);
+        _referenceOwners.Remove(component);
         _store.Destroy(component);
     }
 
@@ -223,6 +224,7 @@ public sealed partial class SceneWorld : IDisposable
         _store.CheckWritable();
         Require(component);
         if (component is Transform) throw new InvalidOperationException("Every GameObject needs a transform.");
+        ClearReferences(component, null, null);
         if (component is Camera camera) ForgetCameras([camera]);
         if (component is Timeline)
             foreach (var track in Components<TimelineTrack>())
@@ -280,35 +282,13 @@ public sealed partial class SceneWorld : IDisposable
 
     private void DeleteSubtrees(List<GameObject> removed, HashSet<GameObject>? membership)
     {
-        bool Contains(GameObject node) => membership?.Contains(node) ?? IsDescendant(node, removed[0]);
+        ClearReferences(null, removed[0], membership);
 
         HashSet<Camera>? cameras = null;
         foreach (var node in removed)
             if (node.Get<Camera>() is { } camera) (cameras ??= []).Add(camera);
         if (cameras != null) ForgetCameras(cameras);
 
-        foreach (var owner in _nodes)
-        {
-            for (int i = 0; i < owner.Components.Count; i++)
-            {
-                var script = owner.Components[i];
-                if (script is not (ScriptComponent or TimelineTrack)) continue;
-                var type = script.GetType();
-                if (!_nodeReferences.TryGetValue(type, out var fields))
-                {
-                    fields = Schema.Types.Get(type).Properties.Where(static field =>
-                        field.ValueType == typeof(GameObject) && field.AllowsNull && !field.ReadOnly).ToArray();
-                    _nodeReferences.Add(type, fields);
-                }
-                foreach (var field in fields)
-                    if (field.GetValue(script) is GameObject linked && Contains(linked)) field.SetValue(script, null);
-            }
-            if (owner.Get<Joint>() is { Connected: { } target } joint && Contains(target))
-            {
-                joint.Connected = null;
-                joint.Enabled = false;
-            }
-        }
         List<Exception>? failures = null;
         for (int i = removed.Count - 1; i >= 0; i--)
         {
@@ -659,7 +639,9 @@ public sealed partial class SceneWorld : IDisposable
             Settings.MainCamera = null;
             CameraDirector = null;
             _indices.Clear();
-            _nodeReferences.Clear();
+            _referenceFields.Clear();
+            _referenceOwners.Clear();
+            _referenceOwners.TrimExcess();
             _prefabMaterials.Clear();
             _prefabMaterials.TrimExcess();
             _nodes.Clear();

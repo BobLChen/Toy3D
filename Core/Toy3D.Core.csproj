@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Toy3D.UI" />
+    <InternalsVisibleTo Include="Toy3D.SceneGraph" />
   </ItemGroup>
 
 </Project>

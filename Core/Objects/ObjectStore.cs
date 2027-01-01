@@ -71,11 +71,24 @@ public sealed class ObjectStore : IDisposable
         node.Value.Detach();
     }
 
+    // Property accessors can run arbitrary script code during a compound edit.
+    internal MembershipGuard GuardMembership()
+    {
+        CheckWritable();
+        _busy = true;
+        return new(this);
+    }
+
+    internal readonly ref struct MembershipGuard(ObjectStore store)
+    {
+        public void Dispose() => store._busy = false;
+    }
+
     /// <summary>Check before a compound edit that also changes state outside this store.</summary>
     public void CheckWritable()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_busy) throw new InvalidOperationException("Cannot modify a store during lifecycle callbacks.");
+        if (_busy) throw new InvalidOperationException("Cannot modify a store during callbacks or reference cleanup.");
     }
 
     public void Dispose()
