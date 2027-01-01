@@ -37,27 +37,34 @@ internal sealed class MeshPipelines : IDisposable
         var key = new Key(format, shader.Vertex.CodeHash, shader.Fragment.CodeHash, fullscreen);
         if (!_entries.TryGetValue(key, out var entry))
         {
-            var attributes = fullscreen ? ValidateFullscreen(shader) : Validate(shader);
-            entry = new(Task.Run(async () =>
-            {
-                await _workers.WaitAsync().ConfigureAwait(false);
-                try
-                {
-                    var layout = new VulkanShaderLayout(_context.Api, _context.PhysicalDevice, _context.Device, shader);
-                    try
-                    {
-                        var pipeline = VulkanPipeline.Create(_context, variant, format, layout.Pipeline,
-                            attributes, fullscreen ? [] : Bindings, fullscreen ? Format.Undefined : DepthFormat, _cache);
-                        return new Program(pipeline, layout);
-                    }
-                    catch { layout.Dispose(); throw; }
-                }
-                finally { _workers.Release(); }
-            }));
+            entry = new(Build(variant, format, fullscreen));
             _entries.Add(key, entry);
         }
         entry.LastUse = submission;
         return entry.Build;
+    }
+
+    // Keep the worker closure off the per-draw cache hit path.
+    private Task<Program> Build(ShaderVariant variant, Format format, bool fullscreen)
+    {
+        var shader = variant.Interface;
+        var attributes = fullscreen ? ValidateFullscreen(shader) : Validate(shader);
+        return Task.Run(async () =>
+        {
+            await _workers.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                var layout = new VulkanShaderLayout(_context.Api, _context.PhysicalDevice, _context.Device, shader);
+                try
+                {
+                    var pipeline = VulkanPipeline.Create(_context, variant, format, layout.Pipeline,
+                        attributes, fullscreen ? [] : Bindings, fullscreen ? Format.Undefined : DepthFormat, _cache);
+                    return new Program(pipeline, layout);
+                }
+                catch { layout.Dispose(); throw; }
+            }
+            finally { _workers.Release(); }
+        });
     }
 
     public void Collect(ulong completed)

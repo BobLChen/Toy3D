@@ -10,6 +10,12 @@ using Toy3D.Scenes;
 using VulkanMemory;
 using static Tests;
 
+if (args is ["--pipelines"])
+{
+    Measure("Vulkan 1.4 readback", Gpu);
+    return;
+}
+
 if (args is ["--controls"])
 {
     Measure("Local overrides, defaults, map upgrades and invalid profiles", ControlProfileCases.Run);
@@ -426,6 +432,7 @@ static void Gpu()
     using var target = new FloatRenderTarget(device, 128, 128);
     frame.Build(world, 1);
     device.PrewarmAsync(frame, Format.R32G32B32A32Sfloat).GetAwaiter().GetResult();
+    BatchCases.Pipelines(device, frame);
     var pixels = target.DrawScene(frame);
     Check(Vector4.Distance(pixels[64 * 128 + 64], new(1, 0, 0, 1)) < 0.001f);
     Check(Vector4.Distance(pixels[0], world.Settings.Background) < 0.001f);
@@ -438,7 +445,7 @@ static void Gpu()
     Check(Center().X > 0.99f);
     material.Keywords = ["BGR", "UNLIT"];
     Check(Center().Z > 0.99f);
-    material.Keywords = ["GRAYSCALE", "UNLIT"];
+    material.Keywords[0] = "GRAYSCALE";
     Check(Math.Abs(Center().X - 0.2126f) < 0.001f);
     Fill(SKColors.Lime);
     builder.Build();

@@ -1,15 +1,18 @@
 using System.Diagnostics;
 using System.Numerics;
+using Toy3D;
 using Toy3D.Assets;
 using Toy3D.Core.Geometry;
 using Toy3D.Rendering;
 using Toy3D.Scenes;
+using Toy3D.Vulkan;
 using static Tests;
 
 internal static class BatchCases
 {
     internal static void Run()
     {
+        MaterialKeywords();
         using var assets = new AssetManager();
         using var frame = new SceneFrame(assets);
         using var world = new SceneWorld();
@@ -43,6 +46,82 @@ internal static class BatchCases
         }
         frame.BuildProcedural(world, camera, []);
         Check(frame.OpaqueCount == 0 && frame.ShadowBatches.Count == 0 && frame.UploadInstances.Length == 0);
+    }
+
+    internal static void Pipelines(SceneRenderer device, SceneFrame frame)
+    {
+        const Silk.NET.Vulkan.Format format = Silk.NET.Vulkan.Format.R32G32B32A32Sfloat;
+        using var cache = new MeshPipelines(device.Context);
+        var shader = frame.Batches[0].Shader;
+        var task = cache.Request(shader, format, 1);
+        task.GetAwaiter().GetResult();
+        Check(cache.Count == 1 && task == cache.Request(shader, format, 2));
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        int hits = 0;
+        for (int i = 0; i < 32768; i++) if (cache.Request(shader, format, 7) == task) hits++;
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Mesh pipelines] {hits} hits, {ms:F2} ms, {bytes} B");
+        Check(hits == 32768 && bytes == 0);
+
+        before = GC.GetAllocatedBytesForCurrentThread();
+        start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < 32768; i++) device.PrewarmAsync(frame, format).GetAwaiter().GetResult();
+        ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Mesh pipelines] 32768 warm frames, {ms:F2} ms, {bytes} B");
+        Check(bytes == 0);
+
+        cache.Collect(126);
+        Check(cache.Count == 1);
+        cache.Collect(127);
+        Check(cache.Count == 0);
+    }
+
+    private static void MaterialKeywords()
+    {
+        const int count = 4096, repeats = 32;
+        using var assets = new AssetManager();
+        using var frame = new SceneFrame(assets);
+        using var world = new SceneWorld();
+        var camera = new CameraView(Matrix4x4.Identity, 1, 0.01f, 300, 1);
+        var a = world.CreateMaterial("A");
+        var b = world.CreateMaterial("B");
+        a.Keywords = ["UNLIT", "BGR"];
+        b.Keywords = ["BGR", "UNLIT"];
+        for (int i = 0; i < count; i++)
+            world.CreateMesh(Primitive.Cube, i % 2 == 0 ? a : b).Transform.Position = new(0, 0, -10);
+        void Build() => frame.Build(world, 1, camera);
+        for (int i = 0; i < 4; i++) Build();
+        Check(frame.Batches is [{ Count: count }] && a.Keywords[0] == "UNLIT");
+        var first = frame.Batches[0].Shader;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < repeats; i++) Build();
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds / repeats;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Material keys] {count} draws, {ms:F3} ms/frame, {bytes} B over {repeats} frames");
+        Check(bytes == 0 && frame.Batches.Count == 1 && frame.Batches[0].Shader == first);
+
+        b.Keywords[0] = "GRAYSCALE";
+        Build();
+        Check(frame.Batches.Count == 2 && frame.Batches.All(batch => batch.Count == count / 2));
+        var gray = frame.Batches.Single(batch => batch.Shader != first).Shader;
+        Check(gray.Interface.Definition.EnabledKeywords.Contains("GRAYSCALE"));
+        a.Keywords[1] = "GRAYSCALE";
+        Build();
+        Check(frame.Batches.Count == 1 && frame.Batches[0].Shader == gray);
+        a.Keywords[1] = "UNLIT";
+        Reject<InvalidDataException>(Build);
+        a.Keywords = ["UNLIT BGR"];
+        Reject<InvalidDataException>(Build);
+        a.Keywords = ["", "UNLIT"];
+        Reject<InvalidDataException>(Build);
+        a.Keywords = [];
+        b.Keywords = ["UNLIT"];
+        Build();
+        Check(frame.Batches.Count == 2);
     }
 
     private static void Verify(SceneFrame frame, ProceduralSurface[] surfaces)

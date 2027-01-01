@@ -413,12 +413,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         }
     }
 
-    private static string KeywordNames(Material? material) => material?.Keywords switch
-    {
-        null or [] => "",
-        [var name] => name,
-        var keywords => string.Join(' ', keywords.Order(StringComparer.Ordinal)),
-    };
+    private static string KeywordNames(Material? material) => material?.KeywordKey() ?? "";
 
     // The far cascade extends 800 m along the light and 380 m on either side, centred up to 236 m ahead.
     private bool InShadowRange(Bounds bounds) =>

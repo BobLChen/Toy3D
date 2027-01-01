@@ -157,9 +157,16 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
     public Task PrewarmAsync(SceneFrame frame, Format format)
     {
         CheckReady();
-        var jobs = frame.Batches.Where(b => !frame.SurfacePrograms.ContainsKey(b.Shader))
-            .Select(b => _pipelines.Request(b.Shader, format, _serial)).Distinct().ToArray();
-        return Task.WhenAll(jobs);
+        HashSet<Task>? jobs = null;
+        var batches = frame.Batches;
+        for (int i = 0; i < batches.Count; i++)
+        {
+            var shader = batches[i].Shader;
+            if (frame.SurfacePrograms.ContainsKey(shader)) continue;
+            var build = _pipelines.Request(shader, format, _serial);
+            if (!build.IsCompletedSuccessfully) (jobs ??= []).Add(build);
+        }
+        return jobs == null ? Task.CompletedTask : Task.WhenAll(jobs);
     }
 
     /// <summary>Render the next submission through an enabled RenderDoc layer, including all child views.</summary>

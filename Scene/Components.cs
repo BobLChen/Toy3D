@@ -256,7 +256,16 @@ public sealed class Material : EngineObject
     [EngineProperty] public Vector4 Tint { get; set; } = Vector4.One;
     [EngineProperty(Minimum = 0, Maximum = 8, Step = 0.05)] public float Exposure { get; set; } = 1;
     [EngineProperty] public Vector2 Tiling { get; set; } = Vector2.One;
-    [EngineProperty] public string[] Keywords { get; set; } = [];
+    [EngineProperty]
+    public string[] Keywords
+    {
+        get;
+        set
+        {
+            field = value;
+            _selection = null;
+        }
+    } = [];
     [EngineProperty] public SurfaceModel Surface { get; set; }
     [EngineProperty] public bool Transparent { get; set; }
     [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.01)] public float Dissolve { get; set; }
@@ -267,6 +276,25 @@ public sealed class Material : EngineObject
     [EngineProperty] public Guid HeightMap { get; set; }
     [EngineProperty(Step = 0.0001)] public float BumpScale { get; set; }
     [EngineProperty] public Guid OpacityMap { get; set; }
+
+    private sealed record KeywordSelection(string[] Source, string Key);
+    private KeywordSelection? _selection;
+
+    // The authoring array is mutable. Compare against an independent snapshot
+    // before reusing its canonical variant key, including for in-place edits.
+    internal string KeywordKey()
+    {
+        var names = Keywords;
+        if (names == null || names.Length == 0) return "";
+        if (_selection is { } cached && names.AsSpan().SequenceEqual(cached.Source)) return cached.Key;
+        foreach (string name in names)
+            if (string.IsNullOrEmpty(name) || name.Contains(' '))
+                throw new InvalidDataException("Expected one shader keyword per material entry.");
+        if (names.Length == 1) return names[0];
+        string key = string.Join(' ', names.Order(StringComparer.Ordinal));
+        _selection = new([.. names], key);
+        return key;
+    }
 }
 
 [EngineType("MeshRenderer")]
