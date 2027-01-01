@@ -2,6 +2,9 @@
 
 // ParticleStream packs eight header vectors, two vectors per instruction and eight per step.
 layout(local_size_x = 64) in;
+layout(push_constant) uniform Command { uint phase, totals; } cmd;
+shared uint live[2];
+shared uint prefix;
 struct Particle
 {
     vec4 posAge;
@@ -145,32 +148,82 @@ void storeModel(uint at, float size, float c, float s, vec3 position)
     store4(at + 12, vec4(position, 1));
 }
 
+// The instance range is followed by two visibility words per workgroup.
+// Each scatter counts preceding bits, independent of workgroup scheduling.
 void main()
 {
-    uint i = gl_GlobalInvocationID.x;
-    if (i >= raw[0].y) return;
-    if (i == 0)
-    {
-        words[0] = raw[1].w;
-        // words[1] is reset to zero by vkCmdFillBuffer before this dispatch.
-        words[2] = raw[1].z;
-        words[3] = 0;
-        words[4] = 0;
-    }
-
+    uint i = gl_GlobalInvocationID.x, lane = gl_LocalInvocationID.x;
+    uint group = gl_WorkGroupID.x, groups = gl_NumWorkGroups.x;
+    uint masks = 8u + 44u * raw[0].y;
+    uint bit = 1u << (lane & 31u);
     Particle p;
-    if (i < raw[0].z) p = particles[i];
-    else p = Particle(vec4(0), vec4(0), vec4(0), vec4(0), vec4(0), vec4(0));
-    uint at = 8 + 2 * (raw[1].x + raw[1].y);
-    for (uint step = 0; step < raw[0].w; ++step, at += 8) simulate(p, i, at);
-    if (raw[0].w != 0) particles[i] = p;
-    if (p.velLife.w <= 0) return;
+    if (cmd.phase == 0)
+    {
+        if (lane < 2) live[lane] = 0;
+        if (lane == 0) prefix = group * 64;
+        barrier();
+        if (i < raw[0].y)
+        {
+            if (i < raw[0].z) p = particles[i];
+            else p = Particle(vec4(0), vec4(0), vec4(0), vec4(0), vec4(0), vec4(0));
+            uint at = 8 + 2 * (raw[1].x + raw[1].y);
+            for (uint step = 0; step < raw[0].w; ++step, at += 8) simulate(p, i, at);
+            if (raw[0].w != 0) particles[i] = p;
+            if (p.velLife.w > 0 && mix(data(4).x, data(4).y, p.posAge.w / p.velLife.w) * p.extra.x >= 1e-5)
+                atomicOr(live[lane / 32], bit);
+        }
+        barrier();
+        uint count = bitCount(live[0]) + bitCount(live[1]);
+        if (i == 0)
+        {
+            words[0] = raw[1].w;
+            words[1] = groups == 1 ? count : raw[0].y;
+            words[2] = raw[1].z;
+            words[3] = 0;
+            words[4] = 0;
+            if (groups == 1) words[5] = 0;
+            words[6] = 1;
+            words[7] = 1;
+        }
+        if (groups > 1)
+        {
+            if (lane < 2) words[masks + group * 2 + lane] = live[lane];
+            if (lane == 0 && group / 32 < (groups - 1) / 32)
+                atomicAdd(words[cmd.totals + group / 32], count);
+            // Dense groups can write directly. Only holes require a scatter.
+            if (count < min(64u, raw[0].y - group * 64))
+            {
+                if (lane == 0) atomicExchange(words[5], groups);
+                return;
+            }
+        }
+    }
+    else
+    {
+        if (lane < 2) live[lane] = words[masks + group * 2 + lane];
+        if (lane == 0) prefix = 0;
+        // Count whole 2048-slot blocks and only the preceding masks in this block.
+        uint block = group / 32;
+        uint count = lane < block ? words[cmd.totals + lane] : 0;
+        uint j = block * 64 + lane;
+        if (j < group * 2) count += bitCount(words[masks + j]);
+        barrier();
+        if (count > 0) atomicAdd(prefix, count);
+        barrier();
+        uint visible = bitCount(live[0]) + bitCount(live[1]);
+        if (group == groups - 1 && lane == 0) words[1] = prefix + visible;
+        if (prefix == group * 64 && visible == min(64u, raw[0].y - prefix)) return;
+    }
+    uint mask = live[lane / 32];
+    if ((mask & bit) == 0) return;
+    if (cmd.phase != 0) p = particles[i];
+    uint index = prefix + bitCount(mask & (bit - 1));
+    if (lane >= 32) index += bitCount(live[0]);
     float phase = p.posAge.w / p.velLife.w;
     float size = mix(data(4).x, data(4).y, phase) * p.extra.x;
-    if (size < 1e-5) return;
 
     // InstanceData uses packed System.Numerics fields, including a three-word emission at offset 24.
-    uint base = 8 + 44 * atomicAdd(words[1], 1);
+    uint base = 8 + 44 * index;
     float c = cos(p.prevAngle.w) * size, s = sin(p.prevAngle.w) * size;
     storeModel(base, size, c, s, p.posAge.xyz);
     store4(base + 16, mix(data(2), data(3), phase) * p.tint * data(5));

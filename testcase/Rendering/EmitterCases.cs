@@ -86,7 +86,7 @@ internal static class EmitterCases
         }
         var halo = Draw("gpu-halo");
         Check(halo.Count(p => p.Y > 1 && p.Z > 1 && p.X < 0.6f) > 1000 && halo.Count(p => p.X > 1 && p.Y < 0.75f && p.Z > 1) > 500);
-        Check(device.LastParticles is { Steps: 45, Slots: 4096, Dispatches: 1, DeviceBytes: 1114144 });
+        Check(device.LastParticles is { Steps: 45, Slots: 4096, Dispatches: 2, DeviceBytes: 4096 * 272 + 32 + 64 * 8 + 4 });
         target.DrawScene(frame, capture: cmd => counts.Copy(cmd, device.ParticleOutput(0)));
         var args = counts.Read<uint>();
         Check(device.LastParticles.Steps == 0 && args is [36, > 3200 and <= 4096, 0, 0, 0]);
@@ -128,13 +128,14 @@ internal static class EmitterCases
         Capture();
         var prefix = state.Read<byte>();
         Console.WriteLine($"[Particle growth] {n} of {emitter.Capacity} slots, {device.LastParticles.DeviceBytes} B");
-        Check(device.LastParticles is { Slots: n, DeviceBytes: 256 * 272 + 32 });
+        Check(device.LastParticles is { Slots: n, DeviceBytes: 256 * 272 + 32 + 4 * 8 });
         foreach (int requested in new[] { 256, 257, 941, 4097 })
         {
             emitter.Emit(requested - device.LastParticles.Slots);
             Capture();
-            Check(device.LastParticles is { Dispatches: 1, Steps: 1 } && device.LastParticles.Slots == requested);
-            Check(device.LastParticles.DeviceBytes == BitOperations.RoundUpToPowerOf2((uint)requested) * 272UL + 32);
+            Check(device.LastParticles is { Dispatches: 2, Steps: 1 } && device.LastParticles.Slots == requested);
+            ulong reserve = BitOperations.RoundUpToPowerOf2((uint)requested);
+            Check(device.LastParticles.DeviceBytes == reserve * 272 + 32 + reserve / 8 + 4 * ((reserve - 1) / 2048));
             Check(prefix.AsSpan().SequenceEqual(state.Read<byte>()));
             Check(BitConverter.ToUInt32(instances.Read<byte>(), 4) == requested);
         }
@@ -142,7 +143,7 @@ internal static class EmitterCases
         Check(device.LastParticles.Steps == 0 && prefix.AsSpan().SequenceEqual(state.Read<byte>()));
         for (int i = 0; i < 65; i++) emitter.Emit(128);
         Capture();
-        Check(device.LastParticles is { Steps: 64, DeviceBytes: 16384 * 272 + 32 });
+        Check(device.LastParticles is { Steps: 64, DeviceBytes: 16384 * 272 + 32 + 256 * 8 + 7 * 4 });
         Check(BitConverter.ToUInt32(instances.Read<byte>(), 4) == 64 * 128);
         Check(state.Read<byte>().AsSpan().IndexOfAnyExcept((byte)0) < 0);
 
@@ -203,19 +204,11 @@ internal static class EmitterCases
                 worst = Math.Max(worst, Vector4.Distance(updated[at + 2], new(p.Previous, p.Angle)));
                 worst = Math.Max(worst, Vector4.Distance(updated[at + 4], tick.Tint));
                 worst = Math.Max(worst, MathF.Abs(updated[at + 5].X - tick.Size));
-                bool found = false;
-                foreach (ref readonly var m in models)
-                {
-                    if (Vector3.Distance(m.Model.Translation, p.Position) > 1e-5f ||
-                        Vector3.Distance(m.Previous.Translation, p.Previous) > 1e-5f) continue;
-                    if (MathF.Abs(m.Model.M22 - float.Lerp(emitter.StartSize, emitter.EndSize, dt / p.Lifetime) * tick.Size) > 1e-5f)
-                        continue;
-                    Check(Vector4.Distance(m.Tint, emitter.StartColor * tick.Tint * material.Tint) < 1e-5f &&
-                        m.Tiling == material.Tiling && m.Emission == material.Emission);
-                    found = true;
-                    break;
-                }
-                Check(found);
+                ref readonly var m = ref models[i];
+                Check(m.Model.Translation == updated[at].AsVector3() && m.Previous.Translation == updated[at + 2].AsVector3());
+                Check(MathF.Abs(m.Model.M22 - float.Lerp(emitter.StartSize, emitter.EndSize, dt / p.Lifetime) * tick.Size) < 1e-5f);
+                Check(Vector4.Distance(m.Tint, emitter.StartColor * tick.Tint * material.Tint) < 1e-5f &&
+                    m.Tiling == material.Tiling && m.Emission == material.Emission);
             }
             Check(worst < 1e-5f);
             foreach (var mode in new[] { BufferAlgorithms.FirstFit, BufferAlgorithms.Linear, BufferAlgorithms.Buddy, BufferAlgorithms.Tlsf })
@@ -223,6 +216,7 @@ internal static class EmitterCases
                 device.SwitchStrategy(mode);
                 Capture();
                 Check(updated.SequenceEqual(state.Read<Vector4>()) && device.LastParticles.Steps == 2);
+                Check(packed.AsSpan().SequenceEqual(instances.Read<byte>()));
             }
         }
         Console.WriteLine($"[GPU particles] 24 operations, 4 allocators, max CPU/GPU deviation {worst:G5}");
@@ -258,9 +252,58 @@ internal static class EmitterCases
         }
         var stats = device.LastParticles;
         Check(counts.Read<uint>()[1] == 65536 && stats.Slots == 65536 && stats.UploadedBytes < 1024 &&
-            stats.DeviceBytes == 65536UL * 272 + 32 && stats.Steps == 1 && emitter.Live.IsEmpty);
+            stats.DeviceBytes == 65536UL * 272 + 32 + 1024 * 8 + 31 * 4 && stats.Steps == 1 && emitter.Live.IsEmpty);
         Console.WriteLine($"[GPU particles] Vortex · {stats.Slots} slots, {stats.DeviceBytes} B device, {stats.UploadedBytes} B/step, " +
             $"{time / Math.Max(1, samples):F4} ms GPU ({samples} samples)");
+
+        // Compare compacted instances in slot order to the actual simulation buffer.
+        // Cover both mask words, partial groups, block boundaries, and empty draws.
+        var sizes = (emitter.StartSize, emitter.EndSize);
+        int verified = 0;
+        foreach (int slots in new[] { 1, 31, 32, 33, 63, 64, 65, 127, 128, 149, 2048, 2049, 4097, 65535 })
+        {
+            Restart([], slots);
+            emitter.Update(new FrameTime(0, emitter.Lifetime * .9, 0, 0, 0));
+            if (slots == 4097) emitter.Emit(2049);
+            using var source = new RenderReadback(device, (ulong)slots * 96);
+            using var outputRows = new RenderReadback(device, 32 + (ulong)slots * 176);
+            frame.Build(scene, 1.5f);
+            small.DrawScene(frame, capture: cmd =>
+            {
+                source.Copy(cmd, device.ParticleState(0));
+                outputRows.Copy(cmd, device.ParticleOutput(0));
+            });
+            var simulated = source.Read<Vector4>();
+            var packed = outputRows.Read<byte>();
+            var draws = MemoryMarshal.Cast<byte, InstanceData>(packed.AsSpan(32));
+            int liveCount = 0;
+            for (int i = 0; i < slots; i++)
+            {
+                if (simulated[6 * i + 1].W <= 0) continue;
+                ref readonly var model = ref draws[liveCount++];
+                Check(model.Model.Translation == simulated[6 * i].AsVector3());
+                Check(model.Previous.Translation == simulated[6 * i + 2].AsVector3());
+            }
+            Check(BitConverter.ToUInt32(packed, 4) == liveCount);
+            Check(device.LastParticles.Dispatches == (slots <= 64 ? 1 : 2));
+            uint groups = (uint)((slots + 63) / 64);
+            Check(BitConverter.ToUInt32(packed, 20) == (slots <= 64 || liveCount == slots ? 0 : groups));
+            verified += liveCount;
+            if (slots is 64 or 65 or 4097)
+            {
+                emitter.StartSize = emitter.EndSize = 0;
+                frame.Build(scene, 1.5f);
+                small.DrawScene(frame, capture: cmd => counts.Copy(cmd, device.ParticleOutput(0)));
+                Check(device.LastParticles.Steps == 0 && counts.Read<uint>()[1] == 0);
+                (emitter.StartSize, emitter.EndSize) = sizes;
+                frame.Build(scene, 1.5f);
+                small.DrawScene(frame, capture: cmd => outputRows.Copy(cmd, device.ParticleOutput(0)));
+                int bytes = 32 + liveCount * 176;
+                Check(packed.AsSpan(0, bytes).SequenceEqual(outputRows.Read<byte>().AsSpan(0, bytes)));
+            }
+        }
+        Check(verified > 30000);
+        Console.WriteLine($"[Particle order] {verified} surviving slots in source order");
 
         // Two materials on one mesh must consume each step once. Check both indirect command ranges.
         Restart(ParticleGraph.Halo(), 1301, 1024);
@@ -278,7 +321,7 @@ internal static class EmitterCases
             counts.Copy(cmd, device.ParticleOutput(0));
             second.Copy(cmd, device.ParticleOutput(1));
         }).ToArray();
-        Check(device.LastParticles is { Dispatches: 2, Steps: 2, Slots: 1024 } && device.ActiveCoast != null);
+        Check(device.LastParticles is { Dispatches: 4, Steps: 2, Slots: 1024 } && device.ActiveCoast != null);
         Check(counts.Read<uint>() is [18, 1024, 0, 0, 0] && second.Read<uint>() is [18, 1024, 18, 0, 0]);
         Check(Math.Abs(state.Read<Vector4>()[0].W - 0.1f) < 1e-5f);
         if (output != null) VisibilityCases.Save(output, "gpu-realtime", realtime, w, h);
@@ -291,7 +334,7 @@ internal static class EmitterCases
             counts.Copy(cmd, device.ParticleOutput(0));
             second.Copy(cmd, device.ParticleOutput(1));
         });
-        Check(device.LastParticles is { Dispatches: 2, Steps: 1, Slots: 1301, DeviceBytes: 1301 * (96 + 2 * 176) + 64 });
+        Check(device.LastParticles is { Dispatches: 4, Steps: 1, Slots: 1301, DeviceBytes: 1301 * (96 + 2 * 176) + 64 + 2 * 21 * 8 });
         Check(prior.AsSpan().SequenceEqual(state.Read<byte>()));
         Check(counts.Read<uint>()[1] == 1301 && second.Read<uint>()[1] == 1301);
         filter.Submesh = 1;
@@ -299,7 +342,7 @@ internal static class EmitterCases
         engine.Tick(0.1);
         frame.Build(scene, (float)w / h);
         target.DrawScene(frame, capture: cmd => counts.Copy(cmd, device.ParticleOutput(0)));
-        Check(device.LastParticles is { Dispatches: 1, Steps: 1, Slots: 1301, DeviceBytes: 1301 * 272 + 32 } &&
+        Check(device.LastParticles is { Dispatches: 2, Steps: 1, Slots: 1301, DeviceBytes: 1301 * 272 + 32 + 21 * 8 } &&
             frame.TransparentBatches.Count == 1);
         Check(counts.Read<uint>() is [18, 1301, 18, 0, 0]);
     }

@@ -14,7 +14,8 @@ public readonly record struct ParticleStatistics(int Dispatches, int Slots, int 
 
 public sealed unsafe partial class SceneRenderer
 {
-    // ParticleGraph.comp writes a padded VkDrawIndexedIndirectCommand followed by packed InstanceData.
+    // VkDrawIndexedIndirectCommand + VkDispatchIndirectCommand, then packed InstanceData.
+    private const ulong ParticleDispatchOffset = 20;
     private const ulong ParticleCommandSize = 32;
     private const ulong ParticleStateSize = 96;
     private sealed class ParticleBuffers(BufferSlice state)
@@ -33,7 +34,8 @@ public sealed unsafe partial class SceneRenderer
     private byte[] _particleUpload = [];
     private Pipeline _particlePipeline;
 
-    /// <summary>Slots are the high-water mark. Live counts stay on the device.</summary>
+    /// <summary>Dispatches counts submitted commands including indirect compaction.
+    /// Slots are the high-water mark. Live counts stay on the device.</summary>
     public ParticleStatistics LastParticles { get; private set; }
     internal BufferSlice ParticleOutput(int index) => _particleJobs[index].Output;
     internal BufferSlice ParticleState(int index) => _particleJobs[index].State;
@@ -56,6 +58,9 @@ public sealed unsafe partial class SceneRenderer
         }
     }
 
+    // Only finished 2048-slot blocks can precede another group.
+    private static ulong BlockBytes(ulong slots) => 4 * ((slots - 1) / 2048);
+
     private void QueueParticles(SceneFrame.ParticleBatch batch)
     {
         var stream = batch.Stream;
@@ -65,7 +70,9 @@ public sealed unsafe partial class SceneRenderer
         // the initialized prefix. Round that prefix up to amortize growth.
         ulong reserve = Math.Min((uint)stream.Capacity, BitOperations.RoundUpToPowerOf2((uint)stream.Slots));
         ulong stateSize = reserve * ParticleStateSize;
-        ulong outputSize = ParticleCommandSize + reserve * (ulong)sizeof(InstanceData);
+        // One 64-bit live mask per workgroup. A single group compacts in shared memory.
+        ulong maskBytes = reserve > 64 ? 8 * ((reserve + 63) / 64) : 0;
+        ulong outputSize = ParticleCommandSize + reserve * (ulong)sizeof(InstanceData) + maskBytes + BlockBytes(reserve);
         if (!_emitters.TryGetValue(stream, out var buffers))
         {
             buffers = new(_geometry.Allocate(stateSize, alignment));
@@ -127,8 +134,8 @@ public sealed unsafe partial class SceneRenderer
         _particleJobs.Add(new(StageUpload(input, alignment), buffers.State, output, (uint)stream.Slots, repeat));
         buffers.Sequence = stream.Sequence;
         buffers.Slots = stream.Slots;
-        LastParticles = new(_particleJobs.Count, LastParticles.Slots + (repeat ? 0 : stream.Slots),
-            LastParticles.Steps + steps, LastParticles.UploadedBytes + bytes,
+        LastParticles = new(LastParticles.Dispatches + (stream.Slots > 64 ? 2 : 1),
+            LastParticles.Slots + (repeat ? 0 : stream.Slots), LastParticles.Steps + steps, LastParticles.UploadedBytes + bytes,
             LastParticles.DeviceBytes + (repeat ? 0 : buffers.State.Size) + output.Size);
     }
 
@@ -146,16 +153,38 @@ public sealed unsafe partial class SceneRenderer
             var copy = new BufferCopy(from.Offset, to.Offset, bytes);
             _vk.CmdCopyBuffer(cmd, from.Buffer, to.Buffer, 1, &copy);
         }
+        bool transferred = _particleCopies.Count != 0;
         foreach (var job in _particleJobs)
-            _vk.CmdFillBuffer(cmd, job.Output.Buffer, job.Output.Offset + 4, 4, 0);
-        TraceScene.Barrier(_vk, cmd, Stage.AllTransferBit, Access.TransferWriteBit, Stage.ComputeShaderBit, storage);
+        {
+            if (job.Slots <= 64) continue;
+            _vk.CmdFillBuffer(cmd, job.Output.Buffer, job.Output.Offset + ParticleDispatchOffset, 4, 0);
+            ulong bytes = BlockBytes(job.Slots);
+            if (bytes != 0)
+                _vk.CmdFillBuffer(cmd, job.Output.Buffer, job.Output.Offset + job.Output.Size - bytes, bytes, 0);
+            transferred = true;
+        }
+        if (transferred)
+            TraceScene.Barrier(_vk, cmd, Stage.AllTransferBit, Access.TransferWriteBit,
+                Stage.ComputeShaderBit | Stage.DrawIndirectBit, storage | Access.IndirectCommandReadBit);
         _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _particlePipeline);
+        var constants = stackalloc uint[2];
         foreach (var job in _particleJobs)
         {
             // Additional submeshes share the first dispatch's simulation state.
             if (job.Repeat) TraceScene.Barrier(_vk, cmd, Stage.ComputeShaderBit, storage, Stage.ComputeShaderBit, storage);
             BindMeshCompute(slot, job.Input, job.State, job.Output, job.Output.Size);
-            _vk.CmdDispatch(cmd, (job.Slots + 63) / 64, 1, 1);
+            uint groups = (job.Slots + 63) / 64;
+            constants[0] = 0;
+            constants[1] = (uint)((job.Output.Size - BlockBytes(job.Slots)) / 4);
+            _vk.CmdPushConstants(cmd, _meshComputeLayout, ShaderStageFlags.ComputeBit, 0, 8, constants);
+            _vk.CmdDispatch(cmd, groups, 1, 1);
+            if (groups == 1) continue;
+            TraceScene.Barrier(_vk, cmd, Stage.ComputeShaderBit, Access.ShaderStorageWriteBit,
+                Stage.ComputeShaderBit | Stage.DrawIndirectBit, storage | Access.IndirectCommandReadBit);
+            constants[0] = 1;
+            _vk.CmdPushConstants(cmd, _meshComputeLayout, ShaderStageFlags.ComputeBit, 0, 8, constants);
+            // The first pass leaves groupCountX at zero when all slots are visible.
+            _vk.CmdDispatchIndirect(cmd, job.Output.Buffer, job.Output.Offset + ParticleDispatchOffset);
         }
         TraceScene.Barrier(_vk, cmd, Stage.ComputeShaderBit, Access.ShaderStorageWriteBit,
             Stage.DrawIndirectBit | Stage.VertexInputBit, Access.IndirectCommandReadBit | Access.VertexAttributeReadBit);
