@@ -142,7 +142,7 @@ public sealed class AudioSource : ScriptComponent
 internal readonly record struct MixParameters(bool Active, bool Loop, bool Spatial, bool Occluded,
     float Left, float Right, float ReverbSend, float LowFrequencySend, float Azimuth, float Elevation, double Step);
 
-public sealed class AudioMixer
+public sealed partial class AudioMixer
 {
     public const int SampleRate = 48000;
     private readonly float[] _gain = [1, 1, 1, 1];
@@ -254,6 +254,7 @@ public sealed class AudioMixer
         if (!(Master is >= 0 and <= 2)) throw new ArgumentException("Invalid master gain.");
         Span<MixParameters> states = stackalloc MixParameters[_voices.Count];
         states.Clear();
+        var room = _room;
         var ear = Listener?.Node ?? _world?.ActiveCamera?.Node;
         var listener = ear?.World ?? Matrix4x4.Identity;
         var right = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitX, listener));
@@ -300,6 +301,9 @@ public sealed class AudioMixer
                 leftGain *= gain * MathF.Sqrt((1 - pan) / 2);
                 rightGain *= gain * MathF.Sqrt((1 + pan) / 2);
             }
+            // Allocate delay lines on the simulation thread before publishing
+            // the first wet block. The output worker must not allocate them.
+            if (voice.ReverbSend > 0) room ??= new();
             bool timed = voice.TimelineOwner != null;
             double step = (double)rate * (timed ? voice.TimelineRate : voice.Pitch) / SampleRate;
             states[v] = new(true, !timed && voice.Loop, voice.Spatial, voice.Occluded, leftGain, rightGain,
@@ -314,6 +318,7 @@ public sealed class AudioMixer
                 if (!voice.Spatial) voice.Binaural = null;
                 else if (Headphones && states[i].Active) voice.Binaural ??= new();
             }
+            _room = room;
             _outputGain = Master;
         }
     }
@@ -410,6 +415,12 @@ public sealed class AudioMixer
             if (!parameters.Active || voice.Completed) continue;
             active = true;
             var clip = voice.Lease?.Value;
+            if (stride == 2 && clip is { Channels: 1 or 2 } && parameters.Step == 1 &&
+                voice.Cursor == Math.Truncate(voice.Cursor) && parameters.ReverbSend == 0 && voice.Binaural == null)
+            {
+                MixResidentStereo(voice, clip, samples);
+                continue;
+            }
             var stream = voice.Stream;
             int channels = stream?.Channels ?? clip!.Channels;
             uint mask = stream?.ChannelMask ?? clip!.ChannelMask;
@@ -427,7 +438,6 @@ public sealed class AudioMixer
             float bass = stride > 2 ? parameters.LowFrequencySend * gain : 0;
             if (bass == 0) voice.BassA = voice.BassB = 0;
             double step = parameters.Step;
-            if (parameters.ReverbSend > 0) _room ??= new();
             double cursor = voice.Cursor;
             int ready = realtime && stream != null ? 0 : frames;
             for (int i = 0, frame = 0; i < samples.Length; i += stride, ++frame)
