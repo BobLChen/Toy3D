@@ -1315,6 +1315,28 @@ internal sealed partial class SceneSmokeTest(MainWindow window, Workspace host)
         using var capture = System.Text.Json.JsonDocument.Parse(bytes);
         Check(capture.RootElement.GetArrayLength() == count &&
             capture.RootElement[history.Display].GetProperty("passes").GetArrayLength() == sample.PassCount, "JSON export");
+        var row = capture.RootElement[history.Display];
+        var audio = row.GetProperty("audio");
+        Check(row.GetProperty("voices").GetInt32() == sample.Audio.Voices &&
+            audio.GetProperty("Voices").GetInt32() == sample.Audio.Voices &&
+            audio.GetProperty("StreamBufferBytes").GetInt64() == sample.Audio.StreamBufferBytes &&
+            audio.GetProperty("StarvedVoiceFrames").GetInt64() == sample.Audio.StarvedVoiceFrames,
+            "Frozen mixer totals");
+        Check(row.GetProperty("network").ValueKind == System.Text.Json.JsonValueKind.Null, "Offline frame");
+        Click("Stats");
+        await Frame(host.Frames);
+        bool Visible(string title) => panel.GetVisualDescendants().OfType<TextBlock>().Any(b => b.IsEffectivelyVisible && b.Text == title);
+        Check(Visible("Memory") && Visible("Scene") && Visible("Audio mixer") && !Visible("Network"), "Frame counters");
+        if (Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } statsDirectory)
+        {
+            var resolution = new PixelSize((int)panel.Bounds.Width, (int)panel.Bounds.Height);
+            using var snapshot = new Avalonia.Media.Imaging.RenderTargetBitmap(resolution);
+            snapshot.Render(panel);
+            using var stream = new FileStream(Path.Combine(statsDirectory, "FrameStats.png"), FileMode.CreateNew, FileAccess.Write);
+            snapshot.Save(stream, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        }
+        Click("Chart");
+        Check(!Visible("Audio mixer") && history[history.Display] == sample, "Chart keeps frozen selection");
         var usage = sample.Allocator;
         Check(usage.AllocationCount > 0 && usage.BlockCount > 0 && usage.AllocationBytes > 0 &&
             usage.BlockBytes >= usage.AllocationBytes, "Allocator telemetry");

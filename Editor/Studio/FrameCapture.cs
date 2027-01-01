@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Toy3D.Assets;
 using Toy3D.Rendering;
+using Toy3D.Scenes;
 using VulkanMemory;
 
 namespace Toy3D.Editor.Studio;
@@ -14,7 +15,7 @@ internal sealed class FrameCapture
     private readonly record struct Row(ulong submission, double cpuMs, double simulationMs, double buildMs,
         double submitMs, double? gpuMs, long threadAllocatedBytes, long cachedAssetBytes, ulong renderResourceBytes,
         VmaUsage allocator, int draws, int triangles, int bodies, int voices, SkinningStatistics skinning,
-        RenderPassTiming[] passes, View[] graphs);
+        RenderPassTiming[] passes, View[] graphs, AudioStatistics audio, NetworkStatistics? network);
 
     // Avoid boxing a timing for every pass of every view in the capture.
     private sealed class TimingWriter : JsonConverter<RenderPassTiming>
@@ -57,8 +58,8 @@ internal sealed class FrameCapture
                 views[j] = new(id, known ? null : entry.Graph, j == 0 ? null : entry.Timings.ToArray());
             }
             _frames[i] = new(s.Id, s.Cpu, s.Tick, s.Build, s.Submit, s.Gpu, s.Allocated, s.Assets, s.Graphics,
-                s.Allocator, s.Draws, s.Triangles, s.Bodies, s.Voices, s.Skinning,
-                s.Passes.AsSpan(0, s.PassCount).ToArray(), views);
+                s.Allocator, s.Draws, s.Triangles, s.Bodies, s.Audio.Voices, s.Skinning,
+                s.Passes.AsSpan(0, s.PassCount).ToArray(), views, s.Audio, s.Network);
         }
     }
 

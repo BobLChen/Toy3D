@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Toy3D.Rendering;
+using Toy3D.Scenes;
 using VulkanMemory;
 
 namespace Toy3D.Editor.Studio;
@@ -16,7 +17,9 @@ internal sealed class FrameHistory
         public long Allocated, Assets;
         public ulong Graphics;
         public VmaUsage Allocator;
-        public int Draws, Triangles, Bodies, Voices;
+        public int Draws, Triangles, Bodies;
+        public AudioStatistics Audio;
+        public NetworkStatistics? Network;
         public SkinningStatistics Skinning;
         public RenderPassTiming[] Passes = [];
         public int PassCount;
@@ -99,7 +102,8 @@ internal sealed class FrameHistory
         frame.Skinning = renderer.LastSkinning;
         frame.Triangles = stats.Triangles;
         frame.Bodies = session.World.Physics.ActorCount;
-        frame.Voices = session.World.Audio.Voices;
+        frame.Audio = session.World.Audio.Statistics;
+        frame.Network = session.World.Network?.Statistics;
         Array.Clear(frame.Passes, 0, frame.PassCount);
         frame.PassCount = 0;
         Array.Clear(frame.Graphs);

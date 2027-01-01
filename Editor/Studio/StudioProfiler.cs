@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -34,6 +35,8 @@ internal sealed class StudioProfiler : WorkspaceView
         var clear = Command("Clear");
         var export = Command("Export");
         bool exporting = false;
+        var stats = Command("Stats");
+        ToolTip.SetTip(stats, "Switch between frame timings and memory, scene, audio and network counters.");
         var graph = Command("Graph");
         var stacks = Command("Stacks");
         var capture = Command("RenderDoc");
@@ -86,26 +89,10 @@ internal sealed class StudioProfiler : WorkspaceView
             catch (Exception error) { studio.Error(error); }
             finally { recording = null; stacks.Content = "Stacks"; }
         };
-        ToolTip.SetTip(graph, "Inspect pass order, dependencies and resource lifetimes");
-        graph.Click += async (_, _) =>
-        {
-            if (history.Display < 0 || history[history.Display].PassCount == 0 ||
-                TopLevel.GetTopLevel(this) is not Window window) return;
-            int previousSelection = history.Selected;
-            Select(history.Display);
-            try { await new RenderGraphWindow(history[history.Display]).ShowDialog(window); }
-            catch (Exception error) { studio.Error(error); }
-            finally { Select(previousSelection); }
-        };
-        pause.Click += (_, _) => Select(history.Selected >= 0 ? -1 : history.Display);
-        previous.Click += (_, _) => Select(Math.Max(0, history.Display - 1));
-        next.Click += (_, _) => Select(history.Display + 1);
-        clear.Click += (_, _) => { history.Clear(); studio.Redraw(); Refresh(); };
-        export.Click += (_, _) => Export();
         var bar = new Grid
         {
             Margin = new(10, 0, 5, 0), ColumnDefinitions = new("*,Auto"),
-            Children = { Row(12, cpu, gpu, cursor), Row(2, pause, previous, next, stacks, graph, capture, replay, clear, export) },
+            Children = { Row(12, cpu, gpu, cursor), Row(2, pause, previous, next, stacks, graph, stats, capture, replay, clear, export) },
         };
         Grid.SetColumn(bar.Children[1], 1);
         var list = new Grid
@@ -141,7 +128,35 @@ internal sealed class StudioProfiler : WorkspaceView
         };
         Grid.SetRow(summary, 1);
         Grid.SetRow(detail, 2);
-        var root = new Grid { RowDefinitions = new("30,*"), Children = { bar, body } };
+        var counters = new Counters();
+        var resources = new ScrollViewer
+        {
+            [Grid.RowProperty] = 1, Content = counters, Margin = new(6, 2, 6, 3), IsVisible = false,
+        };
+        var root = new Grid { RowDefinitions = new("30,*"), Children = { bar, body, resources } };
+        ToolTip.SetTip(graph, "Inspect pass order, dependencies and resource lifetimes");
+        graph.Click += async (_, _) =>
+        {
+            if (history.Display < 0 || history[history.Display].PassCount == 0 ||
+                TopLevel.GetTopLevel(this) is not Window window) return;
+            int previousSelection = history.Selected;
+            Select(history.Display);
+            try { await new RenderGraphWindow(history[history.Display]).ShowDialog(window); }
+            catch (Exception error) { studio.Error(error); }
+            finally { Select(previousSelection); }
+        };
+        pause.Click += (_, _) => Select(history.Selected >= 0 ? -1 : history.Display);
+        previous.Click += (_, _) => Select(Math.Max(0, history.Display - 1));
+        next.Click += (_, _) => Select(history.Display + 1);
+        clear.Click += (_, _) => { history.Clear(); studio.Redraw(); Refresh(); };
+        export.Click += (_, _) => Export();
+        stats.Click += (_, _) =>
+        {
+            resources.IsVisible = !resources.IsVisible;
+            body.IsVisible = !resources.IsVisible;
+            stats.Content = resources.IsVisible ? "Chart" : "Stats";
+            Refresh();
+        };
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
         timer.Tick += (_, _) => Refresh();
         root.AttachedToVisualTree += (_, _) =>
@@ -155,7 +170,7 @@ internal sealed class StudioProfiler : WorkspaceView
         root.SizeChanged += (_, _) =>
         {
             list.IsVisible = root.Bounds.Width >= 603;
-            double available = root.Bounds.Width - (capture.IsVisible ? 135 : 0);
+            double available = root.Bounds.Width - 48 - (capture.IsVisible ? 135 : 0);
             cpu.IsVisible = available >= 410;
             cursor.IsVisible = available >= 650;
             gpu.IsVisible = available >= 478;
@@ -178,15 +193,17 @@ internal sealed class StudioProfiler : WorkspaceView
 
         void Refresh()
         {
-            chart.InvalidateVisual();
+            if (body.IsVisible) chart.InvalidateVisual();
             capture.IsEnabled = studio.PendingCapture == null;
             replay.IsVisible = capture.IsVisible && studio.LastCapture != null;
             pause.Content = history.Selected < 0 ? "Freeze" : "Resume";
             pause.IsEnabled = history.Count > 0;
             export.IsEnabled = !exporting && history.Count > 0;
+            stats.IsEnabled = resources.IsVisible || history.Count > 0;
             graph.IsEnabled = history.Display >= 0 && history[history.Display].PassCount > 0;
             previous.IsEnabled = history.Display > 0;
             next.IsEnabled = history.Display < history.Count - 1;
+            counters.IsVisible = history.Display >= 0;
             if (history.Display < 0)
             {
                 cpu.Text = "Waiting for frames";
@@ -197,6 +214,11 @@ internal sealed class StudioProfiler : WorkspaceView
             cpu.Text = $"CPU {sample.Cpu:F2} ms";
             gpu.Text = sample.Gpu == null ? "GPU —" : $"GPU {sample.Gpu:F2} ms";
             cursor.Text = $"#{sample.Id}";
+            if (resources.IsVisible)
+            {
+                counters.Show(sample);
+                return;
+            }
             summary.Text = $"P95 {history.CpuP95():F2} ms  ·  {sample.Allocated / 1024.0:F1} KB alloc  ·  {sample.Draws} draws";
             detail.Text = $"Sim {sample.Tick:F2}  ·  Build {sample.Build:F2}  ·  Submit {sample.Submit:F2} ms";
             ToolTip.SetTip(summary, $"{sample.Graphics / 1048576.0:F2} MB buffers and images   ·   " +
@@ -204,7 +226,7 @@ internal sealed class StudioProfiler : WorkspaceView
                 $"VMA   {sample.Allocator.AllocationCount:N0} allocations   ·   {sample.Allocator.AllocationBytes / 1048576.0:F2} MB\n" +
                 $"Reserved   {sample.Allocator.BlockCount:N0} blocks   ·   {sample.Allocator.BlockBytes / 1048576.0:F2} MB\n" +
                 $"{sample.Triangles:N0} triangles   ·   " +
-                $"{sample.Bodies} bodies   ·   {sample.Voices} voices" +
+                $"{sample.Bodies} bodies   ·   {sample.Audio.Voices} voices" +
                 (sample.Skinning.Dispatches == 0 ? "" : $"\nSkinning   {sample.Skinning.Dispatches} dispatches   ·   " +
                     $"{sample.Skinning.Vertices:N0} vertices\n{sample.Skinning.PaletteBytes / 1024.0:F2} KB pose   ·   " +
                     $"{sample.Skinning.SourceBytes / 1024.0:F2} KB source"));
@@ -247,6 +269,85 @@ internal sealed class StudioProfiler : WorkspaceView
 
     private static Button Command(string name) =>
         new() { Classes = { "flat" }, Content = name, MinWidth = 23, Height = 25, Padding = new(6, 1) };
+
+    private sealed class Counters : UniformGrid
+    {
+        private readonly TextBlock _memory = Value(Text), _scene = Value(Text), _audio = Value(Text), _link = Value(Text);
+        private readonly Border _network;
+
+        public Counters()
+        {
+            VerticalAlignment = VerticalAlignment.Top;
+            Children.Add(Group("Memory", Highlight,
+                "Thread alloc\nCached assets\nGPU resources\nVMA used\nVMA reserved", _memory));
+            Children.Add(Group("Scene", Amber,
+                "Draw calls\nTriangles\nPhysics bodies\nSkin dispatches\nSkinned vertices", _scene));
+            var mixer = Group("Audio mixer", Green,
+                "Voices / streams\nShared PCM\nStream pages\nReverb / HRTF\nStarved frames", _audio);
+            ToolTip.SetTip(mixer, "PCM arrays count once. Missed frames accumulate per voice since playback started.");
+            Children.Add(mixer);
+            _network = Group("Network", Purple,
+                "Peers / spawns\nSent / received\nPacket buffers\nPending writes\nDeferred updates", _link);
+            ToolTip.SetTip(_network, "Application traffic since session start, including message headers and partial transfers.");
+            SizeChanged += (_, _) => Fit();
+        }
+
+        private static Border Group(string title, IBrush color, string labels, TextBlock values)
+        {
+            var names = Value(Secondary);
+            names.Text = labels;
+            var heading = Value(color);
+            heading.Text = title;
+            heading.Margin = new(0, 0, 0, 2);
+            values.TextAlignment = TextAlignment.Right;
+            Grid.SetColumnSpan(heading, 2);
+            Grid.SetRow(names, 1);
+            Grid.SetRow(values, 1);
+            Grid.SetColumn(values, 1);
+            return new Border
+            {
+                Background = Inset, CornerRadius = new(4), Margin = new(3, 1), Padding = new(9, 3),
+                Child = new Grid
+                {
+                    ColumnDefinitions = new("Auto,*"), RowDefinitions = new("Auto,Auto"),
+                    Children = { heading, names, values },
+                },
+            };
+        }
+
+        private void Fit()
+        {
+            int columns = Math.Clamp((int)(Bounds.Width / 214), 1, Children.Count);
+            Columns = columns == 3 && Children.Count == 4 ? 2 : columns;
+        }
+
+        public void Show(FrameHistory.Sample sample)
+        {
+            _memory.Text = $"{Size(sample.Allocated)}\n{Size(sample.Assets)}\n{Size(sample.Graphics)}\n" +
+                $"{Size(sample.Allocator.AllocationBytes)}\n{Size(sample.Allocator.BlockBytes)}";
+            _scene.Text = $"{sample.Draws:N0}\n{sample.Triangles:N0}\n{sample.Bodies:N0}\n" +
+                $"{sample.Skinning.Dispatches:N0}\n{sample.Skinning.Vertices:N0}";
+            var audio = sample.Audio;
+            _audio.Text = $"{audio.Voices} / {audio.Streams}\n{Size(audio.ResidentSampleBytes)}\n{Size(audio.StreamBufferBytes)}\n" +
+                $"{Size(audio.ReverbBufferBytes)} / {Size(audio.BinauralBufferBytes)}\n{audio.StarvedVoiceFrames:N0}";
+            if (sample.Network is { } link)
+            {
+                if (Children.Count == 3) Children.Add(_network);
+                _link.Text = $"{link.Connections} / {link.Spawned}\n{Size(link.SentBytes)} / {Size(link.ReceivedBytes)}\n" +
+                    $"{Size(link.PacketBufferBytes)}\n{link.PendingWrites:N0}\n{link.DeferredSnapshots:N0}";
+            }
+            else if (Children.Count == 4) Children.Remove(_network);
+            Fit();
+        }
+
+        private static string Size(double bytes) => bytes switch
+        {
+            < 1024 => $"{bytes:N0} B",
+            < 1048576 => $"{bytes / 1024:F1} KB",
+            < 1073741824 => $"{bytes / 1048576:F1} MB",
+            _ => $"{bytes / 1073741824:F1} GB",
+        };
+    }
 
     private sealed class Chart(FrameHistory history) : Control
     {

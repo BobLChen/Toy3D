@@ -122,6 +122,15 @@ dotnet run --project Tools/AssetBuilder -c Release -- --merge base.toy3d mine.to
 
 ![Signal Run 的实测帧和渲染阶段](Profiler.png)
 
+**Stats** 切换到所选帧的内存、场景和混音统计。**Chart** 返回时间曲线，两种视图共用冻结位置。导出的每帧 JSON 保留原有字段，并增加以下数据。
+
+- `audio` 来自 `AudioMixer.Statistics`。同一份 PCM 采样被多个声源共用时只计一次，可能也出现在资源缓存中。流式页面、混响延迟线和每个声源的双耳滤波缓冲分别统计。`StarvedVoiceFrames` 从混音器启动起累计，两个声源各缺 256 帧就增加 512。设备输出帧数见 `DeviceFrames`。
+- `network` 来自 `Multiplayer.Statistics`。未绑定多人会话时为 `null`，面板隐藏该组。收发量统计会话启动以来实际传输的应用数据，包括消息头和部分读写。缓冲容量只计托管收发数组。两项均不含系统套接字和 TLS 额外开销。客户端可通过 `DeferredSnapshots` 查看因本地预制体暂时不可读而跳过的快照数。
+
+![同一帧的内存、场景和音频统计](FrameStats.png)
+
+独立 Player 使用 `--profile-frames 120` 可在结束时查看 `[Mixer]`。多人 Player 和专用服务器结束时还会打印 `[Traffic]`。
+
 紫线是当前线程在模拟、场景提取和渲染提交上的总耗时，包含等待可用渲染资源的时间，P95 取当前窗口的 CPU 样本。绿线是 Vulkan 图形队列计时，按提交编号匹配。未收回的时间戳或无时间戳支持时显示横线。表格按 GPU 耗时降序，无 GPU 数据时使用 CPU。CPU 和 GPU 可重叠执行。
 
 alloc 和每个阶段的 KB 统计当前线程的新托管分配。悬停在汇总行可看资源缓存、图形缓冲及图像容量、三角形数、物理体和声源数。容量以 1024 换算，范围不含进程其他部分及驱动内部开销。
