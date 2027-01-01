@@ -19,6 +19,7 @@ public sealed partial class AnimationPlayer
     public int MotionTransitions => _motion?.Changes ?? 0;
     public double MotionCost => _motion?.Cost ?? 0;
     public int MotionClipIndex => _motion?.Selected ?? -1;
+    /// <summary>Unpenalized costs at the last search. Request a new span after each search.</summary>
     public ReadOnlySpan<double> MotionScores(int clip) => _motion == null ? [] : _motion.Scores(clip);
     private MotionIndex? _motion;
 
@@ -69,16 +70,20 @@ public sealed partial class AnimationPlayer
         }
 
         private readonly record struct Path(Vector2 Near, Vector2 Far);
-        private sealed record Clip(Path[] Paths, Joint[] Joints, double Step)
+        private sealed record Clip(Path[] Paths, Joint[] Joints, double Step, int Frames)
         {
-            public readonly double[] Scores = new double[Paths.Length];
+            public Path Min, Max;
+            public double[]? Scores;
+            public bool Scored;
         }
         private readonly AssetCatalog _catalog;
         private readonly Guid[] _ids;
         private readonly Vector2[] _points;
         private readonly float[] _thresholds;
         private readonly Binding[] _bindings;
-        private readonly Joint[] _pose;
+        private readonly Joint[] _pose, _queryPose;
+        private Vector2 _input, _future;
+        private float _speed, _weight;
         private readonly Clip[] _clips;
         private readonly int _root;
         private readonly bool _loop;
@@ -88,8 +93,25 @@ public sealed partial class AnimationPlayer
         public readonly Binding? Root;
         public int Count { get; private set; }
         public int Selected => _active;
-        public ReadOnlySpan<double> Scores(int clip) => _clips[clip].Scores;
-        public long Bytes => Count * (Unsafe.SizeOf<Path>() + sizeof(double) + (long)_pose.Length * Unsafe.SizeOf<Joint>());
+        public long Bytes { get; private set; }
+
+        public ReadOnlySpan<double> Scores(int index)
+        {
+            var clip = _clips[index];
+            if (clip.Scores == null)
+            {
+                clip.Scores = new double[clip.Frames];
+                Bytes += sizeof(double) * clip.Frames;
+            }
+            if (!clip.Scored)
+            {
+                for (int f = 0; f < clip.Frames; f++)
+                    clip.Scores[f] = Score(clip, f, TrajectoryCost(clip, f));
+                clip.Scored = true;
+            }
+            return clip.Scores;
+        }
+
         public int Searches { get; private set; }
         public int Changes { get; private set; }
         public double Cost { get; private set; }
@@ -107,6 +129,8 @@ public sealed partial class AnimationPlayer
                 throw new InvalidDataException("Motion root is not bound to this model.");
             _bindings = new Binding[player._nodes.Count];
             _pose = new Joint[_bindings.Length];
+            _queryPose = new Joint[_bindings.Length];
+            Bytes = 2L * _pose.Length * Unsafe.SizeOf<Joint>();
             var elements = new Dictionary<int, int>();
             foreach (var (id, binding) in player._nodes)
             {
@@ -121,11 +145,15 @@ public sealed partial class AnimationPlayer
                 Vector2 target = _points.Length == 0 ? new(_thresholds[i], 0) : _points[i];
                 var clip = Bake(lease.Value, target, elements);
                 _clips[i] = clip;
+                Bytes += (long)clip.Joints.Length * Unsafe.SizeOf<Joint>() + (clip.Paths.Length + 2) * Unsafe.SizeOf<Path>();
+                clip.Min = clip.Max = clip.Paths[0];
                 foreach (var path in clip.Paths)
                 {
-                    min = Vector2.Min(min, Vector2.Min(path.Near, path.Far));
-                    max = Vector2.Max(max, Vector2.Max(path.Near, path.Far));
+                    clip.Min = new(Vector2.Min(clip.Min.Near, path.Near), Vector2.Min(clip.Min.Far, path.Far));
+                    clip.Max = new(Vector2.Max(clip.Max.Near, path.Near), Vector2.Max(clip.Max.Far, path.Far));
                 }
+                min = Vector2.Min(min, Vector2.Min(clip.Min.Near, clip.Min.Far));
+                max = Vector2.Max(max, Vector2.Max(clip.Max.Near, clip.Max.Far));
             }
             _extent = Math.Max(0.001, Math.Max((double)max.X - min.X, (double)max.Y - min.Y));
             Observe(0);
@@ -145,7 +173,6 @@ public sealed partial class AnimationPlayer
             if (Count > 32768 || Count * width > 1048576)
                 throw new InvalidDataException("Motion index exceeds 32768 poses or 1048576 joint samples.");
             var joints = new Joint[frames * width];
-            var paths = new Path[frames];
             double step = data.Duration / frames;
             var position = new ModelTrack?[width];
             var rotation = new ModelTrack?[width];
@@ -156,6 +183,8 @@ public sealed partial class AnimationPlayer
                 if (track.Type == TrackType.Rotation) rotation[slot] = track;
             }
             int root = _root >= 0 ? elements[_root] : -1;
+            var motion = root >= 0 ? position[root] : null;
+            Path[] paths = motion == null ? [new(target, target)] : new Path[frames];
             for (int f = 0; f < frames; f++)
             {
                 double t = data.Start + step * f;
@@ -177,14 +206,13 @@ public sealed partial class AnimationPlayer
                     var joint = new Joint(p, q);
                     joints[index] = f == 0 ? joint : joint.MovingFrom(joints[index - width], (float)(1 / step));
                 }
-                if (root >= 0 && position[root] is { } motion)
+                if (motion != null)
                     paths[f] = new(Trajectory(motion, data, t, 0.2), Trajectory(motion, data, t, 0.5));
-                else paths[f] = new(target, target);
             }
             if (frames > 1)
                 for (int j = 0; j < width; j++)
                     joints[j] = joints[j] with { Linear = joints[width + j].Linear, Angular = joints[width + j].Angular };
-            return new(paths, joints, step);
+            return new(paths, joints, step, frames);
         }
 
         private static Vector3 Sample(ModelTrack track, double t)
@@ -233,6 +261,14 @@ public sealed partial class AnimationPlayer
         {
             _next = 0.1;
             Searches++;
+            // Observe can change the live pose before the inspector requests costs.
+            // Keep only this query's inputs until the next search.
+            _pose.CopyTo(_queryPose, 0);
+            _input = input;
+            _future = future;
+            _speed = player.Speed;
+            _weight = player.PoseWeight;
+            double transition = restart ? 0 : 0.0025;
             // Keep playing unless another pose improves the score enough to pay for a transition.
             int selected = -1;
             double time = 0;
@@ -240,17 +276,26 @@ public sealed partial class AnimationPlayer
             if (!restart)
             {
                 var playing = _clips[_active];
-                int index = Math.Min((int)(player.Time / playing.Step), playing.Paths.Length - 1);
-                best = Score(playing, index, input, future, player);
+                int index = Math.Min((int)(player.Time / playing.Step), playing.Frames - 1);
+                best = Score(playing, index, TrajectoryCost(playing, index));
             }
             for (int i = 0; i < _clips.Length; i++)
             {
                 var clip = _clips[i];
-                for (int f = 0; f < clip.Paths.Length; f++)
+                clip.Scored = false;
+                bool active = !restart && i == _active;
+                if (active && Root == null) continue;
+                // Joint penalties are nonnegative. The distance to each trajectory
+                // box is a lower bound for every frame in this clip.
+                double lower = (Error(input, Vector2.Clamp(input, clip.Min.Near, clip.Max.Near)) +
+                    Error(future, Vector2.Clamp(future, clip.Min.Far, clip.Max.Far))) * 0.5;
+                if (lower + transition >= best) continue;
+                for (int f = 0; f < clip.Frames; f++)
                 {
-                    double score = clip.Scores[f] = Score(clip, f, input, future, player);
-                    if (!restart && i == _active && (Root == null || Math.Abs(f * clip.Step - player.Time) < 0.1)) continue;
-                    if (!restart) score += 0.0025;
+                    if (active && Math.Abs(f * clip.Step - player.Time) < 0.1) continue;
+                    double trajectory = clip.Paths.Length == 1 ? lower : TrajectoryCost(clip, f);
+                    if (trajectory + transition >= best) continue;
+                    double score = Score(clip, f, trajectory) + transition;
                     if (score >= best) continue;
                     best = score;
                     selected = i;
@@ -262,15 +307,20 @@ public sealed partial class AnimationPlayer
             return (selected, time);
         }
 
-        private double Score(Clip clip, int frame, Vector2 input, Vector2 future, AnimationPlayer player)
+        private double TrajectoryCost(Clip clip, int frame)
         {
-            var path = clip.Paths[frame];
-            double trajectory = (Error(input, path.Near) + Error(future, path.Far)) * 0.5;
+            var path = clip.Paths[clip.Paths.Length == 1 ? 0 : frame];
+            return (Error(_input, path.Near) + Error(_future, path.Far)) * 0.5;
+        }
+
+        private double Score(Clip clip, int frame, double trajectory)
+        {
+            if (_weight == 0) return trajectory;
             double pose = 0;
-            int first = frame * _pose.Length;
-            for (int i = 0; i < _pose.Length; i++)
-                pose += _pose[i].Distance(clip.Joints[first + i], player.Speed);
-            return trajectory + player.PoseWeight * pose / _pose.Length;
+            int first = frame * _queryPose.Length;
+            for (int i = 0; i < _queryPose.Length; i++)
+                pose += _queryPose[i].Distance(clip.Joints[first + i], _speed);
+            return trajectory + _weight * pose / _queryPose.Length;
         }
 
         private double Error(Vector2 desired, Vector2 sample)

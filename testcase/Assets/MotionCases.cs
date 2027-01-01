@@ -31,6 +31,8 @@ internal static class MotionCases
         Save("Turn", Move(-0.4f * Vector4.UnitZ, new(1.6f, 0, -0.4f, 0)));
         Save("Long", new(0, 601, []));
         Save("Limit", new(0, 600, []));
+        Save("Steady", new(0, 480, [new(0, TrackType.Position, "",
+            [new(0, default, 0), new(240, Vector4.UnitY, 0), new(480, default, 0)])]));
         Save("Empty", new(0, 0, []));
         var catalog = builder.Build().Catalog;
         Guid Id(string name) => catalog[name + ".anim"].Id;
@@ -146,10 +148,86 @@ internal static class MotionCases
             Console.WriteLine($"[Motion] {player.IndexedPoses} poses, {player.MotionBytes} B indexed, {us:F2} us/query, {allocated} B for 4096 searches");
             Check(allocated == 0 && player.MotionSearches - before == 4096);
             Check(player.ActiveClip == Id("Forward") && assets.ResidentCount == 1);
+            CompareSearch(player);
             player.MotionMatching = false;
             player.SetPoint(new(0.1f, 0.2f));
             Check(player.IndexedPoses == 0 && player.ThirdClip != Guid.Empty);
         }
         Check(assets.ResidentCount == 0);
+
+        author.BlendClips = [Id("Steady"), Id("Limit")];
+        author.Thresholds = [0, 2];
+        author.BlendPoints = [];
+        author.MotionRoot = -1;
+        using var large = SceneWorld.Deserialize(original.Serialize());
+        player = large.Find<AnimationPlayer>(author.Id)!;
+        using (var engine = new EngineHost())
+        {
+            engine.Add(new SceneSimulation(large, assets));
+            engine.Start();
+            player.Pause(true);
+            for (int i = 0; i < 16; i++) player.SetParameter(0);
+            Check(player.MotionClipIndex == 0 && player.IndexedPoses == 32400);
+            long initial = player.MotionBytes;
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            long begin = Stopwatch.GetTimestamp();
+            for (int i = 0; i < 1024; i++) player.SetParameter((i % 17) * 0.02f);
+            double us = Stopwatch.GetElapsedTime(begin).TotalMicroseconds / 1024;
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Console.WriteLine($"[Motion] {player.IndexedPoses} poses, {initial} B before diagnostics, {us:F3} us/query, {bytes} B for 1024 searches");
+            Check(bytes == 0 && player.MotionClipIndex == 0 && player.MotionBytes == initial && assets.ResidentCount == 1);
+            Check(initial < player.IndexedPoses * 60L);
+            int frame = Math.Min(14399, (int)(player.Time / (480d / 14400)));
+            // Diagnostics describe the last query even after the live playback settings change.
+            player.PoseWeight = 0;
+            player.Speed = 8;
+            Check(player.MotionScores(0).Length == 14400 && player.MotionBytes == initial + 14400L * sizeof(double));
+            Check(player.MotionScores(0)[frame] == player.MotionCost);
+            Check(player.MotionScores(0)[0] != player.MotionScores(0)[7200]);
+            long withScores = initial + player.IndexedPoses * sizeof(double);
+            Check(player.MotionScores(1).Length == 18000 && player.MotionBytes == withScores);
+            player.PoseWeight = 0.5f;
+            player.Speed = 1;
+            player.SetParameter(2);
+            Check(player.MotionClipIndex == 1 && player.MotionScores(1)[0] + 0.0025 == player.MotionCost);
+            Check(player.MotionBytes == withScores);
+        }
+        Check(assets.ResidentCount == 0);
+    }
+
+    private static void CompareSearch(AnimationPlayer player)
+    {
+        const double step = 1.0 / 30;
+        var random = new Random(8103);
+        for (int trial = 0; trial < 256; trial++)
+        {
+            int playing = player.MotionClipIndex;
+            double time = random.NextDouble();
+            player.Seek(time);
+            player.FutureInput = new(random.NextSingle() * 4 - 1, random.NextSingle() * 4 - 1);
+            player.Speed = trial % 5;
+            player.PoseWeight = trial % 3;
+            player.SetPoint(new(random.NextSingle() * 4 - 1, random.NextSingle() * 4 - 1));
+            int expected = playing;
+            double phase = time;
+            double best = player.MotionScores(playing)[(int)(time / step)];
+            for (int clip = 0; clip < player.BlendClips.Length; clip++)
+            {
+                var scores = player.MotionScores(clip);
+                for (int f = 0; f < scores.Length; f++)
+                {
+                    double score = scores[f] + 0.0025;
+                    if (score >= best || clip == playing && Math.Abs(f * step - time) < 0.1) continue;
+                    expected = clip;
+                    phase = f * step;
+                    best = score;
+                }
+            }
+            Check(player.MotionClipIndex == expected && Math.Abs(player.Time - phase) < 1e-12);
+            Check(best == player.MotionCost);
+        }
+        player.FutureInput = null;
+        player.Speed = 1;
+        player.PoseWeight = 0.5f;
     }
 }

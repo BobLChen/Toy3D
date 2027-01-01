@@ -265,7 +265,7 @@ dotnet run --project Tools/AssetBuilder -c Release -- --retarget Game Scout.fbx 
 
 ![动作匹配候选帧评分](Editor/Studio/Motion.png)
 
-首次播放逐片段取得租约，以每秒约 30 帧建索引，播放时只持有当前片段。每个播放器最多 256 个绑定节点、32,768 个姿态和 1,048,576 个关节样本。预览中的 KB 统计姿态、轨迹和评分数组的有效载荷，不含对象头和资源缓存。当前采用线性搜索，启用前应测量长片段和大量角色的成本。运行 `dotnet run --project testcase/Assets -c Release -- --motion` 检查[方向、轨迹、资源释放和查询分配](testcase/Assets/MotionCases.cs)。Rendering 的 `--imports` 还检查从重定向动作切入 FBX 后的实际蒙皮画面。
+首次播放逐片段取得租约，以每秒约 30 帧建索引，播放时只持有当前片段。每个播放器最多 256 个绑定节点、32,768 个姿态和 1,048,576 个关节样本。没有根位移轨道的片段只保存一组目标速度。搜索先按片段的近、远期速度范围排除不可能胜出的片段，再按帧检查轨迹和关节。最坏情况仍需扫描全部姿态。`MotionScores` 按需计算上次查询的逐帧原始分，首次读取每个片段分配每帧 8 字节，复用至索引释放。预览中的 KB 统计姿态、查询快照、轨迹及其范围和已分配评分数组的有效载荷，不含对象头和资源缓存。运行 `dotnet run --project testcase/Assets -c Release -- --motion` 检查[方向、轨迹、资源释放和查询分配](testcase/Assets/MotionCases.cs)。Rendering 的 `--imports` 还检查从重定向动作切入 FBX 后的实际蒙皮画面。
 
 ### 全身 IK
 
