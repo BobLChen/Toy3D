@@ -42,6 +42,25 @@ public struct Particle
 
 public enum ParticleSimulation { Cpu, Gpu }
 
+/// <summary>ReservedBytes includes GraphBytes. No driver memory or compute readback.</summary>
+public readonly record struct CpuParticleStatistics(long Live, long ReservedBytes, long GraphBytes);
+
+public sealed partial class SceneWorld
+{
+    /// <summary>One count per emitter, independent of cameras and mesh parts.</summary>
+    public CpuParticleStatistics GetCpuParticleStatistics()
+    {
+        long live = 0, reserved = 0, graph = 0;
+        foreach (var emitter in Components<ParticleEmitter>())
+        {
+            live += emitter.Live.Length;
+            reserved += emitter.CpuParticleBytes;
+            graph += emitter.GraphParticleBytes;
+        }
+        return new(live, reserved, graph);
+    }
+}
+
 /// <summary>World-space mesh instances with a bounded dense pool. No entity allocation per particle.</summary>
 [EngineType("ParticleEmitter")]
 public sealed partial class ParticleEmitter : ScriptComponent
@@ -49,6 +68,8 @@ public sealed partial class ParticleEmitter : ScriptComponent
     [EngineProperty] public ParticleSimulation Simulation { get; set; }
     public bool UsesGpu { get; private set; }
     internal ParticleStream? Stream { get; private set; }
+    /// <summary>High-water mark of the current GPU stream. Expired slots can be reused.</summary>
+    public int GpuSlots => Stream?.Slots ?? 0;
     [EngineProperty(Minimum = 1, Maximum = 65536)] public int Capacity { get; set; } = 256;
     [EngineProperty(Minimum = 0, Maximum = 65536)] public int Burst { get; set; }
     [EngineProperty(Minimum = 0, Maximum = 10000)] public float Rate { get; set; } = 32;

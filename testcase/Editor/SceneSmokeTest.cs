@@ -1373,6 +1373,51 @@ internal sealed partial class SceneSmokeTest(MainWindow window, Workspace host)
         Check(history.Recording, "Resume capture");
         if (Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } folder)
             await InspectStacks(panel, folder);
+        // Add transient effects only in the preview world. GPU stats may include
+        // multiple views, while the CPU pool is counted once per emitter.
+        var world = studio.World;
+        var glow = world.CreateMaterial("Profiler particle");
+        var cpu = world.Add<ParticleEmitter>(world.CreateMesh(Primitive.Cube, glow));
+        var gpu = world.Add<ParticleEmitter>(world.CreateMesh(Primitive.Cube, glow));
+        gpu.Simulation = ParticleSimulation.Gpu;
+        cpu.SetGraph(ParticleGraph.Vortex());
+        foreach (var effect in new[] { cpu, gpu })
+        {
+            effect.Rate = 0;
+            effect.Burst = 149;
+            effect.Lifetime = 90;
+        }
+        for (int i = 0; i < 24 && (history.Display < 0 || history[history.Display].GpuParticles.Slots < 149 ||
+            history[history.Display].CpuParticles.Live < 149); i++) await Frame(host.Frames);
+        Click("Freeze");
+        var effects = history[history.Display];
+        Check(cpu.Live.Length == 149 && gpu.GpuSlots == 149 && effects.CpuParticles.Live >= 149 &&
+            effects.CpuParticles.GraphBytes >= cpu.GraphParticleBytes && effects.CpuParticles.ReservedBytes >= cpu.CpuParticleBytes &&
+            effects.GpuParticles is { Slots: >= 149, Dispatches: >= 2, DeviceBytes: >= 69696 }, "Particle frame counters");
+        using var effectBytes = new MemoryStream();
+        history.Capture().Write(effectBytes);
+        effectBytes.Position = 0;
+        using var effectFrame = System.Text.Json.JsonDocument.Parse(effectBytes);
+        var effectRow = effectFrame.RootElement[history.Display];
+        Check(effectRow.GetProperty("cpuParticles").GetProperty("ReservedBytes").GetInt64() == effects.CpuParticles.ReservedBytes &&
+            effectRow.GetProperty("gpuParticles").GetProperty("DeviceBytes").GetUInt64() == effects.GpuParticles.DeviceBytes &&
+            effectRow.GetProperty("gpuParticles").GetProperty("Slots").GetInt32() == effects.GpuParticles.Slots,
+            "Frozen particle export");
+        Click("Stats");
+        await Frame(host.Frames);
+        Check(Visible("Particles"), "Particle stats group");
+        Console.WriteLine($"[Profile] {effects.CpuParticles.Live} CPU live, {effects.CpuParticles.ReservedBytes} B pool, " +
+            $"{effects.GpuParticles.Slots} GPU slots, {effects.GpuParticles.DeviceBytes} B device");
+        if (Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } particleDir)
+        {
+            var size = new PixelSize((int)panel.Bounds.Width, (int)panel.Bounds.Height);
+            using var image = new Avalonia.Media.Imaging.RenderTargetBitmap(size);
+            image.Render(panel);
+            using var stream = new FileStream(Path.Combine(particleDir, "ParticleStats.png"), FileMode.CreateNew, FileAccess.Write);
+            image.Save(stream, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        }
+        Click("Chart");
+        Click("Resume");
         Click("Clear");
         Check(history.Count == 0, "Clear profiler");
         if (Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } destination)

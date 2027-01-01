@@ -278,7 +278,8 @@ internal sealed class StudioProfiler : WorkspaceView
     private sealed class Counters : UniformGrid
     {
         private readonly TextBlock _memory = Value(Text), _scene = Value(Text), _audio = Value(Text), _link = Value(Text);
-        private readonly Border _network;
+        private readonly TextBlock _effects = Value(Text);
+        private readonly Border _network, _particles;
 
         public Counters()
         {
@@ -288,9 +289,13 @@ internal sealed class StudioProfiler : WorkspaceView
             Children.Add(Group("Scene", Amber,
                 "Draw calls\nTriangles\nPhysics bodies\nSkin dispatches\nSkinned vertices", _scene));
             var mixer = Group("Audio mixer", Green,
-                "Voices / streams\nShared PCM\nStream pages\nReverb / HRTF\nStarved frames", _audio);
+                "Voices/streams\nShared PCM\nStream pages\nReverb/HRTF\nStarved frames", _audio);
             ToolTip.SetTip(mixer, "PCM arrays count once. Missed frames accumulate per voice since playback started.");
             Children.Add(mixer);
+            _particles = Group("Particles", Highlight,
+                "CPU live\nCPU pool\nGPU slots\nCalls/steps\nUpload/GPU", _effects);
+            ToolTip.SetTip(_particles, "CPU pool includes graph columns. GPU work counts each camera. " +
+                "Slots include expired particles. Calls include indirect dispatches. Upload/GPU shows uploaded and device bytes.");
             _network = Group("Network", Purple,
                 "Peers / spawns\nSent / received\nPacket buffers\nPending writes\nDeferred updates", _link);
             ToolTip.SetTip(_network, "Application traffic since session start, including message headers and partial transfers.");
@@ -311,7 +316,7 @@ internal sealed class StudioProfiler : WorkspaceView
             Grid.SetColumn(values, 1);
             return new Border
             {
-                Background = Inset, CornerRadius = new(4), Margin = new(3, 1), Padding = new(9, 3),
+                Background = Inset, CornerRadius = new(4), Margin = new(3, 1), Padding = new(7, 3),
                 Child = new Grid
                 {
                     ColumnDefinitions = new("Auto,*"), RowDefinitions = new("Auto,Auto"),
@@ -322,7 +327,8 @@ internal sealed class StudioProfiler : WorkspaceView
 
         private void Fit()
         {
-            int columns = Math.Clamp((int)(Bounds.Width / 214), 1, Children.Count);
+            double width = _network.Parent == null ? 16 * _memory.FontSize + 4 : 19 * _memory.FontSize + 5;
+            int columns = Math.Clamp((int)(Bounds.Width / width), 1, Children.Count);
             Columns = columns == 3 && Children.Count == 4 ? 2 : columns;
         }
 
@@ -334,14 +340,23 @@ internal sealed class StudioProfiler : WorkspaceView
                 $"{sample.Skinning.Dispatches:N0}\n{sample.Skinning.Vertices:N0}";
             var audio = sample.Audio;
             _audio.Text = $"{audio.Voices} / {audio.Streams}\n{Size(audio.ResidentSampleBytes)}\n{Size(audio.StreamBufferBytes)}\n" +
-                $"{Size(audio.ReverbBufferBytes)} / {Size(audio.BinauralBufferBytes)}\n{audio.StarvedVoiceFrames:N0}";
+                $"{Size(audio.ReverbBufferBytes)}/{Size(audio.BinauralBufferBytes)}\n{audio.StarvedVoiceFrames:N0}";
+            var cpu = sample.CpuParticles;
+            var gpu = sample.GpuParticles;
+            if (cpu.ReservedBytes != 0 || gpu.Dispatches != 0)
+            {
+                if (_particles.Parent == null) Children.Insert(1, _particles);
+                _effects.Text = $"{cpu.Live:N0}\n{Size(cpu.ReservedBytes)}\n{gpu.Slots:N0}\n" +
+                    $"{gpu.Dispatches:N0} / {gpu.Steps:N0}\n{Size(gpu.UploadedBytes)}/{Size(gpu.DeviceBytes)}";
+            }
+            else if (_particles.Parent != null) Children.Remove(_particles);
             if (sample.Network is { } link)
             {
-                if (Children.Count == 3) Children.Add(_network);
+                if (_network.Parent == null) Children.Add(_network);
                 _link.Text = $"{link.Connections} / {link.Spawned}\n{Size(link.SentBytes)} / {Size(link.ReceivedBytes)}\n" +
                     $"{Size(link.PacketBufferBytes)}\n{link.PendingWrites:N0}\n{link.DeferredSnapshots:N0}";
             }
-            else if (Children.Count == 4) Children.Remove(_network);
+            else if (_network.Parent != null) Children.Remove(_network);
             Fit();
         }
 

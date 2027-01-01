@@ -183,12 +183,20 @@ internal static class ParticleGraphCases
         }
 
         var sparse = Start(65536);
-        Check(sparse.CpuParticleBytes == 0);
+        Check(sparse.CpuParticleBytes == 0 && scene.GetCpuParticleStatistics() == default);
         sparse.Emit(149);
         Console.WriteLine($"[CPU particle growth] 149 of {sparse.Capacity}, {sparse.CpuParticleBytes} B, {sparse.GraphParticleBytes} B graph");
         Check(sparse.CpuParticleBytes == 256 * 88 && sparse.GraphParticleBytes == 256 * 36);
+        Check(scene.GetCpuParticleStatistics() == new CpuParticleStatistics(149, 256 * 88, 256 * 36));
+        var device = Create(scene);
+        device.Simulation = ParticleSimulation.Gpu;
+        device.Start();
+        device.Emit(500);
+        Check(device.GpuSlots == device.Capacity && sparse.GpuSlots == 0);
         sparse.Stop();
-        Check(sparse.CpuParticleBytes == 0);
+        Check(sparse.CpuParticleBytes == 0 && scene.GetCpuParticleStatistics() == default);
+        device.Stop();
+        Check(device.GpuSlots == 0);
 
         const int capacity = 1301;
         var growing = Start(capacity);
@@ -217,6 +225,10 @@ internal static class ParticleGraphCases
 
         void Compare()
         {
+            var usage = scene.GetCpuParticleStatistics();
+            Check(usage.Live == growing.Live.Length + reference.Live.Length &&
+                usage.ReservedBytes == growing.CpuParticleBytes + reference.CpuParticleBytes &&
+                usage.GraphBytes == growing.GraphParticleBytes + reference.GraphParticleBytes);
             for (int i = 0; i < growing.Live.Length; i++)
             {
                 var p = growing.Live[i];

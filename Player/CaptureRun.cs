@@ -26,6 +26,11 @@ internal sealed class CaptureRun(int frameCount, bool exercise)
             $"{stats.ReverbBufferBytes} B reverb · {stats.BinauralBufferBytes} B binaural · " +
             $"{stats.StarvedVoiceFrames} starved voice frames · {stats.DeviceFrames} device frames");
 
+    public static void ReportParticles(CpuParticleStatistics cpu, ParticleStatistics gpu) =>
+        Console.WriteLine($"[Particles] {cpu.Live} CPU live · {cpu.ReservedBytes} B CPU pool ({cpu.GraphBytes} B graph) · " +
+            $"{gpu.Slots} GPU slots · {gpu.Dispatches} dispatches · {gpu.Steps} steps · " +
+            $"{gpu.UploadedBytes} B uploaded · {gpu.DeviceBytes} B device");
+
     public static CaptureRun? Parse(string[] args)
     {
         if (args.Length == 0)

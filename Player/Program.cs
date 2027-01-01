@@ -352,7 +352,10 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
             CaptureRun.ReportNetwork(network.Statistics);
         }
         if (capture is { RenderDocPath: null } && (game?.World ?? world) is { } active)
+        {
             CaptureRun.ReportAudio(active.Audio.Statistics);
+            CaptureRun.ReportParticles(active.GetCpuParticleStatistics(), scene?.LastParticles ?? default);
+        }
     };
     window.FramebufferResize += _ =>
     {

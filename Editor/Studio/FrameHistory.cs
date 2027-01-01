@@ -21,6 +21,8 @@ internal sealed class FrameHistory
         public AudioStatistics Audio;
         public NetworkStatistics? Network;
         public SkinningStatistics Skinning;
+        public CpuParticleStatistics CpuParticles;
+        public ParticleStatistics GpuParticles;
         public RenderPassTiming[] Passes = [];
         public int PassCount;
         private RenderPassTiming[] _views = [];
@@ -108,6 +110,8 @@ internal sealed class FrameHistory
         frame.Allocator = renderer.GetAllocatorUsage();
         frame.Draws = stats.DrawCalls;
         frame.Skinning = renderer.LastSkinning;
+        frame.CpuParticles = session.World.GetCpuParticleStatistics();
+        frame.GpuParticles = renderer.LastParticles;
         frame.Triangles = stats.Triangles;
         frame.Bodies = session.World.Physics.ActorCount;
         frame.Audio = session.World.Audio.Statistics;

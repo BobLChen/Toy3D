@@ -292,11 +292,12 @@ internal sealed partial class StudioInspector
             }
             if (particles != null)
             {
-                info.Text += particles.UsesGpu ? $"\nGPU    ·    {particles.Capacity:N0} particle slots" :
-                    $"\nCPU    ·    {particles.Live.Length:N0} / {particles.Capacity:N0} particles";
+                info.Text += particles.UsesGpu ? $"\nGPU    ·    {particles.GpuSlots:N0} / {particles.Capacity:N0} particle slots" :
+                    $"\nCPU    ·    {particles.Live.Length:N0} / {particles.Capacity:N0} particles" +
+                    $"\nParticle pool    ·    {particles.CpuParticleBytes / 1024.0:F1} KB";
                 if (particles.NodeCount > 0)
                     info.Text += $"\nGraph    ·    {particles.SpawnInstructions} spawn    ·    {particles.UpdateInstructions} update" +
-                        (particles.UsesGpu ? "" : $"    ·    {particles.GraphParticleBytes / 1024.0:F1} KB pool");
+                        (particles.UsesGpu ? "" : $"    ·    {particles.GraphParticleBytes / 1024.0:F1} KB columns");
             }
             if (node?.Get<Vehicle>() is { } car) info.Text += $"\n{car.Speed * 3.6f:F1} km/h    ·    {car.GroundedWheels} wheels grounded";
             updating = true;
