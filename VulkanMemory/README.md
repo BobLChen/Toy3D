@@ -54,12 +54,13 @@ pool.SwitchStrategy(strategy);
 
 ### 验证
 
-在仓库根目录运行。默认覆盖四种算法的边界、随机分配、切换和延迟释放，输出各算法的耗时和元数据开销，无需 GPU。`--gpu` 增加 Vulkan 1.4 设备 Buffer 压力测试与 Fence 同步读回。`--pool` 单独运行基础回归和使用模拟 Buffer 的多页测试，包括不同尺寸的分配、分批回收、分页顺序和索引压缩。详见[测试方法](../testcase/README.md)和[实测报告](../testcase/BufferMemory/RESULTS.md)。
+在仓库根目录运行。默认覆盖四种算法的边界、随机分配、切换和延迟释放，输出各算法的耗时和元数据开销，无需 GPU。`--gpu` 增加 Vulkan 1.4 设备 Buffer 压力测试与 Fence 同步读回。`--pool` 单独运行基础回归和使用模拟 Buffer 的多页测试，包括不同尺寸的分配、分批回收、分页顺序和索引压缩。`--first-fit` 核对每次分配是否返回了最低可用地址，并测量固定和混合对齐下的性能。详见[测试方法](../testcase/README.md)和[实测报告](../testcase/BufferMemory/RESULTS.md)。
 
 ```powershell
 dotnet run --project testcase/BufferMemory/BufferMemory.csproj -c Release
 dotnet run --project testcase/BufferMemory/BufferMemory.csproj -c Release -- --gpu
 dotnet run --project testcase/BufferMemory/BufferMemory.csproj -c Release -- --pool
+dotnet run --project testcase/BufferMemory/BufferMemory.csproj -c Release -- --first-fit
 ```
 
 本项目通过第三方绑定 [piko.VulkanMemoryAllocator.Silk.NET 0.0.6](https://www.nuget.org/packages/piko.VulkanMemoryAllocator.Silk.NET/0.0.6) 调用 AMD VMA。包内包含 `win-x64`、`linux-x64` 和 `osx-arm64` 原生库。TLSF 和 Linear 使用 [VMA Virtual Allocator](https://gpuopen-librariesandsdks.github.io/VulkanMemoryAllocator/html/virtual_allocator.html) 管理偏移量。
