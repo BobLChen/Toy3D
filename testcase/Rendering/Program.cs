@@ -446,6 +446,45 @@ static void Map(string? directory)
     static float ToByte(float x) => 255 * (x <= 0.0031308f ? x * 12.92f : 1.055f * MathF.Pow(x, 1 / 2.4f) - 0.055f);
 }
 
+static void OffscreenTargets(SceneRenderer device, SceneFrame frame)
+{
+    const int count = 24, width = 192, height = 128;
+    var targets = new FloatRenderTarget[count];
+    var baseline = device.GetAllocatorUsage();
+    try
+    {
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < count; i++) targets[i] = new(device, width, height);
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+        var images = device.GetAllocatorUsage();
+        Console.WriteLine($"[Offscreen] {count} targets, {bytes} B managed, {images.AllocationCount - baseline.AllocationCount} VMA allocations, " +
+            $"{images.BlockCount - baseline.BlockCount} new blocks, {images.AllocationBytes - baseline.AllocationBytes} B");
+        Check(bytes < count * width * height * 16);
+        Check(images.AllocationCount == baseline.AllocationCount + count);
+        Check(images.BlockCount < baseline.BlockCount + count);
+    }
+    finally
+    {
+        foreach (var target in targets) target?.Dispose();
+    }
+    var released = device.GetAllocatorUsage();
+    Check(released.AllocationCount == baseline.AllocationCount && released.AllocationBytes == baseline.AllocationBytes);
+    targets[0].Dispose();
+    Reject<ObjectDisposedException>(() => targets[0].DrawScene(frame));
+    Reject<ObjectDisposedException>(() => targets[0].RenderScene(frame));
+    Reject<ArgumentOutOfRangeException>(() => new FloatRenderTarget(device, int.MaxValue, 1));
+    using var preview = new FloatRenderTarget(device, width, height);
+    preview.RenderScene(frame);
+    preview.RenderScene(frame);
+    var drawn = device.GetAllocatorUsage();
+    var first = preview.DrawScene(frame).ToArray();
+    var copied = device.GetAllocatorUsage();
+    Check(copied.AllocationCount == drawn.AllocationCount + 1 && first.Length == width * height);
+    Check(first[height / 2 * width + width / 2].X > .99f);
+    Check(preview.DrawScene(frame).SequenceEqual(first));
+    Check(device.GetAllocatorUsage().AllocationCount == copied.AllocationCount);
+}
+
 static void Gpu()
 {
     using var temp = new TestDirectory();
@@ -471,6 +510,7 @@ static void Gpu()
     frame.Build(world, 1);
     device.PrewarmAsync(frame, Format.R32G32B32A32Sfloat).GetAwaiter().GetResult();
     BatchCases.Pipelines(device, frame);
+    OffscreenTargets(device, frame);
     var pixels = target.DrawScene(frame);
     Check(Vector4.Distance(pixels[64 * 128 + 64], new(1, 0, 0, 1)) < 0.001f);
     Check(Vector4.Distance(pixels[0], world.Settings.Background) < 0.001f);
