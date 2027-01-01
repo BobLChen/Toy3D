@@ -761,6 +761,20 @@ internal static class SerializationCases
             Check(saved.SequenceEqual(File.ReadAllBytes(path)));
             using var copy = codec.Load(path);
             Check(copy.Find<Unit>(item.Id)?.Health == 42);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 8; i++)
+            {
+                using var read = codec.Load(path);
+                Check(read.Find<Unit>(item.Id)?.Title == item.Title);
+            }
+            long bytes = (GC.GetAllocatedBytesForCurrentThread() - before) / 8;
+            Console.WriteLine($"[Document read] {saved.Length} B on disk, {bytes} B per load");
+            Check(bytes < 5 * saved.Length / 2);
+            File.WriteAllBytes(path, saved.AsSpan(0, saved.Length - 2));
+            Throws<InvalidDataException>(() => codec.Load(path));
+            File.WriteAllBytes(path, saved);
+            using var recovered = codec.Load(path);
+            Check(codec.ContentEquals(recovered, saved));
             Throws<InvalidDataException>(() => new ObjectSerializer(Types(), maxBytes: 10).Load(path));
             Directory.CreateDirectory(invalid);
             try { codec.Save(invalid, copy); throw new Exception("Replaced a directory."); }

@@ -238,12 +238,8 @@ public sealed partial class ObjectSerializer
 
     public ObjectStore Load(string path)
     {
-        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        long size = input.Length;
-        CheckSize(size);
-        var bytes = new byte[(int)size];
-        input.ReadExactly(bytes);
-        return Deserialize(bytes);
+        using var input = new DocumentInput(path, _maxBytes);
+        return Deserialize(input.Bytes);
     }
 
     public void Save(string path, ObjectStore store, IReadOnlySet<EngineObject>? omit = null)

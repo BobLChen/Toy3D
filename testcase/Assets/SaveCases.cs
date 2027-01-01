@@ -52,7 +52,7 @@ internal static class SaveCases
         }
     }
 
-    internal static void Packet(GameSession game, AssetRecord scene, string root)
+    internal static void Packet(GameSession game, EngineHost engine, AssetRecord scene, string root)
     {
         const int slot = 8, header = 60;
         var world = game.World;
@@ -114,6 +114,34 @@ internal static class SaveCases
         Check(File.ReadAllBytes(path).AsSpan().SequenceEqual(packet));
         Check(!Directory.EnumerateFiles(Path.GetDirectoryName(path)!, "Slot-8.save.*.tmp").Any());
         world.Delete(group);
+
+        // Use a smaller slot immediately after the large one to catch trailing pooled bytes.
+        game.Save(9);
+        game.Load(slot);
+        engine.Tick(0);
+        Check(game.World.Serialize().AsSpan().SequenceEqual(expected));
+        before = 0;
+        for (int i = 0; i < count; ++i)
+        {
+            long allocated = GC.GetAllocatedBytesForCurrentThread();
+            long start = Stopwatch.GetTimestamp();
+            game.Load(slot);
+            times[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            before += GC.GetAllocatedBytesForCurrentThread() - allocated;
+            engine.Tick(0);
+            Check(game.World.Find<GameObject>(group.Id)?.Children.Length == 2048);
+        }
+        times.Sort();
+        Console.WriteLine($"[Load] {expected.Length} B payload, {before / count} B allocated per load, median {times[count / 2]:F2} ms");
+        Check(before / count < expected.Length * 5 / 4);
+        using (var large = new FileStream(path, FileMode.Create, FileAccess.Write))
+            large.SetLength(header + 16 * 1024 * 1024 + SHA256.HashSizeInBytes + 1);
+        var active = game.World;
+        Reject<InvalidDataException>(() => game.Load(slot));
+        Check(!game.Switching && game.World == active);
+        game.Load(9);
+        engine.Tick(0);
+        Check(game.World.Find<GameObject>(group.Id) == null && game.World.Nodes.Count == 1);
     }
 
     internal static void FailedSwitch(GameSession game, EngineHost host)

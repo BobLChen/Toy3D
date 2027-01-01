@@ -223,19 +223,24 @@ public sealed class GameSession : IEngineModule, IEngineAccess
     {
         using var operation = Begin(Operation.Load);
         if (slot == _writingSlot && Saving) throw new InvalidOperationException("This save is being written.");
-        var bytes = ProjectPaths.ReadBytes(SavePath(slot), Header + MaxState + SHA256.HashSizeInBytes);
-        if (bytes.Length <= Header || !bytes.AsSpan(0, 8).SequenceEqual(Magic))
+        using var input = new ObjectSerializer.DocumentInput(SavePath(slot), Header + MaxState + SHA256.HashSizeInBytes);
+        var bytes = input.Bytes.Span;
+        if (bytes.Length <= Header || !bytes[..8].SequenceEqual(Magic))
             throw new InvalidDataException("Invalid save header.");
-        int format = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(8));
+        int format = BinaryPrimitives.ReadInt32LittleEndian(bytes[8..]);
         int size = bytes.Length - Header - (format == 2 ? SHA256.HashSizeInBytes : 0);
         if (format is not (1 or 2) || size is <= 0 or > MaxState)
             throw new InvalidDataException("Damaged or unsupported save.");
-        if (format == 2 && !SHA256.HashData(bytes.AsSpan(0, Header + size)).AsSpan().SequenceEqual(bytes.AsSpan(Header + size)))
-            throw new InvalidDataException("Damaged save payload.");
-        var record = _assets.Catalog[new Guid(bytes.AsSpan(12, 16))];
+        if (format == 2)
+        {
+            Span<byte> checksum = stackalloc byte[SHA256.HashSizeInBytes];
+            SHA256.HashData(bytes[..(Header + size)], checksum);
+            if (!checksum.SequenceEqual(bytes[(Header + size)..])) throw new InvalidDataException("Damaged save payload.");
+        }
+        var record = _assets.Catalog[new Guid(bytes.Slice(12, 16))];
         if (record.Kind != AssetKind.Scene) throw new InvalidDataException("Expected a saved game scene.");
-        string revision = Convert.ToHexString(bytes.AsSpan(28, 32));
-        Queue(record, bytes.AsMemory(Header, size), revision);
+        string revision = Convert.ToHexString(bytes.Slice(28, 32));
+        Queue(record, input.Bytes.Slice(Header, size), revision);
     }
 
     public void Restart() => OpenScene(_assets.Catalog[_startup].Path);

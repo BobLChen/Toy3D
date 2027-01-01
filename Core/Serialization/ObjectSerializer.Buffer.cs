@@ -4,6 +4,38 @@ namespace Toy3D.Core.Serialization;
 
 public sealed partial class ObjectSerializer
 {
+    // Each synchronous parse owns its exact slice until the JSON document has been disposed.
+    // Close the file before running migrations, property setters or activation callbacks.
+    internal sealed class DocumentInput : IDisposable
+    {
+        private byte[]? _data;
+        private readonly int _length;
+        internal ReadOnlyMemory<byte> Bytes =>
+            (_data ?? throw new ObjectDisposedException(nameof(DocumentInput))).AsMemory(0, _length);
+
+        internal DocumentInput(string path, int limit)
+        {
+            try
+            {
+                using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1);
+                long length = input.Length;
+                if (length > limit) throw new InvalidDataException("Document exceeds byte limit.");
+                _length = checked((int)length);
+                _data = ArrayPool<byte>.Shared.Rent(_length);
+                input.ReadExactly(_data.AsSpan(0, _length));
+            }
+            catch { Dispose(); throw; }
+        }
+
+        public void Dispose()
+        {
+            if (_data is not { } buffer) return;
+            _data = null;
+            buffer.AsSpan(0, _length).Clear();
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
     // Keep the document segmented until a caller actually needs an owned byte array.
     // Each write has a private lease, including nested calls from property accessors.
     internal sealed class DocumentBuffer(int limit) : IBufferWriter<byte>, IDisposable
