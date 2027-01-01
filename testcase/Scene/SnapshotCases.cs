@@ -79,6 +79,29 @@ internal static class SnapshotCases
                 Check(encoded > 0 && encoded <= ticks / 3 && encoded < sent && sent <= peers * encoded);
             }
 
+            var traffic = link.Statistics;
+            Check(traffic.Server && !traffic.Secure && traffic.Connections == peers);
+            Check(traffic.Snapshots == link.Snapshots && traffic.EncodedSnapshots == link.EncodedSnapshots);
+            const int packetBytes = 46 + 43 * size, commandBytes = 49;
+            Check(traffic.SentBytes > 0 && traffic.SentBytes <= traffic.Snapshots * packetBytes);
+            long receivedBytes = 0, sentBytes = 0;
+            foreach (var c in clients)
+            {
+                var stats = c.Link.Statistics;
+                Check(!stats.Server && stats.Connections == 1 && stats.Spawned == 0);
+                Check(stats.ReceivedBytes >= stats.Snapshots * packetBytes &&
+                    stats.ReceivedBytes < (stats.Snapshots + 1) * packetBytes);
+                Check(stats.SentBytes >= (long)c.Link.LastAcknowledged * commandBytes);
+                receivedBytes += stats.ReceivedBytes;
+                sentBytes += stats.SentBytes;
+            }
+            Check(traffic.SentBytes >= receivedBytes && traffic.ReceivedBytes > 0 && traffic.ReceivedBytes <= sentBytes);
+            long startBytes = GC.GetAllocatedBytesForCurrentThread();
+            long totalSent = 0;
+            for (int i = 0; i < 1024; i++) totalSent += link.Statistics.SentBytes;
+            Check(GC.GetAllocatedBytesForCurrentThread() == startBytes && totalSent == 1024 * traffic.SentBytes);
+            Console.WriteLine($"[Traffic] {traffic.SentBytes} B sent, {traffic.ReceivedBytes} B received, {traffic.PendingWrites} pending writes");
+
             // A local edit must be corrected even with no new packet. On the following
             // tick the replicated motor is at rest and must not retain the correction speed.
             var clientWorld = clients[0].World;

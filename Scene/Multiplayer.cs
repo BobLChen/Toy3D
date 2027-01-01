@@ -23,12 +23,19 @@ public sealed class NetworkTransform : Component
     internal ushort Collector;
 }
 
+/// <summary>Lifetime application traffic in bytes, including message headers and partial
+/// transfers. Socket and TLS overhead are excluded. Pending writes count connections.</summary>
+public readonly record struct NetworkStatistics(bool Server, bool Secure, int Connections, int Spawned,
+    long SentBytes, long ReceivedBytes, long PacketBufferBytes, int PendingWrites, long Snapshots,
+    long EncodedSnapshots, long DeferredSnapshots, int PendingCommands, long ReplayedCommands);
+
 /// <summary>LAN, invited or matched session. Server simulates, clients submit bounded controls only.</summary>
 public sealed partial class Multiplayer : IDisposable
 {
     // Commands have a fixed size. Snapshots carry a bounded list after the fixed scene state.
     // Never queue more than one pending write per peer.
-    private sealed class Peer(Socket socket, int input, int output, SessionIdentity? identity, SslStream? match = null) : IDisposable
+    private sealed class Peer(Multiplayer session, Socket socket, int input, int output,
+        SessionIdentity? identity, SslStream? match = null) : IDisposable
     {
         private readonly SecureLink? _secure = match != null ? new(match) : identity == null ? null : new(socket, identity);
         public bool Authenticated => _secure?.Active != false;
@@ -48,6 +55,7 @@ public sealed partial class Multiplayer : IDisposable
         public bool Dead;
         public Span<byte> CommandPacket => _send;
         public int BufferBytes => _receive.Length + _send.Length;
+        public bool Pending => !_pending.IsEmpty && !Dead;
 
         public bool CanWrite
         {
@@ -85,6 +93,7 @@ public sealed partial class Multiplayer : IDisposable
                 int n = _secure == null ? socket.Send(_pending.Span, SocketFlags.None) : _secure.Write(_pending);
                 if (n < 0) return;
                 if (n == 0) Dead = true;
+                session._sentBytes += n;
                 _pending = n == _pending.Length ? default : _pending[n..];
             }
             catch (SocketException e) when (e.SocketErrorCode == SocketError.WouldBlock) { }
@@ -104,6 +113,7 @@ public sealed partial class Multiplayer : IDisposable
                         _secure.Read(_receive.AsMemory(_read, _expected - _read));
                     if (n == null) break;
                     if (n == 0) { Dead = true; break; }
+                    session._receivedBytes += n.Value;
                     _read += n.Value;
                     if (_read < _expected) break;
                     if (_minimum != CommandSize && _expected == _minimum)
@@ -142,6 +152,7 @@ public sealed partial class Multiplayer : IDisposable
     private readonly Action<Peer, ReadOnlySpan<byte>> _process;
     private readonly int _snapshotSize;
     private byte[] _broadcast = [];
+    private long _sentBytes, _receivedBytes;
     private readonly Socket? _listener;
     private readonly SessionIdentity? _identity;
     public bool Secure => _identity != null || PartnerName != null;
@@ -157,13 +168,23 @@ public sealed partial class Multiplayer : IDisposable
     public long EncodedSnapshots { get; private set; }
 
     /// <summary>Managed packet capacity in bytes, excluding sockets, TLS and simulation state.</summary>
-    public long PacketBufferBytes
+    public long PacketBufferBytes => Statistics.PacketBufferBytes;
+
+    /// <summary>Sample on the simulation thread. No peer identifiers or invitation data are included.</summary>
+    public NetworkStatistics Statistics
     {
         get
         {
             long bytes = _broadcast.Length;
-            foreach (var peer in _peers) bytes += peer.BufferBytes;
-            return bytes;
+            int connected = 0, pending = 0;
+            foreach (var peer in _peers)
+            {
+                bytes += peer.BufferBytes;
+                if (peer.Ready && !peer.Dead) connected++;
+                if (peer.Pending) pending++;
+            }
+            return new(Server, Secure, connected, SpawnedCount, _sentBytes, _receivedBytes, bytes, pending,
+                Snapshots, EncodedSnapshots, DeferredSnapshots, PendingCommands, ReplayedCommands);
         }
     }
 
@@ -219,7 +240,7 @@ public sealed partial class Multiplayer : IDisposable
                     {
                         throw new IOException("Could not reach a host. Check the relay and room invitation.", ex);
                     }
-                    _peers.Add(new(socket, _snapshotSize, CommandSize, _identity));
+                    _peers.Add(new(this, socket, _snapshotSize, CommandSize, _identity));
                 }
                 return;
             }
@@ -240,7 +261,7 @@ public sealed partial class Multiplayer : IDisposable
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 socket.ConnectAsync(endpoint, timeout.Token).AsTask().GetAwaiter().GetResult();
                 socket.Blocking = Secure;
-                _peers.Add(new(socket, _snapshotSize, CommandSize, _identity));
+                _peers.Add(new(this, socket, _snapshotSize, CommandSize, _identity));
                 Endpoint = endpoint;
             }
         }
@@ -265,7 +286,7 @@ public sealed partial class Multiplayer : IDisposable
                 {
                     socket.NoDelay = true;
                     socket.Blocking = Secure;
-                    _peers.Add(new(socket, CommandSize, _snapshotSize + MaxSpawnBytes, _identity) { Slot = slot });
+                    _peers.Add(new(this, socket, CommandSize, _snapshotSize + MaxSpawnBytes, _identity) { Slot = slot });
                 }
                 catch (Exception ex) when (ex is IOException or SocketException) { socket.Dispose(); }
             }

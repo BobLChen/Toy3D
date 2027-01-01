@@ -346,7 +346,13 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
     };
     window.Closing += () =>
     {
-        if (network != null) Console.WriteLine($"[Network] Slot {network.LocalSlot} · snapshots {network.Snapshots}");
+        if (network != null)
+        {
+            Console.WriteLine($"[Network] Slot {network.LocalSlot} · snapshots {network.Snapshots}");
+            CaptureRun.ReportNetwork(network.Statistics);
+        }
+        if (capture is { RenderDocPath: null } && (game?.World ?? world) is { } active)
+            CaptureRun.ReportAudio(active.Audio.Statistics);
     };
     window.FramebufferResize += _ =>
     {

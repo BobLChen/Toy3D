@@ -64,8 +64,8 @@ public sealed partial class Multiplayer
             game._queueHost = reply[0] == 1;
             game.Endpoint = endpoint;
             game._peers.Add(game.Server
-                ? new(socket, CommandSize, game._snapshotSize + MaxSpawnBytes, null, stream)
-                : new(socket, game._snapshotSize, CommandSize, null, stream));
+                ? new(game, socket, CommandSize, game._snapshotSize + MaxSpawnBytes, null, stream)
+                : new(game, socket, game._snapshotSize, CommandSize, null, stream));
             return game;
         }
         catch

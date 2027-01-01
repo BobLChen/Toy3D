@@ -93,6 +93,7 @@ internal static class NetworkCases
         Check(link.ReplicaLoadError == "Prefab temporarily unavailable.");
         Check(store.Failures == link.DeferredSnapshots && store.Reads == store.Failures + 1);
         Check(link.Snapshots == accepted && link.LastAcknowledged == acknowledged);
+        Check(link.Statistics.DeferredSnapshots == link.DeferredSnapshots && link.Statistics.Spawned == 1);
         Check(local.IsAlive && link.FindSpawn(id) == local && link.SpawnedCount == 1);
         Check(client.Nodes.Count == 2 && client.Materials.Single() == surface && remote.ResidentCount == 0);
         receiver.Tick(step);
@@ -203,6 +204,9 @@ internal static class NetworkCases
         item.Active = false;
         Pump(18);
         Check(!copy!.Active && copy.Transform.Position == item.Transform.Position);
+        var stats = link.Statistics;
+        Check(stats.Secure == secure && stats.Spawned == 1 && stats.SentBytes > 0 && stats.ReceivedBytes > 0);
+        Check(host.Statistics.Secure == secure && host.Statistics is { SentBytes: > 0, ReceivedBytes: > 0 });
         using var joined = SceneWorld.Deserialize(original);
         using var late = Multiplayer.Connect(joined, host.Endpoint, invite);
         using var extra = new EngineHost();

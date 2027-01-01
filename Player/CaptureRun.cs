@@ -2,6 +2,7 @@ using System.Diagnostics;
 using RuntimeProfiling;
 using Silk.NET.Maths;
 using Silk.NET.Windowing;
+using Toy3D.Scenes;
 using Toy3D.Vulkan;
 
 namespace Toy3D;
@@ -13,6 +14,17 @@ internal sealed class CaptureRun(int frameCount, bool exercise)
     private long _previousFrame;
     public string? RenderDocPath { get; private init; }
     public bool Due(long presented) => RenderDocPath != null && presented == frameCount - 1;
+
+    public static void ReportNetwork(NetworkStatistics stats) =>
+        Console.WriteLine($"[Traffic] {stats.SentBytes} B sent · {stats.ReceivedBytes} B received · " +
+            $"{stats.PacketBufferBytes} B buffers · {stats.PendingWrites} pending writes · " +
+            $"{stats.EncodedSnapshots} encoded · {stats.DeferredSnapshots} deferred · {stats.ReplayedCommands} replayed commands");
+
+    public static void ReportAudio(AudioStatistics stats) =>
+        Console.WriteLine($"[Mixer] {stats.Voices} voices · {stats.Streams} streams · " +
+            $"{stats.ResidentSampleBytes} B samples · {stats.StreamBufferBytes} B pages · " +
+            $"{stats.ReverbBufferBytes} B reverb · {stats.BinauralBufferBytes} B binaural · " +
+            $"{stats.StarvedVoiceFrames} starved voice frames · {stats.DeviceFrames} device frames");
 
     public static CaptureRun? Parse(string[] args)
     {

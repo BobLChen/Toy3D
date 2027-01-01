@@ -98,6 +98,7 @@ internal static class DedicatedServer
             if (round != null)
                 Console.WriteLine($"[Rollback] {round.Corrections} corrections · {round.ReplayedTicks} replayed steps · {round.Resyncs} resyncs");
             Console.WriteLine($"[Server] {ticks} steps · snapshots {network.Snapshots}");
+            CaptureRun.ReportNetwork(network.Statistics);
             return 0;
         }
         finally { Console.CancelKeyPress -= Cancel; }
