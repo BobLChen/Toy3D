@@ -20,36 +20,45 @@ public sealed partial class SceneFrame
 
     // Only submitted parts acquire a material. Interleaved prototypes can share a draw
     // group while retaining distinct per-instance constants for the current build.
-    private readonly record struct EntityMaterial(int Group, Vector4 Tint, Vector2 Tiling,
-        Vector2 Surface, Vector3 Emission, float Dissolve, bool Transparent);
-    private readonly Dictionary<(Guid Node, int Part), EntityMaterial> _entityMaterials = [];
-
-    private void AddEntity(in Prototype source, int part, in EntityVisual visual, EntityId id,
-        in Matrix4x4 model, in Matrix4x4 previous, bool reusable)
+    private readonly record struct InstanceMaterial(int Group, Vector4 Tint, Vector2 Tiling,
+        Vector2 Surface, Vector3 Emission, float Dissolve, bool Transparent, float Exposure)
     {
-        if (reusable && _entityMaterials.TryGetValue((visual.Prototype, part), out var basis))
+        public Vector4 Color(Vector4 instance)
         {
-            var bounds = source.Mesh.Bounds[part].Transform(model);
+            var result = Tint * instance;
+            return Exposure == 1 ? result : result * new Vector4(Exposure, Exposure, Exposure, 1);
+        }
+    }
+
+    private readonly Dictionary<(Guid Node, int Part), InstanceMaterial> _instanceMaterials = [];
+    private bool CanReuseMaterial => Trace == null && Coast?.Rays != true &&
+        Coast?.World.DebugFeature is not (RenderFeature.WorldStreaming or RenderFeature.WorldPartition);
+
+    private void AddInstance(Guid node, MeshRenderer renderer, MeshData mesh, int part, Vector4 tint,
+        in Matrix4x4 model, in Matrix4x4 previous, string keywords, bool reusable, EntityId entity = default)
+    {
+        if (reusable && _instanceMaterials.TryGetValue((node, part), out var basis))
+        {
+            var bounds = mesh.Bounds[part].Transform(model);
             bool visible = IsVisible(bounds);
             if (!visible)
             {
                 Culled++;
                 if (basis.Transparent || Coast == null || !InShadowRange(bounds)) return;
             }
-            var data = new InstanceData(model, basis.Tint * visual.Tint, basis.Tiling)
+            var data = new InstanceData(model, basis.Color(tint), basis.Tiling)
             {
-                Previous = previous,
+                Previous = Coast == null ? default : previous,
                 Surface = basis.Surface,
                 Emission = basis.Emission,
                 Dissolve = basis.Dissolve,
             };
             (basis.Transparent ? _transparent : visible ? _visible : _casters).Add(
-                new(basis.Group, visual.Prototype, data, bounds, null, id));
-            if (visible) Triangles += source.Mesh.Parts[part].IndexCount / 3;
+                new(basis.Group, node, data, bounds, null, entity));
+            if (visible) Triangles += mesh.Parts[part].IndexCount / 3;
             return;
         }
-        Add(visual.Prototype, source.Renderer, model, source.Mesh, part, visual.Tint,
-            previous, source.Keywords, entity: id, reusable: reusable);
+        Add(node, renderer, model, mesh, part, tint, previous, keywords, entity: entity, reusable: reusable);
     }
 
     // Render extraction is ordered on the scene thread. Only simulation jobs write columns in parallel.
@@ -60,8 +69,7 @@ public sealed partial class SceneFrame
             var visuals = chunk.Values<EntityVisual>();
             var ids = chunk.Entities;
             bool history = Frame.Coast != null;
-            bool reusable = Frame.Trace == null && Frame.Coast?.Rays != true &&
-                Frame.Coast?.World.DebugFeature is not (RenderFeature.WorldStreaming or RenderFeature.WorldPartition);
+            bool reusable = Frame.CanReuseMaterial;
             for (int i = 0; i < visuals.Length;)
             {
                 var node = visuals[i].Prototype;
@@ -82,7 +90,8 @@ public sealed partial class SceneFrame
                         if (!source.PreviousLocal) previous *= source.Previous;
                     }
                     for (int part = start; part < end; part++)
-                        Frame.AddEntity(in source, part, in visual, ids[i], in current, in previous, reusable);
+                        Frame.AddInstance(node, source.Renderer, source.Mesh, part, visual.Tint,
+                            in current, in previous, source.Keywords, reusable, ids[i]);
                 } while (++i < visuals.Length && visuals[i].Prototype == node);
             }
         }

@@ -26,6 +26,8 @@ internal static class EntityRenderingCases
         var b = world.CreateMaterial("Cold");
         a.Tint = new(1, 0.5f, 0.25f, 1);
         b.Tint = new(0.25f, 0.5f, 1, 1);
+        a.Exposure = 1.49f;
+        b.Exposure = .67f;
         b.Emission = Vector3.UnitY;
         b.Tiling = new(2, 3);
         var left = world.Add<EntityRenderer>(world.CreateMesh(Primitive.Cube, a));
@@ -59,7 +61,8 @@ internal static class EntityRenderingCases
                     var material = visual.Prototype == left.Node.Id ? a : b;
                     var item = frame.Instances[batch.FirstInstance + i];
                     Check(item.Model == visual.Current.Matrix && item.Previous == visual.Previous.Matrix);
-                    Check(item.Tint == material.Tint * batch.Mesh.Parts[batch.Part].Tint * visual.Tint &&
+                    var gain = new Vector4(new Vector3(material.Exposure), 1);
+                    Check(item.Tint == material.Tint * batch.Mesh.Parts[batch.Part].Tint * gain * visual.Tint &&
                         item.Tiling == material.Tiling && item.Emission == material.Emission);
                 }
             }

@@ -151,7 +151,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         _rasterPoses.Clear();
         ParticleBatches.Clear();
         _prototypes.Clear();
-        _entityMaterials.Clear();
+        _instanceMaterials.Clear();
         SurfacePrograms.Clear();
         _transparent.Clear();
         _transparentBatches.Clear();
@@ -262,6 +262,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
                     for (int part = first; part < end; ++part)
                         Add(node.Id, renderer, transform, mesh, part, shaderKeywords: shaderKeywords, particles: particleStream);
                 }
+                bool reusable = live.Length > 1 && CanReuseMaterial;
                 for (int index = 0; index < live.Length; index++)
                 {
                     ref readonly var particle = ref live[index];
@@ -271,7 +272,8 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
                     model.Translation = particle.Position;
                     var prior = model;
                     prior.Translation = particle.Previous;
-                    for (int part = first; part < end; part++) Add(node.Id, renderer, model, mesh, part, tint, prior, shaderKeywords);
+                    for (int part = first; part < end; part++)
+                        AddInstance(node.Id, renderer, mesh, part, tint, in model, in prior, shaderKeywords, reusable);
                 }
                 continue;
             }
@@ -473,6 +475,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         var key = new Key(shader, texture, useModelTexture ? part.Sampler : default, mesh, index);
         var color = renderer.TintOverride ?? material?.Tint ?? Vector4.One;
         if (imported) color *= part.Tint;
+        var baseTint = color;
         if (instanceTint != null && !reusable) color *= instanceTint.Value;
         float exposure = material?.Exposure ?? 1;
         color *= new Vector4(exposure, exposure, exposure, 1);
@@ -503,8 +506,13 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         }
         if (reusable)
         {
-            _entityMaterials.Add((node, index), new(group, data.Tint, data.Tiling, data.Surface, data.Emission, data.Dissolve, transparent));
-            data = data with { Tint = data.Tint * instanceTint.GetValueOrDefault(Vector4.One) };
+            // Preserve the original multiplication order. Particles apply exposure
+            // after their animated tint. Entities tint an already exposed prototype.
+            bool particle = entity == default;
+            var basis = new InstanceMaterial(group, particle ? baseTint : data.Tint, data.Tiling, data.Surface,
+                data.Emission, data.Dissolve, transparent, particle ? exposure : 1);
+            _instanceMaterials.Add((node, index), basis);
+            data = data with { Tint = basis.Color(instanceTint.GetValueOrDefault(Vector4.One)) };
         }
         (transparent ? _transparent : visible ? _visible : _casters).Add(new(group, node, data, bounds, particles, entity));
         if (visible) Triangles += part.IndexCount / 3;
@@ -567,7 +575,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         _rasterPoses.Clear();
         ParticleBatches.Clear();
         _prototypes.Clear();
-        _entityMaterials.Clear();
+        _instanceMaterials.Clear();
         SurfacePrograms.Clear();
         _transparent.Clear();
         _transparentBatches.Clear();

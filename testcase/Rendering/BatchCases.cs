@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using Toy3D;
 using Toy3D.Assets;
+using Toy3D.Core;
 using Toy3D.Core.Geometry;
 using Toy3D.Rendering;
 using Toy3D.Scenes;
@@ -13,6 +14,7 @@ internal static class BatchCases
     internal static void Run()
     {
         MaterialKeywords();
+        ParticleMaterials();
         using var assets = new AssetManager();
         using var frame = new SceneFrame(assets);
         using var world = new SceneWorld();
@@ -77,6 +79,59 @@ internal static class BatchCases
         Check(cache.Count == 1);
         cache.Collect(127);
         Check(cache.Count == 0);
+    }
+
+    private static void ParticleMaterials()
+    {
+        const int count = 16384, repeats = 32;
+        using var assets = new AssetManager();
+        using var frame = new SceneFrame(assets);
+        using var world = new SceneWorld();
+        var camera = new CameraView(Matrix4x4.Identity, 1, .1f, 200, 1);
+        world.Add<Coast>(world.Create("World"));
+        var material = world.CreateMaterial("Sparks");
+        material.Keywords = ["UNLIT"];
+        material.Tint = new(.47f, .21f, .79f, .71f);
+        material.Tiling = new(3, 2);
+        material.Exposure = 1.37f;
+        material.Emission = Vector3.UnitZ;
+        var emitter = world.Add<ParticleEmitter>(world.CreateMesh(Primitive.Cube, material));
+        emitter.Node.Transform.Position = new(0, 0, -8);
+        emitter.Capacity = emitter.Burst = count;
+        emitter.Rate = 0;
+        emitter.StartColor = new(.33f, .57f, .29f, .97f);
+        using var engine = new EngineHost();
+        engine.Add(new SceneSimulation(world));
+        engine.Start();
+        engine.Tick(1d / 60);
+        Check(emitter.Live.Length == count);
+        void Build() => frame.Build(world, 1, camera);
+        for (int i = 0; i < 4; i++) Build();
+        long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < repeats; i++) Build();
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds / repeats;
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Particle materials] {count} rows, {ms:F3} ms/frame, {allocated} B for {repeats}");
+        Check(allocated == 0 && frame.Batches is [{ Count: count }] && frame.Instances.Length == count);
+        Check(frame.Pick(new Vector2(.5f), out var entity) == emitter.Node.Id && entity == default);
+        void Verify()
+        {
+            for (int i = 0; i < count; i++)
+            {
+                ref readonly var row = ref frame.UploadInstances[i];
+                var expected = material.Tint * emitter.Appearance(i).Tint;
+                expected *= new Vector4(new Vector3(material.Exposure), 1);
+                Check(row.Tint == expected && row.Tiling == material.Tiling && row.Emission == material.Emission);
+                Check(row.Model.Translation == emitter.Live[i].Position && row.Previous.Translation == emitter.Live[i].Previous);
+            }
+        }
+        Verify();
+        material.Transparent = true;
+        material.Emission = Vector3.UnitX;
+        material.Exposure = .79f;
+        Build();
+        Check(frame.TransparentBatches is [{ Count: count }] && frame.Instances.IsEmpty);
+        Verify();
     }
 
     private static void MaterialKeywords()
