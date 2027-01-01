@@ -170,6 +170,12 @@ Play 后切到 Scene 并选中网格，可以查看橙色边界、蓝色多边�
 
 [导航测试](testcase/Physics/PolygonNavigationCases.cs) 在七面交错墙体间随机选择 512 组起终点，逐段用胶囊扫掠检查碰撞。另有固定路线预热后各查询 1,024 次，输出两种模式的点数、耗时和托管分配。计时不含烘焙，结果受地图、半径和采样间距影响。
 
+### 群体避障
+
+在 Navigation Agent 上启用 Avoidance，用 Prediction Seconds 设置提前多久考虑碰撞。[局部避让](Scene/NavigationCrowd.cs)在寻路后、角色移动前读取同一份速度快照。超过 32 个角色时，根据胶囊半径和可移动距离分层建立水平网格，查询后排除高度不相交的角色。同向同速的角色不会阻挡彼此直行，尝试转向时仍需避开相邻队友。大量角色挤在同一位置时仍可能需要逐对检查。
+
+运行 `dotnet run --project testcase/Physics -c Release -- --crowd`。用例先测量 2,048 个代理的纵队、方阵、交叉行进、变速和高速穿行，再用[逐对计算](testcase/Physics/CrowdCases.cs)核对各代理的最终移动方向。计时包含更新意图和局部避障，不含寻路和 PhysX 碰撞。比较性能时保持 .NET 分层编译设置一致。
+
 ### 动态局部重烘焙
 
 参考 [Unreal 的分块导航](https://dev.epicgames.com/documentation/en-us/unreal-engine/navigation-system-in-unreal-engine)。在 Navigation Grid 把 Rebuild Seconds 设为正数，例如 0.2。模拟线程在更新跨区连接和角色决策之前比较 [PhysX 碰撞体快照](Scene/Physics/NavigationGeometry.cs)。Play 时也可点 **Update changed areas**，或由游戏脚本调用 `BakeChanges()`。移动和新建的物体会在 PhysX 完成同步后反映到导航。零秒表示手动更新。

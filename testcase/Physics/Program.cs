@@ -37,6 +37,9 @@ static Collider Floor(SceneWorld world)
 
 if (args is [] or ["--tearing"] or ["--fabric"]) Measure("Cloth topology, strain limits and independent pieces", FabricTearCases.Run);
 if (args is ["--tearing"]) return;
+if (args is [] or ["--crowd"] or ["--navigation"])
+    Measure("Crowd avoidance, full-pair reference and large groups", CrowdCases.Run);
+if (args is ["--crowd"]) return;
 if (args is [] or ["--bake"] or ["--navigation"])
     Measure("Incremental navigation geometry, tiles and route invalidation", NavigationBakeCases.Run);
 if (args is ["--bake"]) return;

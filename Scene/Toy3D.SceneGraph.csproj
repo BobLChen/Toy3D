@@ -9,6 +9,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Toy3D.Runtime" />
     <InternalsVisibleTo Include="Toy3D.RenderingTests" />
+    <InternalsVisibleTo Include="Toy3D.PhysicsTests" />
     <Compile Include="../Scripts/Gameplay/**/*.cs" Exclude="../Scripts/Gameplay/**/bin/**;../Scripts/Gameplay/**/obj/**"
              Link="Gameplay/%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="Audio/KEMAR-diffuse.zip" LogicalName="Toy3D.KEMAR" />
