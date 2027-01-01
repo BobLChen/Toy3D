@@ -248,6 +248,9 @@ internal static class TerrainCases
             var second = first + Vector3.UnitX * 32;
             terrain.Update(first, coast, assets, false);
             var digest = Digest(terrain);
+            var published = terrain.Changes.Select(change => change.Values).ToArray();
+            Check(published.Length == terrain.Resident);
+            var snapshot = PublishedHash(published);
             if (procedural && clipmap) MeasureHeights(terrain, beacon);
             if (!procedural)
             {
@@ -255,7 +258,15 @@ internal static class TerrainCases
                 Check(flat.Span.IndexOfAnyExcept(Vector4.Zero) < 0);
                 Check(terrain.Changes.All(page => page.Values.Equals(flat)));
             }
-            for (int i = 0; i < 6; i++) terrain.Update(i % 2 == 0 ? second : first, coast, assets, false);
+            terrain.Update(second, coast, assets, false);
+            Check(PublishedHash(published) == snapshot);
+            using (var cold = new CoastTerrain())
+            {
+                cold.Update(second, coast, assets, false);
+                foreach (var key in cold.Addresses)
+                    Check(terrain.Samples(key).SequenceEqual(cold.Samples(key)));
+            }
+            for (int i = 1; i < 6; i++) terrain.Update(i % 2 == 0 ? second : first, coast, assets, false);
             long before = GC.GetTotalAllocatedBytes(precise: true);
             int pages = 0;
             for (int i = 0; i < moves; i++)
@@ -270,6 +281,14 @@ internal static class TerrainCases
             Check(pages > 0 && Digest(terrain) == digest);
             Seams(terrain);
             Console.WriteLine($"[Crossing] generated {procedural}, beacon {beacon}, clipmap {clipmap}, {pages} page writes, median {(samples[15] + samples[16]) * .5:F3} ms, P95 {samples[30]:F3} ms, {bytes} B/move, {digest[..16]}");
+        }
+
+        static string PublishedHash(ReadOnlyMemory<Vector4>[] pages)
+        {
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            foreach (var page in pages)
+                hash.AppendData(MemoryMarshal.AsBytes(page.Span));
+            return Convert.ToHexString(hash.GetHashAndReset());
         }
 
         static string Digest(CoastTerrain terrain)

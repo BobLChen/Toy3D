@@ -34,26 +34,59 @@ internal sealed partial class CoastTerrain : IDisposable
     {
         public readonly Address Key = key;
         public readonly int Slot = slot;
-        // Flat fallback tiles share one immutable grid. Boundary corrections
-        // remain private to each page through Stitch's copy-on-write path.
         private static readonly Vector4[] Flat = new Vector4[PageSize];
-        private Vector4[]? _source;
-        public Vector4[] Source => _source ?? Flat;
-        public Span<Vector4> AllocateSource() => _source = new Vector4[PageSize];
-        private Vector4[]? _patched;
-        public Vector4[] Texels => _patched ?? Source;
-        public Page WithEdges(Vector4[] values)
+        private static readonly Vector4[] FlatEdges = new Vector4[4 * Cells];
+        private Vector4[]? _originalEdges;
+        public bool Stitched => _originalEdges != null;
+        public Vector4[] Texels { get; private set; } = Flat;
+        public Span<Vector4> AllocateSource() => Texels = new Vector4[PageSize];
+
+        // Neighbours can only read the unstitched perimeter. Keep both rows
+        // followed by the left/right pairs for the non-corner rows.
+        public Vector4 BoundarySample(int index)
         {
-            var page = (Page)MemberwiseClone();
-            page._patched = values;
-            page.Low = float.MaxValue;
-            page.High = float.MinValue;
-            foreach (var v in values)
+            if (_originalEdges == null) return Texels[index];
+            if (index < Side) return _originalEdges[index];
+            if (index >= Cells * Side) return _originalEdges[Side + index - Cells * Side];
+            int row = Math.DivRem(index, Side, out int column);
+            System.Diagnostics.Debug.Assert(column is 0 or Cells);
+            return _originalEdges[2 * (Side + row - 1) + (column == 0 ? 0 : 1)];
+        }
+
+        private Vector4[] SaveEdges()
+        {
+            if (Texels == Flat) return FlatEdges;
+            var edges = new Vector4[4 * Cells];
+            Texels.AsSpan(0, Side).CopyTo(edges);
+            Texels.AsSpan(Cells * Side).CopyTo(edges.AsSpan(Side));
+            for (int row = 1; row < Cells; row++)
             {
-                page.Low = Math.Min(page.Low, v.X);
-                page.High = Math.Max(page.High, v.X);
+                int i = 2 * (Side + row - 1);
+                edges[i] = Texels[row * Side];
+                edges[i + 1] = Texels[row * Side + Cells];
             }
+            return edges;
+        }
+
+        public Page BeginPatch(bool fresh)
+        {
+            // Only new pages are private to this build. Never change the shared
+            // flat grid or arrays visible to a renderer or an older worker.
+            var page = fresh ? this : (Page)MemberwiseClone();
+            page._originalEdges ??= SaveEdges();
+            if (!fresh || Texels == Flat) page.Texels = (Vector4[])Texels.Clone();
             return page;
+        }
+
+        public void RefreshBounds()
+        {
+            Low = float.MaxValue;
+            High = float.MinValue;
+            foreach (var v in Texels)
+            {
+                Low = Math.Min(Low, v.X);
+                High = Math.Max(High, v.X);
+            }
         }
 
         public readonly List<Item> Props = [];
@@ -269,7 +302,7 @@ internal sealed partial class CoastTerrain : IDisposable
         {
             token.ThrowIfCancellationRequested();
             var original = pages[key];
-            var current = Stitch(original, pages);
+            var current = Stitch(original, pages, fresh: !used[original.Slot]);
             pages[key] = current;
             if (current != original || !used[current.Slot]) dirty.Add(current);
         }

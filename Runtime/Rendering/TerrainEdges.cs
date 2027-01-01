@@ -6,12 +6,12 @@ internal sealed partial class CoastTerrain
 {
     // Coordinates use half-metre units so that shared endpoints stay identical on either side of zero.
     // Fix only changed edges. The render thread can still reference every old page until the batch commits.
-    private static Page Stitch(Page page, Dictionary<Address, Page> pages)
+    private static Page Stitch(Page page, Dictionary<Address, Page> pages, bool fresh)
     {
         var key = page.Key;
         int step = 1 << key.Level;
         int startX = key.X * Cells * step, startZ = key.Z * Cells * step;
-        Vector4[]? patched = null;
+        Page? patched = null;
         Corner(0, 0);
         Corner(0, Cells);
         Corner(Cells, 0);
@@ -20,13 +20,14 @@ internal sealed partial class CoastTerrain
         Edge(0, Cells, 1, 0);
         Edge(0, 0, 0, 1);
         Edge(Cells, 0, 0, 1);
-        return patched == null ? page : page.WithEdges(patched);
+        patched?.RefreshBounds();
+        return patched ?? page;
 
         void Patch(int index, Vector4 value)
         {
             if (value == page.Texels[index]) return;
-            patched ??= (Vector4[])page.Texels.Clone();
-            patched[index] = value;
+            patched ??= page.BeginPatch(fresh);
+            patched.Texels[index] = value;
         }
 
         void Corner(int x, int z) =>
@@ -41,12 +42,12 @@ internal sealed partial class CoastTerrain
             int first = z * Side + x, stride = dz * Side + dx;
             if (owner.Key.Level == key.Level)
             {
-                if (owner.Key == key && page.Texels == page.Source) return;
+                if (owner.Key == key && !page.Stitched) return;
                 int offset = ((key.Z - owner.Key.Z) * Side + key.X - owner.Key.X) * Cells;
                 for (int i = 1; i < Cells; ++i)
                 {
                     int index = first + stride * i;
-                    Patch(index, owner.Source[index + offset]);
+                    Patch(index, owner.BoundarySample(index + offset));
                 }
                 return;
             }
@@ -84,7 +85,7 @@ internal sealed partial class CoastTerrain
         int level = owner.Key.Level, scale = 1 << level;
         int dx = wx - owner.Key.X * Cells * scale, dz = wz - owner.Key.Z * Cells * scale;
         if (dx % scale == 0 && dz % scale == 0)
-            return owner.Source[(dz / scale) * Side + dx / scale];
+            return owner.BoundarySample((dz / scale) * Side + dx / scale);
         int ax = wx - dx % scale, az = wz - dz % scale;
         int bx = ax + (dx % scale == 0 ? 0 : scale), bz = az + (dz % scale == 0 ? 0 : scale);
         float t = (dx % scale + dz % scale) / (float)scale;
