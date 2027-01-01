@@ -167,13 +167,25 @@ public sealed class GameObject : EngineObject
 
     internal void Bind(Component part)
     {
-        if (_components.Exists(c => c.GetType() == part.GetType())) throw new InvalidDataException("Duplicate component.");
+        var type = part.GetType();
+        foreach (var existing in _components)
+            if (existing.GetType() == type) throw new InvalidDataException("Duplicate component.");
         if (part is Transform transform) Transform = transform;
         part.Node = this;
         _components.Add(part);
     }
 
-    internal void Unbind(Component part) => _components.Remove(part);
+    internal void Unbind(Component part)
+    {
+        // Script-defined equality must never detach another component on this node.
+        for (int i = 0; i < _components.Count; i++)
+            if (ReferenceEquals(_components[i], part))
+            {
+                _components.RemoveAt(i);
+                return;
+            }
+        throw new InvalidOperationException("Component is not attached to this node.");
+    }
 }
 
 public abstract class Component : EngineObject

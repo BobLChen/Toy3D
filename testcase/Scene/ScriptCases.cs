@@ -333,6 +333,7 @@ internal static class ScriptCases
         var schema = new SceneSchema();
         schema.Types.Register<EqualScript>();
         using var world = new SceneWorld(schema);
+        schema.Types.Register<OtherEqualScript>();
         var first = world.Add<EqualScript>(world.Create("A"));
         var other = world.Add<EqualScript>(world.Create("B"));
         using var engine = new EngineHost();
@@ -345,6 +346,17 @@ internal static class ScriptCases
         engine.Tick(0);
         engine.Dispose();
         Check(first is { Starts: 2, Stops: 2 } && other is { Starts: 1, Stops: 1 });
+
+        var sibling = world.Add<OtherEqualScript>(first.Node);
+        Check(first.Equals(sibling) && sibling.Equals(first));
+        world.Remove(sibling);
+        Check(first.IsAlive && !sibling.IsAlive && first.Node.Get<EqualScript>() == first);
+        Check(first.Node.Get<OtherEqualScript>() == null && first.Node.Components.Count == 2);
+        sibling = world.Add<OtherEqualScript>(first.Node);
+        world.Remove(first);
+        Check(!first.IsAlive && sibling.IsAlive && sibling.Node.Get<OtherEqualScript>() == sibling);
+        using var restored = SceneWorld.Deserialize(world.Serialize(), schema);
+        Check(restored.Find<OtherEqualScript>(sibling.Id) != null && restored.Find<EqualScript>(first.Id) == null);
     }
 
     private static void StopFailure()
@@ -534,7 +546,14 @@ public sealed class EqualScript : ScriptComponent
     public int Starts, Stops;
     public override void Start() => Starts++;
     public override void Stop() => Stops++;
-    public override bool Equals(object? obj) => obj is EqualScript;
+    public override bool Equals(object? obj) => obj is EqualScript or OtherEqualScript;
+    public override int GetHashCode() => 0;
+}
+
+[EngineType("OtherEqualScript")]
+public sealed class OtherEqualScript : ScriptComponent
+{
+    public override bool Equals(object? obj) => obj is EqualScript or OtherEqualScript;
     public override int GetHashCode() => 0;
 }
 

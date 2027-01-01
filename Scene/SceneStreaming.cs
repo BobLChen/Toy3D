@@ -273,27 +273,21 @@ public sealed class SceneStreaming
         }
     }
 
-    internal HashSet<EngineObject>? TemporaryObjects(SceneWorld world)
+    internal HashSet<EngineObject>? TemporaryObjects()
     {
         if (_roots.Count == 0) return null;
-        var omitted = new HashSet<EngineObject>();
-        var keep = new HashSet<Material>();
-        foreach (var node in world.Nodes)
-        {
-            var root = node;
-            while (root != null && !_roots.Contains(root)) root = root.Parent;
-            var material = node.Get<MeshRenderer>()?.Material;
-            if (root == null)
-            {
-                if (material != null) keep.Add(material);
-                continue;
-            }
-            omitted.Add(node);
-            omitted.UnionWith(node.Components);
-            if (material != null) omitted.Add(material);
-        }
-        omitted.ExceptWith(keep);
+        var omitted = new HashSet<EngineObject>(ReferenceEqualityComparer.Instance);
+        foreach (var root in _roots) Collect(root, omitted);
         return omitted;
+
+        // Walk only loaded subtrees. A marker can be moved under another loaded cell.
+        static void Collect(GameObject node, HashSet<EngineObject> omitted)
+        {
+            if (!node.IsAlive || !omitted.Add(node)) return;
+            var parts = node.Components;
+            for (int i = 0; i < parts.Count; i++) omitted.Add(parts[i]);
+            foreach (var child in node.Children) Collect(child, omitted);
+        }
     }
 
     internal void Stop()

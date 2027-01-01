@@ -60,6 +60,11 @@ internal static class MaterialReferenceCases
         Check(borrowed.IsAlive && slots.Palette[0] == borrowed);
         using var restored = SceneWorld.Deserialize(scene.Serialize(), scene.Schema);
         Check(restored.Find<Material>(borrowed.Id) != null);
+        slots.Palette = [];
+        slots.Preview = borrowed;
+        using var transient = SceneWorld.Deserialize(scene.Serialize(), scene.Schema);
+        Check(transient.Find<Material>(borrowed.Id) == null && borrowed.IsAlive);
+        Check(transient.Find<Material>(c.Id) != null);
         slots.FailRemoval = true;
         Reject<IOException>(() => scene.Remove(slots));
         Check(!borrowed.IsAlive && !slots.IsAlive);

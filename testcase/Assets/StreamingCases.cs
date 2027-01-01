@@ -9,6 +9,53 @@ using static Tests;
 
 internal static class StreamingCases
 {
+    [EngineType("MaterialLink")]
+    private sealed class MaterialLink : ScriptComponent
+    {
+        [EngineProperty] public Material? Surface { get; set; }
+        [EngineProperty] public Material?[] Choices { get; set; } = [];
+        [EngineProperty(Transient = true)] public Material? Preview { get; set; }
+        public override bool Equals(object? obj) => obj is MaterialLink;
+        public override int GetHashCode() => 0;
+    }
+
+    private static void VerifySnapshot(SceneWorld world, GameObject root, GameObject observer)
+    {
+        world.Schema.Types.Register<MaterialLink>();
+        var local = world.Add<MaterialLink>(root);
+        var link = world.Add<MaterialLink>(observer);
+        var material = root.Get<MeshRenderer>()!.Material!;
+        link.Preview = material;
+        SceneWorld Read() => SceneWorld.Deserialize(world.Serialize(), world.Schema);
+        using (var snapshot = Read())
+        {
+            Check(snapshot.Find<MaterialLink>(local.Id) == null && snapshot.Find<GameObject>(root.Id) == null);
+            Check(snapshot.Find<MaterialLink>(link.Id) != null && !snapshot.Materials.Any());
+        }
+        link.Surface = material;
+        using (var snapshot = Read())
+            Check(snapshot.Find<MaterialLink>(link.Id)?.Surface?.Id == material.Id && snapshot.Materials.Single().Id == material.Id);
+        link.Surface = null;
+        link.Choices = [material, null, material];
+        using (var snapshot = Read())
+        {
+            var saved = snapshot.Materials.Single();
+            Check(snapshot.Find<MaterialLink>(link.Id)!.Choices.SequenceEqual([saved, null, saved]));
+        }
+        world.Remove(local);
+        world.Remove(link);
+        Check(material.IsAlive);
+
+        // An authored material is still part of the scene if only a temporary renderer uses it.
+        var authored = world.CreateMaterial("Palette");
+        var renderer = root.Get<MeshRenderer>()!;
+        renderer.Material = authored;
+        using (var snapshot = Read())
+            Check(snapshot.Materials.Single().Id == authored.Id);
+        renderer.Material = material;
+        world.DeleteMaterial(authored);
+    }
+
     public static void Run()
     {
         using var temp = new TestDirectory();
@@ -97,6 +144,7 @@ internal static class StreamingCases
             Check(world.Serialize().SequenceEqual(before));
             if (i == 0)
             {
+                VerifySnapshot(world, root, observer);
                 session.Save(1);
                 world.Save(Path.Combine(temp.Root, "snapshot.toy3d"));
                 Check(File.ReadAllBytes(Path.Combine(temp.Root, "snapshot.toy3d")).SequenceEqual(before));

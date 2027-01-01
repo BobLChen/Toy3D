@@ -30,6 +30,24 @@ public sealed partial class SceneWorld
         if (fields.Materials.Length != 0) _materialOwners.Add(part, fields.Materials);
     }
 
+    private HashSet<EngineObject>? SnapshotExclusions()
+    {
+        var omitted = Streaming.TemporaryObjects();
+        if (_prefabMaterials.Count == 0) return omitted;
+
+        // Only owned prefab resources are temporary. A persistent renderer or script
+        // may still need one after a cell unloads, even through a collection.
+        omitted ??= new(ReferenceEqualityComparer.Instance);
+        omitted.UnionWith(_prefabMaterials);
+        using var read = _store.BeginRead();
+        foreach (var renderer in Components<MeshRenderer>())
+            if (renderer.Material is { } material && !omitted.Contains(renderer)) omitted.Remove(material);
+        foreach (var (owner, fields) in _materialOwners)
+            if (!omitted.Contains(owner))
+                omitted.ExceptWith(MaterialReferences(owner, fields, storedOnly: true));
+        return omitted.Count == 0 ? null : omitted;
+    }
+
     // Consume under the source store's membership guard. Persistent references travel
     // with a prefab. Live transient references also retain materials until released.
     private IEnumerable<Material> ReferencedMaterials(List<GameObject> nodes, bool storedOnly = false)
@@ -42,16 +60,21 @@ public sealed partial class SceneWorld
             {
                 var part = node.Components[i];
                 if (!_materialOwners.TryGetValue(part, out var fields)) continue;
-                foreach (var property in fields)
-                {
-                    if (storedOnly && property.Transient) continue;
-                    var value = property.GetValue(part);
-                    if (value is Material direct) yield return direct;
-                    if (value is IList list)
-                        for (int j = 0; j < list.Count; j++)
-                            if (list[j] is Material material) yield return material;
-                }
+                foreach (var material in MaterialReferences(part, fields, storedOnly)) yield return material;
             }
+        }
+    }
+
+    private static IEnumerable<Material> MaterialReferences(Component part, EnginePropertyInfo[] fields, bool storedOnly)
+    {
+        foreach (var property in fields)
+        {
+            if (storedOnly && property.Transient) continue;
+            var value = property.GetValue(part);
+            if (value is Material direct) yield return direct;
+            if (value is IList list)
+                for (int j = 0; j < list.Count; j++)
+                    if (list[j] is Material material) yield return material;
         }
     }
 

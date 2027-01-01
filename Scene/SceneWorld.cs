@@ -576,25 +576,25 @@ public sealed partial class SceneWorld : IDisposable
     internal byte[] Serialize(byte[]? reusable)
     {
         Validate();
-        return Schema.Serializer.Serialize(_store, Streaming.TemporaryObjects(this), reusable);
+        return Schema.Serializer.Serialize(_store, SnapshotExclusions(), reusable);
     }
 
     internal ObjectSerializer.DocumentBuffer CaptureSnapshot(int maxBytes)
     {
         Validate();
-        return Schema.Serializer.Capture(_store, Streaming.TemporaryObjects(this), maxBytes);
+        return Schema.Serializer.Capture(_store, SnapshotExclusions(), maxBytes);
     }
 
     internal bool ContentEquals(ReadOnlySpan<byte> expected)
     {
         Validate();
-        return Schema.Serializer.ContentEquals(_store, expected, Streaming.TemporaryObjects(this));
+        return Schema.Serializer.ContentEquals(_store, expected, SnapshotExclusions());
     }
 
     public void Save(string path)
     {
         Validate();
-        Schema.Serializer.Save(path, _store, Streaming.TemporaryObjects(this));
+        Schema.Serializer.Save(path, _store, SnapshotExclusions());
     }
 
     public static SceneWorld Load(string path, SceneSchema? schema = null) =>
