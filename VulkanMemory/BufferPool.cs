@@ -44,6 +44,7 @@ public sealed class BufferPool : IDisposable
 
     private readonly ulong _blockSize;
     private readonly Func<ulong, IBufferBlock> _createBlock;
+    internal Action? OnDisposed { private get; init; }
     // Leaves follow creation order. Each parent bounds the largest request that could fit
     // below it. Padding and fragmentation can still make the underlying allocator reject it.
     private Page?[] _pages = new Page?[4];
@@ -368,5 +369,6 @@ public sealed class BufferPool : IDisposable
         _live.TrimExcess();
         _pending.TrimExcess();
         _disposed = true;
+        OnDisposed?.Invoke();
     }
 }

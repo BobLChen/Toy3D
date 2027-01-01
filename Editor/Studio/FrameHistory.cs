@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Toy3D.Rendering;
+using VulkanMemory;
 
 namespace Toy3D.Editor.Studio;
 
@@ -15,6 +16,7 @@ internal sealed class FrameHistory
         public double? Gpu;
         public long Allocated, Assets;
         public ulong Graphics;
+        public VmaUsage Allocator;
         public int Draws, Triangles, Bodies, Voices;
         public SkinningStatistics Skinning;
         public RenderPassTiming[] Passes = [];
@@ -93,6 +95,7 @@ internal sealed class FrameHistory
         frame.Allocated = allocated;
         frame.Assets = session.Assets.ResidentBytes;
         frame.Graphics = stats.BufferCapacity + stats.ImageBytes;
+        frame.Allocator = renderer.GetAllocatorUsage();
         frame.Draws = stats.DrawCalls;
         frame.Skinning = renderer.LastSkinning;
         frame.Triangles = stats.Triangles;
@@ -153,7 +156,7 @@ internal sealed class FrameHistory
             {
                 submission = s.Id, cpuMs = s.Cpu, simulationMs = s.Tick, buildMs = s.Build, submitMs = s.Submit,
                 gpuMs = s.Gpu, threadAllocatedBytes = s.Allocated, cachedAssetBytes = s.Assets,
-                renderResourceBytes = s.Graphics, draws = s.Draws, triangles = s.Triangles,
+                renderResourceBytes = s.Graphics, allocator = s.Allocator, draws = s.Draws, triangles = s.Triangles,
                 bodies = s.Bodies, voices = s.Voices, skinning = s.Skinning, passes = s.Passes.Take(s.PassCount),
                 graphs = s.PassCount == 0 ? [] : s.Graphs.Select(Describe).ToArray(),
             };

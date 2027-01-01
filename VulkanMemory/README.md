@@ -18,6 +18,10 @@ Buddy 按申请长度和对齐值中的较大者向上取整到 2 的幂。释�
 - `CapacityBytes` 统计池持有的 Buffer 总容量，包含空块。`LiveBytes` 和 `PendingBytes` 分别统计在用和等待 GPU 完成的请求长度，均不含填充。三者之差不能直接视作可分配的连续空间。
 - `TrimIdle()` 立即释放缓存的空块。`TrimExcess()` 还会压缩池的托管索引和队列，适合加载高峰结束后使用。两者均返回本次释放的 Buffer 容量，不等待 GPU，也不会移动任何在用或待回收的区间。VMA 仍可能保留底层设备内存块。
 
+[VmaDevice.GetMemoryUsage()](VmaDevice.cs) 按需汇总此分配器的所有堆。`AllocationCount`、`AllocationBytes` 统计 VMA 管理的图像和 Buffer 分配，一块 Buffer 内的多个区间仍只算一次。`BlockCount`、`BlockBytes` 则统计持有的 `VkDeviceMemory` 块及容量，包括保留的空块。两组数字有重叠，不能相加。可用 [SceneRenderer.GetAllocatorUsage()](../Runtime/SceneRenderer.cs) 查看同一 Vulkan 上下文中所有视图共享的总量。交换链、外部共享图像及其他分配器另计。
+
+不同池和图像可以独立创建和释放。同一 BufferPool 仍由单线程管理。所有图像和池都成功释放后才能销毁所属分配器，尚未分配过的空池和已执行 `TrimIdle()` 的池也要释放。
+
 ### 使用
 
 在创建逻辑设备之后构造 [VmaDevice](VmaDevice.cs)，传入实际使用的 Vulkan API 版本。只有在设备启用了相应能力时，才把 `bufferDeviceAddress` 或 `memoryBudget` 设为 `true`。Runtime 的 [VulkanContext](../Runtime/Vulkan/VulkanContext.cs) 已完成初始化。
@@ -54,7 +58,7 @@ pool.SwitchStrategy(strategy);
 
 ### 验证
 
-在仓库根目录运行。默认覆盖四种算法的边界、随机分配、切换和延迟释放，输出各算法的耗时和元数据开销，无需 GPU。`--gpu` 增加 Vulkan 1.4 设备 Buffer 压力测试与 Fence 同步读回。`--pool` 单独运行基础回归和使用模拟 Buffer 的多页测试，包括不同尺寸的分配、分批回收、分页顺序和索引压缩。`--first-fit` 核对每次分配是否返回了最低可用地址，并测量固定和混合对齐下的性能。详见[测试方法](../testcase/README.md)和[实测报告](../testcase/BufferMemory/RESULTS.md)。
+在仓库根目录运行。默认覆盖四种算法的边界、随机分配、切换和延迟释放，输出各算法的耗时和元数据开销，无需 GPU。`--gpu` 增加 Vulkan 1.4 图像和 Buffer 压力测试与 Fence 同步读回。`--gpu-allocations` 单独验证并发池与图像生命周期、分配器计数及回收。`--pool` 单独运行基础回归和使用模拟 Buffer 的多页测试，包括不同尺寸的分配、分批回收、分页顺序和索引压缩。`--first-fit` 核对每次分配是否返回了最低可用地址，并测量固定和混合对齐下的性能。详见[测试方法](../testcase/README.md)和[实测报告](../testcase/BufferMemory/RESULTS.md)。
 
 ```powershell
 dotnet run --project testcase/BufferMemory/BufferMemory.csproj -c Release

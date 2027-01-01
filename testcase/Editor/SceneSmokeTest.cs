@@ -1230,6 +1230,16 @@ internal sealed partial class SceneSmokeTest(MainWindow window, Workspace host)
         using var capture = System.Text.Json.JsonDocument.Parse(history.Export());
         Check(capture.RootElement.GetArrayLength() == count &&
             capture.RootElement[history.Display].GetProperty("passes").GetArrayLength() == sample.PassCount, "JSON export");
+        var usage = sample.Allocator;
+        Check(usage.AllocationCount > 0 && usage.BlockCount > 0 && usage.AllocationBytes > 0 &&
+            usage.BlockBytes >= usage.AllocationBytes, "Allocator telemetry");
+        var memory = capture.RootElement[history.Display].GetProperty("allocator");
+        Check(memory.GetProperty("AllocationCount").GetUInt32() == usage.AllocationCount &&
+            memory.GetProperty("BlockCount").GetUInt32() == usage.BlockCount &&
+            memory.GetProperty("AllocationBytes").GetUInt64() == usage.AllocationBytes &&
+            memory.GetProperty("BlockBytes").GetUInt64() == usage.BlockBytes, "Exported allocator totals");
+        Console.WriteLine($"[VMA] Editor frame {sample.Id}, {usage.AllocationCount} allocations, {usage.AllocationBytes} B, " +
+            $"{usage.BlockCount} blocks, {usage.BlockBytes} B reserved");
         var graphs = capture.RootElement.EnumerateArray().SelectMany(f => f.GetProperty("graphs").EnumerateArray()).ToArray();
         var plans = graphs.Where(g => g.GetProperty("layout").ValueKind == System.Text.Json.JsonValueKind.Object)
             .ToDictionary(g => g.GetProperty("id").GetInt32(), g => g.GetProperty("layout"));

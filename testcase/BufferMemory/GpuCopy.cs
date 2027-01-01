@@ -5,7 +5,7 @@ using VulkanMemory;
 
 internal static unsafe class GpuCopy
 {
-    public static void Run(AllocationStrategy[] strategies)
+    public static void Run(AllocationStrategy[] strategies, bool allocationsOnly = false)
     {
         Console.WriteLine("## 实际 Vulkan Buffer 测试\n");
         using var vk = Vk.GetApi();
@@ -28,6 +28,9 @@ internal static unsafe class GpuCopy
             Check(vk.CreateDevice(gpu, &deviceInfo, null, out var device));
             try
             {
+                using (var images = new VmaDevice(vk, instance, gpu, device, app.ApiVersion))
+                    GpuAllocationCases.Run(images);
+                if (allocationsOnly) return;
                 Console.WriteLine("\n每轮填满 512 个槽位，隔项释放和回填 3 次，再全部释放。容量单位为 MB，分别取各次填充后的峰值。\n");
                 Console.WriteLine("| 算法 | 分配 | 释放 | 有效数据峰值 | VMA 分配峰值 | VkDeviceMemory 峰值 | 池清空后 VMA 分配 |");
                 Console.WriteLine("|---|---:|---:|---:|---:|---:|---:|");

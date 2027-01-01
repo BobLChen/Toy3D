@@ -199,7 +199,10 @@ internal sealed class StudioProfiler : WorkspaceView
             summary.Text = $"P95 {history.CpuP95():F2} ms  ·  {sample.Allocated / 1024.0:F1} KB alloc  ·  {sample.Draws} draws";
             detail.Text = $"Sim {sample.Tick:F2}  ·  Build {sample.Build:F2}  ·  Submit {sample.Submit:F2} ms";
             ToolTip.SetTip(summary, $"{sample.Graphics / 1048576.0:F2} MB buffers and images   ·   " +
-                $"{sample.Assets / 1048576.0:F2} MB assets\n{sample.Triangles:N0} triangles   ·   " +
+                $"{sample.Assets / 1048576.0:F2} MB assets\n" +
+                $"VMA   {sample.Allocator.AllocationCount:N0} allocations   ·   {sample.Allocator.AllocationBytes / 1048576.0:F2} MB\n" +
+                $"Reserved   {sample.Allocator.BlockCount:N0} blocks   ·   {sample.Allocator.BlockBytes / 1048576.0:F2} MB\n" +
+                $"{sample.Triangles:N0} triangles   ·   " +
                 $"{sample.Bodies} bodies   ·   {sample.Voices} voices" +
                 (sample.Skinning.Dispatches == 0 ? "" : $"\nSkinning   {sample.Skinning.Dispatches} dispatches   ·   " +
                     $"{sample.Skinning.Vertices:N0} vertices\n{sample.Skinning.PaletteBytes / 1024.0:F2} KB pose   ·   " +

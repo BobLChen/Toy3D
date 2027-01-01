@@ -71,6 +71,12 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
     public long FramesPresented { get; private set; }
     public string DeviceName => _context.DeviceName;
     public RenderStatistics Statistics { get; private set; }
+    /// <summary>Device allocator totals across all views sharing this context. Query only when profiling.</summary>
+    public VmaUsage GetAllocatorUsage()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _context.GetAllocatorUsage();
+    }
     public AllocationStrategy Strategy => _geometry.Strategy;
     internal VulkanContext Context => _context;
 

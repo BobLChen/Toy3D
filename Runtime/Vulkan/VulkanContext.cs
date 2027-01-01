@@ -153,6 +153,8 @@ internal sealed unsafe partial class VulkanContext : IDisposable
         Enumerate<SurfaceFormatKHR>("vkGetPhysicalDeviceSurfaceFormatsKHR",
             (count, formats) => _surfaceApi.GetPhysicalDeviceSurfaceFormats(_physicalDevice, Surface, count, formats));
 
+    public VmaUsage GetAllocatorUsage() => _memory.GetMemoryUsage();
+
     public VmaDevice.ImageBlock CreateImage(ImageCreateInfo info) => _memory.CreateImage(info);
 
     public BufferPool CreateBufferPool(ulong blockSize, BufferUsageFlags usage, BufferAccess access,

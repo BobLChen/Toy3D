@@ -115,9 +115,14 @@ internal static class CoastCases
         Console.WriteLine($"[Coast] {device.DeviceName}");
         if (dlss)
         {
+            film.Reconstruction = Reconstruction.TAAU;
+            Draw(3);
+            Check(!device.DlssActive);
+            ReportMemory("TAAU");
             film.Reconstruction = Reconstruction.DLSS;
             var output = Draw(5);
             Check(device.DlssActive);
+            ReportMemory("DLSS");
             Check(output.Max(v => v.X) > 0.85f && output.Min(v => v.Z) < 0.2f);
             film.FrameGeneration = true;
             camera.Position += Vector3.UnitX * 0.07f;
@@ -129,7 +134,17 @@ internal static class CoastCases
             return;
         }
 
+        void ReportMemory(string mode)
+        {
+            var usage = device.GetAllocatorUsage();
+            Check(usage.AllocationCount > 0 && usage.BlockCount > 0 &&
+                usage.AllocationBytes > 0 && usage.BlockBytes >= usage.AllocationBytes);
+            Console.WriteLine($"[VMA] {mode} {target.Width}x{target.Height}, {usage.AllocationCount} allocations, " +
+                $"{usage.AllocationBytes} B across {usage.BlockCount} blocks, {usage.BlockBytes} B reserved");
+        }
+
         var reference = Draw(6);
+        ReportMemory("Headland");
         Console.WriteLine($"[Coast] occluded={device.OccludedInstances}, grass={device.GrassClusters}, " +
             $"impostors={device.Impostors}, rejected cells={device.HiddenCells}");
         Check(device.ResidentPages == CoastTerrain.Capacity && device.Statistics.Instances > 0);

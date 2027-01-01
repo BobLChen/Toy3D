@@ -12,13 +12,17 @@ public enum BufferAccess
     Readback,
 }
 
+/// <summary>Live VMA allocations and their backing VkDeviceMemory blocks, summed across heaps.</summary>
+public readonly record struct VmaUsage(uint AllocationCount, uint BlockCount, ulong AllocationBytes, ulong BlockBytes);
+
 /// <summary>Owns one AMD VMA allocator. Dispose pools before this object, and this object before VkDevice.</summary>
 public sealed unsafe class VmaDevice : IDisposable
 {
     private readonly PhysicalDeviceLimits _limits;
     private readonly bool _bufferDeviceAddress;
     private Allocator _allocator;
-    private int _blockCount;
+    private readonly Lock _lifetime = new();
+    private int _owners;
 
     public VmaDevice(Vk api, Instance instance, PhysicalDevice physicalDevice, Device device, uint apiVersion,
         bool bufferDeviceAddress = false, bool memoryBudget = false)
@@ -47,7 +51,6 @@ public sealed unsafe class VmaDevice : IDisposable
 
     public BufferPool CreatePool(ulong blockSize, BufferUsageFlags usage, BufferAccess access, AllocationStrategy strategy)
     {
-        ObjectDisposedException.ThrowIf(_allocator.IsNull, this);
         if (usage == 0 || ((usage & BufferUsageFlags.ShaderDeviceAddressBit) != 0 && !_bufferDeviceAddress))
         {
             throw new ArgumentOutOfRangeException(nameof(usage));
@@ -56,19 +59,42 @@ public sealed unsafe class VmaDevice : IDisposable
         {
             throw new ArgumentOutOfRangeException(nameof(access));
         }
-        return new BufferPool(blockSize, strategy, size => new Block(this, size, usage, access));
+        // A pool owns the allocator even before its first block and after TrimIdle.
+        Retain();
+        try
+        {
+            return new BufferPool(blockSize, strategy, size => new Block(this, size, usage, access))
+                { OnDisposed = Release };
+        }
+        catch { Release(); throw; }
     }
 
     public ImageBlock CreateImage(ImageCreateInfo info)
     {
-        ObjectDisposedException.ThrowIf(_allocator.IsNull, this);
-        return new ImageBlock(this, info);
+        Retain();
+        try { return new ImageBlock(this, info); }
+        catch { Release(); throw; }
+    }
+
+    private void Retain()
+    {
+        lock (_lifetime)
+        {
+            ObjectDisposedException.ThrowIf(_allocator.IsNull, this);
+            _owners++;
+        }
+    }
+
+    private void Release()
+    {
+        lock (_lifetime) _owners--;
     }
 
     public sealed class ImageBlock : IDisposable
     {
         private readonly VmaDevice _owner;
-        private Allocation _allocation;
+        private readonly Allocation _allocation;
+        private int _disposed;
         public Image Image { get; }
         public ulong Bytes { get; }
 
@@ -83,15 +109,13 @@ public sealed unsafe class VmaDevice : IDisposable
             _allocation = allocation;
             Image = image;
             Bytes = details.Size;
-            owner._blockCount++;
         }
 
         public void Dispose()
         {
-            if (_allocation.IsNull) return;
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             VMA.DestroyImage(_owner._allocator, Image, _allocation);
-            _allocation = default;
-            _owner._blockCount--;
+            _owner.Release();
         }
     }
 
@@ -101,29 +125,35 @@ public sealed unsafe class VmaDevice : IDisposable
         private Budget _first;
     }
 
-    // Both counters are scoped to this VMA allocator, across all heaps.
-    internal (ulong AllocationBytes, ulong BlockBytes) GetMemoryUsage()
+    /// <summary>Allocator-local snapshot. Excludes swapchains, external images and other Vulkan allocators.</summary>
+    public VmaUsage GetMemoryUsage()
     {
-        ObjectDisposedException.ThrowIf(_allocator.IsNull, this);
         var budgets = new HeapBudgets();
-        VMA.GetHeapBudgets(_allocator, (Budget*)&budgets);
-        ulong allocations = 0, blocks = 0;
+        lock (_lifetime)
+        {
+            ObjectDisposedException.ThrowIf(_allocator.IsNull, this);
+            VMA.GetHeapBudgets(_allocator, (Budget*)&budgets);
+        }
+        uint allocations = 0, blocks = 0;
+        ulong allocationBytes = 0, blockBytes = 0;
         for (int i = 0; i < Vk.MaxMemoryHeaps; i++)
         {
-            allocations += budgets[i].Statistics.AllocationBytes;
-            blocks += budgets[i].Statistics.BlockBytes;
+            ref readonly var stats = ref budgets[i].Statistics;
+            allocations += stats.AllocationCount;
+            blocks += stats.BlockCount;
+            allocationBytes += stats.AllocationBytes;
+            blockBytes += stats.BlockBytes;
         }
-        return (allocations, blocks);
+        return new(allocations, blocks, allocationBytes, blockBytes);
     }
 
     public void Dispose()
     {
-        if (_blockCount != 0)
+        lock (_lifetime)
         {
-            throw new InvalidOperationException("Dispose all images and buffer pools before destroying the VMA allocator.");
-        }
-        if (!_allocator.IsNull)
-        {
+            if (_owners != 0)
+                throw new InvalidOperationException("Dispose all images and buffer pools before destroying the VMA allocator.");
+            if (_allocator.IsNull) return;
             VMA.DestroyAllocator(_allocator);
             _allocator = default;
         }
@@ -176,7 +206,6 @@ public sealed unsafe class VmaDevice : IDisposable
                 "vmaCreateBuffer");
             _allocation = allocation;
             Buffer = buffer;
-            owner._blockCount++;
 
             ulong alignment = 1;
             if ((usage & BufferUsageFlags.UniformBufferBit) != 0)
@@ -239,7 +268,6 @@ public sealed unsafe class VmaDevice : IDisposable
             {
                 VMA.DestroyBuffer(_owner._allocator, Buffer, _allocation);
                 _allocation = default;
-                _owner._blockCount--;
             }
         }
     }
