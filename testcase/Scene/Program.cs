@@ -21,6 +21,8 @@ if (args is [] or ["--curves"]) Measure("Independent scalar keys, quaternion tim
 if (args is [] or ["--particles"]) Measure("Particle graphs, deterministic simulation, limits and storage", ParticleGraphCases.Run);
 if (args is [] or ["--body"]) Measure("Multi-goal body IK, bounds and restoration", BodyIKCases.Run);
 if (args is [] or ["--foot"]) Measure("Foot IK, platform locks, slopes and release", FootCases.Run);
+if (args is [] or ["--snapshots"]) Measure("Multi-client snapshots and per-player acknowledgements", SnapshotCases.Run);
+if (args is ["--snapshots"]) return;
 if (args is [] or ["--secure"]) Measure("TLS invitations, certificate trust, slot admission and reconnect", SecureSessionCases.Run);
 if (args is [] or ["--rooms"]) Measure("Private room relay, isolation, admission and recovery", RoomCases.Run);
 if (args is [] or ["--match"]) Measure("Account registration, matching, simulation and recovery", MatchCases.Run);

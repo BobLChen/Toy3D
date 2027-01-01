@@ -135,7 +135,10 @@ public sealed partial class Multiplayer : IDisposable
     public int LocalSlot { get; private set; }
     public int Connections => _peers.Count(p => p.Ready && !p.Dead);
     public IPEndPoint Endpoint { get; private set; } = null!;
+    /// <summary>Packets submitted to individual peers on the server, or applied on a client.</summary>
     public long Snapshots { get; private set; }
+    /// <summary>World payloads encoded on the server, once per update with writable recipients.</summary>
+    public long EncodedSnapshots { get; private set; }
 
     public static Multiplayer Host(SceneWorld world, IPEndPoint endpoint) => Host(world, endpoint, null);
     public static Multiplayer Connect(SceneWorld world, IPEndPoint endpoint) => Connect(world, endpoint, null);
@@ -307,6 +310,8 @@ public sealed partial class Multiplayer : IDisposable
             _next += 1.0 / 20;
             source ??= this;
             source.Prune();
+            int length = _snapshotSize + source._spawned.Count * SpawnStride;
+            ReadOnlySpan<byte> payload = [];
             foreach (var peer in _peers)
             {
                 if (!peer.Ready || !peer.CanWrite) continue;
@@ -315,15 +320,17 @@ public sealed partial class Multiplayer : IDisposable
                 peer.Packet[Header + 1] = (byte)source._spawned.Count;
                 BinaryPrimitives.WriteUInt64LittleEndian(peer.Packet[(Header + 2)..], peer.Command);
                 Write(peer.Packet[(Header + 10)..], source._controls[peer.Slot].VerticalSpeed);
-                var data = peer.Packet[SnapshotHeader..];
-                foreach (var item in source._items)
+                // Headers are peer-specific. Borrow the first writer's immutable body
+                // for this broadcast only. Each pending send owns a separate buffer.
+                var body = peer.Packet[SnapshotHeader..length];
+                if (payload.IsEmpty)
                 {
-                    if (!item.IsAlive) throw new InvalidOperationException("Fixed network objects must stay in the scene.");
-                    source.WriteTransform(data, item);
-                    data = data[Stride..];
+                    source.WriteSnapshot(body);
+                    payload = body;
+                    EncodedSnapshots++;
                 }
-                source.WriteSpawns(data);
-                peer.Send(_snapshotSize + source._spawned.Count * SpawnStride);
+                else payload.CopyTo(body);
+                peer.Send(length);
                 Snapshots++;
             }
         }
@@ -339,6 +346,17 @@ public sealed partial class Multiplayer : IDisposable
             if (predict) Predict(motor, local, (float)seconds);
             else _reconcile = true;
         }
+    }
+
+    private void WriteSnapshot(Span<byte> data)
+    {
+        foreach (var item in _items)
+        {
+            if (!item.IsAlive) throw new InvalidOperationException("Fixed network objects must stay in the scene.");
+            WriteTransform(data, item);
+            data = data[Stride..];
+        }
+        WriteSpawns(data);
     }
 
     private static void Smooth(NetworkTransform item, double seconds)
