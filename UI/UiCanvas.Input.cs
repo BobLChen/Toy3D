@@ -158,12 +158,13 @@ public sealed partial class UiCanvas
             _anchor = 0;
             _textOffset = 0;
         }
-        if (keyboard && hit.Scroll is { } area)
-        {
-            if (hit.Bounds.Y < area.Bounds.Y) area.Move(hit.Bounds.Y - area.Bounds.Y);
-            else if (hit.Bounds.Bottom > area.Bounds.Bottom) area.Move(hit.Bounds.Bottom - area.Bounds.Bottom);
-        }
         Invalidate();
+        if (keyboard)
+        {
+            float y = hit.Bounds.Y;
+            for (var area = hit.Scroll; area != null; area = area.Parent)
+                y = area.Reveal(y, hit.Bounds.Height);
+        }
     }
 
     private void ResetInput()
@@ -390,11 +391,32 @@ public sealed partial class UiCanvas
         if (!shift) _anchor = _caret;
     }
 
-    private sealed class ScrollState(Box bounds, float range, Action<float> set)
+    private sealed class ScrollState(Box bounds, Box clip, MaskNode? mask, ScrollState? parent,
+        float range, float initial, Action<float> set)
     {
-        public Box Bounds => bounds;
-        public float Offset;
-        public void Move(float delta) => set(Offset = Math.Clamp(Offset + delta, 0, range));
+        public ScrollState? Parent { get; } = parent;
+        public float Offset { get; private set; } = initial;
+        private float Origin { get; } = initial;
+
+        public bool Contains(Vector2 point) =>
+            bounds.Contains(point) && clip.Contains(point) && (mask == null || mask.Contains(point));
+
+        public bool Move(float delta)
+        {
+            float value = Math.Clamp(Offset + delta, 0, range);
+            if (value == Offset) return false;
+            set(Offset = value);
+            return true;
+        }
+
+        // Several focus changes can arrive before the next layout. Account for scroll since it was drawn.
+        public float Reveal(float y, float height)
+        {
+            float top = y - (Offset - Origin);
+            if (height >= bounds.Height || top < bounds.Y) Move(top - bounds.Y);
+            else if (top + height > bounds.Bottom) Move(top + height - bounds.Bottom);
+            return y - (Offset - Origin);
+        }
     }
 
     private ScrollState? _scroll;
@@ -402,19 +424,25 @@ public sealed partial class UiCanvas
 
     public bool Wheel(float lines)
     {
+        if (!float.IsFinite(lines) || lines == 0) return false;
         if (_menu != null)
         {
             _choice = Math.Clamp(_choice - Math.Sign(lines), 0, _choiceCount - 1);
             _keyboard = true;
+            Invalidate();
+            return true;
         }
-        else
-        {
-            var area = _areas.FindLast(a => a.Bounds.Contains(_pointer));
-            if (area == null) return false;
-            area.Move(-lines * 38);
-            _hover = null;
-        }
+        int i = _areas.Count - 1;
+        while (i >= 0 && !_areas[i].Contains(_pointer)) i--;
+        if (i < 0) return false;
         Invalidate();
+        // A list at its limit can scroll its parent, never an unrelated panel underneath.
+        for (var area = _areas[i]; area != null; area = area.Parent)
+        {
+            if (!area.Move(-lines * 38)) continue;
+            _hover = null;
+            break;
+        }
         return true;
     }
 }

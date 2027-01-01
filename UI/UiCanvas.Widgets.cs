@@ -192,8 +192,10 @@ public sealed partial class UiCanvas
 
     public void ScrollView(string id, Box box, float contentHeight, float offset, Action<float> scrolled, Action<Box> draw)
     {
+        if (!float.IsFinite(offset)) throw new ArgumentOutOfRangeException(nameof(offset));
         float range = Math.Max(0, contentHeight - box.Height);
-        var area = new ScrollState(box, range, scrolled) { Offset = Math.Clamp(offset, 0, range) };
+        if (!float.IsFinite(range) || contentHeight < 0) throw new ArgumentOutOfRangeException(nameof(contentHeight));
+        var area = new ScrollState(box, _clip, _mask, _scroll, range, Math.Clamp(offset, 0, range), scrolled);
         if (range > 0) _areas.Add(area);
         var previous = _scroll;
         _scroll = area;

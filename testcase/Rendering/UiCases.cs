@@ -21,6 +21,7 @@ internal static class UiCases
         TextEditing();
         RebuildInput();
         LargeCanvas();
+        NestedScrolling();
         using var ui = new UiCanvas();
         bool check = false;
         int presses = 0, menu = 0;
@@ -104,6 +105,82 @@ internal static class UiCases
             Check(placement.TryLocal(placement.Project(p), out var local) && Vector2.Distance(p, local) < 0.01f);
     }
 
+    private static void NestedScrolling()
+    {
+        using var ui = new UiCanvas();
+        var size = new Vector2(250, 240);
+        Box pane = new(10, 10, 160, 100);
+        float outer = 0, inner = 0;
+        int changes = 0;
+        void Draw()
+        {
+            ui.Invalidate();
+            ui.Render(size, 1, c => c.ScrollView("parent", pane, 350, outer, value => outer = value, rows =>
+                c.ScrollView("child", new(rows.X, rows.Y + 40, 125, 80), 170, inner,
+                    value => { inner = value; changes++; }, cells =>
+                    {
+                        c.Button("first", new(cells.X, cells.Y, 100, 20), "", static () => { });
+                        c.Button("last", new(cells.X, cells.Y + 150, 100, 20), "", static () => { });
+                    })));
+        }
+
+        Draw();
+        ui.Move(new(50, 115));
+        Check(!ui.Wheel(-1) && outer == 0 && inner == 0);
+        ui.Move(new(50, 70));
+        Check(!ui.Wheel(float.NaN) && !ui.Wheel(float.PositiveInfinity) && !ui.Wheel(0));
+        Check(ui.Wheel(-1) && inner == 38 && outer == 0);
+        Check(ui.Wheel(-10) && inner == 90 && outer == 0);
+        Check(ui.Wheel(-1) && inner == 90 && outer == 38 && changes == 2);
+        Draw();
+        Check(ui.Wheel(1) && inner == 52 && outer == 38);
+        outer = inner = 0;
+        Draw();
+        Check(ui.Focus("last") && inner == 90 && outer == 20);
+        Check(ui.Focus("last") && inner == 90 && outer == 20);
+        Check(ui.Key(UiKey.Tab, true) && ui.Focused == "first" && inner == 0 && outer == 20);
+        Check(ui.Key(UiKey.Tab) && inner == 90 && outer == 20);
+        Draw();
+        Check(ui.Move(ui.BoundsOf("last")!.Value.Center) && ui.Hovered("last"));
+
+        outer = inner = 0;
+        ui.Invalidate();
+        ui.Render(size, 1, c =>
+        {
+            c.ScrollView("back", pane, 200, 0, v => outer = v, _ => { });
+            c.Mask(pane, 32, () => c.ScrollView("front", pane, 200, 0, v => inner = v, _ => { }));
+        });
+        ui.Move(new(11, 11));
+        Check(ui.Wheel(-1) && inner == 0 && outer == 38);
+        ui.Move(pane.Center);
+        Check(ui.Wheel(-10) && inner == 100 && outer == 38);
+        Check(ui.Wheel(-1) && inner == 100 && outer == 38);
+        void Scroll()
+        {
+            for (int i = 0; i < 4096; i++) ui.Wheel(i % 2 == 0 ? 1 : -1);
+        }
+        Scroll();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        Scroll();
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[UI] Nested scrolling, 4096 wheel inputs {bytes} B");
+        Check(bytes < 4096 && inner == 100 && outer == 38);
+
+        ui.Render(size, 1, c => c.ScrollView("large", pane, 440, 0, v => outer = v,
+            r => c.Button("tall", new(r.X, r.Y + 70, 100, 150), "", static () => { })));
+        Check(ui.Focus("tall") && outer == 70 && ui.Focus("tall") && outer == 70);
+        ui.Blur();
+        ui.Move(pane.Center);
+        ui.Render(size, 1, c => c.ScrollView("error", pane, 200, 0, _ => throw new IOException(), _ => { }));
+        Check(!ui.Dirty);
+        Reject<IOException>(() => ui.Wheel(-1));
+        Check(ui.Dirty);
+        Reject<ArgumentOutOfRangeException>(() => ui.Render(size, 1, c =>
+            c.ScrollView("none", pane, float.NaN, 0, _ => { }, _ => { })));
+        Reject<ArgumentOutOfRangeException>(() => ui.Render(size, 1, c =>
+            c.ScrollView("none", pane, 10, float.NaN, _ => { }, _ => { })));
+    }
+
     private static void LargeCanvas()
     {
         using var ui = new UiCanvas();
@@ -137,14 +214,19 @@ internal static class UiCases
         Check(ui.Key(UiKey.Tab) && ui.Focused == ids[0]);
         Check(ui.Key(UiKey.Tab, true) && ui.Focused == ids[^1]);
         double lookup = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-        for (int i = 0; i < 8; i++) ui.Move(Cell(i).Center);
+        // Warm the same loop so tiered compilation of a long scan is outside the allocation sample.
+        void MoveCells()
+        {
+            for (int i = 0; i < count * 4; i++)
+            {
+                int n = i * 997 % count;
+                Check(ui.Move(Cell(n).Center) && ui.Hovered(ids[n]));
+            }
+        }
+        MoveCells();
         before = GC.GetAllocatedBytesForCurrentThread();
         start = Stopwatch.GetTimestamp();
-        for (int i = 0; i < count * 4; i++)
-        {
-            int n = i * 997 % count;
-            Check(ui.Move(Cell(n).Center) && ui.Hovered(ids[n]));
-        }
+        MoveCells();
         double pointer = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         long events = GC.GetAllocatedBytesForCurrentThread() - before;
         Console.WriteLine($"[UI] {count} controls, {allocated} B and {redraw / repeats:F3} ms per draw, " +
