@@ -19,16 +19,14 @@ public sealed partial class ProjectBuilder
         if (KindOf(full) is not (AssetKind.ModelScene or AssetKind.Texture) || KindOf(full) != KindOf(target) ||
             TextureGraph.IsSource(full) != TextureGraph.IsSource(target))
             throw new InvalidDataException("Import expects an FBX model or texture.");
+        using var edit = new ProjectEdit(paths.Root, token);
         var existing = ProjectPaths.Resolve(paths.Sources, target);
         if (File.Exists(existing) && !string.Equals(full, existing, OperatingSystem.IsWindows()
             ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
             throw new IOException("A source file already owns this path.");
-        lock (_buildLock)
-        {
-            if (File.Exists(existing) && settings != null)
-                throw new InvalidOperationException("Use the source .meta file to edit linked import settings.");
-            return Compile(token, new(full, target, settings)).Catalog[target];
-        }
+        if (File.Exists(existing) && settings != null)
+            throw new InvalidOperationException("Use the source .meta file to edit linked import settings.");
+        return Compile(token, new(full, target, settings)).Catalog[target];
     }
 
     private sealed record Receipt(string Path, byte[] Contents);

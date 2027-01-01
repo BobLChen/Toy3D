@@ -259,7 +259,7 @@ internal sealed partial class StudioSession
         if (Assets.Catalog.Dependents(record.Id).Any(r => r.Kind is AssetKind.Model or AssetKind.Shader) ||
             record.Dependencies.Length != 0 && record.Kind is AssetKind.Model or AssetKind.Shader)
             throw new InvalidOperationException("A relative glTF or include link depends on this path.");
-        _builder!.Move(record.Path, next);
+        _builder!.Move(record, next);
         if (FileName != null && Relative(FileName) == record.Path) FileName = Source(next);
         if (Paths.Settings.StartupScene == record.Path) Paths.Configure(Paths.Settings with { StartupScene = next });
         Rebuild();
@@ -277,25 +277,7 @@ internal sealed partial class StudioSession
         if (Dirty || Paths.Settings.StartupScene == record.Path || FileName != null && Relative(FileName) == record.Path ||
             Assets.Catalog.Dependents(record.Id).Any())
             throw new InvalidOperationException("Save pending edits and remove all references before removing this asset.");
-        string source = Source(record.Path);
-        string trash = ProjectPaths.Resolve(Paths.Root, $"Trash/{record.Id:N}/{record.Path}");
-        Directory.CreateDirectory(Path.GetDirectoryName(trash)!);
-        var moved = new Stack<string>();
-        try
-        {
-            foreach (var suffix in new[] { "", ".meta", ".toyimport" })
-            {
-                string file = Source(record.Path + suffix);
-                if (!File.Exists(file)) continue;
-                File.Move(file, ProjectPaths.Resolve(Paths.Root, $"Trash/{record.Id:N}/{record.Path}{suffix}"));
-                moved.Push(suffix);
-            }
-        }
-        catch
-        {
-            while (moved.TryPop(out string? suffix)) File.Move(trash + suffix, source + suffix);
-            throw;
-        }
+        _builder!.MoveToTrash(record);
         _asset = null;
         Rebuild();
         _host.Log($"Moved {record.Path} and its metadata to Trash/{record.Id:N}.");

@@ -23,7 +23,9 @@ dotnet run --project Editor -c Release -- --project D:\ToyProject
 | `Assets/` 内其他源资源及对应 `.meta` | 场景、预制体、脚本资源、Shader 和 glTF 等保留原有构建流程 |
 | `Library/` | 可重建的目录和构建缓存。Player 启动前需要生成 `Library/catalog.json` |
 
-将前四项纳入版本控制。移动导入项时用 Editor 或 [ProjectBuilder.Move](../Tools/AssetBuilder/ProjectBuilder.cs) 一起移动索引。若直接把 FBX 或贴图放进 `Assets/`，构建器会在旁边生成 `.meta` 和 `.toyimport`，监视源内容和导入参数。成功后移走这些源文件，仍可由索引和 `Imported/` 重建。再次修改压缩格式、用途或 Mip 时需提供源文件。删除导入项前先移除场景对其子项的引用。历史数据文件保留，避免损坏其他项目引用或未释放的旧版本。
+将前四项纳入版本控制。移动导入项时用 Editor 或 [ProjectBuilder.Move](../Tools/AssetBuilder/ProjectBuilder.Files.cs) 一起移动索引。若直接把 FBX 或贴图放进 `Assets/`，构建器会在旁边生成 `.meta` 和 `.toyimport`，监视源内容和导入参数。成功后移走这些源文件，仍可由索引和 `Imported/` 重建。再次修改压缩格式、用途或 Mip 时需提供源文件。删除导入项前先移除场景对其子项的引用。历史数据文件保留，避免损坏其他项目引用或未释放的旧版本。
+
+编辑器移动资源和移入 `Trash/` 时会核对资源 GUID，按组移动现有的源文件、`.meta` 和 `.toyimport`。目标位置已有同名文件或目录时会拒绝操作。移动中遇到 I/O 错误时按相反顺序尝试还原，若还原也失败会同时报告这些错误。同一进程中，指向相同工程目录的构建、导入和移动会依次执行。外部工具仍需避免同时改写这些文件。用 `dotnet run --project testcase/Assets -c Release -- --moves` 检查这些行为。
 
 ## FBX 数据
 

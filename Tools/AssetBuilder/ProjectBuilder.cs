@@ -55,11 +55,10 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
         _ => AssetKind.Binary,
     };
 
-    private readonly Lock _buildLock = new();
-
     public BuildResult Build(CancellationToken token = default)
     {
-        lock (_buildLock) return Compile(token);
+        using var edit = new ProjectEdit(paths.Root, token);
+        return Compile(token);
     }
 
     private BuildResult Compile(CancellationToken token, ImportRequest? request = null)
@@ -79,11 +78,7 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
         foreach (string file in Directory.EnumerateFiles(sourceRoot, "*", options).Order(StringComparer.Ordinal))
         {
             token.ThrowIfCancellationRequested();
-            if (file.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) ||
-                file.EndsWith(".toyinvite", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".toyaccount", StringComparison.OrdinalIgnoreCase) ||
-                file.EndsWith(".toylobby", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".toyprofile", StringComparison.OrdinalIgnoreCase) ||
-                file.EndsWith(".toylive", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".rdc", StringComparison.OrdinalIgnoreCase))
-                continue;
+            if (Ignored(file)) continue;
             if (file.EndsWith(IndexSuffix, StringComparison.OrdinalIgnoreCase))
             {
                 indexes.Add(file);
@@ -333,32 +328,5 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
             }
         }
         return checked((int)Suffixes.Sum(s => new FileInfo(Path.Combine(destination, "program" + s)).Length));
-    }
-
-    public void Move(string from, string to)
-    {
-        var source = ProjectPaths.Resolve(paths.Sources, from);
-        var target = ProjectPaths.Resolve(paths.Sources, to);
-        string receipt = ProjectPaths.Resolve(paths.Sources, from + IndexSuffix);
-        string destination = ProjectPaths.Resolve(paths.Sources, to + IndexSuffix);
-        if (TextureGraph.IsSource(from) != TextureGraph.IsSource(to) || ShaderGraph.IsSource(from) != ShaderGraph.IsSource(to) ||
-            File.Exists(destination) || KindOf(from) != KindOf(to) || File.Exists(target) || File.Exists(target + ".meta") ||
-            from.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) || to.EndsWith(".meta", StringComparison.OrdinalIgnoreCase))
-            throw new IOException("Invalid destination for asset move.");
-        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        bool imported = File.Exists(receipt);
-        if (imported) File.Move(receipt, destination);
-        try
-        {
-            if (imported && !File.Exists(source)) return;
-            File.Move(source, target);
-            try { File.Move(source + ".meta", target + ".meta"); }
-            catch { File.Move(target, source); throw; }
-        }
-        catch
-        {
-            if (imported) File.Move(destination, receipt);
-            throw;
-        }
     }
 }
