@@ -96,6 +96,15 @@ public sealed unsafe partial class SceneRenderer
         var total = Statistics with { Culled = 0 };
         foreach (var view in _viewRenderers)
         {
+            // Each view owns independent animation and particle buffers. Count
+            // the submitted work, including repeated draws of the same source.
+            var skin = view.LastSkinning;
+            LastSkinning = new(LastSkinning.Dispatches + skin.Dispatches, LastSkinning.Vertices + skin.Vertices,
+                LastSkinning.PaletteBytes + skin.PaletteBytes, LastSkinning.SourceBytes + skin.SourceBytes);
+            var particles = view.LastParticles;
+            LastParticles = new(LastParticles.Dispatches + particles.Dispatches, LastParticles.Slots + particles.Slots,
+                LastParticles.Steps + particles.Steps, LastParticles.UploadedBytes + particles.UploadedBytes,
+                LastParticles.DeviceBytes + particles.DeviceBytes);
             var s = view.Statistics;
             total = total with
             {

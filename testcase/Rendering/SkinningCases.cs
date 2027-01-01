@@ -206,6 +206,26 @@ internal static class SkinningCases
         target.DrawScene(realtime);
         Check(device.LastSkinning.Dispatches == 1 && device.LastParticles.Slots == 100);
         Check(device.LastGraph.Single(p => p.Name == "Particle simulation").Dependencies.Any(i => device.LastGraph[i].Name == "Skinning"));
+        var firstView = device.LastParticles;
+        var split = model.Add<SplitScreen>(camera.Node);
+        split.FollowPlayers = false;
+        var other = model.Add<Camera>(model.Create("Second"));
+        other.Node.Transform.Local = camera.Node.Transform.Local;
+        other.Orthographic = true;
+        other.Height = camera.Height;
+        split.Camera2 = other.Node;
+        frame.Build(model, 2);
+        target.DrawScene(frame);
+        Check(frame.ViewCount == 2 && device.LastParticles == new ParticleStatistics(4, 200, 2 * firstView.Steps,
+            2 * firstView.UploadedBytes, 2 * firstView.DeviceBytes));
+        Check(device.LastSkinning.Dispatches == 2 && device.LastSkinning.Vertices == 2 * mesh.Vertices.Length &&
+            device.LastSkinning.PaletteBytes == 2 * 8 * 128 && device.LastSkinning.SourceBytes > 0);
+        target.DrawScene(frame);
+        Check(device.LastParticles is { Dispatches: 4, Slots: 200, Steps: 0 } && device.LastSkinning.SourceBytes == 0);
+        split.Enabled = false;
+        frame.Build(model, 1);
+        target.DrawScene(frame);
+        Check(frame.ViewCount == 1 && device.LastParticles is { Dispatches: 2, Slots: 100 } && device.LastSkinning.Dispatches == 1);
         sparks.Enabled = false;
         engine.Tick(0);
         device.ProfilePasses = false;
