@@ -77,7 +77,12 @@ public static class ParticleGraph
 internal sealed class ParticleKernel
 {
     internal readonly record struct Instruction(ParticleOp Op, int Destination, int A, int B, int Weight, Vector4 Value);
-    private readonly Instruction[] _spawn, _tick;
+    private readonly Instruction[] _spawn, _tick, _cpuTick;
+    internal bool UsesSeed { get; }
+    internal bool UsesOrigin { get; }
+    internal bool VariableSize { get; }
+    internal bool VariableTint { get; }
+    internal Result Constants { get; }
     private readonly Vector4[] _registers = new Vector4[ParticleGraph.Limit + 1];
     internal ReadOnlySpan<Instruction> Spawn => _spawn;
     internal ReadOnlySpan<Instruction> Tick => _tick;
@@ -113,6 +118,32 @@ internal sealed class ParticleKernel
         _tick = Build(false);
         foreach (var node in nodes) Visit(node); // Reject cycles even in disconnected working branches.
 
+        // The GPU consumes the original instructions. On the CPU each node owns
+        // one register, so invariant values can stay there between evaluations.
+        Span<bool> varying = stackalloc bool[ParticleGraph.Limit + 1];
+        varying.Clear();
+        Span<Instruction> fixedOps = stackalloc Instruction[_tick.Length];
+        int fixedCount = 0;
+        order.Clear();
+        foreach (ref readonly var op in _tick.AsSpan())
+        {
+            bool changes = op.Op is >= ParticleOp.Direction and <= ParticleOp.Speed ||
+                varying[op.A] || varying[op.B] || varying[op.Weight];
+            varying[op.Destination] = changes;
+            if (!changes)
+            {
+                fixedOps[fixedCount++] = op;
+                continue;
+            }
+            order.Add(op);
+            if (op.Op is ParticleOp.Direction or ParticleOp.Ring or ParticleOp.Random) UsesSeed = true;
+            if (op.Op == ParticleOp.Position) UsesOrigin = true;
+            if (op.Op == ParticleOp.Size) VariableSize = true;
+            if (op.Op == ParticleOp.Tint) VariableTint = true;
+        }
+        _cpuTick = fixedCount == 0 ? _tick : order.ToArray();
+        Constants = Execute(fixedOps[..fixedCount], default, default, default, true);
+
         Instruction[] Build(bool spawn)
         {
             Array.Clear(state);
@@ -143,9 +174,15 @@ internal sealed class ParticleKernel
 
     public Result Evaluate(bool spawn, in Particle particle, Vector3 origin, Vector4 seed)
     {
-        var output = new Result { Size = 1, Tint = Vector4.One };
+        if (!spawn && _cpuTick.Length == 0) return Constants;
+        return Execute(spawn ? _spawn : _cpuTick, particle, origin, seed, spawn);
+    }
+
+    private Result Execute(ReadOnlySpan<Instruction> program, in Particle particle, Vector3 origin, Vector4 seed, bool initialize)
+    {
+        var output = initialize ? new Result { Size = 1, Tint = Vector4.One } : Constants;
         var r = _registers;
-        foreach (ref readonly var op in (spawn ? _spawn : _tick).AsSpan())
+        foreach (ref readonly var op in program)
         {
             var a = r[op.A];
             Vector4 value;

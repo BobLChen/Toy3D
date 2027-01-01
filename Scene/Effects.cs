@@ -118,7 +118,8 @@ public sealed partial class ParticleEmitter : ScriptComponent
             return;
         }
         bool collide = CollisionLayers != 0;
-        var origin = _samples.Length != 0 ? Node.World.Translation : default;
+        var origin = _kernel is { UsesOrigin: true } ? Node.World.Translation : default;
+        float damping = _kernel is { Constants.Drag: > 0 } kernel ? MathF.Exp(-kernel.Constants.Drag * dt) : -1;
         for (int i = _count - 1; i >= 0; i--)
         {
             ref var p = ref _particles[i];
@@ -126,33 +127,34 @@ public sealed partial class ParticleEmitter : ScriptComponent
             if (p.Age >= p.Lifetime)
             {
                 p = _particles[--_count];
-                if (_samples.Length != 0) _samples[i] = _samples[_count];
+                if (_seeds.Length != 0) _seeds[i] = _seeds[_count];
+                if (_sizes.Length != 0) _sizes[i] = _sizes[_count];
+                if (_tints.Length != 0) _tints[i] = _tints[_count];
                 continue;
             }
             if (!collide)
             {
-                var delta = Integrate(ref p, i, origin, dt);
+                var delta = Integrate(ref p, i, origin, dt, damping);
                 p.Position += delta;
             }
         }
-        if (collide && _count > 0) MoveWithCollisions(origin, dt);
+        if (collide && _count > 0) MoveWithCollisions(origin, dt, damping);
         Emit(Births(time.DeltaSeconds));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private Vector3 Integrate(ref Particle p, int i, Vector3 origin, float dt)
+    private Vector3 Integrate(ref Particle p, int i, Vector3 origin, float dt, float damping)
     {
         var acceleration = Acceleration;
         float spin = p.Spin;
-        if (_samples.Length != 0)
+        if (_kernel is { UpdateInstructions: > 0 } kernel)
         {
-            ref var sample = ref _samples[i];
-            var state = _kernel!.Evaluate(false, p, origin, sample.Seed);
+            var state = kernel.Evaluate(false, p, origin, _seeds.Length == 0 ? default : _seeds[i]);
             spin += state.Spin;
             acceleration += state.Force;
-            if (state.Drag > 0) p.Velocity *= MathF.Exp(-state.Drag * dt);
-            sample.Tint = state.Tint;
-            sample.Size = state.Size;
+            if (state.Drag > 0) p.Velocity *= damping >= 0 ? damping : MathF.Exp(-state.Drag * dt);
+            if (_tints.Length != 0) _tints[i] = state.Tint;
+            if (_sizes.Length != 0) _sizes[i] = state.Size;
         }
         p.Angle += spin * dt;
         p.Previous = p.Position;
@@ -163,7 +165,7 @@ public sealed partial class ParticleEmitter : ScriptComponent
 
     // Compact expired slots first, then each batch has stable indices for its exact
     // displacements. Keep the displacement itself to avoid losing precision far from zero.
-    private void MoveWithCollisions(Vector3 origin, float dt)
+    private void MoveWithCollisions(Vector3 origin, float dt, float damping)
     {
         const int batch = 32;
         Span<Vector3> motions = stackalloc Vector3[batch];
@@ -184,7 +186,7 @@ public sealed partial class ParticleEmitter : ScriptComponent
                 for (int i = 0; i < count; i++)
                 {
                     ref var p = ref particles[i];
-                    var delta = motions[i] = Integrate(ref p, start + i, origin, dt);
+                    var delta = motions[i] = Integrate(ref p, start + i, origin, dt, damping);
                     if (delta.LengthSquared() <= 1e-10f) continue;
                     moving = true;
                     var end = p.Position + delta;
@@ -197,7 +199,7 @@ public sealed partial class ParticleEmitter : ScriptComponent
             for (int i = 0; i < count; i++)
             {
                 ref var p = ref particles[i];
-                var delta = cull ? motions[i] : Integrate(ref p, start + i, origin, dt);
+                var delta = cull ? motions[i] : Integrate(ref p, start + i, origin, dt, damping);
                 if (trace && delta.LengthSquared() > 1e-10f &&
                     physics.Raycast(p.Position, delta, delta.Length(), out var hit, CollisionLayers, false, own))
                 {
@@ -232,7 +234,8 @@ public sealed partial class ParticleEmitter : ScriptComponent
         Stream = null;
         UsesGpu = false;
         _kernel = null;
-        _samples = [];
+        _seeds = _tints = [];
+        _sizes = [];
         _particles = [];
         _count = 0;
         _fraction = 0;

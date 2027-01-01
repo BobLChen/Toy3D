@@ -14,6 +14,7 @@ internal static class ParticleGraphCases
         Evolve();
         Expressions();
         Capacity();
+        Storage();
     }
 
     private static ParticleEmitter Create(SceneWorld scene)
@@ -78,6 +79,7 @@ internal static class ParticleGraphCases
         e.Start();
         Check(e.SpawnInstructions == 6 && e.UpdateInstructions == 7);
         e.Emit(256);
+        Check(e.GraphParticleBytes == e.Capacity * 20);
         var initial = e.Live.ToArray();
         for (int i = 0; i < initial.Length; ++i)
         {
@@ -138,6 +140,7 @@ internal static class ParticleGraphCases
         e.Start();
         e.Emit(256);
         var initial = e.Live.ToArray();
+        Check(e.GraphParticleBytes == e.Capacity * 36);
         var colors = initial.Select((_, i) => e.Appearance(i).Tint).ToArray();
         Tick(e, 0.2);
         var f = MathF.Sin(0.2f);
@@ -160,6 +163,71 @@ internal static class ParticleGraphCases
         e.Stop();
     }
 
+    private static void Storage()
+    {
+        using var scene = new SceneWorld();
+        var e = Create(scene);
+        e.Capacity = e.Burst = 65536;
+        e.Lifetime = 20;
+        e.SetGraph([
+            new(1, ParticleOp.Constant, 0, 0, Value: new(2, 3, 4, 5)),
+            new(2, ParticleOp.Constant, 0, 0, Value: new(3)),
+            new(3, ParticleOp.Multiply, 0, 0, 1, 2),
+            new(4, ParticleOp.Add, 0, 0, 3, 1),
+            new(5, ParticleOp.Tint, 0, 0, 4),
+            new(6, ParticleOp.Size, 0, 0, 3),
+            new(7, ParticleOp.Force, 0, 0, 4),
+            new(8, ParticleOp.Spin, 0, 0, 1),
+            new(9, ParticleOp.Random, 0, 0), // disconnected
+        ]);
+        e.Start();
+        Check(e.Appearance(0) == (6, new Vector4(8, 12, 16, 20)));
+        Tick(e, 0.25);
+        Check(e.Live[0].Velocity == new Vector3(2, 3, 4) && e.Live[0].Position == new Vector3(0.25f, 0.375f, 0.5f));
+        for (int i = 0; i < 8; i++) Tick(e, 1.0 / 60);
+        long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < 32; i++) Tick(e, 1.0 / 60);
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds / 32;
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Particles] constant outputs, {e.GraphParticleBytes / 1024} KB additional pool, {ms:F3} ms/tick, {allocated} B");
+        Check(e.GraphParticleBytes == 0);
+        Check(e.Appearance(65535) == (6, new Vector4(8, 12, 16, 20)) && allocated == 0);
+        e.Stop();
+
+        e.Capacity = e.Burst = 257;
+        e.Lifetime = 1;
+        e.SetGraph([
+            new(1, ParticleOp.Direction, 0, 0),
+            new(2, ParticleOp.Force, 0, 0, 1),
+            new(3, ParticleOp.Age, 0, 0),
+            new(4, ParticleOp.Drag, 0, 0, 3),
+            new(5, ParticleOp.Constant, 0, 0, Value: new(2)),
+            new(6, ParticleOp.Tint, 0, 0, 5),
+        ]);
+        e.Start();
+        Check(e.GraphParticleBytes == e.Capacity * 16 && e.Appearance(0).Tint == new Vector4(2));
+        float speed = 0, age = 0;
+        for (int i = 0; i < 9; ++i)
+        {
+            Tick(e, 0.1);
+            age += 0.1f;
+            speed = speed * MathF.Exp(-age * 0.1f) + 0.1f;
+            foreach (ref readonly var p in e.Live)
+                Check(Math.Abs(p.Velocity.Y - speed * p.Spin / 6) < 1e-5f);
+        }
+        Check(e.Live.Length is > 0 and < 257);
+        e.Stop();
+        Check(e.GraphParticleBytes == 0);
+
+        // A dynamic force needs the current origin but no per-particle appearance storage.
+        e.SetGraph([new(1, ParticleOp.Position, 0, 0), new(2, ParticleOp.Force, 0, 0, 1)]);
+        e.Start();
+        e.Node.Transform.Position = new(20, 0, 0);
+        Tick(e, 0.25);
+        Check(e.GraphParticleBytes == 0 && e.Live[0].Velocity == new Vector3(-5, 0, 0));
+        e.Stop();
+    }
+
     private static void Capacity()
     {
         using var scene = new SceneWorld();
@@ -176,7 +244,7 @@ internal static class ParticleGraphCases
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Console.WriteLine($"[Particles] {e.Live.Length} particles, {e.UpdateInstructions} instructions, {e.GraphParticleBytes / 1024} KB additional pool, " +
             $"{elapsed.TotalMilliseconds / 32:F3} ms/tick, {allocated} B over 32 ticks");
-        Check(e.GraphParticleBytes == 65536 * 36 && e.Live.Length == e.Capacity && allocated == 0);
+        Check(e.GraphParticleBytes == 65536 * sizeof(float) && e.Live.Length == e.Capacity && allocated == 0);
         foreach (ref readonly var p in e.Live) Check(float.IsFinite(p.Position.LengthSquared()) && p.Velocity.Length() > 0);
         e.Stop();
     }

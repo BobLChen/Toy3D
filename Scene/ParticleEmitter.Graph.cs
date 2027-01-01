@@ -11,18 +11,14 @@ public sealed partial class ParticleEmitter
     [EngineProperty(Hidden = true)] private int[] Connections { get; set; } = [];
     [EngineProperty(Hidden = true)] private Vector4[] Parameters { get; set; } = [];
 
-    private struct Sample
-    {
-        public Vector4 Seed, Tint;
-        public float Size;
-    }
-
-    private Sample[] _samples = [];
+    private Vector4[] _seeds = [], _tints = [];
+    private float[] _sizes = [];
     private ParticleKernel? _kernel;
     public int NodeCount => GraphIds.Length;
     public int SpawnInstructions => _kernel?.SpawnInstructions ?? 0;
     public int UpdateInstructions => _kernel?.UpdateInstructions ?? 0;
-    public int GraphParticleBytes => _samples.Length * System.Runtime.CompilerServices.Unsafe.SizeOf<Sample>();
+    public int GraphParticleBytes => (_seeds.Length + _tints.Length) * System.Runtime.CompilerServices.Unsafe.SizeOf<Vector4>() +
+        _sizes.Length * sizeof(float);
 
     public ParticleNode[] GetGraph()
     {
@@ -65,10 +61,23 @@ public sealed partial class ParticleEmitter
             p.Previous = p.Position;
             p.Velocity += Vector3.TransformNormal(initial.Impulse, pose);
         }
-        if (UpdateInstructions == 0) return;
-        if (_samples.Length == 0) _samples = new Sample[_particles.Length];
+        if (_kernel.UsesSeed)
+        {
+            if (_seeds.Length == 0) _seeds = new Vector4[_particles.Length];
+            _seeds[index] = seed;
+        }
+        if (!_kernel.VariableSize && !_kernel.VariableTint) return;
         var state = _kernel.Evaluate(false, p, pose.Translation, seed);
-        _samples[index] = new Sample { Seed = seed, Tint = state.Tint, Size = state.Size };
+        if (_kernel.VariableSize)
+        {
+            if (_sizes.Length == 0) _sizes = new float[_particles.Length];
+            _sizes[index] = state.Size;
+        }
+        if (_kernel.VariableTint)
+        {
+            if (_tints.Length == 0) _tints = new Vector4[_particles.Length];
+            _tints[index] = state.Tint;
+        }
     }
 
     public (float Size, Vector4 Tint) Appearance(int index)
@@ -78,7 +87,8 @@ public sealed partial class ParticleEmitter
         float phase = p.Age / p.Lifetime;
         float size = float.Lerp(StartSize, EndSize, phase);
         var color = Vector4.Lerp(StartColor, EndColor, phase);
-        if (_samples.Length == 0) return (size, color);
-        return (size * _samples[index].Size, color * _samples[index].Tint);
+        if (_kernel == null) return (size, color);
+        return (size * (_sizes.Length == 0 ? _kernel.Constants.Size : _sizes[index]),
+            color * (_tints.Length == 0 ? _kernel.Constants.Tint : _tints[index]));
     }
 }
