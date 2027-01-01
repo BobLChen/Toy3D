@@ -71,7 +71,7 @@ internal sealed partial class StudioSession : IAsyncDisposable
             if (EditingPrefab) SceneMerge.CheckRoot(scene);
             if (empty)
             {
-                foreach (var node in scene.Nodes.Where(n => n.Get<MeshFilter>() != null).ToArray()) scene.Delete(node);
+                scene.DeleteMany(scene.Nodes.Where(n => n.Get<MeshFilter>() != null));
                 foreach (var material in scene.Materials.ToArray()) scene.DeleteMaterial(material);
             }
             if (!empty && (scene.Settings.PathTracing || scene.Nodes.Any(n => n.Get<Coast>() is { Enabled: true })) &&
@@ -230,10 +230,7 @@ internal sealed partial class StudioSession : IAsyncDisposable
         Document.Select(ids);
     });
 
-    public void Delete() => Edit(world =>
-    {
-        foreach (var node in Roots()) world.Delete(node);
-    });
+    public void Delete() => Edit(world => world.DeleteMany(Document.Selected));
 
     public void Reparent(Guid? parent) => Edit(world =>
     {

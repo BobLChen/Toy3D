@@ -44,12 +44,18 @@ public sealed partial class Timeline
         ReplaceCut(index, null);
     }
 
-    internal void RemoveCamera(Camera camera)
+    internal void RemoveCameras(HashSet<Camera> cameras)
     {
-        if (Array.IndexOf(CutCameras, camera) < 0) return;
-        var remaining = Enumerable.Range(0, CutCount).Where(i => CutCameras[i] != camera).Select(CutAt).ToArray();
-        CutTimes = remaining.Select(c => c.Start).ToArray();
-        CutCameras = remaining.Select(c => c.Camera).ToArray();
+        int keep = 0;
+        for (int i = 0; i < CutCount; ++i)
+        {
+            if (cameras.Contains(CutCameras[i])) continue;
+            CutTimes[keep] = CutTimes[i];
+            CutCameras[keep++] = CutCameras[i];
+        }
+        if (keep == CutCount) return;
+        CutTimes = CutTimes[..keep];
+        CutCameras = CutCameras[..keep];
         UpdateCamera();
     }
 

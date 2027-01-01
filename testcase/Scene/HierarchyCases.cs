@@ -43,6 +43,75 @@ internal static class HierarchyCases
         Check(!copy.IsAlive && !forest[3].IsAlive && forest[0].Children.SequenceEqual([forest[2]]));
         Check(copy.Children.IsEmpty && forest[1].Children.IsEmpty);
         Stress();
+        Bulk();
+        NestedSelection();
+    }
+
+    private static void Bulk()
+    {
+        using var scene = new SceneWorld();
+        for (int i = 0; i < 8192; i++) scene.Create("Resident");
+        var roots = new GameObject[128];
+        for (int i = 0; i < roots.Length; ++i)
+        {
+            var root = roots[i] = scene.Create("Temporary");
+            scene.Create("Child", root);
+            scene.Create("Child", root);
+            if (i % 4 == 0) scene.Add<Camera>(root);
+        }
+        long allocated = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        scene.DeleteMany(roots);
+        var elapsed = Stopwatch.GetElapsedTime(start);
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        Check(scene.Nodes.Count == 8192 && roots.All(n => !n.IsAlive && n.Children.IsEmpty));
+        Console.WriteLine($"[Delete] 128 subtrees with 384 nodes and 32 cameras, {elapsed.TotalMilliseconds:F3} ms, {allocated} B");
+    }
+
+    private static void NestedSelection()
+    {
+        using var doc = new SceneDocument(new SceneWorld());
+        using var another = new SceneWorld();
+        var world = doc.World;
+        var keep = world.Create("Keep");
+        var first = world.Create("First", keep);
+        var nested = world.Create("Nested", first);
+        var leaf = world.Create("Leaf", nested);
+        var second = world.Create("Second");
+        var survivor = world.Create("Survivor", keep);
+        var timeline = world.Add<Timeline>(keep);
+        var a = world.Add<Camera>(first);
+        var b = world.Add<Camera>(second);
+        var c = world.Add<Camera>(survivor);
+        world.Settings.MainCamera = a;
+        timeline.SetCut(0, a);
+        timeline.SetCut(1, c);
+        timeline.SetCut(2, b);
+        timeline.SetCut(3, c);
+        timeline.SetCut(4, a);
+        var joint = world.Add<Joint>(survivor);
+        joint.Connected = leaf;
+        var link = world.Add<NavigationLink>(keep);
+        link.Landing = nested;
+        var before = world.Serialize();
+        world.DeleteMany([]);
+        Reject<ArgumentException>(() => world.DeleteMany([first, another.Create("Foreign")]));
+        Reject<ArgumentNullException>(() => world.DeleteMany([first, null!]));
+        Check(world.Serialize().SequenceEqual(before));
+        doc.Select([leaf.Id, first.Id, second.Id, keep.Id]);
+        doc.Edit(w => w.DeleteMany([leaf, second, first, first, nested, leaf]));
+        Check(world.Nodes.SequenceEqual([keep, survivor]) && keep.Children.SequenceEqual([survivor]));
+        Check(timeline.CutCount == 2 && timeline.CutAt(0) == (1d, c) && timeline.CutAt(1) == (3d, c));
+        Check(!joint.Enabled && joint.Connected == null && link.Landing == null && world.Settings.MainCamera == null);
+        Check(doc.Selection.SequenceEqual([keep.Id]));
+        Reject<ArgumentException>(() => world.DeleteMany([keep, first]));
+        var after = world.Serialize();
+        doc.Undo();
+        Check(doc.World.Serialize().SequenceEqual(before) && doc.Selection.Count == 4);
+        doc.Redo();
+        Check(doc.World.Serialize().SequenceEqual(after));
+        doc.World.DeleteMany(doc.World.Nodes);
+        Check(doc.World.Nodes.Count == 0);
     }
 
     private static void Stress()

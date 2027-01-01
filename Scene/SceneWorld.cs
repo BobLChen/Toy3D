@@ -177,11 +177,7 @@ public sealed class SceneWorld : IDisposable
 
     private void Destroy(Component component)
     {
-        if (component is Camera camera)
-        {
-            if (camera == Settings.MainCamera) Settings.MainCamera = null;
-            foreach (var node in _nodes) node.Get<Timeline>()?.RemoveCamera(camera);
-        }
+        if (component == CameraDirector) CameraDirector = null;
         if (component is TimelineTrack track) track.ReleaseMedia();
         if (component is Collider collider) Physics.Unregister(collider);
         if (component is ScriptComponent) ScriptRevision++;
@@ -192,6 +188,7 @@ public sealed class SceneWorld : IDisposable
     {
         Require(component);
         if (component is Transform) throw new InvalidOperationException("Every GameObject needs a transform.");
+        if (component is Camera camera) ForgetCameras([camera]);
         if (component is Timeline)
             foreach (var node in _nodes)
                 if (node.Get<TimelineTrack>() is { } track && track.Director == component.Node) track.Director = null;
@@ -203,10 +200,56 @@ public sealed class SceneWorld : IDisposable
         if (component is MeshRenderer) ReleaseUnusedPrefabMaterials();
     }
 
+    private void ForgetCameras(HashSet<Camera> cameras)
+    {
+        if (Settings.MainCamera is { } main && cameras.Contains(main)) Settings.MainCamera = null;
+        foreach (var node in _nodes) node.Get<Timeline>()?.RemoveCameras(cameras);
+    }
+
     public void Delete(GameObject root)
     {
         Require(root);
-        var removed = Subtree(root);
+        DeleteSubtrees(Subtree(root), null);
+    }
+
+    /// <summary>Validate the entire selection first. Duplicate roots and nested selections are removed once.</summary>
+    public void DeleteMany(IEnumerable<GameObject> roots)
+    {
+        ArgumentNullException.ThrowIfNull(roots);
+        int capacity = roots.TryGetNonEnumeratedCount(out var count) ? Math.Min(count, _nodes.Count) : 0;
+        var selected = new HashSet<GameObject>(capacity);
+        foreach (var node in roots)
+        {
+            ArgumentNullException.ThrowIfNull(node);
+            Require(node);
+            selected.Add(node);
+        }
+        if (selected.Count == 0) return;
+        if (selected.Count == 1) { Delete(selected.First()); return; }
+
+        var removed = new List<GameObject>(selected.Count);
+        foreach (var node in selected)
+        {
+            var parent = node.Parent;
+            while (parent != null && !selected.Contains(parent)) parent = parent.Parent;
+            if (parent == null) removed.Add(node);
+        }
+        // Parent-first expansion guarantees child-first teardown even if a descendant was selected first.
+        for (int i = 0; i < removed.Count; ++i) removed.AddRange(removed[i].Children);
+        selected.EnsureCapacity(removed.Count);
+        selected.UnionWith(removed);
+        DeleteSubtrees(removed, selected);
+    }
+
+    private void DeleteSubtrees(List<GameObject> removed, HashSet<GameObject>? membership)
+    {
+        bool Contains(GameObject node) => membership?.Contains(node) ?? IsDescendant(node, removed[0]);
+
+        HashSet<Camera>? cameras = null;
+        foreach (var node in removed)
+            if (node.Get<Camera>() is { } camera) (cameras ??= []).Add(camera);
+        if (cameras != null) ForgetCameras(cameras);
+
         foreach (var owner in _nodes)
         {
             for (int i = 0; i < owner.Components.Count; i++)
@@ -215,9 +258,9 @@ public sealed class SceneWorld : IDisposable
                 if (script is not (ScriptComponent or TimelineTrack)) continue;
                 foreach (var field in Schema.Types.Get(script.GetType()).Properties)
                     if (field.ValueType == typeof(GameObject) && field.AllowsNull && !field.ReadOnly &&
-                        field.GetValue(script) is GameObject linked && IsDescendant(linked, root)) field.SetValue(script, null);
+                        field.GetValue(script) is GameObject linked && Contains(linked)) field.SetValue(script, null);
             }
-            if (owner.Get<Joint>() is { Connected: { } target } joint && IsDescendant(target, root))
+            if (owner.Get<Joint>() is { Connected: { } target } joint && Contains(target))
             {
                 joint.Connected = null;
                 joint.Enabled = false;

@@ -125,12 +125,7 @@ public sealed partial class Multiplayer
             incoming[i] = new(id, type, state);
         }
 
-        foreach (var (id, instance) in _spawned)
-        {
-            if (_received.Contains(id)) continue;
-            if (instance.Transform.Node.IsAlive) _world.Delete(instance.Transform.Node);
-            _spawned.Remove(id);
-        }
+        RemoveMissingSpawns();
         foreach (var spawn in incoming)
         {
             bool first = !_spawned.TryGetValue(spawn.Id, out var existing);
@@ -141,14 +136,28 @@ public sealed partial class Multiplayer
         return true;
     }
 
+    private void RemoveMissingSpawns()
+    {
+        Span<uint> missing = stackalloc uint[_spawned.Count];
+        int count = 0;
+        List<GameObject>? removed = null;
+        foreach (var (id, instance) in _spawned)
+        {
+            if (_received.Contains(id)) continue;
+            missing[count++] = id;
+            if (instance.Transform.Node.IsAlive) (removed ??= []).Add(instance.Transform.Node);
+        }
+        if (removed is { Count: 1 }) _world.Delete(removed[0]);
+        else if (removed != null) _world.DeleteMany(removed);
+        foreach (var id in missing[..count]) _spawned.Remove(id);
+    }
+
     internal void Stop()
     {
         _world.Network = null;
         _inputs.Clear();
         foreach (var motor in _controls.Values) motor.RemoteInput = null;
-        foreach (var instance in _spawned.Values)
-            if (instance.Transform.Node.IsAlive) _world.Delete(instance.Transform.Node);
-        _spawned.Clear();
         _received.Clear();
+        RemoveMissingSpawns();
     }
 }
