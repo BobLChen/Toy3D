@@ -100,9 +100,12 @@ public sealed class ProjectPaths
         return path;
     }
 
-    public static T ReadJson<T>(string path) where T : class
+    public static T ReadJson<T>(string path) where T : class => ReadJson<T>(path, out _);
+
+    public static T ReadJson<T>(string path, out byte[] bytes) where T : class
     {
-        try { return JsonSerializer.Deserialize<T>(ReadBytes(path, 16 * 1024 * 1024), Json)
+        bytes = ReadBytes(path, 16 * 1024 * 1024);
+        try { return JsonSerializer.Deserialize<T>(bytes, Json)
             ?? throw new InvalidDataException("Missing JSON object."); }
         catch (JsonException ex) { throw new InvalidDataException($"Invalid {Path.GetFileName(path)}.", ex); }
     }

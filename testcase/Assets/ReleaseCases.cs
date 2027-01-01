@@ -51,6 +51,29 @@ internal static class ReleaseCases
             Check(item["Hash"]!.GetValue<string>() == Convert.ToHexString(hash));
         }
         Check(GameRelease.Verify(large) == digest);
+        string largeZip = Folder("Blocks.zip");
+        File.AppendAllText(Path.Combine(large, GameRelease.Index), "\n");
+        GameRelease.Archive(large, largeZip);
+        string unpacked = Folder("Unpacked");
+        ZipFile.ExtractToDirectory(largeZip, unpacked);
+        Check(GameRelease.Verify(unpacked) == digest);
+        Check(File.ReadAllBytes(Path.Combine(unpacked, GameRelease.Index))
+            .SequenceEqual(File.ReadAllBytes(Path.Combine(large, GameRelease.Index))));
+
+        string rejected = Folder("Rejected.zip"), update = Folder("RejectedPatch");
+        File.WriteAllText(Path.Combine(large, "Edited"), "!!");
+        Reject<InvalidDataException>(() => GameRelease.Archive(large, rejected));
+        Reject<InvalidDataException>(() => GameRelease.CreatePatch(a, large, update));
+        Check(!Directory.Exists(update) && !File.Exists(rejected) && !Directory.EnumerateFiles(temp.Root, "*.tmp").Any());
+        Check(!Directory.EnumerateDirectories(temp.Root, ".toy-update-*").Any());
+        File.WriteAllText(Path.Combine(large, "Edited"), "v1");
+        string extra = Path.Combine(large, "Unexpected");
+        File.WriteAllText(extra, "extra");
+        Reject<InvalidDataException>(() => GameRelease.Archive(large, rejected));
+        File.Delete(extra);
+        File.Delete(Path.Combine(large, "File0"));
+        Reject<InvalidDataException>(() => GameRelease.Archive(large, rejected));
+        Check(!File.Exists(rejected) && !Directory.EnumerateFiles(temp.Root, "*.tmp").Any());
         Reject<IOException>(() => GameRelease.CreatePatch(a, b, Path.Combine(b, "nested")));
         Check(GameRelease.CreatePatch(a, b, patch) == 1);
         string payload = Directory.EnumerateFiles(Path.Combine(patch, "Objects")).Single();

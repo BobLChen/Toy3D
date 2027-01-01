@@ -39,18 +39,61 @@ public static partial class GameRelease
         return Path.TrimEndingDirectorySeparator(info.FullName);
     }
 
-    private static Manifest Scan(string root, CancellationToken token = default)
+    // If a destination is supplied, validate the very same blocks we hand to it.
+    // ZIP and patch writers keep their output private until the entire scan succeeds.
+    private static Manifest Scan(string root, CancellationToken token = default, Manifest? expected = null,
+        Func<Entry, DateTime, Stream?>? destination = null)
     {
-        var files = new List<Entry>();
+        var paths = new List<(string Name, DateTime Modified)>();
+        ScanFolder(new DirectoryInfo(root));
+        paths.Sort(static (a, b) => StringComparer.Ordinal.Compare(a.Name, b.Name));
+        var result = expected ?? new Manifest(1, new Entry[paths.Count]);
+        if (expected != null)
+        {
+            for (int i = 0; i < paths.Count; i++)
+            {
+                if (i >= expected.Files.Length) throw Mismatch(paths[i].Name);
+                int order = StringComparer.Ordinal.Compare(paths[i].Name, expected.Files[i].Path);
+                if (order != 0) throw Mismatch(order < 0 ? paths[i].Name : expected.Files[i].Path);
+            }
+            if (paths.Count < expected.Files.Length) throw Mismatch(expected.Files[paths.Count].Path);
+        }
+
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = ArrayPool<byte>.Shared.Rent(128 * 1024);
-        try { ScanFolder(new DirectoryInfo(root)); }
+        try
+        {
+            for (int i = 0; i < paths.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var (relative, modified) = paths[i];
+                using var data = new FileStream(ProjectPaths.Resolve(root, relative), FileMode.Open,
+                    FileAccess.Read, FileShare.Read, 1, FileOptions.SequentialScan);
+                long length = data.Length;
+                var entry = expected?.Files[i];
+                if (entry != null && entry.Bytes != length) throw Mismatch(relative);
+                using var output = entry == null ? null : destination?.Invoke(entry, modified);
+                for (long left = length; left > 0;)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var block = buffer.AsSpan(0, (int)Math.Min(buffer.Length, left));
+                    data.ReadExactly(block);
+                    hash.AppendData(block);
+                    output?.Write(block);
+                    left -= block.Length;
+                }
+                string digest = Convert.ToHexString(hash.GetHashAndReset());
+                if (data.Length != length || entry != null && digest != entry.Hash) throw Mismatch(relative);
+                if (entry == null) result.Files[i] = new(relative, length, digest);
+            }
+        }
         finally { ArrayPool<byte>.Shared.Return(buffer); }
         token.ThrowIfCancellationRequested();
-        files.Sort(static (a, b) => StringComparer.Ordinal.Compare(a.Path, b.Path));
-        var result = new Manifest(1, files.ToArray());
-        Validate(result);
+        if (expected == null) Validate(result);
         return result;
+
+        static InvalidDataException Mismatch(string path) =>
+            new($"Unexpected, absent or damaged release file '{path}'.");
 
         void ScanFolder(DirectoryInfo folder)
         {
@@ -60,20 +103,7 @@ public static partial class GameRelease
                 if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException("Unexpected link in build.");
                 if (item is DirectoryInfo sub) { ScanFolder(sub); continue; }
                 string relative = Path.GetRelativePath(root, item.FullName).Replace('\\', '/');
-                if (relative == Index) continue;
-                using var data = new FileStream(item.FullName, FileMode.Open, FileAccess.Read, FileShare.Read,
-                    1, FileOptions.SequentialScan);
-                long length = data.Length;
-                for (long left = length; left > 0;)
-                {
-                    token.ThrowIfCancellationRequested();
-                    var block = buffer.AsSpan(0, (int)Math.Min(buffer.Length, left));
-                    data.ReadExactly(block);
-                    hash.AppendData(block);
-                    left -= block.Length;
-                }
-                if (data.Length != length) throw new IOException($"Release file changed during the scan: {relative}");
-                files.Add(new(relative, length, Convert.ToHexString(hash.GetHashAndReset())));
+                if (relative != Index) paths.Add((relative, item.LastWriteTime));
             }
         }
     }
@@ -103,17 +133,13 @@ public static partial class GameRelease
             throw new InvalidDataException("Missing player or project settings.");
     }
 
-    private static Manifest Read(string folder)
+    private static Manifest Read(string folder) => Read(folder, out _);
+
+    private static Manifest Read(string folder, out byte[] index, Func<Entry, DateTime, Stream?>? destination = null)
     {
-        var manifest = ProjectPaths.ReadJson<Manifest>(ProjectPaths.Resolve(folder, Index));
+        var manifest = ProjectPaths.ReadJson<Manifest>(ProjectPaths.Resolve(folder, Index), out index);
         Validate(manifest);
-        var actual = Scan(folder);
-        if (!manifest.Files.SequenceEqual(actual.Files))
-        {
-            var mismatch = manifest.Files.Except(actual.Files).Concat(actual.Files.Except(manifest.Files)).First();
-            throw new InvalidDataException($"Unexpected, absent or damaged release file '{mismatch.Path}'.");
-        }
-        return manifest;
+        return Scan(folder, expected: manifest, destination: destination);
     }
 
     private static byte[] Write<T>(string name, T value, CancellationToken token = default)
@@ -129,19 +155,19 @@ public static partial class GameRelease
     {
         string first = DirectoryRoot(oldFolder), second = DirectoryRoot(newFolder);
         var original = Read(first);
-        var target = Read(second);
         var found = original.Files.Select(f => f.Hash).ToHashSet(StringComparer.Ordinal);
         int changed = 0;
         Stage(output, first, second, staging =>
         {
-            Write(ProjectPaths.Resolve(staging, Delta), new Patch(Id(original), target));
             Directory.CreateDirectory(ProjectPaths.Resolve(staging, "Objects"));
-            foreach (var file in target.Files)
+            var target = Read(second, out _, (file, _) =>
             {
-                if (!found.Add(file.Hash)) continue;
-                Copy(second, file.Path, staging, "Objects/" + file.Hash, file.Bytes);
+                if (!found.Add(file.Hash)) return null;
                 changed++;
-            }
+                return new FileStream(ProjectPaths.Resolve(staging, "Objects/" + file.Hash),
+                    FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            });
+            Write(ProjectPaths.Resolve(staging, Delta), new Patch(Id(original), target));
         });
         return changed;
     }
@@ -212,15 +238,23 @@ public static partial class GameRelease
     public static void Archive(string folder, string output)
     {
         string source = DirectoryRoot(folder);
-        var release = Read(source);
         var target = Target(output, source);
         if (!target.Extension.Equals(".zip", StringComparison.OrdinalIgnoreCase)) throw new IOException("Expected a ZIP output.");
         string path = target.FullName + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
-                foreach (var item in release.Files.Select(f => f.Path).Append(Index))
-                    zip.CreateEntryFromFile(ProjectPaths.Resolve(source, item), item, CompressionLevel.Fastest);
+            {
+                Stream Open(string name, DateTime modified)
+                {
+                    var entry = zip.CreateEntry(name, CompressionLevel.Fastest);
+                    entry.LastWriteTime = modified.Year is >= 1980 and <= 2107 ? modified : new DateTime(1980, 1, 1);
+                    return entry.Open();
+                }
+                Read(source, out var index, (file, modified) => Open(file.Path, modified));
+                using var manifest = Open(Index, File.GetLastWriteTime(ProjectPaths.Resolve(source, Index)));
+                manifest.Write(index);
+            }
             File.Move(path, target.FullName);
         }
         finally { File.Delete(path); }

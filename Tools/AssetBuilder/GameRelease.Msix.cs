@@ -40,7 +40,7 @@ public static partial class GameRelease
         string source = DirectoryRoot(folder);
         var target = Target(output, source);
         if (!target.Extension.Equals(".msix", StringComparison.OrdinalIgnoreCase)) throw new IOException("Expected an MSIX output.");
-        var release = Read(source);
+        var release = Read(source, out var indexData);
         string title = new ProjectPaths(Path.Combine(source, "Content")).Settings.Name;
         string sdk = WindowsSdk(certificate != null);
         var staging = target.Directory!.CreateSubdirectory(".toy-msix-" + Guid.NewGuid().ToString("N"));
@@ -59,9 +59,9 @@ public static partial class GameRelease
                 Map(PathInStage(logo), "Assets/" + logo);
             }
             foreach (var file in release.Files) Map(ProjectPaths.Resolve(source, file.Path), "Game/" + file.Path);
-            string index = ProjectPaths.Resolve(source, Index);
+            string index = PathInStage(Index);
+            File.WriteAllBytes(index, indexData);
             Map(index, "Game/" + Index);
-            var indexData = File.ReadAllBytes(index);
             string mapping = PathInStage("Files.txt"), package = PathInStage("Game.msix");
             File.WriteAllLines(mapping, map, new UTF8Encoding(true));
             await RunSdk(sdk, "makeappx.exe", "pack", "/f", mapping, "/p", package, "/h", "SHA256");
