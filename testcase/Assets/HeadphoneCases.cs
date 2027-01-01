@@ -9,9 +9,33 @@ internal static class HeadphoneCases
 {
     public static void Run()
     {
+        SharedResponses();
         Impulses();
         Contiguous();
         Moving();
+    }
+
+    private static void SharedResponses()
+    {
+        var first = new AudioMixer();
+        first.SelectOutput("", SpeakerLayout.Stereo, true);
+        Reject<ArgumentException>(() => first.SelectOutput("Device\u0085Name"));
+        Reject<ArgumentException>(() => first.SelectOutput(new string('x', 97)));
+        var group = Enumerable.Range(0, 24).Select(_ => new AudioMixer()).ToArray();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        foreach (var mixer in group) mixer.SelectOutput("", SpeakerLayout.Stereo, true);
+        var elapsed = Stopwatch.GetElapsedTime(start);
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[HRTF] {group.Length} additional mixers, {elapsed.TotalMilliseconds:F3} ms, {bytes} B");
+        Check(bytes == 0 && group.All(mixer => mixer.Headphones));
+        Parallel.For(0, group.Length, i =>
+        {
+            group[i].SelectOutput("", SpeakerLayout.Stereo, false);
+            group[i].SelectOutput("", SpeakerLayout.Stereo, true);
+        });
+        first.SelectOutput("", SpeakerLayout.Surround71, false);
+        Check(!first.Headphones && group.All(mixer => mixer.Headphones));
     }
 
     private static AssetManager Clip(Guid id, AudioClip clip)

@@ -191,10 +191,12 @@ public sealed partial class AudioMixer
     public void SelectOutput(string name, SpeakerLayout layout, bool headphones)
     {
         if (!Enum.IsDefined(layout)) throw new ArgumentOutOfRangeException(nameof(layout));
-        if (name == null || name.Length > 96 || name.Any(char.IsControl)) throw new ArgumentException("Invalid output name.");
+        if (name == null || name.Length > 96) throw new ArgumentException("Invalid output name.");
+        foreach (char c in name)
+            if (char.IsControl(c)) throw new ArgumentException("Invalid output name.");
         if (headphones && layout != SpeakerLayout.Stereo) throw new ArgumentException("Headphones require stereo.");
         if (name == PreferredOutput && layout == PreferredLayout && headphones == Headphones) return;
-        var table = headphones ? _hrtf ?? new Kemar() : null;
+        var table = headphones ? _hrtf ?? Kemar.Acquire() : null;
         ResetOutput();
         PreferredOutput = name;
         PreferredLayout = layout;

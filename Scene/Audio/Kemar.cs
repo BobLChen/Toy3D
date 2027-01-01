@@ -12,8 +12,23 @@ internal sealed class Kemar
     private sealed record Response(int Angle, float[] Samples);
     private readonly List<Response>[] _rings = new List<Response>[14];
 
-    // Only the simulation thread opens the embedded archive, when headphones are selected.
-    public Kemar()
+    private static readonly Lock Gate = new();
+    private static WeakReference<Kemar>? _shared;
+
+    // The simulation thread acquires an immutable table when enabling headphones.
+    // The audio callback never takes this lock. Only active owners keep the data alive.
+    public static Kemar Acquire()
+    {
+        lock (Gate)
+        {
+            if (_shared != null && _shared.TryGetTarget(out var table)) return table;
+            var next = new Kemar();
+            _shared = new(next);
+            return next;
+        }
+    }
+
+    private Kemar()
     {
         using var source = typeof(Kemar).Assembly.GetManifestResourceStream("Toy3D.KEMAR")
             ?? throw new InvalidDataException("Missing KEMAR measurements.");
