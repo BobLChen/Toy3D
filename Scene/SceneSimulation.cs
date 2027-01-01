@@ -7,6 +7,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
     Multiplayer? network = null) : IEngineModule
 {
     private readonly List<ScriptComponent> _active = [];
+    private readonly ScriptSchedule _schedule = new();
     private readonly List<ScriptComponent> _scripts = [];
     private long _scriptRevision = -1, _activationRevision = -1;
     private bool _client;
@@ -38,13 +39,13 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
         }
         Synchronize(time.FixedDeltaSeconds);
         // Expire squad information before any observer can publish a new fact this step.
-        foreach (var script in _active)
-            if (script is Blackboard board && Enabled(board)) board.BeginStep(time.FixedDeltaSeconds);
-        foreach (var script in _active)
+        foreach (var board in _schedule.Boards)
+            if (Enabled(board)) board.BeginStep(time.FixedDeltaSeconds);
+        foreach (var script in _schedule.Fixed)
             if (Enabled(script)) script.FixedUpdate(time);
-        _crowd.Resolve(_active);
-        foreach (var script in _active)
-            if (script is CharacterMotor motor && Enabled(motor)) motor.Move((float)time.FixedDeltaSeconds);
+        _crowd.Resolve(_schedule.Agents);
+        foreach (var motor in _schedule.Motors)
+            if (Enabled(motor)) motor.Move((float)time.FixedDeltaSeconds);
         world.Physics.Step(time.FixedDeltaSeconds, world.Settings.Gravity);
         network?.Synchronize(time.FixedDeltaSeconds);
         world.Input.Finish();
@@ -56,30 +57,26 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
         world.SimulationTime += time.DeltaSeconds;
         world.Streaming.Update(world);
         RestorePose();
-        foreach (var script in _active)
+        foreach (var script in _schedule.Updates)
             if (Enabled(script)) script.Update(time);
-        bool hasBodies = false;
-        foreach (var script in _active)
-        {
-            if (script is Timeline director && Enabled(director)) director.Advance(time);
-            if (script is FullBodyIK) hasBodies = true;
-        }
-        if (hasBodies)
+        foreach (var director in _schedule.Timelines)
+            if (Enabled(director)) director.Advance(time);
+        if (_schedule.Rigs.Count != 0)
         {
             // Resolve ownership once after animation and timeline edits. Solve in script
             // order so a goal targeting another rig sees the same pose as before.
-            foreach (var script in _active)
-                if (script is IKGoal { Target: { IsAlive: true, ActiveInHierarchy: true } } point &&
+            foreach (var point in _schedule.Goals)
+                if (point.Target is { IsAlive: true, ActiveInHierarchy: true } &&
                     Enabled(point) && point.Root() is { Weight: not 0 } owner && Enabled(owner) && _started.Contains(owner))
                     owner.AddGoal(point);
-            foreach (var script in _active)
-                if (script is FullBodyIK rig && Enabled(rig)) rig.Solve();
+            foreach (var rig in _schedule.Rigs)
+                if (Enabled(rig)) rig.Solve();
         }
-        foreach (var script in _active)
-            if (script is TwoBoneIK constraint && Enabled(constraint)) constraint.Solve();
-        foreach (var script in _active)
-            if (script is AnimationPlayer player && Enabled(player)) player.ApplySkin();
-        foreach (var script in _active)
+        foreach (var constraint in _schedule.Limbs)
+            if (Enabled(constraint)) constraint.Solve();
+        foreach (var player in _schedule.Players)
+            if (Enabled(player)) player.ApplySkin();
+        foreach (var script in _schedule.Late)
             if (Enabled(script)) script.LateUpdate(time);
         world.Audio.Pump(time.DeltaSeconds);
         world.Input.Finish();
@@ -87,10 +84,8 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
 
     private void RestorePose()
     {
-        for (int i = _active.Count - 1; i >= 0; i--)
-            if (_active[i] is TwoBoneIK limb) limb.Restore();
-        for (int i = _active.Count - 1; i >= 0; i--)
-            if (_active[i] is FullBodyIK rig) rig.Restore();
+        for (int i = _schedule.Limbs.Count - 1; i >= 0; i--) _schedule.Limbs[i].Restore();
+        for (int i = _schedule.Rigs.Count - 1; i >= 0; i--) _schedule.Rigs[i].Restore();
     }
 
     private bool Enabled(ScriptComponent script) =>
@@ -99,12 +94,15 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
 
     private void Synchronize(double fixedDelta = 0)
     {
+#if DEBUG
+        _schedule.Refresh(_active);
+#endif
         long activation = world.ActivationRevision, membership = world.ScriptRevision;
         bool client = network is { Server: false };
         if (_activationRevision == activation && _scriptRevision == membership && _client == client)
         {
             // Moving navigation surfaces still need their fixed-step refresh.
-            world.Navigation.Sync(_active, fixedDelta);
+            world.Navigation.Sync(_schedule.Navigation, fixedDelta);
             return;
         }
 
@@ -128,9 +126,10 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
             if (_started.Contains(script) || !Enabled(script)) continue;
             _started.Add(script);
             _active.Add(script);
+            _schedule.Add(script);
             script.Start();
         }
-        world.Navigation.Sync(_active, fixedDelta);
+        world.Navigation.Sync(_schedule.Navigation, fixedDelta);
         for (int i = firstNew; i < _active.Count; i++)
             if (_active[i] is Timeline director && Enabled(director)) director.SourcesReady();
         // A Stop callback can remove a script already visited by the reverse
@@ -142,7 +141,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
     private void StopInactive()
     {
         bool restored = false;
-        int first = _active.Count;
+        int count = _active.Count, first = count;
         try
         {
             for (int i = _active.Count - 1; i >= 0; i--)
@@ -175,6 +174,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
                 }
                 _active.RemoveRange(write, _active.Count - write);
             }
+            if (first < count) _schedule.Rebuild(_active);
         }
     }
 
@@ -189,7 +189,8 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
         world.ClearEntities();
         _crowd.Clear();
         _active.Clear();
-        world.Navigation.Sync(_active);
+        _schedule.Rebuild(_active);
+        world.Navigation.Sync(_schedule.Navigation);
         _started.Clear();
         _scripts.Clear();
         _scriptRevision = _activationRevision = -1;

@@ -14,6 +14,7 @@ internal static class ScriptCases
         BranchChanges();
         foreach (int depth in new[] { 2, 16, 128 }) MeasureActivation(depth);
         BatchDeactivate();
+        Dispatch();
         var schema = new SceneSchema();
         schema.Types.Register<Counter>();
         using var world = new SceneWorld(schema);
@@ -53,6 +54,55 @@ internal static class ScriptCases
         parent.Active = true;
         engine.Tick(0);
         Check(agents.All(a => a.Starts == a.Stops + 1));
+    }
+
+    private static void Dispatch()
+    {
+        const int count = 16384, stride = 64, frames = 64;
+        var schema = new SceneSchema();
+        schema.Types.Register<EqualScript>();
+        schema.Types.Register<DispatchProbe>();
+        using var world = new SceneWorld(schema);
+        var probes = new DispatchProbe[count / stride];
+        for (int i = 0; i < count; i++)
+        {
+            var node = world.Create("Actor");
+            if (i % stride == 0) probes[i / stride] = world.Add<DispatchProbe>(node);
+            else world.Add<EqualScript>(node);
+        }
+        using var engine = new EngineHost();
+        engine.Add(new SceneSimulation(world));
+        engine.Start();
+        const double delta = 1.0 / 60;
+        for (int i = 0; i < 8; i++) engine.Tick(delta);
+        long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < frames; i++) engine.Tick(delta);
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Script dispatch] {count} scripts, {probes.Length} updating, {frames} fixed + render ticks, {ms:F2} ms, {bytes} B");
+        Check(bytes == 0 && probes.All(p => p.Fixed == frames + 8 && p.Updates == p.Fixed && p.Late == p.Fixed));
+#if DEBUG
+        // Exercise the registered handler between frames. The new schedule must not
+        // drop or double-dispatch existing instances when no membership has changed.
+        var handlers = typeof(SceneSimulation).Assembly.GetCustomAttributes(
+            typeof(System.Reflection.Metadata.MetadataUpdateHandlerAttribute), false);
+        var handler = handlers.Cast<System.Reflection.Metadata.MetadataUpdateHandlerAttribute>()
+            .Single(h => h.HandlerType.Name == "ScriptSchedule");
+        handler.HandlerType.GetMethod("ClearCache")!.Invoke(null, [null]);
+#endif
+        var first = probes[0];
+        var last = probes[^1];
+        first.DuringUpdate = () => last.Enabled = false;
+        engine.Tick(delta);
+        Check(last.Fixed == frames + 9 && last.Updates == frames + 8 && last.Late == frames + 8);
+        engine.Tick(delta);
+        Check(last.Fixed == frames + 9 && last.Late == frames + 8);
+        first.DuringUpdate = null;
+        last.Enabled = true;
+        last.DuringUpdate = () => first.Enabled = false;
+        engine.Tick(delta);
+        Check(last.Fixed == frames + 10 && last.Updates == frames + 9 && last.Late == frames + 9);
+        Check(first.Fixed == frames + 11 && first.Updates == frames + 11 && first.Late == frames + 10);
     }
 
     private static void BatchDeactivate()
@@ -277,6 +327,26 @@ internal static class ScriptCases
         engine.Tick(1.0 / 60);
         Check(replacement is { Fixed: 1, Starts: 3 });
     }
+}
+
+public abstract class DispatchBase : ScriptComponent
+{
+    public int Fixed, Updates;
+    internal Action? DuringUpdate;
+    public override void FixedUpdate(in FrameTime time) => Fixed++;
+    public override void Update(in FrameTime time)
+    {
+        Updates++;
+        DuringUpdate?.Invoke();
+    }
+}
+
+[EngineType("DispatchProbe")]
+public sealed class DispatchProbe : DispatchBase
+{
+    public int Late;
+    public new void Update(in FrameTime time) => throw new InvalidOperationException("Hidden callback is not a virtual override.");
+    public override void LateUpdate(in FrameTime time) => Late++;
 }
 
 [EngineType("EqualScript")]
