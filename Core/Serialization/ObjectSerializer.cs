@@ -36,11 +36,15 @@ public sealed partial class ObjectSerializer
         _migrations.Add((type.Name, fromVersion), upgrade);
     }
 
-    public byte[] Serialize(ObjectStore store, IReadOnlySet<EngineObject>? omit = null)
+    public byte[] Serialize(ObjectStore store, IReadOnlySet<EngineObject>? omit = null) =>
+        Serialize(store, omit, null);
+
+    /// <summary>Overwrite the supplied buffer only after successful validation and only on an exact size match.</summary>
+    public byte[] Serialize(ObjectStore store, IReadOnlySet<EngineObject>? omit, byte[]? reusable)
     {
         using var bytes = new DocumentBuffer(_maxBytes);
         Write(bytes, store, omit);
-        return bytes.ToArray();
+        return bytes.ToArray(reusable);
     }
 
     /// <summary>Validate and compare the complete serialized graph without allocating a second snapshot.</summary>

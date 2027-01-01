@@ -80,11 +80,51 @@ internal static class HistoryCases
         Verify(84);
         doc.Dispose();
         Check(doc.HistoryBytes == 0 && !doc.CanRedo && !doc.CanUndo);
+        SnapshotOwnership();
         if (benchmark)
         {
             MeasureHistory();
             LargeReplacements();
         }
+    }
+
+    private static void SnapshotOwnership()
+    {
+        using var doc = new SceneDocument(new SceneWorld());
+        var id = doc.World.Create("0000").Id;
+        string Name() => doc.World.Find<GameObject>(id)!.Name;
+        void Set(int value) => doc.Edit(w => w.Find<GameObject>(id)!.Name = value.ToString("D4"));
+        for (int i = 1; i <= 12; i++) Set(i);
+        doc.BeginEdit();
+        doc.World.Find<GameObject>(id)!.Name = "TEMP";
+        doc.EndEdit(false);
+        Check(Name() == "0012");
+        for (int i = 11; i >= 0; i--)
+        {
+            doc.Undo();
+            Check(Name() == i.ToString("D4"));
+            doc.Edit(_ => { });
+        }
+        for (int i = 1; i <= 12; i++)
+        {
+            doc.Redo();
+            Check(Name() == i.ToString("D4"));
+        }
+
+        var seen = new List<(ReadOnlyMemory<byte> Memory, byte[] Original)>();
+        doc.Rebase(doc.World.Serialize(), (expected, previous, current) =>
+        {
+            foreach (var borrowed in new[] { expected, previous, current }) seen.Add((borrowed, borrowed.ToArray()));
+            return previous.ToArray();
+        });
+        for (int i = 0; i < 6; i++) doc.Undo();
+        Check(seen.Count == 18 && Name() == "0006");
+        for (int i = 0; i < 4; i++) doc.Redo();
+        Check(Name() == "0010");
+        for (int i = 20; i < 34; i++) Set(i);
+        for (int i = 0; i < 17; i++) doc.Undo();
+        Check(Name() == "0007");
+        foreach (var (memory, original) in seen) Check(memory.Span.SequenceEqual(original));
     }
 
     private static void LargeReplacements()

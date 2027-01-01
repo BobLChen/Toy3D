@@ -540,6 +540,15 @@ internal static class SerializationCases
         item.Labels = [new string('x', 100000), "\\\""];
         var saved = codec.Serialize(store);
         var exact = new ObjectSerializer(types, saved.Length);
+        var reused = new byte[saved.Length];
+        Check(ReferenceEquals(reused, exact.Serialize(store, null, reused)) && reused.AsSpan().SequenceEqual(saved));
+        foreach (int size in new[] { saved.Length - 1, saved.Length + 1 })
+        {
+            var other = new byte[size];
+            Check(exact.Serialize(store, null, other).AsSpan().SequenceEqual(saved));
+            Check(other.AsSpan().IndexOfAnyExcept((byte)0) == -1);
+        }
+        Array.Fill(reused, (byte)123);
         Check(exact.ContentEquals(store, saved));
         Check(!exact.ContentEquals(store, saved.AsSpan(1)));
         foreach (int position in new[] { 0, 4095, 4096, 65535, 65536, saved.Length / 2, saved.Length - 1 })
@@ -555,9 +564,13 @@ internal static class SerializationCases
             var restricted = new ObjectSerializer(types, limit);
             Throws<InvalidDataException>(() => restricted.ContentEquals(store, []));
             Throws<InvalidDataException>(() => restricted.Serialize(store));
+            Throws<InvalidDataException>(() => restricted.Serialize(store, null, reused));
+            Check(reused.AsSpan().IndexOfAnyExcept((byte)123) == -1);
         }
         item.Samples[^1] = float.NaN;
         Throws<ArgumentOutOfRangeException>(() => exact.ContentEquals(store, []));
+        Throws<ArgumentOutOfRangeException>(() => exact.Serialize(store, null, reused));
+        Check(reused.AsSpan().IndexOfAnyExcept((byte)123) == -1);
         item.Samples[^1] = 1f / item.Samples.Length;
         Check(exact.Serialize(store).AsSpan().SequenceEqual(saved));
 

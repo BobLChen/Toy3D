@@ -29,9 +29,15 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
             return this with { Content = Content[prefix..^suffix], Prefix = prefix, Suffix = suffix };
         }
 
-        public Snapshot Expand(byte[] newer)
+        public Snapshot Expand(byte[] newer, bool exclusive)
         {
             if (Prefix + Suffix == 0) return this;
+            // On an equal-length undo the matching ends are already in place.
+            if (exclusive && Prefix + Content.Length + Suffix == newer.Length)
+            {
+                Content.CopyTo(newer, Prefix);
+                return new(newer, Selection, Expected);
+            }
             var content = GC.AllocateUninitializedArray<byte>(Prefix + Content.Length + Suffix);
             newer.AsSpan(0, Prefix).CopyTo(content);
             Content.CopyTo(content, Prefix);
@@ -43,6 +49,7 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
     private Func<ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, byte[]>? _rebase;
     private readonly List<Snapshot> _undo = [], _redo = [];
     private Snapshot? _before;
+    private WeakReference<byte[]>? _discarded;
     private SceneWorld? _play;
     private EngineHost? _engine;
     private Guid[] _selection = [];
@@ -81,7 +88,7 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
     {
         var before = _before ?? throw new InvalidOperationException("No edit in progress.");
         _before = null;
-        if (!commit) { Restore(before); return; }
+        if (!commit) { Restore(before); Recycle(before.Content); return; }
         try
         {
             if (!EditWorld.ContentEquals(before.Content))
@@ -89,6 +96,7 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
                 Push(_undo, before);
                 _redo.Clear();
             }
+            else Recycle(before.Content);
             Select(_selection);
         }
         catch { Restore(before); throw; }
@@ -126,7 +134,7 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
         // The base is the stored revision, even when a collaborator's changes were merged into the world.
         if (from.Count != 0)
         {
-            var head = from[^1].Expand(item.Content);
+            var head = from[^1].Expand(item.Content, _rebase == null);
             if (item.Expected != null && head.Expected == null) head = head with { Expected = item.Content };
             from[^1] = head;
             Trim(from);
@@ -134,11 +142,31 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
         Push(to, current);
     }
 
-    private Snapshot Capture() => new(EditWorld.Serialize(), _selection);
-
-    private static void Push(List<Snapshot> stack, Snapshot snapshot)
+    private Snapshot Capture()
     {
-        if (stack.Count != 0) stack[^1] = stack[^1].Compact(snapshot.Content);
+        byte[]? reusable = null;
+        if (_discarded != null && _discarded.TryGetTarget(out reusable)) _discarded.SetTarget(null!);
+        return new(EditWorld.Serialize(reusable), _selection);
+    }
+
+    private void Recycle(byte[] content)
+    {
+        // A merge callback may keep any memory it was given. Only reuse private
+        // snapshots and never keep a discarded document alive merely for capacity.
+        if (_rebase != null) return;
+        if (_discarded == null) _discarded = new(content);
+        else _discarded.SetTarget(content);
+    }
+
+    private void Push(List<Snapshot> stack, Snapshot snapshot)
+    {
+        if (stack.Count != 0)
+        {
+            var old = stack[^1];
+            var compact = old.Compact(snapshot.Content);
+            stack[^1] = compact;
+            if (!ReferenceEquals(old, compact)) Recycle(old.Content);
+        }
         stack.Add(snapshot);
         Trim(stack);
     }
@@ -191,6 +219,7 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
         ArgumentNullException.ThrowIfNull(transform);
         var before = EditWorld.Serialize();
         Restore(new(merged.ToArray(), _selection));
+        _discarded = null;
         _rebase = transform;
         Remember(_undo, before);
         Remember(_redo, before);
@@ -237,6 +266,7 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
             _undo.Clear();
             _redo.Clear();
             _before = null;
+            _discarded = null;
             _rebase = null;
             EditWorld.Dispose();
         }

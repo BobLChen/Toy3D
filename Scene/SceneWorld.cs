@@ -580,10 +580,12 @@ public sealed partial class SceneWorld : IDisposable
         if (Settings.MainCamera != null) Require(Settings.MainCamera);
     }
 
-    public byte[] Serialize()
+    public byte[] Serialize() => Serialize(null);
+
+    internal byte[] Serialize(byte[]? reusable)
     {
         Validate();
-        return Schema.Serializer.Serialize(_store, Streaming.TemporaryObjects(this));
+        return Schema.Serializer.Serialize(_store, Streaming.TemporaryObjects(this), reusable);
     }
 
     internal bool ContentEquals(ReadOnlySpan<byte> expected)

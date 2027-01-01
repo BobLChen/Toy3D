@@ -42,9 +42,9 @@ public sealed partial class ObjectSerializer
             _length += count;
         }
 
-        public byte[] ToArray()
+        public byte[] ToArray(byte[]? reusable)
         {
-            var result = GC.AllocateUninitializedArray<byte>(_length);
+            var result = reusable?.Length == _length ? reusable : GC.AllocateUninitializedArray<byte>(_length);
             int offset = 0;
             foreach (var (data, used) in _blocks)
             {
