@@ -145,18 +145,27 @@ public sealed class EngineHost : IDisposable
         }
     }
 
-    /// <summary>Run CPU work after its prerequisites. Observe the returned task and use Post for engine changes.</summary>
+    /// <summary>Queue CPU work on the thread pool after its prerequisites. Observe the returned task and use Post for engine changes.</summary>
     public Task Schedule(Action<CancellationToken> work, params Task[] prerequisites)
     {
         ArgumentNullException.ThrowIfNull(work);
-        var ready = Task.WhenAll(prerequisites);
-        var token = Stopping;
-        return Task.Run(async () =>
+        var ready = prerequisites switch
         {
-            await ready.WaitAsync(token).ConfigureAwait(false);
+            [] => Task.CompletedTask,
+            [Task single] => single,
+            _ => Task.WhenAll(prerequisites),
+        };
+        return Stopping.IsCancellationRequested ? Task.FromCanceled(Stopping) : Dispatch(work, ready, Stopping);
+
+        static async Task Dispatch(Action<CancellationToken> work, Task ready, CancellationToken token)
+        {
+            if (!ready.IsCompletedSuccessfully) await ready.WaitAsync(token).ConfigureAwait(false);
+            // A prerequisite may complete inline in Tick. Always yield after that wait so
+            // user work cannot run inside SetResult or inherit the caller's UI scheduler.
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
             token.ThrowIfCancellationRequested();
             work(token);
-        }, token);
+        }
     }
 
     public void Require(bool condition, string message)

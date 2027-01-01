@@ -7,6 +7,7 @@ internal static class ServiceCases
 {
     public static void Run()
     {
+        JobCases.Run();
         using var arena = new FrameArena<int>(64);
         var first = arena.Allocate(10);
         first.Fill(19);
