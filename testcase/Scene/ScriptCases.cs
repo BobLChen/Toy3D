@@ -9,8 +9,11 @@ internal static class ScriptCases
     internal static void Run()
     {
         Mutations();
+        StopFailure();
+        InstanceIdentity();
         BranchChanges();
         foreach (int depth in new[] { 2, 16, 128 }) MeasureActivation(depth);
+        BatchDeactivate();
         var schema = new SceneSchema();
         schema.Types.Register<Counter>();
         using var world = new SceneWorld(schema);
@@ -50,6 +53,95 @@ internal static class ScriptCases
         parent.Active = true;
         engine.Tick(0);
         Check(agents.All(a => a.Starts == a.Stops + 1));
+    }
+
+    private static void BatchDeactivate()
+    {
+        const int count = 32768;
+        var schema = new SceneSchema();
+        schema.Types.Register<ScriptProbe>();
+        using var world = new SceneWorld(schema);
+        var scripts = new ScriptProbe[count];
+        var updates = new List<int>(count);
+        var stops = new List<int>(count);
+        for (int i = 0; i < count; i++)
+        {
+            int index = i;
+            var script = scripts[i] = world.Add<ScriptProbe>(world.Create("Actor"));
+            script.Stopping = () => stops.Add(index);
+            script.Updating = () => updates.Add(index);
+        }
+        using var engine = new EngineHost();
+        engine.Add(new SceneSimulation(world));
+        engine.Start();
+        engine.Tick(0);
+        updates.Clear();
+        for (int i = 0; i < count; i += 2) scripts[i].Enabled = false;
+        long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        engine.Tick(0);
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Script stops] {count / 2} of {count} interleaved, {ms:F2} ms, {bytes} B");
+        Check(bytes == 0 && stops.Count == count / 2 && updates.Count == count / 2);
+        for (int i = 0; i < count / 2; i++)
+            Check(stops[i] == count - 2 - i * 2 && updates[i] == i * 2 + 1);
+
+        stops.Clear();
+        updates.Clear();
+        foreach (var script in scripts) script.Enabled = true;
+        engine.Tick(0);
+        engine.Dispose();
+        Check(stops.Count == count && updates.Count == count);
+        for (int i = 0; i < count; i++)
+        {
+            int expected = i < count / 2 ? i * 2 + 1 : (i - count / 2) * 2;
+            Check(updates[i] == expected && stops[count - 1 - i] == expected);
+        }
+    }
+
+    private static void InstanceIdentity()
+    {
+        var schema = new SceneSchema();
+        schema.Types.Register<EqualScript>();
+        using var world = new SceneWorld(schema);
+        var first = world.Add<EqualScript>(world.Create("A"));
+        var other = world.Add<EqualScript>(world.Create("B"));
+        using var engine = new EngineHost();
+        engine.Add(new SceneSimulation(world));
+        engine.Start();
+        first.Enabled = false;
+        engine.Tick(0);
+        Check(first is { Starts: 1, Stops: 1 } && other is { Starts: 1, Stops: 0 });
+        first.Enabled = true;
+        engine.Tick(0);
+        engine.Dispose();
+        Check(first is { Starts: 2, Stops: 2 } && other is { Starts: 1, Stops: 1 });
+    }
+
+    private static void StopFailure()
+    {
+        var schema = new SceneSchema();
+        schema.Types.Register<ScriptProbe>();
+        using var world = new SceneWorld(schema);
+        var scripts = new ScriptProbe[8];
+        var stops = new List<int>();
+        for (int i = 0; i < scripts.Length; i++)
+        {
+            int index = i;
+            var script = scripts[i] = world.Add<ScriptProbe>(world.Create("Actor"));
+            script.Stopping = () =>
+            {
+                stops.Add(index);
+                if (index == 6) scripts[4].Enabled = false;
+                if (index == 4) throw new ApplicationException("Failed during deactivation.");
+            };
+        }
+        using var engine = new EngineHost();
+        engine.Add(new SceneSimulation(world));
+        engine.Start();
+        scripts[6].Enabled = false;
+        Reject<ApplicationException>(() => engine.Tick(0));
+        Check(engine.State == EngineState.Stopped && stops.SequenceEqual([6, 4, 7, 5, 3, 2, 1, 0]));
     }
 
     private static void BranchChanges()
@@ -112,8 +204,9 @@ internal static class ScriptCases
             }
             var elapsed = Stopwatch.GetElapsedTime(start);
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-            Check(active == leaves.Length * (toggle ? frames / 2 : frames) && allocated == 0);
             Console.WriteLine($"[Activation] {frames} frames, {leaves.Length} leaves, depth {depth}, toggle {toggle}, {elapsed.TotalMilliseconds:F3} ms, {allocated} B");
+            Check(active == leaves.Length * (toggle ? frames / 2 : frames));
+            Check(allocated == 0);
         }
     }
 
@@ -184,6 +277,16 @@ internal static class ScriptCases
         engine.Tick(1.0 / 60);
         Check(replacement is { Fixed: 1, Starts: 3 });
     }
+}
+
+[EngineType("EqualScript")]
+public sealed class EqualScript : ScriptComponent
+{
+    public int Starts, Stops;
+    public override void Start() => Starts++;
+    public override void Stop() => Stops++;
+    public override bool Equals(object? obj) => obj is EqualScript;
+    public override int GetHashCode() => 0;
 }
 
 [EngineType("ScriptProbe")]

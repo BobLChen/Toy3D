@@ -10,7 +10,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
     private readonly List<ScriptComponent> _scripts = [];
     private long _scriptRevision = -1, _activationRevision = -1;
     private bool _client;
-    private readonly HashSet<ScriptComponent> _started = [];
+    private readonly HashSet<ScriptComponent> _started = new(ReferenceEqualityComparer.Instance);
 
     private readonly NavigationCrowd _crowd = new();
     private bool _startedPhysics;
@@ -108,21 +108,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
             return;
         }
 
-        bool restored = false;
-        for (int i = _active.Count - 1; i >= 0; i--)
-        {
-            var script = _active[i];
-            if (Enabled(script)) continue;
-            // A later limb pass may still be holding a disabled body's output as its saved pose.
-            if (!restored && script is TwoBoneIK or FullBodyIK)
-            {
-                RestorePose();
-                restored = true;
-            }
-            _active.RemoveAt(i);
-            _started.Remove(script);
-            script.Stop();
-        }
+        StopInactive();
         // Stop callbacks may have changed membership. Freeze the ordered candidate
         // list before Start so any further edits are seen at the next boundary.
         if (_scriptRevision != world.ScriptRevision)
@@ -151,6 +137,45 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
         // pass. Recheck activation next time even if discovery saw the removal.
         _activationRevision = world.ScriptRevision == membership ? activation : -1;
         _client = client;
+    }
+
+    private void StopInactive()
+    {
+        bool restored = false;
+        int first = _active.Count;
+        try
+        {
+            for (int i = _active.Count - 1; i >= 0; i--)
+            {
+                var script = _active[i];
+                if (Enabled(script)) continue;
+                // A later limb pass may still be holding a disabled body's output as its saved pose.
+                if (!restored && script is TwoBoneIK or FullBodyIK)
+                {
+                    RestorePose();
+                    restored = true;
+                }
+                first = i;
+                _started.Remove(script);
+                script.Stop();
+            }
+        }
+        finally
+        {
+            // Stop may disable another script or throw. Keep callback order, then
+            // compact once so shutdown never visits a script that already stopped.
+            if (_active.Count - _started.Count == 1) _active.RemoveAt(first);
+            else if (first < _active.Count)
+            {
+                int write = first;
+                for (int read = first + 1; read < _active.Count && write < _started.Count; read++)
+                {
+                    var script = _active[read];
+                    if (_started.Contains(script)) _active[write++] = script;
+                }
+                _active.RemoveRange(write, _active.Count - write);
+            }
+        }
     }
 
     public void Stop()
