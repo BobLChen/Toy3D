@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace Toy3D.UI;
 
@@ -7,9 +8,13 @@ public enum UiKey { Tab, Enter, Space, Escape, Left, Right, Up, Down, Home, End,
 
 public sealed partial class UiCanvas
 {
-    private sealed record Hit(string Id, Box Bounds, Box Clip, Action? Click, Action<Vector2>? Drag,
+    private readonly record struct Hit(string Id, Box Bounds, Box Clip, Action? Click, Action<Vector2>? Drag,
         Action<UiKey>? Key, TextField? Text, ScrollState? Scroll, bool Popup, MaskNode? Mask);
+    private const int BlockSize = 32;
     private readonly List<Hit> _hits = [];
+    private readonly List<Vector4> _hitBlocks = [];
+    private Dictionary<string, int>? _hitIds;
+    private int _idQueries, _pointQueries;
     private string? _focus, _capture, _hover, _menu;
     private Vector2 _pointer = new(-1, -1);
     private bool _keyboard, _inPopup;
@@ -33,20 +38,92 @@ public sealed partial class UiCanvas
     public bool Hovered(string id) => _hover == id && (_capture == null || _capture == id);
     public bool Pressed(string id) => _capture == id;
     public Box? BoundsOf(string id) => Find(id)?.Bounds;
+
+    private void ClearHits()
+    {
+        _hits.Clear();
+        _hitIds?.Clear();
+        _hitBlocks.Clear();
+        _idQueries = _pointQueries = 0;
+    }
+
     private Hit? Find(string id)
     {
-        foreach (var hit in _hits)
-            if (hit.Id == id) return hit;
-        return null;
+        int index = IndexOf(id);
+        return index >= 0 ? _hits[index] : null;
+    }
+
+    private int IndexOf(string id)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        var hits = CollectionsMarshal.AsSpan(_hits);
+        // Most frames only revalidate focus and capture. Index repeated queries on a complete layout.
+        if (!_drawing && hits.Length >= 64 && (_hitIds is { Count: > 0 } || ++_idQueries >= 8))
+        {
+            _hitIds ??= new(StringComparer.Ordinal);
+            if (_hitIds.Count == 0)
+            {
+                _hitIds.EnsureCapacity(hits.Length);
+                for (int i = 0; i < hits.Length; i++) _hitIds.TryAdd(hits[i].Id, i);
+            }
+            return _hitIds.GetValueOrDefault(id, -1);
+        }
+        for (int i = 0; i < hits.Length; i++)
+            if (hits[i].Id == id) return i;
+        return -1;
+    }
+
+    // Group consecutive controls so we can skip whole clipped rows without changing z order.
+    private void BuildHitBlocks(ReadOnlySpan<Hit> hits)
+    {
+        _hitBlocks.EnsureCapacity((hits.Length + BlockSize - 1) / BlockSize);
+        for (int i = 0; i < hits.Length; i += BlockSize)
+        {
+            int end = Math.Min(i + BlockSize, hits.Length);
+            float left = float.PositiveInfinity, top = float.PositiveInfinity;
+            float right = float.NegativeInfinity, bottom = float.NegativeInfinity;
+            for (int j = i; j < end; j++)
+            {
+                ref readonly var hit = ref hits[j];
+                float x = Math.Max(hit.Clip.X, hit.Bounds.X), y = Math.Max(hit.Clip.Y, hit.Bounds.Y);
+                float r = Math.Min(hit.Clip.Right, hit.Bounds.Right), b = Math.Min(hit.Clip.Bottom, hit.Bounds.Bottom);
+                if (!(x < r && y < b)) continue;
+                left = Math.Min(left, x);
+                top = Math.Min(top, y);
+                right = Math.Max(right, r);
+                bottom = Math.Max(bottom, b);
+            }
+            _hitBlocks.Add(new(left, top, right, bottom));
+        }
     }
 
     private Hit? At(Vector2 point)
     {
-        for (int i = _hits.Count - 1; i >= 0; i--)
+        if (!Bounds.Contains(point)) return null;
+        var hits = CollectionsMarshal.AsSpan(_hits);
+        if (!_drawing && hits.Length >= 2 * BlockSize && _hitBlocks.Count == 0 && ++_pointQueries >= 3)
+            BuildHitBlocks(hits);
+        var blocks = CollectionsMarshal.AsSpan(_hitBlocks);
+        for (int i = hits.Length - 1; i >= 0;)
         {
-            var hit = _hits[i];
-            if ((_menu != null) == hit.Popup && hit.Clip.Contains(point) && hit.Bounds.Contains(point) &&
-                (hit.Mask == null || hit.Mask.Contains(point))) return hit;
+            int start = 0;
+            if (!blocks.IsEmpty)
+            {
+                int block = i / BlockSize;
+                start = block * BlockSize;
+                var bounds = blocks[block];
+                if (point.X < bounds.X || point.Y < bounds.Y || point.X >= bounds.Z || point.Y >= bounds.W)
+                {
+                    i = start - 1;
+                    continue;
+                }
+            }
+            for (; i >= start; i--)
+            {
+                ref readonly var hit = ref hits[i];
+                if ((_menu != null) == hit.Popup && hit.Bounds.Contains(point) && hit.Clip.Contains(point) &&
+                    (hit.Mask == null || hit.Mask.Contains(point))) return hit;
+            }
         }
         return null;
     }
@@ -55,14 +132,14 @@ public sealed partial class UiCanvas
         Action<UiKey>? key = null, TextField? field = null)
     {
         if (!_drawing) throw new InvalidOperationException("Draw from inside UiCanvas.Render.");
+        ArgumentNullException.ThrowIfNull(id);
         _hits.Add(new(id, box, _clip, click, drag, key, field, _scroll, _inPopup, _mask));
         if (_keyboard && _focus == id) Panel(box.Inset(1, 1), Theme.Accent, 5, 1);
     }
 
     public bool Focus(string id)
     {
-        var hit = Find(id);
-        if (hit == null) return false;
+        if (Find(id) is not { } hit) return false;
         SetFocus(hit, true);
         return true;
     }
@@ -91,7 +168,7 @@ public sealed partial class UiCanvas
 
     private void ResetInput()
     {
-        _hits.Clear();
+        ClearHits();
         _areas.Clear();
         _hover = null;
         _popup = null;
@@ -140,15 +217,14 @@ public sealed partial class UiCanvas
     public bool Down(Vector2 point)
     {
         Move(point);
-        var hit = At(point);
-        if (_menu != null && hit == null)
+        if (At(point) is not { } hit)
         {
-            CloseMenu();
-            Invalidate();
-            return true;
-        }
-        if (hit == null)
-        {
+            if (_menu != null)
+            {
+                CloseMenu();
+                Invalidate();
+                return true;
+            }
             Blur();
             return Bounds.Contains(point);
         }
@@ -169,7 +245,7 @@ public sealed partial class UiCanvas
         var hit = At(point);
         _capture = null;
         Invalidate();
-        if (!_selectOnPress && hit?.Id == captured) hit.Click?.Invoke();
+        if (!_selectOnPress && hit is { } released && released.Id == captured) released.Click?.Invoke();
         return true;
     }
 
@@ -190,9 +266,7 @@ public sealed partial class UiCanvas
         }
         if (key == UiKey.Tab)
         {
-            int current = -1;
-            for (int i = 0; i < _hits.Count; i++)
-                if (_hits[i].Id == _focus) { current = i; break; }
+            int current = _focus == null ? -1 : IndexOf(_focus);
             int index = current < 0 && shift ? 0 : current;
             for (int i = 0; i < _hits.Count; i++)
             {

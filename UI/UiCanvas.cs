@@ -101,7 +101,7 @@ public sealed partial class UiCanvas : IDisposable
         Size = size;
         _scale = scale;
         _clip = Bounds;
-        _hits.Clear();
+        ClearHits();
         _areas.Clear();
         _popup = null;
         _dirty = false;
@@ -116,8 +116,7 @@ public sealed partial class UiCanvas : IDisposable
             FinishBatch();
             if (_focus != null)
             {
-                var focused = Find(_focus);
-                if (focused == null || (focused.Text == null) != (_editing == null)) Blur(false);
+                if (Find(_focus) is not { } focused || (focused.Text == null) != (_editing == null)) Blur(false);
                 else _editing = focused.Text;
             }
             if (_capture != null && Find(_capture) == null) _capture = null;
@@ -150,6 +149,8 @@ public sealed partial class UiCanvas : IDisposable
         _styles.TrimExcess();
         ResetInput();
         _hits.TrimExcess();
+        _hitBlocks.TrimExcess();
+        _hitIds = null;
         _areas.TrimExcess();
         _stops.TrimExcess();
         _texture = _batchMask = null;

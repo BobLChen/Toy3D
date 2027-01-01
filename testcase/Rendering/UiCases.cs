@@ -20,6 +20,7 @@ internal static class UiCases
     {
         TextEditing();
         RebuildInput();
+        LargeCanvas();
         using var ui = new UiCanvas();
         bool check = false;
         int presses = 0, menu = 0;
@@ -101,6 +102,75 @@ internal static class UiCases
         foreach (var placement in new[] { world, CanvasPlacement.Screen(viewport, size, new(22, 35), 1.75f) })
         foreach (var p in new[] { Vector2.Zero, size / 2, size, new Vector2(72, 23) })
             Check(placement.TryLocal(placement.Project(p), out var local) && Vector2.Distance(p, local) < 0.01f);
+    }
+
+    private static void LargeCanvas()
+    {
+        using var ui = new UiCanvas();
+        const int count = 4096, repeats = 32;
+        var ids = Enumerable.Range(0, count).Select(x => $"cell/{x}").ToArray();
+        var size = new Vector2(1024);
+        static Box Cell(int i) => new((i % 64) * 16, (i / 64) * 16, 16, 16);
+        Action<UiCanvas> grid = c =>
+        {
+            for (int i = 0; i < count; i++)
+                c.Button(ids[i], Cell(i), "", static () => { }, flat: true);
+        };
+        void Draw()
+        {
+            ui.Invalidate();
+            ui.Render(size, 1, grid);
+        }
+        for (int i = 0; i < 8; i++) Draw();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < repeats; i++) Draw();
+        double redraw = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long allocated = (GC.GetAllocatedBytesForCurrentThread() - before) / repeats;
+        start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < count; i++)
+        {
+            int n = i * 991 % count;
+            Check(ui.BoundsOf(ids[n]) == Cell(n));
+            Check(ui.Key(UiKey.Tab) && ui.Focused == ids[i]);
+        }
+        Check(ui.Key(UiKey.Tab) && ui.Focused == ids[0]);
+        Check(ui.Key(UiKey.Tab, true) && ui.Focused == ids[^1]);
+        double lookup = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        for (int i = 0; i < 8; i++) ui.Move(Cell(i).Center);
+        before = GC.GetAllocatedBytesForCurrentThread();
+        start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < count * 4; i++)
+        {
+            int n = i * 997 % count;
+            Check(ui.Move(Cell(n).Center) && ui.Hovered(ids[n]));
+        }
+        double pointer = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long events = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[UI] {count} controls, {allocated} B and {redraw / repeats:F3} ms per draw, " +
+            $"lookup + Tab {lookup:F2} ms, {count * 4} moves {pointer:F2} ms / {events} B after warmup");
+        Check(allocated < 1024 && events < count);
+
+        ui.Blur();
+        ui.Invalidate();
+        ui.Render(size, 1, c =>
+        {
+            grid(c);
+            for (int i = 0; i < 16; i++) Check(c.BoundsOf(ids[i]) == Cell(i));
+            c.Clip(new(4, 0, 12, 16), () => c.Button("top", Cell(0), "", static () => { }));
+            c.Mask(Cell(0), 8, () => c.Button("round", Cell(0), "", static () => { }));
+            c.Button(ids[0], Cell(1), "", static () => { });
+        });
+        for (int i = 0; i < 16; i++) Check(ui.BoundsOf(ids[0]) == Cell(0) && ui.BoundsOf("round") == Cell(0));
+        for (int i = 0; i < 4; i++) Check(ui.Move(Cell(count - 1).Center) && ui.Hovered(ids[^1]));
+        Check(ui.Move(new(0, 0)) && ui.Hovered(ids[0]));
+        Check(ui.Move(new(15, 0)) && ui.Hovered("top"));
+        Check(ui.Move(new(8, 8)) && ui.Hovered("round"));
+        Check(ui.Move(new(16, 0)) && ui.Hovered(ids[0]));
+        Check(!ui.Move(new(1024, 0)) && !ui.Hovered(ids[0]));
+        ui.Render(size, 1, c => c.Button("only", Cell(2), "", static () => { }));
+        Check(!ui.Focus(ids[0]) && ui.BoundsOf("top") == null && ui.Focus("only"));
+        Check(ui.Move(Cell(2).Center) && ui.Hovered("only"));
     }
 
     private static void RebuildInput()
