@@ -142,6 +142,56 @@ internal static class PackCases
         finally { File.WriteAllBytes(archive, latest); }
         Reject<OperationCanceledException>(() => ShaderVariant.VerifyArchive(stem, new CancellationToken(true)),
             "offline verification is cancelable");
+        VerifyMany(stem, source, vs, fs);
+    }
+
+    private static void VerifyMany(string stem, ShaderVariant template, byte[] vs, byte[] fs)
+    {
+        const int count = ShaderDefinition.MaxVariants;
+        var definition = template.Interface.Definition with
+        {
+            KeywordSets = Enumerable.Range(0, 10).Select(i =>
+                new ShaderKeywordSet(ShaderKeywordKind.MultiCompile, ["_", $"FLAG_{i}"])).ToArray(),
+            SelectedVariant = 517,
+        };
+        var alternate = vs.ToArray();
+        alternate[8] ^= 1; // Generator version only.
+        var other = new ShaderBytecode(template.Interface.Vertex with
+            { CodeHash = Convert.ToHexString(SHA256.HashData(alternate)) }, alternate);
+        var vertex = new ShaderBytecode(template.Interface.Vertex, vs);
+        var fragment = new ShaderBytecode(template.Interface.Fragment, fs);
+        var stats = ShaderVariant.Pack(stem, definition, selected =>
+            (selected with { Pass = $"Pass{selected.SelectedVariant % 13}" },
+                selected.SelectedVariant % 2 == 0 ? other : vertex, fragment));
+        Check(stats.Variants == count && stats.UniqueStages == 3, "maximum archive with shared stages");
+        long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        ShaderVariant.VerifyArchive(stem);
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Verify] {count} rows, {stats.UniqueStages} stages, {ms:F2} ms, {bytes} B");
+        var path = stem + ".variants";
+        var data = File.ReadAllBytes(path);
+        int first = 12 + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(8)) + SHA256.HashSizeInBytes;
+        const int row = 6 * sizeof(long) + SHA256.HashSizeInBytes;
+        foreach (int index in new[] { 0, 1, 511, definition.SelectedVariant, count - 1 })
+        {
+            int hash = first + index * row + row - 1;
+            data[hash] ^= 1;
+            File.WriteAllBytes(path, data);
+            Reject(() => ShaderVariant.VerifyArchive(stem), $"distinct row digest {index}");
+            if (index != definition.SelectedVariant)
+                Check(ShaderVariant.Load(stem).IsDefault, "runtime still resolves only the requested variant");
+            data[hash] ^= 1;
+        }
+        // Damage shared non-default bytecode without touching its location metadata.
+        int record = checked((int)BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan(first + 4 * sizeof(long))));
+        int code = record + sizeof(int) + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(record));
+        data[code + 8] ^= 1;
+        File.WriteAllBytes(path, data);
+        Reject(() => ShaderVariant.VerifyArchive(stem), "damaged shared non-default stage");
+        data[code + 8] ^= 1;
+        File.WriteAllBytes(path, data);
+        ShaderVariant.VerifyArchive(stem);
     }
 
     internal static void Run(string stem, ShaderVariant template, Action<ShaderVariant> verify)

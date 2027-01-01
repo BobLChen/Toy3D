@@ -67,6 +67,10 @@ public sealed partial class ShaderVariant
                 writer.Write(digest);
                 long table = writer.BaseStream.Position;
                 writer.BaseStream.Position += count * RowBytes;
+                using var rowHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                var row = new Stored[References];
+                Span<long> offsets = stackalloc long[References];
+                Span<byte> checksum = stackalloc byte[SHA256.HashSizeInBytes];
                 // Store the standalone default modules first, even when a build selected a nonzero row.
                 for (int n = 0; n < count; n++)
                 {
@@ -81,25 +85,23 @@ public sealed partial class ShaderVariant
                             vertexFile = SpirvShader.Pack(vertex.Code, layout);
                             fragmentFile = SpirvShader.Pack(fragment.Code, layout);
                         }
-                        Stored[] row =
-                        [
-                            Store(active.Pass),
-                            Store(active.Properties),
-                            Store(vertex.Info with { CodeHash = "" }),
-                            Store(fragment.Info with { CodeHash = "" }),
-                            StoreCode(vertex, n == 0 ? vertexFile : null),
-                            StoreCode(fragment, n == 0 ? fragmentFile : null),
-                        ];
-                        var offsets = row.Select(item => item.Offset).ToArray();
+                        row[0] = Store(active.Pass);
+                        row[1] = Store(active.Properties);
+                        row[2] = Store(vertex.Info with { CodeHash = "" });
+                        row[3] = Store(fragment.Info with { CodeHash = "" });
+                        row[4] = StoreCode(vertex, n == 0 ? vertexFile : null);
+                        row[5] = StoreCode(fragment, n == 0 ? fragmentFile : null);
+                        for (int j = 0; j < row.Length; j++) offsets[j] = row[j].Offset;
                         long end = writer.BaseStream.Position;
                         writer.BaseStream.Position = table + i * RowBytes;
-                        using var hash = BeginRowHash(digest, i, offsets);
+                        AppendRowKey(rowHash, digest, i, offsets);
                         foreach (var item in row)
                         {
                             writer.Write(item.Offset);
-                            hash.AppendData(item.Metadata);
+                            rowHash.AppendData(item.Metadata);
                         }
-                        writer.Write(hash.GetHashAndReset());
+                        rowHash.GetHashAndReset(checksum);
+                        writer.Write(checksum);
                         writer.BaseStream.Position = end;
                     }
                     catch (InvalidDataException ex)

@@ -33,129 +33,179 @@ public sealed partial class ShaderVariant
         Interface = metadata;
     }
 
-    public static ShaderVariant Load(string stem, IReadOnlyCollection<string>? keywords = null)
+    public static ShaderVariant Load(string stem, IReadOnlyCollection<string>? keywords = null) =>
+        Read(stem, keywords, false, default);
+
+    /// <summary>Offline check of every layout and distinct code range before shipping a shader.</summary>
+    public static void VerifyArchive(string stem, CancellationToken token = default) =>
+        Read(stem, null, true, token);
+
+    private static ShaderVariant Read(string stem, IReadOnlyCollection<string>? keywords, bool verify, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         stem = Path.GetFullPath(stem);
-        var path = stem + ".variants";
-        using var stream = Open(path);
-        byte[]? scratch = null;
+        using var stream = Open(stem + ".variants");
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var reader = new ArchiveReader(stem, stream, hash, stackalloc byte[SHA256.HashSizeInBytes],
+            stackalloc long[References], verify);
         try
         {
-            Span<byte> prefix = stackalloc byte[Magic.Length + sizeof(int)];
-            stream.ReadExactly(prefix);
-            if (!prefix[..Magic.Length].SequenceEqual(Magic))
-                throw new InvalidDataException("Unknown shader variant format.");
-            Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
-            int size = BinaryPrimitives.ReadInt32LittleEndian(prefix[Magic.Length..]);
-            var block = ReadMetadata(stream, ref scratch, size, digest.Length);
-            var header = block[..size];
-            SHA256.HashData(header, digest);
-            if (!block[size..].SequenceEqual(digest))
-                throw new InvalidDataException("Damaged shader definition.");
-            var definition = Deserialize<ShaderDefinition>(header);
-            definition.Validate();
-            int index = keywords == null ? definition.SelectedVariant : definition.VariantIndex(keywords);
-
-            // Direct lookup. Never read other rows, reflection records or bytecode to resolve a variant.
-            long start = stream.Position + definition.VariantCount * RowBytes;
-            stream.Position += index * RowBytes;
-            Span<byte> row = stackalloc byte[RowBytes];
-            stream.ReadExactly(row);
-            var offsets = new long[References];
-            for (int i = 0; i < offsets.Length; i++)
-                offsets[i] = BinaryPrimitives.ReadInt64LittleEndian(row[(i * sizeof(long))..]);
-            using var hash = BeginRowHash(digest, index, offsets);
-            var selected = definition.Variant(index) with
-            {
-                Pass = Read<string>(0),
-                Properties = Read<ShaderProperty[]>(1),
-            };
-            var vs = Read<ShaderStageInfo>(2);
-            var fs = Read<ShaderStageInfo>(3);
-            var vertex = ReadCodeLocation(4, ".vert.spv");
-            var fragment = ReadCodeLocation(5, ".frag.spv");
-            hash.GetHashAndReset(digest);
-            if (!row[(References * sizeof(long))..].SequenceEqual(digest))
-                throw new InvalidDataException($"Damaged shader variant {index}.");
-            var metadata = new ShaderInterface(selected, vs with { CodeHash = vertex.Record.Hash },
-                fs with { CodeHash = fragment.Record.Hash });
-            return new(definition.SelectedVariant, metadata, vertex, fragment);
-
-            T Read<T>(int slot) where T : class
-            {
-                long offset = offsets[slot];
-                if (offset < start || offset > stream.Length - sizeof(int))
-                    throw new InvalidDataException("Invalid shader record offset.");
-                stream.Position = offset;
-                Span<byte> length = stackalloc byte[sizeof(int)];
-                stream.ReadExactly(length);
-                var json = ReadMetadata(stream, ref scratch, BinaryPrimitives.ReadInt32LittleEndian(length));
-                hash.AppendData(json);
-                return Deserialize<T>(json);
-            }
-
-            Location ReadCodeLocation(int slot, string suffix)
-            {
-                var record = Read<CodeRecord>(slot);
-                if (record.Size is < 20 or > SpirvShader.MaxBytes || record.Size % 4 != 0 ||
-                    (uint)record.PrefixBytes > record.Size || (uint)record.MetadataBytes > SpirvShader.MaxBytes ||
-                    record.MetadataBytes == 0 && record.PrefixBytes != 0)
-                    throw new InvalidDataException("Invalid shader stage size.");
-                return record.MetadataBytes == 0
-                    ? new(path, stream.Position, record)
-                    : new(stem + suffix, 0, record);
-            }
+            var first = reader.Resolve(keywords);
+            if (verify) reader.Verify(first, token);
+            return first;
         }
         catch (Exception ex) when (ex is JsonException or EndOfStreamException)
         {
             throw new InvalidDataException("Malformed shader variant data.", ex);
         }
-        finally
-        {
-            if (scratch != null) ArrayPool<byte>.Shared.Return(scratch);
-        }
+        finally { reader.Release(); }
     }
 
-    /// <summary>Offline check of every layout and distinct code range before shipping a shader.</summary>
-    public static void VerifyArchive(string stem, CancellationToken token = default)
+    // One reader per operation. Runtime selection reads exactly one row and never
+    // creates a cache. Offline verification shares the header and a limited set
+    // of decoded records, retaining their exact bytes for every row hash.
+    private ref struct ArchiveReader(string stem, FileStream stream, IncrementalHash hash, Span<byte> digest,
+        Span<long> offsets, bool verify)
     {
-        token.ThrowIfCancellationRequested();
-        var first = Load(stem);
-        var definition = first.Interface.Definition;
-        var modules = ShaderProgram.Load(stem + ".vert.spv", stem + ".frag.spv");
-        if (!modules.Vertex.Matches(first.Interface))
-            throw new InvalidDataException("Standalone modules do not match the default shader variant.");
-        var checkedCode = new HashSet<(Location, ShaderStageFlags)>();
-        int count = definition.VariantCount;
-        for (int i = 0; i < count; i++)
+        private readonly string _stem = stem;
+        private readonly FileStream _stream = stream;
+        private readonly IncrementalHash _hash = hash;
+        private readonly Span<byte> _digest = digest;
+        private readonly Span<long> _offsets = offsets;
+        private readonly Dictionary<long, (byte[] Json, object Value)>? _cache = verify ? [] : null;
+        private int _budget = 256 * 1024;
+        private byte[]? _scratch;
+        private ShaderDefinition _definition = null!;
+        private long _rows, _records;
+
+        public void Release()
         {
-            token.ThrowIfCancellationRequested();
-            var variant = i == first.Index ? first : Load(stem, definition.Variant(i).EnabledKeywords);
-            if (variant.Index != i) throw new InvalidDataException("Inconsistent shader keyword index.");
-            Verify(variant._vertex, ShaderStageFlags.VertexBit);
-            Verify(variant._fragment, ShaderStageFlags.FragmentBit);
+            if (_scratch != null) ArrayPool<byte>.Shared.Return(_scratch);
         }
 
-        void Verify(Location location, ShaderStageFlags stage)
+        public ShaderVariant Resolve(IReadOnlyCollection<string>? keywords)
         {
-            if (!checkedCode.Add((location, stage))) return;
-            int length = location.Record.Size / sizeof(uint);
-            var words = ArrayPool<uint>.Shared.Rent(length);
-            try { ReadCode(location, words.AsSpan(0, length), stage); }
-            finally { ArrayPool<uint>.Shared.Return(words); }
+            Span<byte> prefix = stackalloc byte[Magic.Length + sizeof(int)];
+            _stream.ReadExactly(prefix);
+            if (!prefix[..Magic.Length].SequenceEqual(Magic))
+                throw new InvalidDataException("Unknown shader variant format.");
+            int size = BinaryPrimitives.ReadInt32LittleEndian(prefix[Magic.Length..]);
+            var block = ReadMetadata(_stream, ref _scratch, size, _digest.Length);
+            var header = block[..size];
+            SHA256.HashData(header, _digest);
+            if (!block[size..].SequenceEqual(_digest))
+                throw new InvalidDataException("Damaged shader definition.");
+            _definition = Deserialize<ShaderDefinition>(header);
+            _definition.Validate();
+            _rows = _stream.Position;
+            _records = _rows + _definition.VariantCount * RowBytes;
+            return ReadRow(keywords == null ? _definition.SelectedVariant : _definition.VariantIndex(keywords));
+        }
+
+        private ShaderVariant ReadRow(int index)
+        {
+            _stream.Position = _rows + index * RowBytes;
+            Span<byte> row = stackalloc byte[RowBytes];
+            _stream.ReadExactly(row);
+            for (int i = 0; i < _offsets.Length; i++)
+                _offsets[i] = BinaryPrimitives.ReadInt64LittleEndian(row[(i * sizeof(long))..]);
+            AppendRowKey(_hash, _digest, index, _offsets);
+            var selected = _definition.Variant(index) with
+            {
+                Pass = Record<string>(0, out _),
+                Properties = Record<ShaderProperty[]>(1, out _),
+            };
+            var vs = Record<ShaderStageInfo>(2, out _);
+            var fs = Record<ShaderStageInfo>(3, out _);
+            var vertex = Code(4, ".vert.spv");
+            var fragment = Code(5, ".frag.spv");
+            Span<byte> actual = stackalloc byte[SHA256.HashSizeInBytes];
+            _hash.GetHashAndReset(actual);
+            if (!row[(References * sizeof(long))..].SequenceEqual(actual))
+                throw new InvalidDataException($"Damaged shader variant {index}.");
+            var metadata = new ShaderInterface(selected, vs with { CodeHash = vertex.Record.Hash },
+                fs with { CodeHash = fragment.Record.Hash });
+            return new(_definition.SelectedVariant, metadata, vertex, fragment);
+        }
+
+        private T Record<T>(int slot, out long end) where T : class
+        {
+            long offset = _offsets[slot];
+            if (_cache != null && _cache.TryGetValue(offset, out var entry))
+            {
+                if (entry.Value is not T value) throw new InvalidDataException("Unexpected shader record type.");
+                _hash.AppendData(entry.Json);
+                end = offset + sizeof(int) + entry.Json.Length;
+                return value;
+            }
+            if (offset < _records || offset > _stream.Length - sizeof(int))
+                throw new InvalidDataException("Invalid shader record offset.");
+            _stream.Position = offset;
+            Span<byte> length = stackalloc byte[sizeof(int)];
+            _stream.ReadExactly(length);
+            var json = ReadMetadata(_stream, ref _scratch, BinaryPrimitives.ReadInt32LittleEndian(length));
+            _hash.AppendData(json);
+            end = _stream.Position;
+            var parsed = Deserialize<T>(json);
+            if (_cache is { Count: < 512 } && json.Length <= _budget)
+            {
+                _cache.Add(offset, (json.ToArray(), parsed));
+                _budget -= json.Length;
+            }
+            return parsed;
+        }
+
+        private Location Code(int slot, string suffix)
+        {
+            var record = Record<CodeRecord>(slot, out long end);
+            if (record.Size is < 20 or > SpirvShader.MaxBytes || record.Size % 4 != 0 ||
+                (uint)record.PrefixBytes > record.Size || (uint)record.MetadataBytes > SpirvShader.MaxBytes ||
+                record.MetadataBytes == 0 && record.PrefixBytes != 0)
+                throw new InvalidDataException("Invalid shader stage size.");
+            return record.MetadataBytes == 0
+                ? new(_stream.Name, end, record)
+                : new(_stem + suffix, 0, record);
+        }
+
+        public void Verify(ShaderVariant first, CancellationToken token)
+        {
+            var modules = ShaderProgram.Load(_stem + ".vert.spv", _stem + ".frag.spv");
+            if (!modules.Vertex.Matches(first.Interface))
+                throw new InvalidDataException("Standalone modules do not match the default shader variant.");
+            var checkedCode = new HashSet<(Location, ShaderStageFlags)>();
+            int count = _definition.VariantCount;
+            for (int i = 0; i < count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var variant = i == first.Index ? first : ReadRow(i);
+                if (_definition.VariantIndex(variant.Interface.Definition.EnabledKeywords) != i)
+                    throw new InvalidDataException("Inconsistent shader keyword index.");
+                VerifyStage(variant._vertex, ShaderStageFlags.VertexBit, _stream);
+                VerifyStage(variant._fragment, ShaderStageFlags.FragmentBit, _stream);
+            }
+
+            void VerifyStage(Location location, ShaderStageFlags stage, FileStream archive)
+            {
+                if (!checkedCode.Add((location, stage))) return;
+                int length = location.Record.Size / sizeof(uint);
+                var words = ArrayPool<uint>.Shared.Rent(length);
+                try { ReadCode(location, words.AsSpan(0, length), stage, archive); }
+                finally { ArrayPool<uint>.Shared.Return(words); }
+            }
         }
     }
 
     public void ReadVertex(Span<uint> words) => ReadCode(_vertex, words, ShaderStageFlags.VertexBit);
     public void ReadFragment(Span<uint> words) => ReadCode(_fragment, words, ShaderStageFlags.FragmentBit);
 
-    private static void ReadCode(Location location, Span<uint> words, ShaderStageFlags expected)
+    private static void ReadCode(Location location, Span<uint> words, ShaderStageFlags expected, FileStream? archive = null)
     {
         var bytes = MemoryMarshal.AsBytes(words);
         var stage = location.Record;
         if (!BitConverter.IsLittleEndian || bytes.Length != stage.Size)
             throw new ArgumentException("Expected an exact-sized little-endian SPIR-V buffer.", nameof(words));
-        using var stream = Open(location.Path);
+        using var owned = archive == null || stage.MetadataBytes != 0 ? Open(location.Path) : null;
+        var stream = owned ?? archive!;
         if (stream.Length - location.Offset < bytes.Length ||
             stage.MetadataBytes != 0 && stream.Length != bytes.Length + stage.MetadataBytes)
             throw new InvalidDataException("Unexpected shader code length.");
@@ -195,15 +245,13 @@ public sealed partial class ShaderVariant
     private static T Deserialize<T>(ReadOnlySpan<byte> json) where T : class =>
         JsonSerializer.Deserialize<T>(json, SpirvShader.Options) ?? throw new InvalidDataException("Missing shader metadata.");
 
-    private static IncrementalHash BeginRowHash(ReadOnlySpan<byte> digest, int index, ReadOnlySpan<long> offsets)
+    private static void AppendRowKey(IncrementalHash hash, ReadOnlySpan<byte> digest, int index, ReadOnlySpan<long> offsets)
     {
-        var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(digest);
         Span<byte> table = stackalloc byte[sizeof(int) + References * sizeof(long)];
         BinaryPrimitives.WriteInt32LittleEndian(table, index);
         for (int i = 0; i < References; i++)
             BinaryPrimitives.WriteInt64LittleEndian(table[(sizeof(int) + i * sizeof(long))..], offsets[i]);
         hash.AppendData(table);
-        return hash;
     }
 }
