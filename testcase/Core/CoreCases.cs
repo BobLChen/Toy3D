@@ -5,10 +5,12 @@ internal static class CoreCases
 {
     private sealed class Module<T>(List<string> events) : IEngineModule
     {
+        public Action? Validate;
         public Action<EngineHost>? Begin;
         public Action? End;
         public Action? Tick;
         public Action<FrameTime>? Fixed;
+        public void ValidateStart(EngineHost engine) => Validate?.Invoke();
         public void Start(EngineHost engine) { events.Add("+" + typeof(T).Name); Begin?.Invoke(engine); }
         public void Update(in FrameTime time) { events.Add("u" + typeof(T).Name); Tick?.Invoke(); }
         public void FixedUpdate(in FrameTime time) { events.Add("f" + typeof(T).Name); Fixed?.Invoke(time); }
@@ -147,6 +149,13 @@ internal static class CoreCases
     private static void Failures()
     {
         List<string> events = [];
+        using var rejected = new EngineHost();
+        rejected.Add(new Module<int>(events));
+        rejected.Add(new Module<bool>(events) { Validate = () => throw new InvalidOperationException() }, typeof(Module<int>));
+        Throws<InvalidOperationException>(rejected.Start);
+        Check(rejected.State == EngineState.Stopped && events.SequenceEqual(["+Int32", "-Int32"]));
+        events.Clear();
+
         List<EngineLog> logs = [];
         using var failed = new EngineHost(log: logs.Add);
         failed.Add(new Module<byte>(events));

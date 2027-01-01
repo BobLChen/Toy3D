@@ -47,6 +47,11 @@ public sealed partial class Multiplayer
             _connected = new bool[_stride];
         }
 
+        void IEngineModule.ValidateStart(EngineHost engine)
+        {
+            if (_live != null) throw new InvalidOperationException("The rollback server is already running.");
+        }
+
         public void Start(EngineHost engine)
         {
             ObjectDisposedException.ThrowIf(_link._disposed, _link);

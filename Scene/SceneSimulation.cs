@@ -16,6 +16,8 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
     private readonly NavigationCrowd _crowd = new();
     private bool _startedPhysics;
 
+    void IEngineModule.ValidateStart(EngineHost engine) => world.Physics.RequireIdle();
+
     public void Start(EngineHost engine)
     {
         world.Physics.Start(engine, world.Settings.Gravity, assets);
@@ -180,6 +182,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
 
     public void Stop()
     {
+        if (!_startedPhysics) return;
         RestorePose();
         List<Exception>? failures = null;
         for (int i = _active.Count - 1; i >= 0; i--)
@@ -194,16 +197,13 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
         _started.Clear();
         _scripts.Clear();
         _scriptRevision = _activationRevision = -1;
-        if (_startedPhysics)
-        {
-            if (network != null && world.Network == network)
-                try { network.Stop(); }
-                catch (Exception error) { (failures ??= []).Add(error); }
-            world.Audio.Stop();
-            world.Input.Reset();
-            world.Assets = null;
-            world.Physics.Stop();
-        }
+        if (network != null && world.Network == network)
+            try { network.Stop(); }
+            catch (Exception error) { (failures ??= []).Add(error); }
+        world.Audio.Stop();
+        world.Input.Reset();
+        world.Assets = null;
+        world.Physics.Stop();
         _startedPhysics = false;
         if (failures != null) throw new AggregateException(failures);
     }

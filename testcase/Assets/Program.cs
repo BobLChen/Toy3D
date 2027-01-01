@@ -630,6 +630,16 @@ static void Saves()
     using var engine = new Toy3D.Core.EngineHost();
     engine.Add(game);
     engine.Start();
+    var entity = initial.Entities.Create();
+    foreach (var duplicate in new Toy3D.Core.IEngineModule[]
+        { game, new GameSession(initial, assets, project, temp.Root), new SceneSimulation(initial, assets) })
+    {
+        using var second = new Toy3D.Core.EngineHost();
+        second.Add(duplicate);
+        Reject<InvalidOperationException>(second.Start);
+        Check(initial.Session == game && initial.Entities.Alive(entity));
+    }
+    initial.Entities.Destroy(entity);
     Check(game.Settings.Speakers == SpeakerLayout.Stereo);
     game.Configure(new(1920, 1080, 144, false, 0.4f, "zh", "Preferred endpoint", SpeakerLayout.Surround71));
     Reject<InvalidDataException>(() => game.Configure(new(Speakers: (SpeakerLayout)7)));

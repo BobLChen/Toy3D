@@ -101,6 +101,11 @@ internal static class RollbackCases
         Reject<ArgumentOutOfRangeException>(() => new Multiplayer.RollbackServer(late.Transport, 0));
         Reject<ArgumentOutOfRangeException>(() => new Multiplayer.RollbackServer(late.Transport, 3601));
         Reject<ArgumentException>(() => new Multiplayer.RollbackServer(late.Guest, 60));
+        var running = late.World;
+        using var duplicate = new EngineHost();
+        duplicate.Add(late.Module);
+        Reject<InvalidOperationException>(duplicate.Start);
+        Check(late.World == running);
         long replayTime = 0;
         int delivered = 0;
         for (int tick = 1; tick <= 241; tick++)

@@ -78,8 +78,17 @@ public sealed class GameSession : IEngineModule
         World.Audio.SelectOutput(settings.AudioOutput, settings.Speakers, settings.Headphones);
     }
 
+    void IEngineModule.ValidateStart(EngineHost engine) => RequireIdle();
+
+    private void RequireIdle()
+    {
+        if (_engine != null || World.Session != null) throw new InvalidOperationException("This session is already playing.");
+        World.Physics.RequireIdle();
+    }
+
     public void Start(EngineHost engine)
     {
+        RequireIdle();
         _engine = engine;
         World.Session = this;
         World.Audio.Master = Settings.Volume;

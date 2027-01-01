@@ -8,6 +8,9 @@ public readonly record struct FrameTime(long Frame, double DeltaSeconds, double 
 
 public interface IEngineModule
 {
+    // Check preconditions without acquiring resources. If this throws, only
+    // modules whose Start was entered are stopped, in reverse order.
+    void ValidateStart(EngineHost engine) { }
     void Start(EngineHost engine) { }
     void FixedUpdate(in FrameTime time) { }
     void Update(in FrameTime time) { }
@@ -100,6 +103,7 @@ public sealed class EngineHost : IDisposable
         {
             foreach (var module in _order)
             {
+                module.ValidateStart(this);
                 _started++;
                 module.Start(this);
             }

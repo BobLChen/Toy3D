@@ -75,9 +75,14 @@ public sealed partial class PhysicsWorld
         _holes = 0;
     }
 
-    internal void Start(EngineHost engine, Vector3 gravity, Assets.AssetManager? assets)
+    internal void RequireIdle()
     {
         if (_engine != null) throw new InvalidOperationException("This scene is already playing.");
+    }
+
+    internal void Start(EngineHost engine, Vector3 gravity, Assets.AssetManager? assets)
+    {
+        RequireIdle();
         _assets = assets;
         _engine = engine;
         _thread = Environment.CurrentManagedThreadId;

@@ -8,6 +8,7 @@ internal static class ScriptCases
 {
     internal static void Run()
     {
+        HostOwnership();
         Mutations();
         StopFailure();
         InstanceIdentity();
@@ -54,6 +55,38 @@ internal static class ScriptCases
         parent.Active = true;
         engine.Tick(0);
         Check(agents.All(a => a.Starts == a.Stops + 1));
+    }
+
+    private static void HostOwnership()
+    {
+        var schema = new SceneSchema();
+        schema.Types.Register<Counter>();
+        using var world = new SceneWorld(schema);
+        var counter = world.Add<Counter>(world.Create("Owner"));
+        world.Add<Collider>(counter.Node);
+        using var engine = new EngineHost();
+        var simulation = new SceneSimulation(world);
+        engine.Add(simulation);
+        engine.Start();
+        var store = world.Entities;
+        var id = store.Create();
+        foreach (var duplicate in new[] { new SceneSimulation(world), simulation })
+        {
+            using var second = new EngineHost();
+            second.Add(duplicate);
+            Reject<InvalidOperationException>(second.Start);
+            Check(second.State == EngineState.Stopped && world.EntityCount == 1 && store.Alive(id));
+            Check(counter.Starts == 1 && counter.Stops == 0);
+            engine.Tick(1.0 / 60);
+        }
+        Check(counter.Updates == 2 && counter.Fixed == 2 && world.Physics.Steps == 2);
+        engine.Dispose();
+        Check(counter.Stops == 1 && world.EntityCount == 0 && !world.Physics.Loaded);
+        using var restart = new EngineHost();
+        restart.Add(simulation);
+        restart.Start();
+        restart.Tick(0);
+        Check(counter.Starts == 2 && counter.Updates == 3);
     }
 
     private static void Dispatch()
