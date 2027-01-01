@@ -128,9 +128,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
     public static CameraView GameCamera(SceneWorld world, float aspect)
     {
         if (world.ActiveCamera is { Enabled: true } main && main.Node.ActiveInHierarchy) return main.View(aspect);
-        for (int i = 0; i < world.Nodes.Count; i++)
-            if (world.Nodes[i].Get<Camera>() is { Enabled: true } camera && camera.Node.ActiveInHierarchy)
-                return camera.View(aspect);
+        if (world.FirstActive<Camera>() is { } camera) return camera.View(aspect);
         var eye = new Vector3(4, 3.2f, 6);
         return new(Matrix4x4.CreateWorld(eye, -eye, Vector3.UnitY), aspect, 0.05f, 1000, float.DegreesToRadians(55));
     }
@@ -219,18 +217,16 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         _stream.Begin(Coast, _eye);
         ClearColor = TransparentBackground ? default : options.Background;
         Vector3 direction = Vector3.Normalize(new Vector3(1, 2, 1)), radiance = Vector3.One;
-        bool hasLight = false;
-        for (int i = 0; i < world.Nodes.Count; i++)
+        var light = world.FirstActive<DirectionalLight>();
+        if (light != null)
         {
-            var node = world.Nodes[i];
-            if (!node.ActiveInHierarchy) continue;
-            if (!hasLight && node.Get<DirectionalLight>() is { Enabled: true } light)
-            {
-                direction = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitZ, node.World));
-                radiance = light.Color * light.Intensity;
-                hasLight = true;
-            }
-            if (node.Get<MeshFilter>() is not { Enabled: true } filter ||
+            direction = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitZ, light.Node.World));
+            radiance = light.Color * light.Intensity;
+        }
+        foreach (var filter in world.Components<MeshFilter>())
+        {
+            var node = filter.Node;
+            if (!filter.Enabled || !node.ActiveInHierarchy ||
                 node.Get<MeshRenderer>() is not { Enabled: true } renderer) continue;
             var emitter = node.Get<ParticleEmitter>();
             if (emitter != null && (!emitter.Enabled || emitter.Live.IsEmpty && emitter.Stream == null)) continue;
@@ -286,7 +282,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         }
         if (_prototypes.Count > 0 && world.EntityCount > 0)
             world.Entities.Run(world.Entities.Query.With<EntityVisual>(), new GatherEntities(this), workers: 1);
-        if (Trace is { } config && hasLight) Trace = config with { Sun = radiance };
+        if (Trace is { } config && light != null) Trace = config with { Sun = radiance };
         Scene = new(Camera.ViewProjection, new(direction, 0), new(radiance, (float)world.SimulationTime));
         if (!surfaces.IsEmpty) AddSurfaces(surfaces);
         Append(_visible, _batches);
@@ -312,10 +308,10 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
     private void GatherLights(SceneWorld world, CoastFrame coast)
     {
         coast.LocalRays = false;
-        for (int i = 0; i < world.Nodes.Count; i++)
+        foreach (var local in world.Components<LocalLight>())
         {
-            var node = world.Nodes[i];
-            if (node.Get<LocalLight>() is { Enabled: true, Intensity: > 0 } local && node.ActiveInHierarchy)
+            var node = local.Node;
+            if (local is { Enabled: true, Intensity: > 0 } && node.ActiveInHierarchy)
             {
                 var pose = node.World;
                 var relative = pose.Translation - _eye;

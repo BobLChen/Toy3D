@@ -43,13 +43,12 @@ public sealed partial class SceneFrame
         bool follow = rig?.FollowPlayers != false;
         if (follow)
         {
-            for (int i = 0; i < world.Nodes.Count; ++i)
-            {
-                var node = world.Nodes[i];
-                int slot = node.Get<CharacterMotor>() is { Enabled: true, PlayerInput: true } motor ? motor.InputPlayer :
-                    node.Get<Vehicle>() is { Enabled: true, PlayerInput: true } vehicle ? vehicle.InputPlayer : 0;
-                if (slot is >= 1 and <= InputActions.MaxPlayers && node.ActiveInHierarchy) subjects[slot - 1] ??= node;
-            }
+            foreach (var motor in world.Components<CharacterMotor>())
+                if (motor.Enabled && motor.PlayerInput) Follow(motor.InputPlayer, motor.Node);
+            foreach (var vehicle in world.Components<Vehicle>())
+                if (vehicle.Enabled && vehicle.PlayerInput &&
+                    vehicle.Node.Get<CharacterMotor>() is not { Enabled: true, PlayerInput: true })
+                    Follow(vehicle.InputPlayer, vehicle.Node);
         }
         else
         {
@@ -100,6 +99,13 @@ public sealed partial class SceneFrame
         Scene = _views[0].Scene;
         ClearColor = _views[0].ClearColor;
         return true;
+
+        void Follow(int slot, GameObject node)
+        {
+            if (slot is < 1 or > InputActions.MaxPlayers || !node.ActiveInHierarchy) return;
+            ref var current = ref subjects[slot - 1];
+            if (current == null || GameObject.SceneOrder.Compare(node, current) < 0) current = node;
+        }
 
         void Include(int index, GameObject? node)
         {

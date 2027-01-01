@@ -97,24 +97,16 @@ internal sealed record CoastFrame(Coast World, Camera? Lens, SunAndSky Sky, Coas
 
     public static CoastFrame? Read(SceneWorld world, Camera? lens, CoastFrame? previous, Coast? fallback = null)
     {
-        var coast = Find<Coast>() ?? fallback;
+        var coast = world.FirstActive<Coast>() ?? fallback;
         if (coast == null) return null;
-        var sky = Find<SunAndSky>() ?? DefaultSky;
-        var lighting = Find<CoastLighting>() ?? DefaultLight;
-        var ocean = Find<Ocean>();
-        var film = Find<CoastFilm>() ?? DefaultFilm;
-        var effects = Find<CoastEffects>();
+        var sky = world.FirstActive<SunAndSky>() ?? DefaultSky;
+        var lighting = world.FirstActive<CoastLighting>() ?? DefaultLight;
+        var ocean = world.FirstActive<Ocean>();
+        var film = world.FirstActive<CoastFilm>() ?? DefaultFilm;
+        var effects = world.FirstActive<CoastEffects>();
         if (previous != null && previous.World == coast && previous.Lens == lens && previous.Sky == sky &&
             previous.Lighting == lighting && previous.Ocean == ocean && previous.Film == film && previous.Effects == effects)
             return previous;
         return new(coast, lens, sky, lighting, ocean, film, effects);
-
-        T? Find<T>() where T : Component
-        {
-            for (int i = 0; i < world.Nodes.Count; i++)
-                if (world.Nodes[i].Get<T>() is { Enabled: true } component && component.Node.ActiveInHierarchy)
-                    return component;
-            return null;
-        }
     }
 }

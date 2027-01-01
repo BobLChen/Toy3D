@@ -74,7 +74,7 @@ public sealed class SceneSettings : EngineObject
     [EngineProperty(Minimum = -12, Maximum = 12, Step = 0.1)] public float ExposureEV { get; set; }
 }
 
-public sealed class SceneWorld : IDisposable
+public sealed partial class SceneWorld : IDisposable
 {
     internal const int MaxDepth = 128;
     internal long TransformRevision = 1;
@@ -171,6 +171,7 @@ public sealed class SceneWorld : IDisposable
     private void Bind(GameObject node, Component part)
     {
         node.Bind(part);
+        if (_indices.TryGetValue(part.GetType(), out var index)) index.Add(part);
         if (part is ScriptComponent) ScriptRevision++;
         if (part is Collider collider) Physics.Register(collider);
     }
@@ -181,6 +182,7 @@ public sealed class SceneWorld : IDisposable
         if (component is TimelineTrack track) track.ReleaseMedia();
         if (component is Collider collider) Physics.Unregister(collider);
         if (component is ScriptComponent) ScriptRevision++;
+        if (_indices.TryGetValue(component.GetType(), out var index)) index.Remove(component);
         _store.Destroy(component);
     }
 
@@ -569,6 +571,7 @@ public sealed class SceneWorld : IDisposable
         Audio.Stop();
         Physics.Stop();
         ClearEntities();
+        _indices.Clear();
         _store.Dispose();
     }
 }
