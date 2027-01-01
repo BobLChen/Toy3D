@@ -8,13 +8,20 @@ internal static class InputCases
     {
         Phases();
         Compare();
+        // Isolate per-thread allocation counters from the previous native physics workloads.
+        Task.Factory.StartNew(MeasureFrames, CancellationToken.None, TaskCreationOptions.LongRunning,
+            TaskScheduler.Default).GetAwaiter().GetResult();
+    }
+
+    private static void MeasureFrames()
+    {
         foreach (int size in new[] { 64, 1024 })
         {
             var map = new InputActions();
             var bindings = Enumerable.Range(0, size).Select(i =>
                 new InputBinding($"Axis{i}", $"Pad.Axis{i}", .8f, .1f, i % 4 + 1)).ToArray();
             map.Configure(bindings);
-            const int frames = 1024;
+            const int frames = 16384;
             float Step(int frame)
             {
                 map.Set("pad.axis0", frame % 2 == 0 ? .9f : -.9f);
@@ -27,15 +34,17 @@ internal static class InputCases
                 map.Finish();
                 return value;
             }
-            for (int i = 0; i < 8; i++) Step(i);
+            for (int i = 0; i < 2048; i++) Step(i);
             long before = GC.GetAllocatedBytesForCurrentThread();
             long start = Stopwatch.GetTimestamp();
             float total = 0;
             for (int i = 0; i < frames; i++) total += Step(i);
             double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-            Check(total > 500 && map.Axis("Axis1", 2) == 0 && bytes == 0);
-            Console.WriteLine($"[input] {size} bindings, {frames} frames, {ms:F3} ms, {bytes} B, sum {total:F5}");
+            Console.WriteLine($"[input] {size} bindings, {frames} frames, {ms:F3} ms, {bytes} B, sum {total:F5}, reset {map.Axis("Axis1", 2)}");
+            Check(MathF.Abs(total / frames - 0.5333333f) < .001f);
+            Check(map.Axis("Axis1", 2) == 0);
+            Check(bytes == 0);
         }
     }
 
