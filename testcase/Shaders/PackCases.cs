@@ -98,7 +98,7 @@ internal static class PackCases
         }
 
         string vertex = stem + ".vert.spv", fragment = stem + ".frag.spv", archive = stem + ".variants";
-        Write("Test/Previous");
+        Write("Test/FormerBuild");
         string[] paths = [vertex, fragment, archive];
         var original = paths.Select(File.ReadAllBytes).ToArray();
         using (new FileStream(stem + ".variants.publish.tmp", FileMode.CreateNew, FileAccess.Write,
@@ -129,6 +129,19 @@ internal static class PackCases
         Check(ShaderProgram.Load(vertex, fragment).Interface.Definition.Name == "Test/Replacement" &&
             ShaderVariant.Load(stem).Interface.Definition.Name == "Test/Replacement", "publication succeeds after recovery");
         Check(Directory.GetFiles(Path.GetDirectoryName(stem)!).Length == 3, "no shader backups or locks left");
+        ShaderVariant.VerifyArchive(stem);
+        byte[] latest = File.ReadAllBytes(archive);
+        Check(paths.Select((p, i) => new FileInfo(p).Length == original[i].Length).All(same => same),
+            "old and new shader outputs have matching lengths");
+        File.WriteAllBytes(archive, original[2]);
+        try
+        {
+            Reject<InvalidDataException>(() => ShaderVariant.VerifyArchive(stem),
+                "stale variant table with identical SPIR-V but different interface");
+        }
+        finally { File.WriteAllBytes(archive, latest); }
+        Reject<OperationCanceledException>(() => ShaderVariant.VerifyArchive(stem, new CancellationToken(true)),
+            "offline verification is cancelable");
     }
 
     internal static void Run(string stem, ShaderVariant template, Action<ShaderVariant> verify)
@@ -172,6 +185,7 @@ internal static class PackCases
         Check(retained is >= 0 and <= 3, "completed variant bytecode is no longer rooted by the packer");
         Check(stats.Variants == count && stats.UniqueStages == unique + 1, "late stage deduplication");
         Check(stats.UniqueBytes == unique * words.Length * 4L + fragment.Code.Length, "packed stage bytes");
+        ShaderVariant.VerifyArchive(stem);
         foreach (int i in new[] { 0, 1, 95, 96, 127 })
         {
             var variant = ShaderVariant.Load(stem, [keywords[i]]);

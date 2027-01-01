@@ -116,6 +116,36 @@ public sealed partial class ShaderVariant
         }
     }
 
+    /// <summary>Offline check of every layout and distinct code range before shipping a shader.</summary>
+    public static void VerifyArchive(string stem, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        var first = Load(stem);
+        var definition = first.Interface.Definition;
+        var modules = ShaderProgram.Load(stem + ".vert.spv", stem + ".frag.spv");
+        if (!modules.Vertex.Matches(first.Interface))
+            throw new InvalidDataException("Standalone modules do not match the default shader variant.");
+        var checkedCode = new HashSet<(Location, ShaderStageFlags)>();
+        int count = definition.VariantCount;
+        for (int i = 0; i < count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var variant = i == first.Index ? first : Load(stem, definition.Variant(i).EnabledKeywords);
+            if (variant.Index != i) throw new InvalidDataException("Inconsistent shader keyword index.");
+            Verify(variant._vertex, ShaderStageFlags.VertexBit);
+            Verify(variant._fragment, ShaderStageFlags.FragmentBit);
+        }
+
+        void Verify(Location location, ShaderStageFlags stage)
+        {
+            if (!checkedCode.Add((location, stage))) return;
+            int length = location.Record.Size / sizeof(uint);
+            var words = ArrayPool<uint>.Shared.Rent(length);
+            try { ReadCode(location, words.AsSpan(0, length), stage); }
+            finally { ArrayPool<uint>.Shared.Return(words); }
+        }
+    }
+
     public void ReadVertex(Span<uint> words) => ReadCode(_vertex, words, ShaderStageFlags.VertexBit);
     public void ReadFragment(Span<uint> words) => ReadCode(_fragment, words, ShaderStageFlags.FragmentBit);
 

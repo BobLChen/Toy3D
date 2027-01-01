@@ -37,6 +37,66 @@ internal static class ArtifactWriter
         });
     }
 
+    // Verify the exact bytes being staged. Legacy names identify the decompressed
+    // bytes, so require one complete Brotli stream and cap expansion at the declared size.
+    public static void CopyVerified(string source, string target, AssetRecord asset, CancellationToken token)
+    {
+        const int blockSize = 64 * 1024;
+        bool compressed = asset.Storage == AssetStorage.Legacy;
+        using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.SequentialScan);
+        if (compressed ? input.Length is <= 0 or > ProjectPaths.MaxFile + 1024 * 1024 : input.Length != asset.Length)
+            throw Invalid();
+        using var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = ArrayPool<byte>.Shared.Rent(compressed ? blockSize * 2 : blockSize);
+        var decoder = default(BrotliDecoder);
+        int remaining = asset.Length;
+        bool complete = false;
+        try
+        {
+            for (long left = input.Length; left > 0;)
+            {
+                token.ThrowIfCancellationRequested();
+                if (complete) throw Invalid();
+                var block = buffer.AsSpan(0, (int)Math.Min(left, blockSize));
+                input.ReadExactly(block);
+                left -= block.Length;
+                output.Write(block);
+                if (!compressed)
+                {
+                    Append(block);
+                    continue;
+                }
+                while (true)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var decoded = buffer.AsSpan(blockSize, Math.Min(blockSize, remaining + 1));
+                    var status = decoder.Decompress(block, decoded, out int consumed, out int written);
+                    Append(decoded[..written]);
+                    block = block[consumed..];
+                    if (status == OperationStatus.Done && block.IsEmpty) { complete = true; break; }
+                    if (status == OperationStatus.NeedMoreData && block.IsEmpty) break;
+                    if (status != OperationStatus.DestinationTooSmall || consumed + written == 0) throw Invalid();
+                }
+            }
+            if (remaining != 0 || compressed && !complete || Convert.ToHexString(hash.GetHashAndReset()) != asset.Blob)
+                throw Invalid();
+        }
+        finally
+        {
+            decoder.Dispose();
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        void Append(ReadOnlySpan<byte> bytes)
+        {
+            if (bytes.Length > remaining) throw Invalid();
+            remaining -= bytes.Length;
+            hash.AppendData(bytes);
+        }
+        InvalidDataException Invalid() => new($"Damaged build input '{asset.Path}'.");
+    }
+
     // A file is published only after the producer has closed every field and the final digest is known.
     public static (string Blob, int Length) Save(string directory, Action<Stream> encode)
     {

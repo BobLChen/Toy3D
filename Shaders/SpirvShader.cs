@@ -35,6 +35,12 @@ public sealed class SpirvShader
         InterfaceHash = hash;
     }
 
+    private static byte[] Serialize(ShaderInterface metadata) =>
+        JsonSerializer.SerializeToUtf8Bytes(new Record(metadata.Definition, metadata.Vertex, metadata.Fragment), Options);
+
+    internal bool Matches(ShaderInterface metadata) =>
+        InterfaceHash == Convert.ToHexString(SHA256.HashData(Serialize(metadata)));
+
     public static byte[] Pack(ReadOnlySpan<byte> code, ShaderInterface metadata)
     {
         var words = WordsOf(code);
@@ -44,8 +50,7 @@ public sealed class SpirvShader
         if (expected.CodeHash != Convert.ToHexString(SHA256.HashData(code)))
             throw new InvalidDataException("Shader interface was generated for different code.");
 
-        var payload = new Record(metadata.Definition, metadata.Vertex, metadata.Fragment);
-        var json = JsonSerializer.SerializeToUtf8Bytes(payload, Options);
+        var json = Serialize(metadata);
         var checksum = Convert.ToHexString(SHA256.HashData(json));
         var length = Marker.Length + checksum.Length + json.Length + 1;
         if (length > 65535) throw new InvalidDataException("Shader interface exceeds 65535 bytes.");

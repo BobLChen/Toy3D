@@ -80,6 +80,21 @@ internal static class ShaderGraphCases
         }
         project.Configure(project.Settings with { StartupScene = "Start.toy3d" });
         string game = Path.Combine(temp.Root, "Game");
+        string stem = ProjectPaths.Resolve(project.Library, updated.Blob + "/program");
+        foreach (string suffix in new[] { ".vert.spv", ".frag.spv", ".variants" })
+        {
+            string module = stem + suffix;
+            byte[] original = File.ReadAllBytes(module);
+            var damaged = original.ToArray();
+            damaged[^1] ^= 1;
+            File.WriteAllBytes(module, damaged);
+            try
+            {
+                Reject<InvalidDataException>(() => builder.Cook(game), suffix);
+                Check(!Directory.Exists(game));
+            }
+            finally { File.WriteAllBytes(module, original); }
+        }
         builder.Cook(game);
         using var assets = new AssetManager(new ProjectPaths(game), 0);
         Check(!Directory.Exists(Path.Combine(game, "Assets")) && assets.ResidentCount == 0);
