@@ -103,13 +103,9 @@ public sealed partial class PhysicsWorld
         bool triggers, Collider? ignore = null)
     {
         hit = default;
-        if (!float.IsFinite(origin.LengthSquared())) throw new ArgumentOutOfRangeException(nameof(origin));
-        float length = direction.Length();
-        if (!float.IsFinite(length) || length < 1e-10f) throw new ArgumentOutOfRangeException(nameof(direction));
-        if (!float.IsFinite(distance) || distance <= 0) throw new ArgumentOutOfRangeException(nameof(distance));
+        direction = UnitRay(origin, direction, distance);
         if (_native == null || layerMask == 0) return false;
         CheckThread();
-        direction /= length;
         if (triggers && ignore == null)
         {
             if (pxRaycast(_native, origin, direction, distance, layerMask, out var result) == 0) return false;

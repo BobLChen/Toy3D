@@ -8,12 +8,71 @@ internal static class MixerCases
 {
     internal static void Run()
     {
+        Occlusion();
         foreach (int channels in new[] { 1, 2 })
         foreach (bool spatial in new[] { false, true })
             Bench(channels, spatial);
         foreach (int channels in new[] { 1, 2 })
         foreach (int frames in new[] { 1, 3, 7, 31, 512, 1024, 1031 })
             Compare(channels, frames);
+    }
+
+    private static void Occlusion()
+    {
+        const int voices = 32, walls = 512, blocks = 128;
+        var id = Guid.NewGuid();
+        using var assets = Sound(id, 1024, 1);
+        using var world = new SceneWorld();
+        var listener = world.Create("Listener");
+        world.Add<AudioListener>(listener);
+        world.Add<Collider>(listener);
+        var sensor = world.Add<Collider>(world.Create("Sensor"));
+        sensor.IsTrigger = true;
+        sensor.Size = new(20, 1, 0.1f);
+        sensor.Node.Transform.Position = new(0, 0, -1);
+        var sources = new AudioSource[voices];
+        for (int i = 0; i < voices; i++)
+        {
+            var node = world.Create("Speaker");
+            node.Transform.Position = new((i - 16) * 0.5f, 0, -24);
+            world.Add<Collider>(node).Size = new(0.1f);
+            var source = sources[i] = world.Add<AudioSource>(node);
+            source.Sound = id;
+            source.Loop = true;
+            source.Volume = 0.01f;
+            source.OcclusionLayers = 1;
+        }
+        for (int i = 0; i < walls; i++)
+        {
+            var wall = world.Add<Collider>(world.Create("Screen"));
+            wall.Layer = 1;
+            wall.Node.Transform.Position = new(0, 0, -2 - i * 0.04f);
+            wall.Size = new(20, 1, 0.01f);
+        }
+        using var host = new EngineHost();
+        host.Add(new SceneSimulation(world, assets));
+        host.Start();
+        var samples = new float[64];
+        var mixer = world.Audio;
+        mixer.Mix(samples);
+        Check(sources.All(s => !s.Occluded));
+        sensor.IsTrigger = false;
+        mixer.Mix(samples);
+        Check(sources.All(s => s.Occluded));
+        sensor.Enabled = false;
+        mixer.Mix(samples);
+        Check(sources.All(s => !s.Occluded));
+        foreach (var source in sources) source.OcclusionLayers = 2;
+        for (int i = 0; i < 8; i++) mixer.Mix(samples);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < blocks; i++) mixer.Mix(samples);
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Occlusion] {voices * blocks} rays, {walls} screens, {ms:F3} ms, {allocated} B, " +
+            $"{world.Physics.QueryBufferBytes} B retained");
+        Check(allocated == 0 && sources.All(s => s.Occluded));
+        Check(samples.All(float.IsFinite) && samples.Any(v => v != 0));
     }
 
     private static AssetManager Sound(Guid id, int frames, int channels)

@@ -286,17 +286,12 @@ public sealed partial class AudioMixer
                         elevation = float.RadiansToDegrees(MathF.Asin(Math.Clamp(Vector3.Dot(delta / distance, up), -1, 1)));
                 }
                 float gain = 1 - Math.Clamp((distance - voice.MinDistance) / (voice.MaxDistance - voice.MinDistance), 0, 1);
-                if (voice.OcclusionLayers != 0 && distance > 1e-4f && gain > 0)
+                if (voice.OcclusionLayers != 0 && distance > 1e-4f && gain > 0 &&
+                    voice.Node.Scene.Physics.RaycastAny(listener.Translation, delta, distance,
+                        voice.OcclusionLayers, false, ear?.Get<Collider>(), voice.Node.Get<Collider>()))
                 {
-                    var hits = voice.Node.Scene.Physics.RaycastAll(listener.Translation, delta, distance,
-                        voice.OcclusionLayers, false, ear?.Get<Collider>());
-                    foreach (var hit in hits)
-                    {
-                        if (hit.Collider.Node == voice.Node) continue;
-                        gain *= 0.28f;
-                        voice.Occluded = true;
-                        break;
-                    }
+                    gain *= 0.28f;
+                    voice.Occluded = true;
                 }
                 leftGain *= gain * MathF.Sqrt((1 - pan) / 2);
                 rightGain *= gain * MathF.Sqrt((1 + pan) / 2);

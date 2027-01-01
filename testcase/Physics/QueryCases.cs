@@ -25,6 +25,12 @@ internal static class QueryCases
         var physics = world.Physics;
         Check(physics.ActorCount == size);
         Vector3 origin = new(0, 0, 3), direction = -Vector3.UnitZ;
+        Check(physics.RaycastAny(origin, direction, 3 * size, ignore: items[0], ignoreAlso: items[1]));
+        Check(!physics.RaycastAny(origin, direction, 7, ignore: items[0], ignoreAlso: items[1]));
+        Check(physics.QueryBufferBytes == 0);
+        Reject<ArgumentOutOfRangeException>(() => physics.RaycastAny(origin, direction, float.PositiveInfinity));
+        Reject<ArgumentOutOfRangeException>(() => physics.RaycastAny(origin, default, 8));
+        Reject<ArgumentOutOfRangeException>(() => physics.RaycastAny(new(float.NaN, 0, 0), direction, 8));
         long before = GC.GetAllocatedBytesForCurrentThread();
         var one = physics.RaycastAll(origin, direction, 4);
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
@@ -67,15 +73,26 @@ internal static class QueryCases
             RaycastHit reference = all.IsEmpty ? default : all[0];
             bool found = physics.Raycast(origin, direction, distance, out var nearest, mask, triggers, ignored);
             Check(found == !all.IsEmpty && reference == nearest);
+            var other = items[rng.Next(8)];
+            bool any = all.Length > 1 || all.Length == 1 && reference.Collider != other;
+            Check(physics.RaycastAny(origin, direction * 7, distance, mask, triggers, ignored, other) == any);
             if (found) Check(all[0] == reference);
         }
 
+        Check(!physics.RaycastAny(origin, direction, 4, -1, false));
+        items[0].IsTrigger = false;
+        Check(physics.RaycastAny(origin, direction, 4, -1, false));
         items[0].Enabled = false;
+        Check(!physics.RaycastAny(origin, direction, 4));
+        Check(physics.RaycastAny(origin, direction, 7));
         Check(physics.Raycast(origin, direction, 10, out var hit) && hit.Collider == items[1]);
         world.Delete(items[1].Node);
         items[2].Node.Active = false;
         Check(physics.Raycast(origin, direction, 20, out hit) && hit.Collider == items[3]);
         Check(!physics.Raycast(origin, direction, 10, out _));
+        Check(!physics.RaycastAny(origin, direction, 10));
+        Check(!physics.RaycastAny(origin, direction, 16, -1, false, items[3]));
+        Check(physics.RaycastAny(origin, direction, 19, -1, false, items[3]));
         Check(!physics.Raycast(origin, direction, 15, out _, -1, false, items[3]));
         Check(!physics.Raycast(origin, direction, 300, out _, 0, false));
         Reject<ArgumentOutOfRangeException>(() => physics.Raycast(origin, direction, float.NaN, out _, 1, false));
@@ -84,5 +101,6 @@ internal static class QueryCases
         Check(physics.Raycast(origin, direction, 20, out hit) && hit.Collider == items[3]);
         engine.Dispose();
         Check(physics.QueryBufferBytes == 0 && !physics.Raycast(origin, direction, 20, out _));
+        Check(!physics.RaycastAny(origin, direction, 20));
     }
 }

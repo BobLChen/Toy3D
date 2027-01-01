@@ -346,6 +346,24 @@ API int pxRaycast(World* world, const PxVec3& origin, const PxVec3& direction, f
 
 namespace
 {
+    struct ExcludeActors final : PxQueryFilterCallback
+    {
+        uint32_t first, second;
+
+        ExcludeActors(uint32_t a, uint32_t b) : first(a), second(b) {}
+
+        PxQueryHitType::Enum preFilter(const PxFilterData&, const PxShape*, const PxRigidActor* actor, PxHitFlags&) override
+        {
+            const auto value = id(actor);
+            return value == first || value == second ? PxQueryHitType::eNONE : PxQueryHitType::eBLOCK;
+        }
+
+        PxQueryHitType::Enum postFilter(const PxFilterData&, const PxQueryHit&, const PxShape*, const PxRigidActor*) override
+        {
+            return PxQueryHitType::eBLOCK;
+        }
+    };
+
     template<typename T>
     struct Hits final : PxHitCallback<T>
     {
@@ -369,6 +387,20 @@ namespace
             return true;
         }
     };
+}
+
+// Actor IDs are nonzero. Leave mutable trigger and activation checks to the caller.
+API uint32_t pxRaycastAny(World* world, const PxVec3& origin, const PxVec3& direction, float distance,
+                         uint32_t mask, uint32_t first, uint32_t second) noexcept
+{
+    PxRaycastBuffer result;
+    ExcludeActors excluded(first, second);
+    PxQueryFilterData data(PxFilterData(mask, 0, 0, 0),
+        PxQueryFlag::eSTATIC | PxQueryFlag::eDYNAMIC | PxQueryFlag::eANY_HIT);
+    if (first || second) data.flags |= PxQueryFlag::ePREFILTER;
+    if (!world->scene->raycast(origin, direction, distance, result, PxHitFlag::eDEFAULT, data, &excluded) || !result.hasBlock)
+        return 0;
+    return id(result.block.actor);
 }
 
 // One shape per actor. Returns the hit count even when only the first capacity hits fit.

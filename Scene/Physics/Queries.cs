@@ -36,9 +36,46 @@ public sealed partial class PhysicsWorld
     private Hit[] _scratch = [];
     private RaycastHit[] _hits = [];
     private int _hitCount;
+    private bool _legacyRaycast;
 
     /// <summary>Payload bytes retained for native hits and borrowed managed results.</summary>
     public long QueryBufferBytes => _scratch.LongLength * Unsafe.SizeOf<Hit>() + _hits.LongLength * Unsafe.SizeOf<RaycastHit>();
+
+    private static Vector3 UnitRay(Vector3 origin, Vector3 direction, float distance)
+    {
+        if (!float.IsFinite(origin.LengthSquared())) throw new ArgumentOutOfRangeException(nameof(origin));
+        float length = direction.Length();
+        if (!float.IsFinite(length) || length < 1e-10f) throw new ArgumentOutOfRangeException(nameof(direction));
+        if (!float.IsFinite(distance) || distance <= 0) throw new ArgumentOutOfRangeException(nameof(distance));
+        return direction / length;
+    }
+
+    /// <summary>Test visibility while ignoring up to two colliders. Preserves borrowed multi-hit results.</summary>
+    public bool RaycastAny(Vector3 origin, Vector3 direction, float distance, int layerMask = -1,
+        bool triggers = true, Collider? ignore = null, Collider? ignoreAlso = null)
+    {
+        direction = UnitRay(origin, direction, distance);
+        if (_native == null || layerMask == 0) return false;
+        CheckThread();
+        if (!_legacyRaycast)
+        {
+            try
+            {
+                uint first = ignore != null && _actors.TryGetValue(ignore, out var a) ? a.Id : 0;
+                uint second = ignoreAlso != null && _actors.TryGetValue(ignoreAlso, out var b) ? b.Id : 0;
+                uint id = pxRaycastAny(_native, origin, direction, distance, layerMask, first, second);
+                if (id == 0) return false;
+                if (Resolve(id, triggers, ignore) is { } collider && collider != ignoreAlso) return true;
+            }
+            catch (EntryPointNotFoundException) { _legacyRaycast = true; }
+        }
+
+        // A rejected trigger or a recently removed actor may hide another hit.
+        // The native scratch array is separate from the borrowed, sorted result.
+        foreach (ref readonly var hit in Gather(null, origin, direction, distance, layerMask))
+            if (Resolve(hit.Id, triggers, ignore) is { } collider && collider != ignoreAlso) return true;
+        return false;
+    }
 
     /// <summary>Borrowed results, valid until the next multi-hit query on this scene. Sorted near to far.</summary>
     public ReadOnlySpan<RaycastHit> RaycastAll(Vector3 origin, Vector3 direction, float distance, int layerMask = -1,
