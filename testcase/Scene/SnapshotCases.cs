@@ -52,13 +52,15 @@ internal static class SnapshotCases
             Check(link.Connections == peers && clients.Select(c => c.Link.LocalSlot).Distinct().Count() == peers);
             for (int sample = 0; sample < 3; sample++)
             {
-                long elapsed = 0, allocated = 0, clientTime = 0;
+                long elapsed = 0, allocated = 0, clientTime = 0, clientBytes = 0;
                 long sent = link.Snapshots, encoded = link.EncodedSnapshots;
                 for (int tick = 0; tick < ticks; tick++)
                 {
+                    long clientBefore = GC.GetAllocatedBytesForCurrentThread();
                     long clientStart = Stopwatch.GetTimestamp();
                     foreach (var c in clients) c.Engine.Tick(Step);
                     clientTime += Stopwatch.GetTimestamp() - clientStart;
+                    clientBytes += GC.GetAllocatedBytesForCurrentThread() - clientBefore;
                     world.Nodes[^1].Transform.Position = new(tick, 2, 3);
                     long before = GC.GetAllocatedBytesForCurrentThread();
                     long start = Stopwatch.GetTimestamp();
@@ -70,9 +72,34 @@ internal static class SnapshotCases
                 encoded = link.EncodedSnapshots - encoded;
                 Console.WriteLine($"[Snapshots] {size} objects, {peers} clients, {encoded} encodes, {sent} sends in {ticks} server ticks, " +
                     $"{Stopwatch.GetElapsedTime(0, elapsed).TotalMilliseconds:F2} ms, {allocated} B, " +
-                    $"{Stopwatch.GetElapsedTime(0, clientTime).TotalMilliseconds:F2} ms across all clients");
+                    $"{Stopwatch.GetElapsedTime(0, clientTime).TotalMilliseconds:F2} ms across all clients, {clientBytes} B");
                 Check(encoded > 0 && encoded <= ticks / 3 && encoded < sent && sent <= peers * encoded);
             }
+
+            // A local edit must be corrected even with no new packet. On the following
+            // tick the replicated motor is at rest and must not retain the correction speed.
+            var clientWorld = clients[0].World;
+            var motor = clientWorld.Nodes[0].Get<CharacterMotor>()!;
+            var position = motor.Node.Transform.Position;
+            motor.Node.Transform.Position += Vector3.UnitY;
+            var smooth = clientWorld.Nodes[peers];
+            var target = smooth.Transform.Position;
+            var replica = smooth.Get<NetworkTransform>()!;
+            replica.SmoothingSeconds = 0.1f;
+            smooth.Transform.Position += 4 * Vector3.UnitX;
+            smooth.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 1);
+            smooth.Transform.Scale = new(2);
+            clients[0].Engine.Tick(Step);
+            Check(motor.Node.Transform.Position == position && Math.Abs(motor.Velocity.Y + 60) < 0.001f);
+            float remaining = MathF.Exp(-(float)Step / replica.SmoothingSeconds);
+            Check(Vector3.Distance(smooth.Transform.Position, target + remaining * 4 * Vector3.UnitX) < 1e-5f);
+            Check(smooth.Transform.Scale == Vector3.One &&
+                Math.Abs(smooth.Transform.Rotation.W - MathF.Cos(remaining * 0.5f)) < 1e-5f);
+            clients[0].Engine.Tick(Step);
+            Check(motor.Velocity == Vector3.Zero);
+            replica.SmoothingSeconds = 0;
+            clients[0].Engine.Tick(Step);
+            Check(smooth.Transform.Position == target && smooth.Transform.Rotation == Quaternion.Identity);
 
             for (int i = 0; i < size; i++)
             {
@@ -125,6 +152,27 @@ internal static class SnapshotCases
             }
             Check(paused.World.Nodes[^1].Transform.Position == marker.Position);
             Check(paused.Link.LastAcknowledged + 60 < clients[1].Link.LastAcknowledged);
+
+            // Drain pending traffic, then measure only client simulation between broadcasts.
+            // An unchanged non-identity rotation must not drift over thousands of local steps.
+            var viewer = clients[1];
+            foreach (var node in viewer.World.Nodes) node.Get<NetworkTransform>()!.SmoothingSeconds = 0.08f;
+            for (int tick = 0; tick < 128; tick++) viewer.Engine.Tick(Step);
+            var stationary = viewer.World.Nodes[peers + 1].Transform;
+            var rotation = stationary.Rotation;
+            long received = viewer.Link.Snapshots;
+            const int steps = 512;
+            for (int sample = 0; sample < 3; sample++)
+            {
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                long start = Stopwatch.GetTimestamp();
+                for (int tick = 0; tick < steps; tick++) viewer.Engine.Tick(Step);
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                double elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                Console.WriteLine($"[Between snapshots] {size} objects, {steps} client steps, {elapsed:F2} ms, {allocated} B");
+                Check(allocated == 0 && viewer.Link.Snapshots == received);
+                Check(Math.Abs(Quaternion.Dot(stationary.Rotation, rotation)) > 0.999999f);
+            }
         }
         finally
         {

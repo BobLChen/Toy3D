@@ -361,14 +361,34 @@ public sealed partial class Multiplayer : IDisposable
 
     private static void Smooth(NetworkTransform item, double seconds)
     {
-        float t = item.SmoothingSeconds <= 0 ? 1 : 1 - MathF.Exp(-(float)seconds / item.SmoothingSeconds);
-        var pose = item.Node.Transform.Local;
+        var node = item.Node;
+        var transform = node.Transform;
+        var pose = transform.Local;
         var next = item.Target;
-        var motor = item.Node.Get<CharacterMotor>();
-        var before = motor == null ? default : item.Node.World.Translation;
-        item.Node.Transform.Local = new(Vector3.Lerp(pose.Position, next.Position, t),
-            Quaternion.Slerp(pose.Rotation, next.Rotation, t), next.Scale);
-        if (motor != null) motor.Velocity = (item.Node.World.Translation - before) / (float)seconds;
+        var motor = node.Get<CharacterMotor>();
+        // Check the live pose, not just packet arrival. Local edits and unfinished
+        // smoothing must converge even on ticks between network updates.
+        if (pose.Position == next.Position && pose.Scale == next.Scale &&
+            (pose.Rotation == next.Rotation || pose.Rotation == -next.Rotation))
+        {
+            if (motor != null) motor.Velocity = Vector3.Zero;
+            return;
+        }
+        var before = motor == null ? default : node.World.Translation;
+        if (item.SmoothingSeconds <= 0)
+        {
+            // ReadTransform already checked and normalized the pose. Keep the nearest quaternion sign.
+            transform.Position = next.Position;
+            transform.Rotation = Quaternion.Dot(pose.Rotation, next.Rotation) < 0 ? -next.Rotation : next.Rotation;
+            transform.Scale = next.Scale;
+        }
+        else
+        {
+            float t = 1 - MathF.Exp(-(float)seconds / item.SmoothingSeconds);
+            transform.Local = new(Vector3.Lerp(pose.Position, next.Position, t),
+                Quaternion.Slerp(pose.Rotation, next.Rotation, t), next.Scale);
+        }
+        if (motor != null) motor.Velocity = (node.World.Translation - before) / (float)seconds;
     }
 
     private void WriteTransform(Span<byte> data, NetworkTransform item)
