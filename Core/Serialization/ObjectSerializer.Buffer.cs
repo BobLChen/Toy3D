@@ -6,7 +6,7 @@ public sealed partial class ObjectSerializer
 {
     // Keep the document segmented until a caller actually needs an owned byte array.
     // Each write has a private lease, including nested calls from property accessors.
-    private sealed class DocumentBuffer(int limit) : IBufferWriter<byte>, IDisposable
+    internal sealed class DocumentBuffer(int limit) : IBufferWriter<byte>, IDisposable
     {
         private readonly List<(byte[] Data, int Used)> _blocks = [];
         private int _length;
@@ -65,9 +65,9 @@ public sealed partial class ObjectSerializer
             return true;
         }
 
-        public void WriteTo(Stream output)
+        public void WriteTo(Action<ReadOnlySpan<byte>> append)
         {
-            foreach (var (data, used) in _blocks) output.Write(data, 0, used);
+            foreach (var (data, used) in _blocks) append(data.AsSpan(0, used));
         }
 
         public void Dispose()

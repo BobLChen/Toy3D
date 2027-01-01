@@ -579,6 +579,12 @@ public sealed partial class SceneWorld : IDisposable
         return Schema.Serializer.Serialize(_store, Streaming.TemporaryObjects(this), reusable);
     }
 
+    internal ObjectSerializer.DocumentBuffer CaptureSnapshot(int maxBytes)
+    {
+        Validate();
+        return Schema.Serializer.Capture(_store, Streaming.TemporaryObjects(this), maxBytes);
+    }
+
     internal bool ContentEquals(ReadOnlySpan<byte> expected)
     {
         Validate();

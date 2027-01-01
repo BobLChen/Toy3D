@@ -47,6 +47,19 @@ public sealed partial class ObjectSerializer
         return bytes.ToArray(reusable);
     }
 
+    // Transfer ownership of a complete, validated snapshot to a synchronous or background writer.
+    internal DocumentBuffer Capture(ObjectStore store, IReadOnlySet<EngineObject>? omit, int maxBytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
+        var bytes = new DocumentBuffer(Math.Min(maxBytes, _maxBytes));
+        try
+        {
+            Write(bytes, store, omit);
+            return bytes;
+        }
+        catch { bytes.Dispose(); throw; }
+    }
+
     /// <summary>Validate and compare the complete serialized graph without allocating a second snapshot.</summary>
     public bool ContentEquals(ObjectStore store, ReadOnlySpan<byte> expected, IReadOnlySet<EngineObject>? omit = null)
     {
@@ -197,15 +210,14 @@ public sealed partial class ObjectSerializer
     public void Save(string path, ObjectStore store, IReadOnlySet<EngineObject>? omit = null)
     {
         var destination = Path.GetFullPath(path);
-        using var bytes = new DocumentBuffer(_maxBytes);
-        Write(bytes, store, omit);
+        using var bytes = Capture(store, omit, _maxBytes);
         var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
         var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         try
         {
             using (output)
             {
-                bytes.WriteTo(output);
+                bytes.WriteTo(output.Write);
                 output.Flush(flushToDisk: true);
             }
             File.Move(temporary, destination, overwrite: true);

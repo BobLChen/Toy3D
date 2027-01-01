@@ -17,6 +17,8 @@ internal sealed partial class GameMenu : IDisposable
     private float _scale;
     private int _slot = 1;
     private bool _confirm;
+    private Task? _save;
+    private int _saveSlot;
     public UiCanvas Canvas { get; } = new();
     public bool Visible { get; private set; }
     private static readonly (int W, int H)[] Sizes = [(1280, 720), (1600, 900), (1920, 1080), (2560, 1440), (3840, 2160)];
@@ -86,8 +88,25 @@ internal sealed partial class GameMenu : IDisposable
 
     public Vector2 Local(Vector2 pixel) => pixel / Math.Max(0.001f, _scale);
 
+    private void FinishSave(Task save)
+    {
+        _save = null;
+        try
+        {
+            save.GetAwaiter().GetResult();
+            _status = Text($"Slot {_saveSlot:00} saved", $"进度已保存至 {_saveSlot:00}");
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine($"[Game] Save slot {_saveSlot:00} failed. {error.Message}");
+            _status = Text($"Slot {_saveSlot:00} not saved. Try again.", $"存档 {_saveSlot:00} 写入失败，请重试。");
+        }
+        Canvas.Invalidate();
+    }
+
     public void AddTo(SceneFrame frame, int width, int height)
     {
+        if (_save is { IsCompleted: true } completed) FinishSave(completed);
         if (!Visible) return;
         _scale = Math.Min(2, Math.Min(width / 620f, height / 640f));
         var size = new Vector2(width / _scale, height / _scale);
@@ -115,18 +134,20 @@ internal sealed partial class GameMenu : IDisposable
         {
             _slot = i + 1; _confirm = false; _status = "";
         });
-        bool exists = _game.HasSave(_slot);
-        c.Button("save", Row(124).Left(120), _confirm ? Text("Overwrite?", "确认覆盖？") : Text("Save", "保存"), () =>
+        bool saving = _save != null;
+        string saveText = saving ? Text("Saving…", "保存中…") :
+            _confirm ? Text("Overwrite?", "确认覆盖？") : Text("Save", "保存");
+        c.Button("save", Row(124).Left(120), saveText, () => Attempt(() =>
         {
-            if (!_confirm && _game.HasSave(_slot)) { _confirm = true; return; }
-            Attempt(() =>
-            {
-                _game.Save(_slot);
-                _confirm = false;
-                _status = Text("Game saved", "进度已保存");
-            });
-        }, _confirm);
-        c.Button("load", new(x + 132, y + 124, 120, 32), Text("Load", "读取"), () => Attempt(() => _game.Load(_slot)), enabled: exists);
+            if (_save != null) return;
+            if (!_confirm && _game.HasSave(_slot)) { _confirm = true; _status = ""; return; }
+            _saveSlot = _slot;
+            _save = _game.SaveAsync(_slot, overwrite: _confirm);
+            _confirm = false;
+            _status = "";
+        }), _confirm, enabled: !saving);
+        c.Button("load", new(x + 132, y + 124, 120, 32), Text("Load", "读取"), () => Attempt(() => _game.Load(_slot)),
+            enabled: !saving && _game.HasSave(_slot));
         c.Button("restart", Row(124).End(126), Text("Restart", "重新开始"), () => Attempt(_game.Restart));
         c.Line(x, y + 174, x + 390, y + 174, t.Edge);
         c.Label(Row(191), Text("Window size", "窗口尺寸"), 13, t.Muted);
@@ -169,6 +190,7 @@ internal sealed partial class GameMenu : IDisposable
 
     public void Dispose()
     {
+        if (_save != null) FinishSave(_save);
         _game.Changed -= Resume;
         _game.LoadFailed -= Error;
         Canvas.Dispose();

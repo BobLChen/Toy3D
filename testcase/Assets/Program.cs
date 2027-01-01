@@ -663,6 +663,7 @@ static void Saves()
     Check(game.World.Settings.Name == "Second" && game.World.Session == game && game.World.Input == initial.Input);
     Check(game.World.Audio.PreferredOutput == "Preferred endpoint" && game.World.Audio.PreferredLayout == SpeakerLayout.Surround71);
     game.World.Nodes[0].Active = false;
+    SaveCases.Packet(game, assets.Catalog[game.ScenePath], temp.Root);
     game.Save(1);
     game.Restart();
     engine.Tick(0);

@@ -268,7 +268,31 @@ internal static class SceneRenderingCases
         Click("back");
         Check(world.Input.KeyName("Jump") == "R Ctrl");
         Click("save");
+        Check(SpinWait.SpinUntil(() => !gameSession.Saving, TimeSpan.FromSeconds(10)));
+        Draw("saved");
         Check(gameSession.HasSave(1));
+        if (OperatingSystem.IsWindows())
+        {
+            // Hold the previous slot open without delete sharing to make replacement fail.
+            var path = Directory.EnumerateFiles(temp.Root, "Slot-1.save", SearchOption.AllDirectories).Single();
+            var previous = File.ReadAllBytes(path);
+            using var locked = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            string oldName = world.Settings.Name;
+            world.Settings.Name = "Unsaved changes";
+            Click("save");
+            Click("save");
+            Check(SpinWait.SpinUntil(() => !gameSession.Saving, TimeSpan.FromSeconds(10)));
+            Draw("save-failed");
+            world.Settings.Name = oldName;
+            Check(menu.Visible && engine.Paused && File.ReadAllBytes(path).AsSpan().SequenceEqual(previous));
+            Check(!Directory.EnumerateFiles(Path.GetDirectoryName(path)!, "*.tmp").Any());
+        }
+        Click("save");
+        Check(!gameSession.Saving);
+        Draw("overwrite");
+        Click("save");
+        Check(SpinWait.SpinUntil(() => !gameSession.Saving, TimeSpan.FromSeconds(10)));
+        Draw("replaced");
         Click("language/1");
         Click("controls");
         Draw("controls-zh");

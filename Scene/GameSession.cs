@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Security.Cryptography;
 using Toy3D.Assets;
 using Toy3D.Core;
+using Toy3D.Core.Serialization;
 
 namespace Toy3D.Scenes;
 
@@ -31,6 +32,9 @@ public sealed class GameSession : IEngineModule, IEngineAccess
     private SceneSimulation _simulation;
     private EngineHost? _engine;
     private AssetRecord _scene;
+    private Task? _write;
+    private bool _capturing;
+    private int _writingSlot;
     private (SceneWorld World, AssetRecord Record)? _pending;
     private const int Header = 8 + 4 + 16 + 32, MaxState = 16 * 1024 * 1024;
     private static ReadOnlySpan<byte> Magic => "T3DSAVE\0"u8;
@@ -39,6 +43,7 @@ public sealed class GameSession : IEngineModule, IEngineAccess
     public DesktopSettings Settings { get; private set; }
     public string ScenePath => _scene.Path;
     public bool Switching => _pending != null;
+    public bool Saving => _capturing || _write is { IsCompleted: false };
     public event Action? Changed;
     public event Action<Exception>? LoadFailed;
 
@@ -106,6 +111,8 @@ public sealed class GameSession : IEngineModule, IEngineAccess
         var pending = _pending;
         _pending = null;
         List<Exception> failures = [];
+        if (_write is { IsCompleted: false } pendingWrite) CleanUp(pendingWrite.GetAwaiter().GetResult, failures);
+        _write = null;
         if (pending is { } queued) CleanUp(queued.World.Dispose, failures);
         CleanUp(_simulation.Stop, failures);
         World.Session = null;
@@ -127,25 +134,69 @@ public sealed class GameSession : IEngineModule, IEngineAccess
 
     public bool HasSave(int slot) => File.Exists(SavePath(slot));
 
-    public void Save(int slot)
+    public void Save(int slot) => CaptureSave(slot, true).Publish();
+
+    /// <summary>Capture on the engine thread. The returned task completes after atomic publication on disk.</summary>
+    public Task SaveAsync(int slot, bool overwrite = true)
     {
-        if (_engine == null || Switching) throw new InvalidOperationException("Wait for the scene to start.");
+        var packet = CaptureSave(slot, overwrite);
+        try { return _write = Task.Run(packet.Publish); }
+        catch { packet.Dispose(); throw; }
+    }
+
+    private SavePacket CaptureSave(int slot, bool overwrite)
+    {
+        if (_engine == null || Switching || Saving) throw new InvalidOperationException("A save cannot start now.");
         string path = SavePath(slot);
-        var state = World.Serialize();
-        if (state.Length > MaxState) throw new InvalidDataException("Save state exceeds 16 MB.");
-        byte[] packet = new byte[Header + state.Length + SHA256.HashSizeInBytes];
-        Magic.CopyTo(packet);
-        BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(8), 2);
-        _scene.Id.TryWriteBytes(packet.AsSpan(12));
-        Convert.FromHexString(_scene.Revision).CopyTo(packet, 28);
-        state.CopyTo(packet, Header);
-        SHA256.HashData(packet.AsSpan(0, Header + state.Length), packet.AsSpan(Header + state.Length));
-        Directory.CreateDirectory(_folder);
-        ProjectPaths.WriteAtomic(path, packet);
+        _writingSlot = slot;
+        _capturing = true;
+        try { return new(path, _scene, World.CaptureSnapshot(MaxState), overwrite); }
+        finally { _capturing = false; }
+    }
+
+    // No live engine or scene references may be read on the file worker.
+    private sealed class SavePacket(string path, AssetRecord scene, ObjectSerializer.DocumentBuffer content, bool overwrite) : IDisposable
+    {
+        public void Publish()
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                ProjectPaths.WriteAtomic(path, Write, overwrite);
+            }
+            finally { Dispose(); }
+        }
+
+        public void Dispose() => content.Dispose();
+
+        private void Write(Stream stream)
+        {
+            Span<byte> header = stackalloc byte[Header];
+            Magic.CopyTo(header);
+            BinaryPrimitives.WriteInt32LittleEndian(header[8..], 2);
+            scene.Id.TryWriteBytes(header[12..]);
+            if (Convert.FromHexString(scene.Revision, header[28..], out _, out int written) != System.Buffers.OperationStatus.Done ||
+                written != Header - 28) throw new InvalidDataException("Invalid scene revision.");
+
+            using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            Append(header);
+            content.WriteTo(Append);
+            Span<byte> checksum = stackalloc byte[SHA256.HashSizeInBytes];
+            digest.GetHashAndReset(checksum);
+            stream.Write(checksum);
+            if (stream is FileStream file) file.Flush(flushToDisk: true);
+
+            void Append(ReadOnlySpan<byte> block)
+            {
+                digest.AppendData(block);
+                stream.Write(block);
+            }
+        }
     }
 
     public void Load(int slot)
     {
+        if (slot == _writingSlot && Saving) throw new InvalidOperationException("This save is being written.");
         var bytes = ProjectPaths.ReadBytes(SavePath(slot), Header + MaxState + SHA256.HashSizeInBytes);
         if (bytes.Length <= Header || !bytes.AsSpan(0, 8).SequenceEqual(Magic))
             throw new InvalidDataException("Invalid save header.");

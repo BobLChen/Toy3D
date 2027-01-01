@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Numerics;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Toy3D.Assets;
@@ -46,6 +48,70 @@ internal static class SaveCases
             Destroying?.Invoke();
             if (RejectDisposal) throw new InvalidOperationException("Failed disposal");
         }
+    }
+
+    internal static void Packet(GameSession game, AssetRecord scene, string root)
+    {
+        const int slot = 8, header = 60;
+        var world = game.World;
+        var group = world.Create("存档");
+        for (int i = 0; i < 2048; ++i) world.Create($"Item {i}", group);
+        var expected = world.Serialize();
+        Check(expected.Length > 1024 * 1024);
+        for (int i = 0; i < 3; ++i) game.Save(slot);
+        const int count = 5;
+        Span<double> times = stackalloc double[count];
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < count; ++i)
+        {
+            long start = Stopwatch.GetTimestamp();
+            game.Save(slot);
+            times[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+        long bytes = (GC.GetAllocatedBytesForCurrentThread() - before) / count;
+        times.Sort();
+        Console.WriteLine($"[Save] {expected.Length} B payload, {bytes} B allocated per save, median {times[count / 2]:F2} ms");
+
+        Check(bytes < expected.Length / 8);
+        var path = Directory.EnumerateFiles(root, "Slot-8.save", SearchOption.AllDirectories).Single();
+        var packet = File.ReadAllBytes(path);
+        Check(packet.Length == header + expected.Length + SHA256.HashSizeInBytes);
+        Check(packet.AsSpan(0, 8).SequenceEqual("T3DSAVE\0"u8) && BinaryPrimitives.ReadInt32LittleEndian(packet.AsSpan(8)) == 2);
+        Check(new Guid(packet.AsSpan(12, 16)) == scene.Id);
+        Check(packet.AsSpan(28, 32).SequenceEqual(Convert.FromHexString(scene.Revision)));
+        Check(packet.AsSpan(header, expected.Length).SequenceEqual(expected));
+        Check(packet.AsSpan(header + expected.Length).SequenceEqual(SHA256.HashData(packet.AsSpan(0, header + expected.Length))));
+
+        // Workers own the clicked revision even if the next frame changes the scene.
+        var save = game.SaveAsync(7, overwrite: false);
+        group.Name = "New revision";
+        save.GetAwaiter().GetResult();
+        Check(!game.Saving && game.HasSave(7));
+        Check(File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(path)!, "Slot-7.save")).AsSpan().SequenceEqual(packet));
+        Span<double> complete = stackalloc double[count];
+        for (int i = 0; i < count; ++i)
+        {
+            long start = Stopwatch.GetTimestamp();
+            var writing = game.SaveAsync(7);
+            times[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            writing.GetAwaiter().GetResult();
+            complete[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+        times.Sort();
+        complete.Sort();
+        Console.WriteLine($"[Save async] median capture {times[count / 2]:F2} ms, total {complete[count / 2]:F2} ms");
+        Reject<IOException>(() => game.SaveAsync(slot, overwrite: false).GetAwaiter().GetResult());
+        Check(!game.Saving && File.ReadAllBytes(path).AsSpan().SequenceEqual(packet));
+
+        // A late serialization failure must leave the last good slot and no temporary file.
+        var last = world.Nodes[^1];
+        last.Name = null!;
+        Reject<InvalidDataException>(() => game.Save(slot));
+        Reject<InvalidDataException>(() => game.SaveAsync(slot));
+        Check(!game.Saving);
+        Check(File.ReadAllBytes(path).AsSpan().SequenceEqual(packet));
+        Check(!Directory.EnumerateFiles(Path.GetDirectoryName(path)!, "Slot-8.save.*.tmp").Any());
+        world.Delete(group);
     }
 
     internal static void FailedSwitch(GameSession game, EngineHost host)
@@ -114,6 +180,7 @@ internal static class SaveCases
         probe.RejectDisposal = true;
         game.Save(3);
         probe.RejectDisposal = false;
+        var pendingWrite = game.SaveAsync(9);
         game.Load(3);
         Check(game.Switching && game.World == live);
         try { host.Dispose(); throw new Exception("Missing queued disposal failure."); }
@@ -122,6 +189,7 @@ internal static class SaveCases
             Check(errors.Flatten().InnerExceptions.Single().Message == "Failed disposal");
         }
         Check(!game.Switching && host.State == EngineState.Stopped);
+        Check(pendingWrite.IsCompletedSuccessfully && game.HasSave(9));
         Check(!probe.IsAlive && live.Session == null && live.Assets == null);
     }
 
