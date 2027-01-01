@@ -16,10 +16,11 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
     private readonly NavigationCrowd _crowd = new();
     private bool _startedPhysics;
 
-    void IEngineModule.ValidateStart(EngineHost engine) => world.Physics.RequireIdle();
+    void IEngineModule.ValidateStart(EngineHost engine) => world.RequireIdle();
 
     public void Start(EngineHost engine)
     {
+        world.ThrowIfDisposed();
         world.Physics.Start(engine, world.Settings.Gravity, assets);
         _startedPhysics = true;
         world.SimulationTime = 0;

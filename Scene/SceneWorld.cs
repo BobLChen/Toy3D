@@ -84,6 +84,7 @@ public sealed partial class SceneWorld : IDisposable
     private readonly Dictionary<Type, EnginePropertyInfo[]> _nodeReferences = [];
     private readonly List<GameObject> _nodes = [];
     private long _nextOrder;
+    private bool _disposed;
     public SceneSchema Schema { get; }
     public SceneSettings Settings { get; }
     public double SimulationTime { get; internal set; }
@@ -97,7 +98,14 @@ public sealed partial class SceneWorld : IDisposable
     public SceneStreaming Streaming { get; } = new();
     public PhysicsWorld Physics { get; } = new();
     private EntityStore? _entities;
-    public EntityStore Entities => _entities ??= new();
+    public EntityStore Entities
+    {
+        get
+        {
+            ThrowIfDisposed();
+            return _entities ??= new();
+        }
+    }
     public int EntityCount => _entities?.Count ?? 0;
     internal void ClearEntities()
     {
@@ -464,6 +472,7 @@ public sealed partial class SceneWorld : IDisposable
 
     private void Require(EngineObject value)
     {
+        ThrowIfDisposed();
         if (Find<EngineObject>(value.Id) != value) throw new ArgumentException("Object is outside this scene.");
     }
 
@@ -493,6 +502,7 @@ public sealed partial class SceneWorld : IDisposable
 
     public void Validate()
     {
+        ThrowIfDisposed();
         var revisions = Settings.CompatibleSaves;
         if (revisions.Length > 64 || revisions.Any(r => r.Length != 64 || !r.All(char.IsAsciiHexDigit)) ||
             revisions.Distinct(StringComparer.OrdinalIgnoreCase).Count() != revisions.Length)
@@ -579,13 +589,36 @@ public sealed partial class SceneWorld : IDisposable
         return scene;
     }
 
+    internal void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);
+
+    internal void RequireIdle()
+    {
+        ThrowIfDisposed();
+        Physics.RequireIdle();
+    }
+
+    /// <summary>Stop the owning engine first. A stopped scene can be played again until disposed.</summary>
     public void Dispose()
     {
-        Audio.Stop();
-        Physics.Stop();
+        if (_disposed) return;
+        // Reject an active host, lifecycle callback or ECS job before invalidating any handles.
+        Physics.RequireIdle();
+        _store.CheckWritable();
         ClearEntities();
-        _indices.Clear();
-        _nodeReferences.Clear();
-        _store.Dispose();
+        _disposed = true;
+        try { _store.Dispose(); }
+        finally
+        {
+            Settings.MainCamera = null;
+            CameraDirector = null;
+            _indices.Clear();
+            _nodeReferences.Clear();
+            _prefabMaterials.Clear();
+            _prefabMaterials.TrimExcess();
+            _nodes.Clear();
+            _nodes.TrimExcess();
+            Physics.Release();
+            Audio.Stop();
+        }
     }
 }

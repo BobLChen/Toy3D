@@ -83,7 +83,7 @@ public sealed class GameSession : IEngineModule
     private void RequireIdle()
     {
         if (_engine != null || World.Session != null) throw new InvalidOperationException("This session is already playing.");
-        World.Physics.RequireIdle();
+        World.RequireIdle();
     }
 
     public void Start(EngineHost engine)

@@ -71,7 +71,8 @@ public sealed class ObjectStore : IDisposable
         node.Value.Detach();
     }
 
-    internal void CheckWritable()
+    /// <summary>Check before a compound edit that also changes state outside this store.</summary>
+    public void CheckWritable()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_busy) throw new InvalidOperationException("Cannot modify a store during lifecycle callbacks.");
@@ -88,6 +89,7 @@ public sealed class ObjectStore : IDisposable
             try { Remove(node); }
             catch (Exception error) { (errors ??= []).Add(error); }
         }
+        if (_byId.Capacity > 256) _byId.TrimExcess();
         if (errors != null) throw new AggregateException("Object cleanup failed.", errors);
     }
 }

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Toy3D.Core;
 using Toy3D.Core.Reflection;
 using Toy3D.Scenes;
@@ -9,6 +10,7 @@ internal static class ScriptCases
     internal static void Run()
     {
         HostOwnership();
+        Disposal();
         Mutations();
         StopFailure();
         InstanceIdentity();
@@ -70,6 +72,8 @@ internal static class ScriptCases
         engine.Start();
         var store = world.Entities;
         var id = store.Create();
+        Reject<InvalidOperationException>(world.Dispose);
+        Check(counter.IsAlive && world.Physics.Loaded && store.Alive(id));
         foreach (var duplicate in new[] { new SceneSimulation(world), simulation })
         {
             using var second = new EngineHost();
@@ -87,6 +91,56 @@ internal static class ScriptCases
         restart.Start();
         restart.Tick(0);
         Check(counter.Starts == 2 && counter.Updates == 3);
+    }
+
+    private static void Disposal()
+    {
+        var schema = new SceneSchema();
+        schema.Types.Register<ScriptProbe>();
+        using var world = new SceneWorld(schema);
+        var retained = Populate(world);
+        world.Dispose();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Console.WriteLine($"[World disposal] {world.Nodes.Count} nodes, camera alive {retained.Camera.IsAlive}, collider alive {retained.Collider.IsAlive}");
+        Check(!retained.Camera.IsAlive && !retained.Collider.IsAlive);
+        Check(world.Nodes.Count == 0 && world.ActiveCamera == null && world.EntityCount == 0);
+        Reject<ObjectDisposedException>(() => _ = world.Entities);
+        Reject<ObjectDisposedException>(() => world.Create("Too late"));
+        Reject<ObjectDisposedException>(world.Validate);
+        using var host = new EngineHost();
+        host.Add(new SceneSimulation(world));
+        Reject<ObjectDisposedException>(host.Start);
+        Check(host.State == EngineState.Stopped && !world.Physics.Loaded);
+        GC.KeepAlive(world);
+
+        using var failing = new SceneWorld(schema);
+        var probe = failing.Add<ScriptProbe>(failing.Create("During removal"));
+        var handle = failing.Entities.Create();
+        probe.Destroying = () => Reject<InvalidOperationException>(failing.Dispose);
+        failing.Remove(probe);
+        Check(failing.Entities.Alive(handle));
+        probe = failing.Add<ScriptProbe>(failing.Create("During disposal"));
+        probe.Destroying = () =>
+        {
+            failing.Dispose();
+            Reject<ObjectDisposedException>(() => _ = failing.Entities);
+            throw new IOException("Destroy failed");
+        };
+        failing.Settings.MainCamera = failing.Add<Camera>(probe.Node);
+        Reject<AggregateException>(failing.Dispose);
+        Check(!probe.IsAlive && failing.EntityCount == 0 && failing.Nodes.Count == 0 && failing.ActiveCamera == null);
+        failing.Dispose();
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static (WeakReference Camera, WeakReference Collider) Populate(SceneWorld world)
+        {
+            world.Settings.MainCamera = world.Add<Camera>(world.Create("Camera"));
+            var body = world.Add<Collider>(world.Create("Body"));
+            world.Entities.Create();
+            return (new(world.Settings.MainCamera), new(body));
+        }
     }
 
     private static void Dispatch()
@@ -395,7 +449,8 @@ public sealed class EqualScript : ScriptComponent
 [EngineType("ScriptProbe")]
 public sealed class ScriptProbe : ScriptComponent
 {
-    internal Action? Starting, Stopping, Updating;
+    internal Action? Starting, Stopping, Updating, Destroying;
+    protected override void OnDestroyed() => Destroying?.Invoke();
     public override void Start() => Starting?.Invoke();
     public override void Stop() => Stopping?.Invoke();
     public override void Update(in FrameTime time) => Updating?.Invoke();

@@ -10,6 +10,7 @@ public sealed partial class SceneWorld
     // As with Children, consume the span before the next structural edit.
     internal ReadOnlySpan<T> Components<T>() where T : Component
     {
+        ThrowIfDisposed();
         // Concurrent readers may request the same cold index from different views.
         lock (_indices)
         {

@@ -75,6 +75,23 @@ public sealed partial class PhysicsWorld
         _holes = 0;
     }
 
+    // Stop preserves registrations for the next play session. Final world disposal
+    // also drops the registration list and the high-water capacities of the step buffers.
+    internal void Release()
+    {
+        RequireIdle();
+        foreach (var source in _sources)
+            if (source != null) source.SourceIndex = -1;
+        _sources.Clear();
+        _sources.TrimExcess();
+        _holes = 0;
+        _actors.TrimExcess();
+        _byId.TrimExcess();
+        _dynamic.TrimExcess();
+        _touching.TrimExcess();
+        _notices.TrimExcess();
+    }
+
     internal void RequireIdle()
     {
         if (_engine != null) throw new InvalidOperationException("This scene is already playing.");
