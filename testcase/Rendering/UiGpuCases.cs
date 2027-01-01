@@ -121,7 +121,7 @@ internal static class UiGpuCases
         using var frame = new SceneFrame(assets);
         using var gpu = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
         using var target = new FloatRenderTarget(gpu, w, h);
-        var font = new FontAtlas();
+        var font = new FontAtlas(pageLimit: 1);
         using var ui = new UiCanvas(fonts: font);
         var a = new CanvasTexture(1, 1, [255, 0, 0, 255]);
         var b = new CanvasTexture(1, 1, [0, 255, 0, 128]);
@@ -220,6 +220,40 @@ internal static class UiGpuCases
             Submit();
             Check(target.DrawScene(frame).SequenceEqual(reference));
         }
+
+        // A cached mesh may outlive atlas eviction and its frame slot's texture.
+        var retained = target.DrawScene(frame).ToArray();
+        var oldPage = Submit().Batches[^1].Texture;
+        FontCacheCases.Overflow(font);
+        Check(font.EvictedPages == 1 && Submit().Batches[^1].Texture == oldPage);
+        Check(target.DrawScene(frame).SequenceEqual(retained));
+        frame.Build(scene, (float)w / h);
+        target.RenderScene(frame);
+        Check(gpu.LastCanvas.Textures == 0);
+        Submit();
+        Check(target.DrawScene(frame).SequenceEqual(retained) && gpu.LastCanvas.TextureUploadBytes > 0);
+        font.Clear();
+        ui.Invalidate();
+        Check(Submit().Batches[^1].Texture != oldPage);
+        // The shorter title changes glyph packing and thus normalized UVs. Allow
+        // sub-texel interpolation differences only inside the three text rows.
+        var repacked = target.DrawScene(frame);
+        int changedPixels = 0;
+        float maxDifference = 0;
+        for (int i = 0; i < retained.Length; i++)
+        {
+            if (repacked[i] == retained[i]) continue;
+            Check(i / w >= 210);
+            changedPixels++;
+            maxDifference = Math.Max(maxDifference, Vector4.Distance(repacked[i], retained[i]));
+        }
+        Console.WriteLine($"[UI repack] {changedPixels} changed pixels, max delta {maxDifference}, {gpu.LastCanvas.Textures} textures");
+        Check(maxDifference <= 0.02f && gpu.LastCanvas.Textures == 4);
+        font.Clear();
+        text = "MW 42";
+        ui.Invalidate();
+        Submit();
+        Check(target.DrawScene(frame).SequenceEqual(pixels), "Identical packing must be bit-exact");
 
         // Larger streams bypass the comparison cache. A shorter prefix can
         // still draw correctly, including after an intervening empty layer.

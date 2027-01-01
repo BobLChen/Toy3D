@@ -62,7 +62,9 @@ frame.Overlays.Add(place.Layer(canvas.Render(size, 1, Draw)));
 
 [TrueType 解析器](TrueType.cs) 读取 `.ttf` 文件或 `.ttc` 集合中的第一套字体，支持简单和复合轮廓，跳过字体提示指令。默认从系统读取字体。Windows 优先使用 Segoe UI、Segoe UI Semibold 和 Consolas，中文优先回退到微软雅黑。Linux 可使用 DejaVu 和 Droid Sans Fallback。程序不附带系统字体。可将有授权的字体文件字节传给 `new FontAtlas(regular, strong, mono, fallback)`，同一 UI 线程上的多个画布可以通过 `new UiCanvas(fonts: atlas)` 共享缓存。当前支持 TrueType 的 `glyf` 轮廓，尚未实现 CFF、复杂文字塑形和双向排版。
 
-测量文字只读取字形度量。首次绘制字形时，CPU 根据轮廓生成[距离场](GlyphField.cs)，写入 [640×640 图集页](FontAtlas.cs)。RGB 保存多通道距离场（MSDF），Alpha 保存单通道距离场（SDF）。着色器按屏幕像素覆盖范围混合两种结果。不同字号共用字形，每个帧槽只上传新增的矩形区域。单个图集最多 32 页，释放所有持有者后可回收。
+测量文字只读取字形度量。首次绘制字形时，CPU 根据轮廓生成[距离场](GlyphField.cs)，写入 [640×640 图集页](FontAtlas.cs)。RGB 保存多通道距离场（MSDF），Alpha 保存单通道距离场（SDF）。着色器按屏幕像素覆盖范围混合两种结果。不同字号共用字形，每个帧槽只上传新增的矩形区域。单个图集默认缓存 32 页，使用 `new FontAtlas(pageLimit: 4)` 可将上限设为 1 至 32。缓存满后按最近绘制顺序淘汰最久未使用的页。字符映射表按需分配，最多保留 8,192 个映射。
+
+`PageCount`、`GlyphCount` 和 `TexelBytes` 只统计缓存内的页、字形和像素数据，`EvictedPages` 累计记录因容量淘汰的页数。`Clear()` 释放缓存对字形、图集页和映射的引用，保留已加载的字体。仍在显示的画布和渲染帧槽会继续持有旧页，直到画布重绘或销毁、帧槽不再使用这些页。换页不改写旧纹理。用 `dotnet run --project testcase/Rendering -c Release -- --ui-atlas` 检查连续输入、跨画布复用和换页。
 
 同一个图集会复用轮廓点和边线数组，超过 512 个点或 1,024 条边的临时容量在字形生成后释放。硬件支持时按行对相邻像素执行 SIMD 计算。用 `dotnet run --project testcase/Rendering -c Release -- --ui-fonts` 测量首次生成开销。可在相同系统字体下对比默认和 `DOTNET_EnableHWIntrinsic=0` 两次运行的 `Font texels` 校验值。
 

@@ -90,6 +90,13 @@ if (args is ["--physics"] or ["--physics", _])
     return;
 }
 
+if (args is ["--ui-atlas"])
+{
+    Measure("Long-lived font atlas", FontCacheCases.Stream);
+    Measure("Shared glyph page eviction", FontCacheCases.Reuse);
+    return;
+}
+
 if (args is ["--ui-fonts"])
 {
     Measure("Glyph coverage, atlas pages and reuse", UiGpuCases.Glyphs);
