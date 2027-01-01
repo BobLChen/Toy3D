@@ -181,6 +181,25 @@ internal static class StreamingCases
         try
         {
             Check(gate.Entered.Wait(3000));
+            // The worker remains blocked while the observer crosses the
+            // boundary. A returning observer must reuse that exact read.
+            var moving = transient.Settings.MainCamera.Node;
+            var pending = transient.Find<StreamingCell>(authored.Id)!;
+            for (int i = 0; i < 32; i++)
+            {
+                moving.Transform.Position = Vector3.Zero;
+                engine.Tick(1.0 / 60);
+                Check(pending.State == CellState.Unloaded && transient.Streaming.Pending == 1);
+                moving.Transform.Position = marker.Transform.Position;
+                engine.Tick(1.0 / 60);
+                Check(pending.State == CellState.Loading && transient.Streaming.Pending == 1);
+            }
+            pending.Prefab = assets.Catalog["Actor.prefab"].Id;
+            engine.Tick(1.0 / 60);
+            Check(transient.Streaming.Pending == 2);
+            pending.Prefab = id;
+            engine.Tick(1.0 / 60);
+            Check(transient.Streaming.Pending == 2);
             engine.Dispose();
             Check(transient.Streaming.Pending == 0 && transient.Nodes.Count == 2);
         }

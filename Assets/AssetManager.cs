@@ -91,9 +91,20 @@ public sealed partial class AssetManager : IDisposable
         if (_paths == null) throw new InvalidOperationException("No project loaded.");
         var next = AssetCatalog.Open(_paths);
         var old = Interlocked.Exchange(ref _catalog, next);
-        var versions = next.Entries.ToDictionary(a => a.Id, a => a.Revision);
+        HashSet<string>? changed = null;
+        int length = 0;
         foreach (var record in old.Entries)
-            if (versions.GetValueOrDefault(record.Id) != record.Revision) _cache.Invalidate(Prefix(record));
+        {
+            if (next.TryGet(record.Id, out var current) && current.Revision == record.Revision) continue;
+            // The GUID and revision digest have fixed lengths. Invalidate
+            // all decoded types, mip ranges and shader variants in one pass.
+            string prefix = Prefix(record);
+            length = prefix.Length;
+            (changed ??= new(StringComparer.Ordinal)).Add(prefix);
+        }
+        if (changed == null) return;
+        var prefixes = changed.GetAlternateLookup<ReadOnlySpan<char>>();
+        _cache.InvalidateWhere(key => key.Length >= length && prefixes.Contains(key.AsSpan(0, length)));
     }
 
     public AssetLease<byte[]> Acquire(Guid id) => Acquire(id, static bytes => (bytes, bytes.Length));

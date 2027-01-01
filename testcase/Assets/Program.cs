@@ -11,6 +11,12 @@ if (args is ["--merge-project", var mergeDirectory])
     MergeCases.Create(mergeDirectory);
     return;
 }
+if (args is ["--cache"])
+{
+    Measure("cache", Cache);
+    CacheCases.Run();
+    return;
+}
 if (args is ["--live"])
 {
     Measure("Concurrent live scene and prefab exchange", LiveCases.Run);
@@ -143,6 +149,7 @@ Measure("Tagged assets and legacy readers", ArchiveCases.Format);
 Measure("Block compression and channel mapping", ArchiveCases.Textures);
 Measure("VFS range reads and lease budget", ArchiveCases.Vfs);
 Measure("cache", Cache);
+CacheCases.Run();
 Measure("project", Project);
 Measure("PNG, JPEG and mipmaps", GraphicsCases.Texture);
 Measure("Material texture graphs and cooked inputs", TextureGraphCases.Run);

@@ -65,20 +65,20 @@ public sealed class SceneStreaming
         Unload(cell);
     }
 
-    private sealed class Request
+    private sealed class Request(StreamingCell cell, AssetManager assets)
     {
-        public readonly StreamingCell Cell;
-        public readonly CancellationTokenSource Cancel = new();
-        public readonly Task<AssetLease<byte[]>> Read;
-        public Request(StreamingCell cell, AssetManager assets)
-            => (Cell, Read) = (cell, assets.AcquireAsync(cell.Prefab, Cancel.Token));
+        public readonly StreamingCell Cell = cell;
+        public readonly Guid Prefab = cell.Prefab;
+        public readonly string? Revision = cell.Revision;
+        public readonly Task<AssetLease<byte[]>> Read = assets.AcquireAsync(cell.Prefab);
+        public bool Cancelled;
     }
 
     private void Unload(StreamingCell cell)
     {
         if (cell.State == CellState.Loading)
             foreach (var read in _pending)
-                if (read.Cell == cell) read.Cancel.Cancel();
+                if (read.Cell == cell) read.Cancelled = true;
         if (cell.Instance is { } root)
         {
             _roots.Remove(root);
@@ -126,8 +126,20 @@ public sealed class SceneStreaming
                 cell.Error = "Expected a prefab up to 16 MB.";
                 continue;
             }
-            cell.State = CellState.Queued;
-            _queue.Add(cell);
+            // Crossing the boundary can make a pending read useful again.
+            // Reuse it only for the same immutable prefab revision.
+            foreach (var request in _pending)
+            {
+                if (request.Cell != cell || request.Prefab != cell.Prefab || request.Revision != cell.Revision) continue;
+                request.Cancelled = false;
+                cell.State = CellState.Loading;
+                break;
+            }
+            if (cell.State != CellState.Loading)
+            {
+                cell.State = CellState.Queued;
+                _queue.Add(cell);
+            }
         }
 
         // Cancelled jobs retain their slots until they actually stop, including during rapid teleports.
@@ -136,10 +148,9 @@ public sealed class SceneStreaming
         {
             var request = _pending[i];
             var cell = request.Cell;
-            if (!request.Read.IsCompleted || activated && !request.Cancel.IsCancellationRequested) { i++; continue; }
+            if (!request.Read.IsCompleted || activated && !request.Cancelled) { i++; continue; }
             _pending.RemoveAt(i);
-            using var cancellation = request.Cancel;
-            bool cancelled = cancellation.IsCancellationRequested;
+            bool cancelled = request.Cancelled;
             try
             {
                 using var lease = request.Read.GetAwaiter().GetResult();
@@ -193,11 +204,7 @@ public sealed class SceneStreaming
 
     internal void Stop()
     {
-        foreach (var request in _pending)
-        {
-            request.Cancel.Cancel();
-            _ = Discard(request);
-        }
+        foreach (var request in _pending) _ = Discard(request);
         _pending.Clear();
         _queue.Clear();
         _cells.Clear();
@@ -207,7 +214,6 @@ public sealed class SceneStreaming
         {
             try { (await request.Read.ConfigureAwait(false)).Dispose(); }
             catch (Exception) { /* Observe errors from abandoned reads after the scene has stopped. */ }
-            finally { request.Cancel.Dispose(); }
         }
     }
 }

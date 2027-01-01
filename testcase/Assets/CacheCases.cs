@@ -1,0 +1,189 @@
+using System.Diagnostics;
+using Toy3D.Assets;
+using static Tests;
+
+internal static class CacheCases
+{
+    public static void Run()
+    {
+        Measure("Asset LRU and batch eviction", Budget);
+        Measure("Isolated cancellation and revision replacement", () => Concurrent().GetAwaiter().GetResult());
+        Measure("Resource disposal outside the cache lock", Disposal);
+        Measure("Abandoned loads, failed generations and accounting", () => Recovery().GetAwaiter().GetResult());
+    }
+
+    private static void Budget()
+    {
+        using var cache = new ResourceCache(3);
+        static (Item, long) Create() => (new(), 1);
+        Item first, second;
+        using (var one = cache.Acquire("one", Create)) first = one.Value;
+        using (var two = cache.Acquire("two", Create)) second = two.Value;
+        using var pinned = cache.Acquire("pinned", Create);
+        using (var again = cache.Acquire("one", Create)) Check(again.Value == first);
+        using var last = cache.Acquire("last", Create);
+        Check(second.Disposed && !first.Disposed && !pinned.Value.Disposed);
+        cache.Invalidate("o");
+        Check(first.Disposed && cache.ResidentBytes == 2);
+        using var zero = new ResourceCache();
+        using (zero.Acquire("empty", static () => (new object(), 0L))) Check(zero.Count == 1);
+        Check(zero.Count == 0);
+
+        const int count = 12000;
+        using var batch = new ResourceCache(count);
+        var items = new Item[count];
+        for (int i = 0; i < count; i++)
+        {
+            using var lease = batch.Acquire(i.ToString(), Create);
+            items[i] = lease.Value;
+        }
+        Check(batch.ResidentBytes == count && batch.Count == count);
+        long start = Stopwatch.GetTimestamp();
+        using var big = batch.Acquire("large", static () => (new Item(), (long)count));
+        double trim = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        Check(batch.Count == 1 && batch.ResidentBytes == count && items.All(i => i.Disposed));
+        var bytes = GC.GetAllocatedBytesForCurrentThread();
+        start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < 100000; i++)
+        {
+            using var lease = batch.Acquire("large", Create);
+            if (lease.Value != big.Value) throw new InvalidOperationException("Duplicate load on a cache hit.");
+        }
+        double hits = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+        Console.WriteLine($"[cache] Evict {count}: {trim:F2} ms, 100000 hits: {hits:F2} ms, {allocated} B");
+    }
+
+    private static async Task Concurrent()
+    {
+        using var cache = new ResourceCache();
+        using var cancel = new CancellationTokenSource();
+        using var gate = new ManualResetEventSlim();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        var item = new Item();
+        (Item, long) Load()
+        {
+            Interlocked.Increment(ref calls);
+            started.TrySetResult();
+            if (!gate.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+            return (item, 16);
+        }
+        var first = cache.AcquireAsync("same", Load, cancel.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var peers = Enumerable.Range(0, 128).Select(_ => cache.AcquireAsync("same", Load)).ToArray();
+        try
+        {
+            cancel.Cancel();
+            try
+            {
+                using var unexpected = await first.WaitAsync(TimeSpan.FromSeconds(2));
+                throw new InvalidOperationException("A canceled caller received a lease.");
+            }
+            catch (OperationCanceledException error) { Check(error.CancellationToken == cancel.Token); }
+            cache.Invalidate("same");
+            using var replacement = cache.Acquire("same", static () => (new Item(), 32L));
+            gate.Set();
+            var leases = await Task.WhenAll(peers).WaitAsync(TimeSpan.FromSeconds(5));
+            Check(calls == 1 && !item.Disposed && leases.All(l => l.Value == item));
+            Check(cache.Count == 1 && cache.ResidentBytes == 48);
+            foreach (var lease in leases) lease.Dispose();
+            Check(item.Disposed && !replacement.Value.Disposed && cache.ResidentBytes == 32);
+        }
+        finally { gate.Set(); }
+    }
+
+    private static async Task Recovery()
+    {
+        using var cache = new ResourceCache(long.MaxValue);
+        using var cancel = new CancellationTokenSource();
+        using var gate = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var request = cache.AcquireAsync("cancel", () =>
+        {
+            entered.SetResult();
+            if (!gate.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+            return (new Callback(disposed.SetResult), 64L);
+        }, cancel.Token);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            cancel.Cancel();
+            try
+            {
+                using var unexpected = await request.WaitAsync(TimeSpan.FromSeconds(2));
+                throw new InvalidOperationException("Canceled decode retained a lease.");
+            }
+            catch (OperationCanceledException) { Check(request.IsCanceled); }
+        }
+        finally { gate.Set(); }
+        await disposed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(cache.Count == 0 && cache.ResidentBytes == 0);
+
+        gate.Reset();
+        entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failed = cache.AcquireAsync<Item>("retry", () =>
+        {
+            entered.SetResult();
+            if (!gate.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+            throw new IOException("Retired revision");
+        });
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var shared = cache.AcquireAsync("retry", static () => (new Item(), 10L));
+        cache.Invalidate("retry");
+        using var replacement = cache.Acquire("retry", static () => (new Item(), 20L));
+        gate.Set();
+        foreach (var pending in new[] { failed, shared })
+        {
+            try
+            {
+                using var unexpected = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+                throw new InvalidOperationException("Lost the original loader failure.");
+            }
+            catch (IOException error) { Check(error.Message == "Retired revision"); }
+        }
+        using (var again = cache.Acquire("retry", static () => (new Item(), 1L)))
+            Check(again.Value == replacement.Value && cache.ResidentBytes == 20);
+
+        var extra = new Item();
+        Reject<OverflowException>(() => cache.Acquire("overflow", () => (extra, long.MaxValue)));
+        Check(extra.Disposed && cache.ResidentBytes == 20 && cache.Count == 1);
+        Reject<InvalidOperationException>(() => cache.Acquire("cycle", () =>
+        {
+            using var nested = cache.Acquire("cycle", static () => (new Item(), 0L));
+            return (new Item(), 0L);
+        }));
+        Check(cache.Count == 1);
+        cache.Dispose();
+        Parallel.For(0, 128, _ => replacement.Dispose());
+        Check(cache.ResidentBytes == 0);
+    }
+
+    private sealed class Callback(Action dispose) : IDisposable
+    {
+        public void Dispose() => dispose();
+    }
+
+    private static void Disposal()
+    {
+        using var cache = new ResourceCache(12);
+        using (cache.Acquire("check", () => (new Callback(() =>
+        {
+            var read = Task.Run(() => cache.Count);
+            Check(read.Wait(TimeSpan.FromSeconds(3)));
+        }), 4L))) { }
+        cache.Invalidate("check");
+        int disposed = 0;
+        for (int i = 0; i < 3; i++)
+        {
+            using var lease = cache.Acquire("bad" + i, () => (new Callback(() =>
+            {
+                disposed++;
+                throw new IOException("Cleanup failed.");
+            }), 4L));
+        }
+        Reject<AggregateException>(() => cache.Invalidate("bad"));
+        Check(disposed == 3 && cache.Count == 0 && cache.ResidentBytes == 0);
+    }
+}

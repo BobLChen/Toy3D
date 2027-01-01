@@ -78,6 +78,10 @@ using var mip = assets.AcquireTexture(id, firstMip: info.Levels - 1, levels: 1);
 
 [AssetManager](AssetManager.cs) 的同步与异步租约在同一修订和读取范围内共享数据。用完释放租约，缓存按最久未使用顺序淘汰空闲资源。零预算会在最后一个租约释放时回收。预算按载荷计，仍有使用者的资源可以超过预算。GPU 资源由渲染后端按提交完成进度回收。
 
+[资源缓存](ResourceCache.cs)按类型和键合并正在进行的解码。取消 `AcquireAsync` 只结束当前调用者的等待。已经开始的同步解码可继续完成，最后一个等待者也取消时，未交付的结果会直接释放。旧修订失效时，已经取得的租约仍然有效，最后一次释放才会扣除旧修订占用的字节。解码和资源的 `Dispose` 均在缓存锁外执行。加载器不能递归请求正在加载的同一个键。
+
+场景分区与网格流送把未完成的读取计入各自的并发上限。加载中离开范围，旧结果不会激活远处对象。在读取结束前折返时，同一修订可以复用该任务。运行 `dotnet run --project testcase/Assets -c Release -- --cache` 检查并发、取消、失败恢复和批量淘汰开销。
+
 [ProjectWatcher](../Tools/AssetBuilder/ProjectWatcher.cs) 在后台合并变动并重建，调用方把发布回调调度到主线程，再调用 `AssetManager.Reload()`。新请求拿到新版本，旧租约在释放前继续有效。普通资源沿用 Brotli，Shader 通过原有编译器生成可随机访问的变体。
 
 ## glTF

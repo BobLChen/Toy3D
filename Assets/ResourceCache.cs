@@ -1,35 +1,37 @@
+using System.Runtime.ExceptionServices;
+
 namespace Toy3D.Assets;
 
 public sealed class AssetLease<T> : IDisposable where T : class
 {
-    private Action? _release;
-    private T? _value;
-    public T Value => _value ?? throw new ObjectDisposedException(nameof(AssetLease<T>));
+    private ResourceCache.Entry? _entry;
+    internal AssetLease(ResourceCache.Entry entry) => _entry = entry;
+    public T Value => (T)(Volatile.Read(ref _entry)?.Value ?? throw new ObjectDisposedException(nameof(AssetLease<T>)));
 
-    internal AssetLease(T value, Action release) => (_value, _release) = (value, release);
-
-    public void Dispose()
-    {
-        _value = null;
-        Interlocked.Exchange(ref _release, null)?.Invoke();
-    }
+    public void Dispose() => Interlocked.Exchange(ref _entry, null)?.Release();
 }
 
 /// <summary>One loader per key, including concurrent callers. Active leases may temporarily exceed the budget.</summary>
 public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
 {
-    private sealed class Entry(Lazy<(object Value, long Size)> load)
+    internal sealed class Entry(ResourceCache owner, (Type, string) key)
     {
-        public readonly Lazy<(object Value, long Size)> Load = load;
-        public int Users;
-        public bool Counted;
-        public bool Removed;
-        public long LastUse;
+        internal readonly (Type Type, string Key) Id = key;
+        internal TaskCompletionSource<ExceptionDispatchInfo?>? Loading = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int LoaderThread;
+        internal int Users;
+        internal bool Removed;
+        internal object? Value;
+        internal long Size;
+        internal LinkedListNode<Entry>? Idle;
+        internal void Release() => owner.Release(this);
     }
 
     private readonly Lock _gate = new();
     private readonly Dictionary<(Type, string), Entry> _cache = [];
-    private long _clock;
+    // Only idle entries are linked. A cache hit unlinks its node in O(1)
+    // and the final lease reuses it at the most recently used end.
+    private readonly LinkedList<Entry> _idle = new();
     private long _bytes;
     private bool _closed;
     public long BudgetBytes { get; } = budgetBytes >= 0 ? budgetBytes : throw new ArgumentOutOfRangeException(nameof(budgetBytes));
@@ -38,114 +40,193 @@ public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
 
     public AssetLease<T> Acquire<T>(string key, Func<(T Value, long Bytes)> loader) where T : class
     {
+        var entry = Reserve(key, loader, out bool start, out var pending);
+        try
+        {
+            if (start) Load(entry, loader);
+            pending?.GetAwaiter().GetResult()?.Throw();
+            return new(entry);
+        }
+        catch
+        {
+            Release(entry);
+            throw;
+        }
+    }
+
+    /// <summary>Cancellation releases only this caller's reservation. Other callers share the in-flight decode.</summary>
+    public async Task<AssetLease<T>> AcquireAsync<T>(string key, Func<(T Value, long Bytes)> loader,
+        CancellationToken cancellation = default) where T : class
+    {
+        cancellation.ThrowIfCancellationRequested();
+        var entry = Reserve(key, loader, out bool start, out var pending);
+        try
+        {
+            if (start) QueueLoad(entry, loader);
+            if (pending != null) (await pending.WaitAsync(cancellation).ConfigureAwait(false))?.Throw();
+            cancellation.ThrowIfCancellationRequested();
+            return new(entry);
+        }
+        catch
+        {
+            Release(entry);
+            throw;
+        }
+    }
+
+    private Entry Reserve<T>(string key, Func<(T Value, long Bytes)> loader, out bool start,
+        out Task<ExceptionDispatchInfo?>? pending) where T : class
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         ArgumentNullException.ThrowIfNull(loader);
         var id = (typeof(T), key);
-        Entry entry;
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_closed, this);
-            if (!_cache.TryGetValue(id, out entry!))
+            start = !_cache.TryGetValue(id, out var entry);
+            if (entry == null)
             {
-                entry = new(new(() =>
-                {
-                    var (value, size) = loader();
-                    if (size < 0 || value == null)
-                    {
-                        (value as IDisposable)?.Dispose();
-                        throw new InvalidDataException("Invalid asset or byte count.");
-                    }
-                    return (value, size);
-                }));
+                entry = new(this, id);
                 _cache.Add(id, entry);
             }
+            else if (entry.LoaderThread == Environment.CurrentManagedThreadId)
+                throw new InvalidOperationException("An asset loader cannot acquire its own key.");
+            if (entry.Idle?.List != null) _idle.Remove(entry.Idle);
             entry.Users++;
+            pending = entry.Loading?.Task;
+            return entry;
         }
+    }
 
-        T result;
-        try { result = (T)entry.Load.Value.Value; }
-        catch
+    private void QueueLoad<T>(Entry entry, Func<(T Value, long Bytes)> loader) where T : class =>
+        _ = Task.Run(() => Load(entry, loader));
+
+    private void Load<T>(Entry entry, Func<(T Value, long Bytes)> loader) where T : class
+    {
+        var ready = entry.Loading!;
+        List<IDisposable>? retired = null;
+        T? value = null;
+        try
         {
             lock (_gate)
             {
-                entry.Users--;
-                if (!entry.Removed) Remove(id, entry);
-            }
-            throw;
-        }
-        lock (_gate)
-        {
-            if (!entry.Counted)
-            {
-                entry.Counted = true;
-                _bytes += entry.Load.Value.Size;
-            }
-            Evict();
-        }
-        return new(result, () =>
-        {
-            lock (_gate)
-            {
-                entry.LastUse = ++_clock;
-                if (--entry.Users != 0) return;
-                if (entry.Removed) Release(entry);
-                else Evict();
-            }
-        });
-    }
-
-    public Task<AssetLease<T>> AcquireAsync<T>(string key, Func<(T Value, long Bytes)> loader,
-        CancellationToken cancellation = default) where T : class => Task.Run(() =>
-    {
-        var lease = Acquire(key, loader);
-        if (!cancellation.IsCancellationRequested) return lease;
-        lease.Dispose();
-        throw new OperationCanceledException(cancellation);
-    }, cancellation);
-
-    public void Invalidate(string prefix)
-    {
-        lock (_gate)
-            foreach (var (id, entry) in _cache.ToArray())
-                if (id.Item2.StartsWith(prefix, StringComparison.Ordinal)) Remove(id, entry);
-    }
-
-    private void Evict()
-    {
-        while (_bytes > BudgetBytes || BudgetBytes == 0)
-        {
-            (Type, string) candidate = default;
-            Entry? oldest = null;
-            foreach (var (id, item) in _cache)
-                if (item.Users == 0 && (oldest == null || item.LastUse < oldest.LastUse))
+                if (entry.Users == 0)
                 {
-                    candidate = id;
-                    oldest = item;
+                    Detach(entry);
+                    ready.SetResult(null);
+                    return;
                 }
-            if (oldest == null) break;
-            Remove(candidate, oldest);
-        }
-    }
+                entry.LoaderThread = Environment.CurrentManagedThreadId;
+            }
 
-    private void Remove((Type, string) id, Entry entry)
-    {
-        _cache.Remove(id);
-        entry.Removed = true;
-        if (entry.Users == 0 && entry.Counted) Release(entry);
+            (value, long size) = loader();
+            if (size < 0 || value == null) throw new InvalidDataException("Invalid asset or byte count.");
+            lock (_gate)
+            {
+                if (entry.Users == 0) Detach(entry);
+                else
+                {
+                    _bytes = checked(_bytes + size);
+                    entry.Value = value;
+                    entry.Size = size;
+                    value = null; // Ownership has passed to the cache.
+                    while (_bytes > BudgetBytes && _idle.First is { } oldest)
+                        Remove(oldest.Value, ref retired);
+                }
+                entry.LoaderThread = 0;
+                entry.Loading = null;
+            }
+            // No callback into engine, plug-in or GPU code while the cache is locked.
+            if (value is IDisposable abandoned)
+            {
+                value = null;
+                abandoned.Dispose();
+            }
+            DisposeAll(retired);
+            ready.SetResult(null);
+        }
+        catch (Exception error)
+        {
+            lock (_gate)
+            {
+                if (entry.Value == null) Detach(entry);
+            }
+            try { (value as IDisposable)?.Dispose(); }
+            catch (Exception cleanup) { error = new AggregateException(error, cleanup); }
+            // A canceled final waiter may never observe this result.
+            ready.SetResult(ExceptionDispatchInfo.Capture(error));
+        }
     }
 
     private void Release(Entry entry)
     {
-        _bytes -= entry.Load.Value.Size;
-        (entry.Load.Value.Value as IDisposable)?.Dispose();
+        lock (_gate)
+        {
+            if (--entry.Users != 0 || entry.Value == null) return;
+            if (!entry.Removed && BudgetBytes != 0 && _bytes <= BudgetBytes)
+            {
+                _idle.AddLast(entry.Idle ??= new(entry));
+                return;
+            }
+            Detach(entry);
+            _bytes -= entry.Size;
+        }
+        (entry.Value as IDisposable)?.Dispose();
+    }
+
+    public void Invalidate(string prefix)
+    {
+        ArgumentNullException.ThrowIfNull(prefix);
+        InvalidateWhere(key => key.StartsWith(prefix, StringComparison.Ordinal));
+    }
+
+    internal void InvalidateWhere(Predicate<string> match)
+    {
+        List<IDisposable>? retired = null;
+        lock (_gate)
+            foreach (var entry in _cache.Values)
+                if (match(entry.Id.Key)) Remove(entry, ref retired);
+        DisposeAll(retired);
+    }
+
+    private void Detach(Entry entry)
+    {
+        // An invalidated entry can finish after a replacement was installed.
+        if (entry.Removed) return;
+        entry.Removed = true;
+        _cache.Remove(entry.Id);
+        if (entry.Idle?.List != null) _idle.Remove(entry.Idle);
+    }
+
+    private void Remove(Entry entry, ref List<IDisposable>? retired)
+    {
+        Detach(entry);
+        if (entry.Users != 0 || entry.Value == null) return;
+        _bytes -= entry.Size;
+        if (entry.Value is IDisposable resource) (retired ??= []).Add(resource);
+    }
+
+    private static void DisposeAll(List<IDisposable>? retired)
+    {
+        if (retired == null) return;
+        List<Exception>? errors = null;
+        foreach (var item in retired)
+        {
+            try { item.Dispose(); }
+            catch (Exception error) { (errors ??= []).Add(error); }
+        }
+        if (errors != null) throw new AggregateException("Asset cleanup failed.", errors);
     }
 
     public void Dispose()
     {
+        List<IDisposable>? retired = null;
         lock (_gate)
         {
+            if (_closed) return;
             _closed = true;
-            Invalidate("");
+            foreach (var entry in _cache.Values) Remove(entry, ref retired);
         }
+        DisposeAll(retired);
     }
 }

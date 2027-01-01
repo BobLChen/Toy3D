@@ -15,7 +15,6 @@ internal sealed class MeshStreaming(AssetManager assets)
     private const int MaxRequests = 8;
     private sealed class Request
     {
-        public readonly CancellationTokenSource Stop = new();
         public Task<IDisposable>? Work;
         public IDisposable? Lease;
         public bool Used;
@@ -23,6 +22,7 @@ internal sealed class MeshStreaming(AssetManager assets)
 
     private readonly record struct Key(Guid Id, AssetKind Kind);
     private readonly Dictionary<Key, Request> _requests = [];
+    private CancellationTokenSource? _shutdown;
     private readonly List<Guid> _present = [];
     public long Revision { get; private set; }
     private Coast? _world;
@@ -42,7 +42,6 @@ internal sealed class MeshStreaming(AssetManager assets)
             if (request.Work == null) continue;
             if (!request.Work.IsCompleted) { _busy++; continue; }
             Finish(id, request);
-            if (request.Stop.IsCancellationRequested) Remove(id, request);
         }
         if (frame != null)
         {
@@ -125,7 +124,7 @@ internal sealed class MeshStreaming(AssetManager assets)
                 return null;
             }
             request = new Request();
-            request.Work = Load(id, kind, request.Stop.Token);
+            request.Work = Load(id, kind, (_shutdown ??= new()).Token);
             _requests.Add(key, request);
             _busy++;
         }
@@ -141,10 +140,10 @@ internal sealed class MeshStreaming(AssetManager assets)
         return await assets.AcquireTextureAsync(id, token).ConfigureAwait(false);
     }
 
-    private static void Finish(Key key, Request request)
+    private void Finish(Key key, Request request)
     {
         try { request.Lease = request.Work!.GetAwaiter().GetResult(); }
-        catch (OperationCanceledException) when (request.Stop.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (_shutdown?.IsCancellationRequested == true) { }
         catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException or OverflowException or ArgumentException)
         {
             // Keep a failed request until it leaves range or the catalog changes. Never retry on every frame.
@@ -158,11 +157,9 @@ internal sealed class MeshStreaming(AssetManager assets)
         int resident = 0, pending = 0, failed = 0;
         foreach (var (id, request) in _requests)
         {
-            if (request.Work != null)
-            {
-                if (!request.Used) request.Stop.Cancel();
-                pending++;
-            }
+            // A waiter can cancel before its decoder actually stops. Count
+            // the real work against the limit and reuse it on a fast return.
+            if (request.Work != null) pending++;
             else if (!request.Used) Remove(id, request);
             else if (request.Lease != null) resident++;
             else failed++;
@@ -178,18 +175,19 @@ internal sealed class MeshStreaming(AssetManager assets)
     private void Remove(Key id, Request request)
     {
         request.Lease?.Dispose();
-        request.Stop.Dispose();
         _requests.Remove(id);
     }
 
     public void Reset()
     {
-        foreach (var request in _requests.Values) request.Stop.Cancel();
+        _shutdown?.Cancel();
         foreach (var (id, request) in _requests)
         {
             if (request.Work != null) Finish(id, request);
             Remove(id, request);
         }
+        _shutdown?.Dispose();
+        _shutdown = null;
         if (_present.Count > 0) Revision++;
         _present.Clear();
         _world = null;
