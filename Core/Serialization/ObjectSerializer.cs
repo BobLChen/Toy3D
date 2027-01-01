@@ -71,7 +71,7 @@ public sealed partial class ObjectSerializer
     private void Write(DocumentBuffer bytes, ObjectStore store, IReadOnlySet<EngineObject>? omit)
     {
         ArgumentNullException.ThrowIfNull(store);
-        store.CheckWritable();
+        using var read = store.BeginRead();
         if (store.Count > _maxObjects) throw new InvalidDataException("Too many objects.");
         int remaining = _maxElements;
         using var writer = new Utf8JsonWriter(bytes, new JsonWriterOptions { Indented = true });
@@ -130,6 +130,7 @@ public sealed partial class ObjectSerializer
         var store = new ObjectStore();
         try
         {
+            using var batch = store.GuardMembership();
             using var document = JsonDocument.Parse(utf8, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             var root = document.RootElement;
             if (root.GetPropertyCount() != 3 || root.GetProperty("format").GetString() != "Toy3D" ||
@@ -146,7 +147,7 @@ public sealed partial class ObjectSerializer
                 var data = Upgrade(type, record.GetProperty("version").GetInt32(), record.GetProperty("data"));
                 var item = type.Factory();
                 item.Name = record.GetProperty("name").GetString() ?? throw new InvalidDataException("Missing object name.");
-                store.Attach(item, id);
+                batch.Attach(item, id);
                 records.Add((item, type, data));
             }
 
@@ -167,7 +168,7 @@ public sealed partial class ObjectSerializer
                     property.Validate(item, property.GetValue(item));
                 }
             }
-            store.ActivateAll();
+            batch.ActivateAll();
             return store;
         }
         catch (Exception error)

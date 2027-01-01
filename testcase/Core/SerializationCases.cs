@@ -84,6 +84,7 @@ internal static class SerializationCases
     {
         ScalarValues();
         PropertyAccess();
+        SnapshotMembership();
         CollectibleProperties();
         RoundTrip();
         CopyGraph();
@@ -92,6 +93,84 @@ internal static class SerializationCases
         Limits();
         SegmentedOutput();
         Files();
+    }
+
+    [EngineType("Accessor")]
+    private sealed class Accessor : EngineObject
+    {
+        internal Action? Reading;
+        [ThreadStatic] internal static Action? Constructing, Restoring, Activating;
+        public Accessor() => Constructing?.Invoke();
+        protected override void OnCreated() => Activating?.Invoke();
+        [EngineProperty] public int Health
+        {
+            get { Reading?.Invoke(); return field; }
+            set { Restoring?.Invoke(); field = value; }
+        }
+    }
+
+    private static void SnapshotMembership()
+    {
+        var types = Types();
+        types.Register<Accessor>();
+        var codec = new ObjectSerializer(types);
+        using var source = new ObjectStore();
+        using var target = new ObjectStore();
+        var item = source.Create<Accessor>();
+        var other = source.Create<Unit>();
+        var existing = target.Create<Unit>();
+        item.Health = 42;
+        var before = codec.Serialize(source);
+
+        void RejectSourceEdits()
+        {
+            Throws<InvalidOperationException>(() => source.Destroy(other));
+            Throws<InvalidOperationException>(() => source.Create<Unit>());
+            Throws<InvalidOperationException>(source.Dispose);
+            Throws<InvalidOperationException>(() => codec.CopyTo([existing], source));
+        }
+        item.Reading = () =>
+        {
+            item.Reading = null;
+            Check(codec.ContentEquals(source, before));
+            RejectSourceEdits();
+        };
+        Check(codec.Serialize(source).AsSpan().SequenceEqual(before));
+        Check(item.Reading == null && source.Count == 2 && other.IsAlive);
+        item.Reading = () => source.Destroy(other);
+        Throws<System.Reflection.TargetInvocationException>(() => codec.Serialize(source));
+        Check(other.IsAlive && source.Count == 2);
+        item.Reading = null;
+
+        int visits = 0;
+        void RejectEdits()
+        {
+            RejectSourceEdits();
+            Throws<InvalidOperationException>(() => target.Destroy(existing));
+            Throws<InvalidOperationException>(() => target.Create<Unit>());
+            Throws<InvalidOperationException>(target.Dispose);
+            Throws<InvalidOperationException>(() => codec.Serialize(target));
+            ++visits;
+        }
+        IEnumerable<EngineObject> Items()
+        {
+            Throws<InvalidOperationException>(() => target.Create<Unit>());
+            yield return item;
+        }
+        try
+        {
+            item.Reading = Accessor.Constructing = Accessor.Restoring = Accessor.Activating = RejectEdits;
+            var clone = (Accessor)codec.CopyTo(Items(), target)[item.Id];
+            Check(visits == 4 && clone.Health == 42 && source.Count == 2 && target.Count == 2);
+            Accessor.Restoring = () => target.Destroy(existing);
+            Throws<System.Reflection.TargetInvocationException>(() => codec.CopyTo([item], target));
+            Check(existing.IsAlive && target.Count == 2 && source.Count == 2);
+        }
+        finally { item.Reading = Accessor.Constructing = Accessor.Restoring = Accessor.Activating = null; }
+        item.Reading = RejectSourceEdits;
+        var local = codec.CopyTo([item], source)[item.Id];
+        item.Reading = null;
+        Check(source.Destroy(local) && target.Destroy(existing) && codec.ContentEquals(source, before));
     }
 
     private abstract class BasePose : EngineObject

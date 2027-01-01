@@ -5,6 +5,7 @@ public sealed class ObjectStore : IDisposable
 {
     private readonly Dictionary<Guid, LinkedListNode<EngineObject>> _byId = [];
     private readonly LinkedList<EngineObject> _ordered = [];
+    private int _readers;
     private bool _busy;
     private bool _disposed;
 
@@ -19,11 +20,10 @@ public sealed class ObjectStore : IDisposable
 
     public T Create<T>(string? name = null) where T : EngineObject, new()
     {
-        CheckWritable();
+        using var guard = GuardMembership();
         var value = new T();
         if (name != null) value.Name = name;
-        Attach(value, Guid.NewGuid());
-        _busy = true;
+        guard.Attach(value, Guid.NewGuid());
         try { value.Activate(); }
         catch (Exception error)
         {
@@ -31,37 +31,24 @@ public sealed class ObjectStore : IDisposable
             catch (Exception cleanup) { throw new AggregateException(error, cleanup); }
             throw;
         }
-        finally { _busy = false; }
         return value;
     }
 
     public bool Destroy(EngineObject value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        CheckWritable();
+        using var guard = GuardMembership();
         if (!value.IsAlive) return false;
         if (value.Owner != this) throw new ArgumentException("Object belongs to another store.", nameof(value));
-        _busy = true;
-        try { Remove(_byId[value.Id]); }
-        finally { _busy = false; }
+        Remove(_byId[value.Id]);
         return true;
     }
 
-    // Loading attaches every identity before restoring references and running any activation hook.
-    internal void Attach(EngineObject value, Guid id)
+    private void Attach(EngineObject value, Guid id)
     {
-        CheckWritable();
         if (id == Guid.Empty || _byId.ContainsKey(id)) throw new InvalidDataException($"Invalid or duplicate object id {id}.");
         value.Attach(this, id);
         _byId.Add(id, _ordered.AddLast(value));
-    }
-
-    internal void ActivateAll(IEnumerable<EngineObject>? batch = null)
-    {
-        CheckWritable();
-        _busy = true;
-        try { foreach (var value in batch ?? _ordered) value.Activate(); }
-        finally { _busy = false; }
     }
 
     private void Remove(LinkedListNode<EngineObject> node)
@@ -69,6 +56,22 @@ public sealed class ObjectStore : IDisposable
         _ordered.Remove(node);
         _byId.Remove(node.Value.Id);
         node.Value.Detach();
+    }
+
+    // A getter may take another snapshot. Neither traversal may invalidate the other's enumerator.
+    internal ReadGuard BeginRead()
+    {
+        CheckReadable();
+        ++_readers;
+        return new(this);
+    }
+
+    internal readonly ref struct ReadGuard(ObjectStore store)
+    {
+        public void Dispose()
+        {
+            if (store != null) --store._readers;
+        }
     }
 
     // Property accessors can run arbitrary script code during a compound edit.
@@ -81,14 +84,34 @@ public sealed class ObjectStore : IDisposable
 
     internal readonly ref struct MembershipGuard(ObjectStore store)
     {
+        // Only the batch owner may attach, activate and roll back while the graph is incomplete.
+        public void Attach(EngineObject value, Guid id) => store.Attach(value, id);
+
+        public void ActivateAll(IEnumerable<EngineObject>? batch = null)
+        {
+            foreach (var value in batch ?? store._ordered) value.Activate();
+        }
+
+        public void Rollback(EngineObject value)
+        {
+            if (value.Owner != store) throw new InvalidOperationException("Object does not belong to this batch's store.");
+            store.Remove(store._byId[value.Id]);
+        }
+
         public void Dispose() => store._busy = false;
+    }
+
+    private void CheckReadable()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_busy) throw new InvalidOperationException("The object graph is being modified.");
     }
 
     /// <summary>Check before a compound edit that also changes state outside this store.</summary>
     public void CheckWritable()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_busy) throw new InvalidOperationException("Cannot modify a store during callbacks or reference cleanup.");
+        CheckReadable();
+        if (_readers != 0) throw new InvalidOperationException("Cannot modify a store during a snapshot.");
     }
 
     public void Dispose()
