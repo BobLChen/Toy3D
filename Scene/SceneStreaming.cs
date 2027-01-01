@@ -20,6 +20,7 @@ public sealed class StreamingCell : PresentationScript
     public CellState State { get; internal set; }
     public GameObject? Instance { get; internal set; }
     public string? Error { get; internal set; }
+    internal int StreamingIndex = -1;
     internal float DistanceSquared;
     internal Guid Requested;
     internal string? Revision;
@@ -49,20 +50,54 @@ public sealed class StreamingCell : PresentationScript
 public sealed class SceneStreaming
 {
     public const int MaxPending = 4;
-    private readonly List<StreamingCell> _cells = [];
-    private readonly List<StreamingCell> _queue = [];
+    private readonly List<StreamingCell?> _cells = [];
+    private int _detached;
+    private readonly List<StreamingCell> _queue = new(MaxPending);
     private readonly List<Request> _pending = [];
     private readonly HashSet<GameObject> _roots = [];
-    public int Count => _cells.Count;
+    public int Count => _cells.Count - _detached;
     public int Loaded => _roots.Count;
     public int Pending => _pending.Count;
 
-    internal void Attach(StreamingCell cell) => _cells.Add(cell);
+    internal void Attach(StreamingCell cell)
+    {
+        if (cell.StreamingIndex >= 0) return;
+        cell.StreamingIndex = _cells.Count;
+        _cells.Add(cell);
+    }
 
     internal void Detach(StreamingCell cell)
     {
-        _cells.Remove(cell);
+        int index = cell.StreamingIndex;
+        if (index < 0) return;
+        _cells[index] = null;
+        cell.StreamingIndex = -1;
+        _detached++;
         Unload(cell);
+    }
+
+    private void Compact()
+    {
+        int write = 0;
+        for (int read = 0; read < _cells.Count; read++)
+        {
+            if (_cells[read] is not { } cell) continue;
+            cell.StreamingIndex = write;
+            _cells[write++] = cell;
+        }
+        _cells.RemoveRange(write, _detached);
+        _detached = 0;
+    }
+
+    // At most four requests can start, even if every pending read finishes.
+    // Keep the nearest candidates in registration order for equal distances.
+    private void QueueNearest(StreamingCell cell)
+    {
+        int index = _queue.Count;
+        while (index > 0 && cell.DistanceSquared < _queue[index - 1].DistanceSquared) index--;
+        if (index == MaxPending) return;
+        if (_queue.Count == MaxPending) _queue.RemoveAt(MaxPending - 1);
+        _queue.Insert(index, cell);
     }
 
     private sealed class Request(StreamingCell cell, AssetManager assets)
@@ -92,9 +127,11 @@ public sealed class SceneStreaming
     internal void Update(SceneWorld world)
     {
         _queue.Clear();
+        if (_detached != 0) Compact();
         var assets = world.Assets;
-        foreach (var cell in _cells)
+        foreach (var slot in _cells)
         {
+            var cell = slot!;
             var observer = cell.Observer ?? world.ActiveCamera?.Node;
             if (!cell.IsAlive || !cell.Enabled || !cell.Node.ActiveInHierarchy || cell.Prefab == Guid.Empty ||
                 observer is not { ActiveInHierarchy: true })
@@ -138,7 +175,7 @@ public sealed class SceneStreaming
             if (cell.State != CellState.Loading)
             {
                 cell.State = CellState.Queued;
-                _queue.Add(cell);
+                QueueNearest(cell);
             }
         }
 
@@ -170,7 +207,6 @@ public sealed class SceneStreaming
             }
         }
         if (_queue.Count == 0 || Pending == MaxPending) return;
-        _queue.Sort(static (a, b) => a.DistanceSquared.CompareTo(b.DistanceSquared));
         foreach (var cell in _queue)
         {
             _pending.Add(new(cell, assets!));
@@ -207,7 +243,10 @@ public sealed class SceneStreaming
         foreach (var request in _pending) _ = Discard(request);
         _pending.Clear();
         _queue.Clear();
+        foreach (var cell in _cells)
+            if (cell != null) cell.StreamingIndex = -1;
         _cells.Clear();
+        _detached = 0;
         _roots.Clear();
 
         static async Task Discard(Request request)

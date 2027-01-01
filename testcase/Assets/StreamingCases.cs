@@ -205,12 +205,73 @@ internal static class StreamingCases
         }
         finally { gate.Continue.Set(); }
         Check(SpinWait.SpinUntil(() => delayed.ResidentCount == 0 && delayed.ResidentBytes == 0, 3000));
+        LargeDistrict(assets, id);
         authored.LoadDistance = float.NaN;
         Reject<InvalidDataException>(() => original.Serialize());
         authored.LoadDistance = 1;
         authored.Prefab = Guid.NewGuid();
         original.Save(scene);
         Reject<InvalidDataException>(() => build.Build());
+    }
+
+    private static void LargeDistrict(AssetManager assets, Guid id)
+    {
+        const int count = 16384, frames = 16;
+        using var lease = assets.Acquire(id);
+        using var world = new SceneWorld();
+        var observer = world.Create("Observer");
+        var cells = new StreamingCell[count];
+        for (int i = 0; i < count; i++)
+        {
+            int distance = (i * 6997 + 917) & (count - 1);
+            var node = world.Create("Marker");
+            node.Transform.Position = new(distance, 0, 0);
+            var cell = cells[distance] = world.Add<StreamingCell>(node);
+            cell.Prefab = id;
+            cell.Observer = observer;
+            cell.LoadDistance = count;
+        }
+        using var host = new EngineHost();
+        host.Add(new SceneSimulation(world, assets));
+        host.Start();
+        host.Tick(0);
+        var manager = world.Streaming;
+        Check(manager.Count == count && manager.Pending == SceneStreaming.MaxPending);
+        for (int i = 0; i < count; i++) Check(cells[i].State == (i < manager.Pending ? CellState.Loading : CellState.Queued));
+        for (int i = 0; i < 3; i++) host.Tick(0);
+        long bytes = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < frames; i++) host.Tick(0);
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds / frames;
+        bytes = (GC.GetAllocatedBytesForCurrentThread() - bytes) / frames;
+        Check(manager.Loaded == frames + 3 && manager.Pending == SceneStreaming.MaxPending);
+        for (int i = 0; i < count; i++)
+            Check(cells[i].State == (i < manager.Loaded ? CellState.Loaded :
+                i < manager.Loaded + manager.Pending ? CellState.Loading : CellState.Queued));
+        observer.Transform.Position = new(count * 3, 0, 0);
+        host.Tick(0);
+        Check(manager.Pending == 0 && manager.Loaded == 0);
+        for (int i = 0; i < count; i += 2) cells[i].Enabled = false;
+        start = Stopwatch.GetTimestamp();
+        host.Tick(0);
+        var detach = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        Check(manager.Count == count / 2);
+        for (int i = 0; i < count; i += 2) cells[i].Enabled = true;
+        host.Tick(0);
+        Check(manager.Count == count);
+        // The surviving odd distances were registered first. Re-enabled cells
+        // append in scene order and must not jump ahead when all distances tie.
+        foreach (var cell in cells) cell.Node.Transform.Position = Vector3.Zero;
+        observer.Transform.Position = Vector3.Zero;
+        host.Tick(0);
+        for (int i = 0; i < SceneStreaming.MaxPending; i++)
+            Check(cells[(2 * i * 6997 + 917) & (count - 1)].State == CellState.Loading);
+        host.Tick(0);
+        Check(cells[917].State == CellState.Loaded && manager.Loaded == 1 && manager.Pending == SceneStreaming.MaxPending);
+        start = Stopwatch.GetTimestamp();
+        host.Dispose();
+        var stop = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        Check(manager.Count == 0 && manager.Loaded == 0 && manager.Pending == 0);
+        Console.WriteLine($"[District] {count} cells, {ms:F2} ms and {bytes} B/activation, half disabled {detach:F2} ms, stop {stop:F2} ms");
     }
 
     private sealed class DelayedStore(IAssetStore source) : IAssetStore, IDisposable
