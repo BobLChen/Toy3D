@@ -35,6 +35,8 @@ static Collider Floor(SceneWorld world)
     return floor;
 }
 
+if (args is [] or ["--removals"]) Measure("Collider removal, contacts and joint retirement", RemovalCases.Run);
+if (args is ["--removals"]) return;
 if (args is [] or ["--static-sync"]) Measure("Static PhysX updates and invalidation", StaticColliderCases.Run);
 if (args is ["--static-sync"]) return;
 if (args is [] or ["--input"]) Measure("Control routing, impulses and input edges", InputCases.Run);

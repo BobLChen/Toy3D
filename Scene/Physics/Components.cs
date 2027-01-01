@@ -17,6 +17,7 @@ public sealed class Collider : Component
     // Nonzero only while a live static actor matches this shape. Activation,
     // rigid body changes and mesh revisions are checked independently.
     internal long StaticAt;
+    internal int SourceIndex = -1;
 
     private void Change<T>(ref T current, T value)
     {

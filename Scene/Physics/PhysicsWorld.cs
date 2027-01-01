@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Toy3D.Core;
 using Toy3D.Core.Geometry;
 using static Toy3D.Scenes.PhysX;
@@ -17,12 +18,14 @@ public sealed partial class PhysicsWorld
         public readonly Definition Definition = definition;
         public State Last = state;
         public int Depth;
+        public int RemovalOrder, ExitIndex;
         public MeshKey? Mesh;
     }
 
     private readonly record struct Notice(Collider A, Collider B, bool Enter, bool Trigger, Vector3 Point, Vector3 Normal, Vector3 Impulse = default);
 
-    private readonly List<Collider> _sources = [];
+    private readonly List<Collider?> _sources = [];
+    private int _holes;
     private readonly Dictionary<Collider, Actor> _actors = [];
     private readonly Dictionary<uint, Actor> _byId = [];
     private readonly List<Actor> _dynamic = [];
@@ -39,8 +42,38 @@ public sealed partial class PhysicsWorld
     public long Steps { get; private set; }
 
     internal PhysicsWorld() { }
-    internal void Register(Collider collider) => _sources.Add(collider);
-    internal void Unregister(Collider collider) => _sources.Remove(collider);
+    internal void Register(Collider collider)
+    {
+        // Avoid unbounded growth in edit mode, where a simulation may never run.
+        if (_sources.Count == _sources.Capacity && _holes > _sources.Count / 4) CompactSources();
+        collider.SourceIndex = _sources.Count;
+        _sources.Add(collider);
+    }
+
+    internal void Unregister(Collider collider)
+    {
+        _sources[collider.SourceIndex] = null;
+        collider.SourceIndex = -1;
+        if (++_holes == _sources.Count)
+        {
+            _sources.Clear();
+            _holes = 0;
+        }
+    }
+
+    // Keep registration order so recreating actors still assigns deterministic native IDs.
+    private void CompactSources()
+    {
+        int write = 0;
+        for (int i = 0; i < _sources.Count; ++i)
+        {
+            if (_sources[i] is not { } collider) continue;
+            collider.SourceIndex = write;
+            _sources[write++] = collider;
+        }
+        _sources.RemoveRange(write, _holes);
+        _holes = 0;
+    }
 
     internal void Start(EngineHost engine, Vector3 gravity, Assets.AssetManager? assets)
     {
@@ -63,7 +96,7 @@ public sealed partial class PhysicsWorld
             actor.Body?.ResetSimulation();
         }
         foreach (var collider in _sources)
-            if (collider.Node.Get<Joint>() is { } joint) joint.Broken = false;
+            if (collider?.Node.Get<Joint>() is { } joint) joint.Broken = false;
         _links.Clear();
         _broken.Clear();
         _scratch = [];
@@ -192,12 +225,80 @@ public sealed partial class PhysicsWorld
         }
         foreach (var (joint, link) in _links)
             if (link.First == actor || link.Second == actor) Detach(joint);
+        if (actor.Definition.Motion == Motion.Dynamic) _dynamic.Remove(actor);
+        Release(actor);
+    }
+
+    private void Release(Actor actor)
+    {
         actor.Collider.StaticAt = 0;
         pxRemove(actor.Handle);
         if (actor.Mesh is { } key) ReleaseMesh(key);
         _actors.Remove(actor.Collider);
         _byId.Remove(actor.Id);
-        if (actor.Definition.Motion == Motion.Dynamic) _dynamic.Remove(actor);
+    }
+
+    private void RetireInactive()
+    {
+        Actor? last = null;
+        int order = 0;
+        foreach (var (collider, actor) in _actors)
+        {
+            if (Available(collider)) continue;
+            actor.RemovalOrder = ++order;
+            last = actor;
+        }
+        if (last == null) return;
+        if (order == 1)
+        {
+            last.Body?.ResetSimulation();
+            Remove(last);
+            return;
+        }
+
+        if (_touching.Count != 0) CloseContacts();
+        foreach (var (joint, link) in _links)
+            if (link.First.RemovalOrder != 0 || link.Second is { RemovalOrder: > 0 }) Detach(joint);
+        _dynamic.RemoveAll(static actor => actor.RemovalOrder != 0);
+        foreach (var actor in _actors.Values)
+        {
+            if (actor.RemovalOrder == 0) continue;
+            actor.Body?.ResetSimulation();
+            Release(actor);
+        }
+    }
+
+    // Preserve the original order (retiring actor, then contact), including the
+    // case where both endpoints leave together. Reuse the regular event buffer.
+    private void CloseContacts()
+    {
+        foreach (var pair in _touching.Keys)
+            if (Owner(_byId[pair.A], _byId[pair.B]) is { } actor) ++actor.ExitIndex;
+        int end = _notices.Count;
+        foreach (var actor in _actors.Values)
+        {
+            if (actor.RemovalOrder == 0) continue;
+            int count = actor.ExitIndex;
+            actor.ExitIndex = end;
+            end = checked(end + count);
+        }
+        if (end == _notices.Count) return;
+        CollectionsMarshal.SetCount(_notices, end);
+        var notices = CollectionsMarshal.AsSpan(_notices);
+        foreach (var (pair, trigger) in _touching)
+        {
+            var a = _byId[pair.A];
+            var b = _byId[pair.B];
+            if (Owner(a, b) is not { } actor) continue;
+            notices[actor.ExitIndex++] = new(a.Collider, b.Collider, false, trigger, default, default);
+            _touching.Remove(pair);
+        }
+
+        static Actor? Owner(Actor a, Actor b)
+        {
+            if (a.RemovalOrder == 0) return b.RemovalOrder == 0 ? null : b;
+            return b.RemovalOrder == 0 || a.RemovalOrder < b.RemovalOrder ? a : b;
+        }
     }
 
     // A client only updates its query scene. No simulation step will consume a kinematic target.
@@ -213,15 +314,11 @@ public sealed partial class PhysicsWorld
         if (!float.IsFinite(gravity.LengthSquared())) throw new InvalidDataException("Invalid scene gravity.");
         bool wake = _native != null && _gravity != gravity;
         if (wake) { pxGravity(_native!, gravity); _gravity = gravity; }
-        foreach (var (collider, actor) in _actors)
-        {
-            if (Available(collider)) continue;
-            actor.Body?.ResetSimulation();
-            Remove(actor);
-        }
+        RetireInactive();
+        if (_holes != 0) CompactSources();
         foreach (var collider in _sources)
         {
-            if (!Available(collider)) continue;
+            if (collider == null || !Available(collider)) continue;
             var node = collider.Node;
             var body = node.Get<RigidBody>() is { Enabled: true } rigid ? rigid : null;
             if (body == null && collider.StaticAt != 0 && !node.WorldChangedSince(collider.StaticAt) &&
