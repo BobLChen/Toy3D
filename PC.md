@@ -275,7 +275,7 @@ dotnet run --project Tools/AssetBuilder -c Release -- --retarget Game Scout.fbx 
 2. 给膝、肘等关节添加 **IK Joint**。Preferred Bend 为局部轴角向量，长度以度计，给笔直的链指定开始弯曲的方向。Mobility 设 0 锁定旋转，Max Angle 限制相对本帧动画姿势的总转角。根节点默认只旋转，增大 Max Root Shift 允许有限平移。该位移用于表现，角色运动仍由控制器处理。
 3. 播放后在根节点的 **Live simulation** 检查参与的目标、关节、迭代数和最大残差。达到迭代上限会保留当前结果。输入来自每帧动画和时间轴，随后依次运行全身 IK、双骨骼 IK 和蒙皮，同一条链上的足底贴地可以覆盖前一步的结果。禁用或停播会还原姿势。
 
-[每套骨架](Scene/FullBodyIK.cs)最多支持 16 个活动目标和 128 个参与关节。缩放绝对值须各轴相等，兼容 FBX 根节点镜像。运行 `dotnet run --project testcase/Scene -c Release -- --body` 检查多目标姿势、镜像、容量、恢复和分配开销。Rendering 的 `--skin` 还会检查从 FBX 导入、约束更新到 GPU 和 CPU 最终画面的一致性。
+[每套骨架](Scene/FullBodyIK.cs)最多支持 16 个活动目标和 128 个参与关节。每帧在时间轴更新后，目标按最近的骨架根节点分组。嵌套骨架停用时，其目标不会转交给外层骨架。求解仍按脚本顺序执行，每个关节只累加它所影响的目标。缩放绝对值须各轴相等，兼容 FBX 根节点镜像。运行 `dotnet run --project testcase/Scene -c Release -- --body` 检查多角色分组、分支骨架、多目标姿势、镜像、容量、恢复和分配开销。Rendering 的 `--skin` 还会检查从 FBX 导入、约束更新到 GPU 和 CPU 最终画面的一致性。
 
 ## 实体渲染
 

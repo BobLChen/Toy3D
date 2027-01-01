@@ -26,12 +26,12 @@ public sealed class IKGoal : PresentationScript
         return null;
     }
 
-    internal void Validate()
+    internal void Validate(FullBodyIK? owner = null)
     {
         if (!(PositionWeight is >= 0 and <= 1 && RotationWeight is >= 0 and <= 1 && Priority is >= 0.01f and <= 100))
             throw new InvalidDataException("Invalid IK goal weight or priority.");
         if (Target != null && (!Target.IsAlive || Target.Scene != Node.Scene ||
-            Root() is { } root && SceneWorld.IsDescendant(Target, root.Node)))
+            (owner ?? Root()) is { } root && SceneWorld.IsDescendant(Target, root.Node)))
             throw new InvalidDataException("Place the IK goal outside the driven hierarchy in the same scene.");
     }
 }
@@ -78,11 +78,12 @@ public sealed partial class FullBodyIK : PresentationScript
         public Quaternion Original, Local, World, Basis;
     }
 
-    private readonly record struct Goal(int Tip, int Bit, Vector3 Position, Quaternion Rotation,
+    private readonly record struct Goal(int Tip, Vector3 Position, Quaternion Rotation,
         bool Translate, bool Orient, float Priority);
     private readonly Dictionary<GameObject, int> _indices = [];
     private readonly List<Bone> _bones = [], _pool = [];
     private readonly List<Goal> _goals = [];
+    private readonly List<IKGoal> _points = [];
     private Transform3 _parent;
     private Vector3 _initial, _applied;
     private bool _solved;
@@ -94,17 +95,21 @@ public sealed partial class FullBodyIK : PresentationScript
             throw new InvalidDataException("Invalid full-body IK settings.");
     }
 
-    internal void Solve(List<ScriptComponent> scripts)
+    internal void AddGoal(IKGoal point)
+    {
+        point.Validate(this);
+        if (point.PositionWeight == 0 && point.RotationWeight == 0) return;
+        if (_points.Count == MaxGoals) throw new InvalidDataException($"A full-body rig supports {MaxGoals} goals.");
+        _points.Add(point);
+    }
+
+    internal void Solve()
     {
         Validate();
         if (Weight == 0) return;
-        foreach (var script in scripts)
+        foreach (var point in _points)
         {
-            if (script is not IKGoal { IsAlive: true, Enabled: true, Target: { IsAlive: true, ActiveInHierarchy: true } target } point ||
-                !point.Node.ActiveInHierarchy || point.Root() != this) continue;
-            point.Validate();
-            if (point.PositionWeight == 0 && point.RotationWeight == 0) continue;
-            if (_goals.Count == MaxGoals) throw new InvalidDataException($"A full-body rig supports {MaxGoals} goals.");
+            var target = point.Target!;
             if (_goals.Count == 0)
             {
                 _initial = Node.Transform.Position;
@@ -117,7 +122,7 @@ public sealed partial class FullBodyIK : PresentationScript
             for (int i = index; i >= 0; i = _bones[i].Parent) _bones[i].Mask |= bit;
             var world = target.World;
             var rotation = point.RotationWeight == 0 ? tip.World : Canonical(Transform3.FromMatrix(world)).Rotation;
-            _goals.Add(new(index, bit, Vector3.Lerp(tip.Position, world.Translation, Weight * point.PositionWeight),
+            _goals.Add(new(index, Vector3.Lerp(tip.Position, world.Translation, Weight * point.PositionWeight),
                 Quaternion.Slerp(tip.World, rotation, Weight * point.RotationWeight),
                 point.PositionWeight > 0, point.RotationWeight > 0, point.Priority));
         }
@@ -217,6 +222,7 @@ public sealed partial class FullBodyIK : PresentationScript
         _bones.Clear();
         _indices.Clear();
         _goals.Clear();
+        _points.Clear();
         _solved = false;
         RootShift = default;
         IterationsUsed = 0;

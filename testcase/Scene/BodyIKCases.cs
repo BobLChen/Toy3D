@@ -15,6 +15,8 @@ internal static class BodyIKCases
         Mirrors();
         Layering();
         Capacity();
+        Groups();
+        Branches();
     }
 
     private static GameObject Bone(SceneWorld scene, GameObject? root, Vector3 offset)
@@ -253,6 +255,97 @@ internal static class BodyIKCases
             }
             Reject<InvalidDataException>(() => engine.Tick(0));
             Check(body.ActiveGoals == 0 && body.JointCount == 0);
+        }
+    }
+
+    private static void Groups()
+    {
+        using var scene = new SceneWorld();
+        const int count = 128;
+        var rigs = new FullBodyIK[count];
+        var points = new IKGoal[count];
+        for (int i = 0; i < count; i++)
+        {
+            var root = Bone(scene, null, new(i, 0, 0));
+            rigs[i] = scene.Add<FullBodyIK>(root);
+            for (int j = 0; j < 3; j++)
+            {
+                var tip = Bone(scene, root, new(0, j + 1, 0));
+                scene.Add<IKJoint>(tip);
+                points[i] = Aim(scene, tip);
+            }
+        }
+        using var host = Start(scene);
+        for (int i = 0; i < 24; i++) host.Tick(0);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < 128; i++) host.Tick(0);
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[IK groups] {count} rigs, {count * 3} goals, 128 frames in {ms:F2} ms, {bytes} B");
+        Check(bytes == 0);
+        foreach (var rig in rigs) Check(rig.ActiveGoals == 3 && rig.PositionError < 1e-6f);
+
+        scene.Reparent(points[0].Node, rigs[1].Node, false);
+        points[0].Target!.Transform.Local = points[0].MarkerPose();
+        points[2].Target!.Active = false;
+        points[3].Enabled = false;
+        rigs[4].Weight = 0;
+        scene.Reparent(rigs[5].Node, rigs[6].Node);
+        rigs[5].Enabled = false;
+        host.Tick(0);
+        Check(rigs[0].ActiveGoals == 2 && rigs[1].ActiveGoals == 4);
+        Check(rigs[2].ActiveGoals == 2 && rigs[3].ActiveGoals == 2);
+        Check(rigs[4].ActiveGoals == 0 && rigs[5].ActiveGoals == 0 && rigs[6].ActiveGoals == 3);
+        points[2].Target!.Active = true;
+        points[3].Enabled = true;
+        rigs[4].Weight = 1;
+        rigs[5].Enabled = true;
+        scene.Delete(points[0].Target!);
+        host.Tick(0);
+        Check(rigs[1].ActiveGoals == 3 && points[0].Target == null);
+        for (int i = 2; i < 7; i++) Check(rigs[i].ActiveGoals == 3);
+    }
+
+    private static void Branches()
+    {
+        using var scene = new SceneWorld();
+        var root = scene.Create("Base");
+        var rig = scene.Add<FullBodyIK>(root);
+        var tips = new List<IKGoal>();
+        for (int i = 0; i < 16; i++)
+        {
+            var node = root;
+            for (int j = 0; j < 7; j++)
+                node = Bone(scene, node, j == 0 ? new(i * 0.1f, 0, 0) : Vector3.UnitY * 0.25f);
+            var goal = Aim(scene, node);
+            goal.Target!.Transform.Position += new Vector3((i - 7.5f) * 0.016f, -0.08f, (i % 3 - 1) * 0.1f);
+            goal.Target.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, (i - 8) * 0.04f);
+            goal.RotationWeight = 1;
+            tips.Add(goal);
+        }
+        using var engine = Start(scene);
+        foreach (bool shared in new[] { false, true })
+        {
+            rig.MaxRootShift = shared ? 0.2f : 0;
+            engine.Tick(0);
+            Check(rig.ActiveGoals == 16 && rig.JointCount == 113 && rig.IterationsUsed > 0);
+            var expected = tips.Select(t => t.Node.World).ToArray();
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            long start = Stopwatch.GetTimestamp();
+            for (int i = 0; i < 32; i++) engine.Tick(0);
+            double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds / 32;
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Console.WriteLine($"[IK branches] root shift {shared}, 113 joints, 16 goals, {rig.IterationsUsed} iterations, " +
+                $"{rig.PositionError:G6} m, {rig.RotationError:G6} rad, {ms:F3} ms/frame, {bytes} B");
+            Check(bytes == 0);
+            for (int i = 0; i < tips.Count; i++)
+            {
+                Check(expected[i] == tips[i].Node.World);
+                Check(Vector3.Distance(expected[i].Translation, tips[i].Target!.World.Translation) < 0.002f);
+                var rotation = Transform3.FromMatrix(expected[i]).Rotation;
+                Check(Math.Abs(Quaternion.Dot(rotation, tips[i].Target!.Transform.Rotation)) > 0.999999f);
+            }
         }
     }
 

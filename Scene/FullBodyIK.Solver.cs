@@ -4,20 +4,28 @@ namespace Toy3D.Scenes;
 
 public sealed partial class FullBodyIK
 {
-    private readonly record struct Row(int Bit, Vector3 Point, Vector3 Axis, bool Orientation);
+    private readonly record struct Row(Vector3 Point, Vector3 Axis, bool Orientation);
     private Row[] _rows = [];
     private double[] _normal = [], _residual = [];
-    private Vector3[] _columns = [];
+    private readonly record struct Column(int Row, Vector3 Value);
+    private Column[] _columns = [];
+    private readonly int[] _firstRow = new int[MaxGoals + 1];
 
     private void Optimize()
     {
         int n = 0;
-        foreach (var goal in _goals) n += (goal.Translate ? 3 : 0) + (goal.Orient ? 3 : 0);
+        for (int i = 0; i < _goals.Count; i++)
+        {
+            _firstRow[i] = n;
+            var goal = _goals[i];
+            n += (goal.Translate ? 3 : 0) + (goal.Orient ? 3 : 0);
+        }
+        _firstRow[_goals.Count] = n;
         if (_rows.Length < n)
         {
             _rows = new Row[n];
             _residual = new double[n];
-            _columns = new Vector3[n];
+            _columns = new Column[n];
             _normal = new double[n * n];
         }
         if (Evaluate(n)) return;
@@ -30,20 +38,20 @@ public sealed partial class FullBodyIK
         while (!Evaluate(n) && IterationsUsed < Iterations)
         {
             bool shift = MaxRootShift > 0 && RootMobility > 0;
-            if (shift) Accumulate(n, null);
+            if (shift) Accumulate(null, n);
             foreach (var joint in _bones)
-                if (joint.Mobility > 0) Accumulate(n, joint);
+                if (joint.Mobility > 0) Accumulate(joint, n);
             SolvePositiveDefinite(n);
             if (shift)
             {
-                RootShift += Update(n, null);
+                RootShift += Update(null);
                 float length = RootShift.Length();
                 if (length > MaxRootShift) RootShift *= MaxRootShift / length;
             }
             foreach (var joint in _bones)
             {
                 if (joint.Mobility == 0) continue;
-                var axis = Update(n, joint);
+                var axis = Update(joint);
                 float length = axis.Length();
                 if (length > 0.45f) axis *= 0.45f / length;
                 var parent = joint.Parent < 0 ? null : _bones[joint.Parent];
@@ -89,7 +97,7 @@ public sealed partial class FullBodyIK
             for (int i = 0; i < 3; ++i, ++r)
             {
                 var axis = i == 0 ? Vector3.UnitX : i == 1 ? Vector3.UnitY : Vector3.UnitZ;
-                _rows[r] = new(goal.Bit, tip.Position, axis, orientation);
+                _rows[r] = new(tip.Position, axis, orientation);
                 _residual[r] = error[i];
                 _normal[r * n + r] = (double)Damping * Damping / goal.Priority;
             }
@@ -99,34 +107,46 @@ public sealed partial class FullBodyIK
     private Vector3 Derivative(in Row row, Bone? joint)
     {
         if (joint == null) return row.Orientation ? default : row.Axis * RootMobility;
-        if ((joint.Mask & row.Bit) == 0) return default;
         return (row.Orientation ? row.Axis : Vector3.Cross(row.Point - joint.Position, row.Axis)) * joint.Mobility;
     }
 
-    // Build only the lower triangle of J J^T. The dense system scales with target count, not bone count.
-    private void Accumulate(int n, Bone? joint)
+    // Goals occupy contiguous groups of three or six rows. Visit set bits in
+    // goal order to keep the original accumulation order for shared chains.
+    private int GoalMask(Bone? joint) => joint?.Mask ?? (1 << _goals.Count) - 1;
+
+    private void Accumulate(Bone? joint, int n)
     {
-        for (int i = 0; i < n; i++)
+        int count = 0;
+        for (int mask = GoalMask(joint); mask != 0; mask &= mask - 1)
         {
-            var a = _columns[i] = Derivative(_rows[i], joint);
-            if (a == default) continue;
-            for (int j = 0; j <= i; j++)
+            int goal = BitOperations.TrailingZeroCount(mask);
+            for (int i = _firstRow[goal]; i < _firstRow[goal + 1]; i++)
             {
-                var b = _columns[j];
-                _normal[i * n + j] += (double)a.X * b.X + (double)a.Y * b.Y + (double)a.Z * b.Z;
+                var a = Derivative(_rows[i], joint);
+                if (a == default) continue;
+                _columns[count++] = new(i, a);
+                for (int j = 0; j < count; j++)
+                {
+                    var b = _columns[j].Value;
+                    _normal[i * n + _columns[j].Row] += (double)a.X * b.X + (double)a.Y * b.Y + (double)a.Z * b.Z;
+                }
             }
         }
     }
 
-    private Vector3 Update(int n, Bone? joint)
+    private Vector3 Update(Bone? joint)
     {
         double x = 0, y = 0, z = 0;
-        for (int i = 0; i < n; i++)
+        for (int mask = GoalMask(joint); mask != 0; mask &= mask - 1)
         {
-            var v = Derivative(_rows[i], joint);
-            x += v.X * _residual[i];
-            y += v.Y * _residual[i];
-            z += v.Z * _residual[i];
+            int goal = BitOperations.TrailingZeroCount(mask);
+            for (int i = _firstRow[goal]; i < _firstRow[goal + 1]; i++)
+            {
+                var v = Derivative(_rows[i], joint);
+                x += v.X * _residual[i];
+                y += v.Y * _residual[i];
+                z += v.Z * _residual[i];
+            }
         }
         return new Vector3((float)x, (float)y, (float)z) * (joint?.Mobility ?? RootMobility);
     }

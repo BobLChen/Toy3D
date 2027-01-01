@@ -58,10 +58,23 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
         RestorePose();
         foreach (var script in _active)
             if (Enabled(script)) script.Update(time);
+        bool hasBodies = false;
         foreach (var script in _active)
+        {
             if (script is Timeline director && Enabled(director)) director.Advance(time);
-        foreach (var script in _active)
-            if (script is FullBodyIK rig && Enabled(rig)) rig.Solve(_active);
+            if (script is FullBodyIK) hasBodies = true;
+        }
+        if (hasBodies)
+        {
+            // Resolve ownership once after animation and timeline edits. Solve in script
+            // order so a goal targeting another rig sees the same pose as before.
+            foreach (var script in _active)
+                if (script is IKGoal { Target: { IsAlive: true, ActiveInHierarchy: true } } point &&
+                    Enabled(point) && point.Root() is { Weight: not 0 } owner && Enabled(owner) && _started.Contains(owner))
+                    owner.AddGoal(point);
+            foreach (var script in _active)
+                if (script is FullBodyIK rig && Enabled(rig)) rig.Solve();
+        }
         foreach (var script in _active)
             if (script is TwoBoneIK constraint && Enabled(constraint)) constraint.Solve();
         foreach (var script in _active)
