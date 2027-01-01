@@ -141,6 +141,12 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
         _client = client;
     }
 
+    private void StopScript(ScriptComponent script)
+    {
+        if (script is StreamingCell cell) world.Streaming.Detach(cell, defer: true);
+        else script.Stop();
+    }
+
     private void StopInactive()
     {
         bool restored = false;
@@ -150,6 +156,7 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
             for (int i = _active.Count - 1; i >= 0; i--)
             {
                 var script = _active[i];
+                if (world.Streaming.FlushBefore(script)) world.Streaming.Evict(world);
                 if (Enabled(script)) continue;
                 // A later limb pass may still be holding a disabled body's output as its saved pose.
                 if (!restored && script is TwoBoneIK or FullBodyIK)
@@ -159,8 +166,9 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
                 }
                 first = i;
                 _started.Remove(script);
-                script.Stop();
+                StopScript(script);
             }
+            world.Streaming.Evict(world);
         }
         finally
         {
@@ -186,9 +194,19 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
         if (!_startedPhysics) return;
         RestorePose();
         List<Exception>? failures = null;
-        for (int i = _active.Count - 1; i >= 0; i--)
-            try { _active[i].Stop(); }
+        void FlushCells()
+        {
+            try { world.Streaming.Evict(world); }
             catch (Exception error) { (failures ??= []).Add(error); }
+        }
+        for (int i = _active.Count - 1; i >= 0; i--)
+        {
+            var script = _active[i];
+            if (world.Streaming.FlushBefore(script)) FlushCells();
+            try { StopScript(script); }
+            catch (Exception error) { (failures ??= []).Add(error); }
+        }
+        FlushCells();
         world.Streaming.Stop();
         world.ClearEntities();
         _crowd.Clear();

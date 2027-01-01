@@ -3,6 +3,7 @@ using System.Numerics;
 using Toy3D.Assets;
 using Toy3D.Assets.Build;
 using Toy3D.Core;
+using Toy3D.Core.Reflection;
 using Toy3D.Scenes;
 using static Tests;
 
@@ -206,12 +207,74 @@ internal static class StreamingCases
         finally { gate.Continue.Set(); }
         Check(SpinWait.SpinUntil(() => delayed.ResidentCount == 0 && delayed.ResidentBytes == 0, 3000));
         LargeDistrict(assets, id);
+        StopOrder(assets, id);
         authored.LoadDistance = float.NaN;
         Reject<InvalidDataException>(() => original.Serialize());
         authored.LoadDistance = 1;
         authored.Prefab = Guid.NewGuid();
         original.Save(scene);
         Reject<InvalidDataException>(() => build.Build());
+    }
+
+    [EngineType("StreamingStopProbe")]
+    private sealed class StopProbe : ScriptComponent
+    {
+        public Action? Stopping;
+        public override void Stop() => Stopping?.Invoke();
+    }
+
+    private static void StopOrder(AssetManager assets, Guid id)
+    {
+        using var lease = assets.Acquire(id);
+        var schema = new SceneSchema();
+        schema.Types.Register<StopProbe>();
+        foreach (bool shutdown in new[] { false, true })
+        {
+            using var world = new SceneWorld(schema);
+            var observer = world.Create("Observer");
+            StreamingCell Add()
+            {
+                var cell = world.Add<StreamingCell>(world.Create("Marker"));
+                cell.Prefab = id;
+                cell.Observer = observer;
+                return cell;
+            }
+            var a = Add();
+            var b = Add();
+            var probe = world.Add<StopProbe>(world.Create("Probe"));
+            var c = Add();
+            var d = Add();
+            using var host = new EngineHost();
+            host.Add(new SceneSimulation(world, assets));
+            host.Start();
+            for (int i = 0; i < 5; i++) host.Tick(0);
+            Check(world.Streaming.Loaded == 4);
+            int stops = 0;
+            probe.Stopping = () =>
+            {
+                stops++;
+                Check(a.Instance is { IsAlive: true } && b.Instance is { IsAlive: true });
+                Check(c.Instance == null && d.Instance == null && world.Streaming.Loaded == 2);
+                Check(world.Materials.Count() == 2);
+            };
+            if (shutdown) host.Dispose();
+            else
+            {
+                a.Enabled = b.Enabled = c.Enabled = d.Enabled = probe.Enabled = false;
+                host.Tick(0);
+            }
+            Check(stops == 1 && world.Streaming.Count == 0 && world.Streaming.Loaded == 0 && !world.Materials.Any());
+            if (shutdown) continue;
+
+            a.Enabled = b.Enabled = true;
+            for (int i = 0; i < 3; i++) host.Tick(0);
+            Check(world.Streaming.Loaded == 2);
+            world.Reparent(a.Node, b.Instance!, false);
+            b.Enabled = false;
+            host.Tick(0);
+            Check(!a.IsAlive && a.Instance == null && b.Instance == null && !world.Materials.Any());
+            Check(world.Streaming.Count == 0 && world.Streaming.Loaded == 0);
+        }
     }
 
     private static void LargeDistrict(AssetManager assets, Guid id)
@@ -309,9 +372,26 @@ internal static class StreamingCases
             Check(cells[(2 * i * 6997 + 917) & (count - 1)].State == CellState.Loading);
         host.Tick(0);
         Check(cells[917].State == CellState.Loaded && manager.Loaded == 1 && manager.Pending == SceneStreaming.MaxPending);
+        for (int i = 0; i < frames + 2; i++) host.Tick(0);
+        Check(manager.Loaded == frames + 3);
+        foreach (var cell in cells) cell.Enabled = false;
+        before = GC.GetAllocatedBytesForCurrentThread();
+        start = Stopwatch.GetTimestamp();
+        host.Tick(0);
+        double disable = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long disabledBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Check(manager.Loaded == 0 && manager.Pending == 0 && manager.Count == 0);
+        Check(!world.Materials.Any() && cells.All(c => c.State == CellState.Unloaded && c.Instance == null));
+        foreach (var cell in cells) cell.Enabled = true;
+        for (int i = 0; i < frames + 4; i++) host.Tick(0);
+        Check(manager.Loaded == frames + 3);
+        before = GC.GetAllocatedBytesForCurrentThread();
         start = Stopwatch.GetTimestamp();
         host.Dispose();
         var stop = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long stopBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Stream stop] {frames + 3} instances, disable {disable:F2} ms {disabledBytes} B, stop {stop:F2} ms {stopBytes} B");
+        Check(!world.Materials.Any() && world.Nodes.Count == count + 2);
         Check(manager.Count == 0 && manager.Loaded == 0 && manager.Pending == 0);
         Console.WriteLine($"[District] {count} cells, {ms:F2} ms and {bytes} B/activation, half disabled {detach:F2} ms, stop {stop:F2} ms");
     }

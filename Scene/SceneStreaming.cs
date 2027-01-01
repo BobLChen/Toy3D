@@ -67,14 +67,14 @@ public sealed class SceneStreaming
         _cells.Add(cell);
     }
 
-    internal void Detach(StreamingCell cell)
+    internal void Detach(StreamingCell cell, bool defer = false)
     {
         int index = cell.StreamingIndex;
         if (index < 0) return;
         _cells[index] = null;
         cell.StreamingIndex = -1;
         _detached++;
-        Unload(cell);
+        Unload(cell, defer);
     }
 
     private void Compact()
@@ -144,19 +144,38 @@ public sealed class SceneStreaming
         cell.Error = null;
     }
 
-    private void Evict(SceneWorld world)
+    // A user callback must see every preceding unload. A marker placed inside
+    // a live instance can itself disappear when its ancestor is unloaded.
+    internal bool FlushBefore(ScriptComponent next)
+    {
+        if (_evictions.Count == 0) return false;
+        if (next is not StreamingCell) return true;
+        for (var node = next.Node; node != null; node = node.Parent)
+            if (_roots.Contains(node)) return true;
+        return false;
+    }
+
+    internal void Evict(SceneWorld world)
     {
         if (_evictions.Count == 0) return;
         // Resolve every marker against the same scene, then sweep references and
         // transient materials once, before activating any replacement instances.
-        if (_evictions.Count == 1) world.Delete(_evictions[0].Instance!);
-        else world.DeleteMany(_evictions.Select(static cell => cell.Instance!));
-        foreach (var cell in _evictions)
+        try
         {
-            _roots.Remove(cell.Instance!);
-            cell.Instance = null;
+            if (_evictions.Count == 1) world.Delete(_evictions[0].Instance!);
+            else world.DeleteMany(_evictions.Select(static cell => cell.Instance!));
         }
-        _evictions.Clear();
+        finally
+        {
+            // A destruction callback can fail after the subtree has been removed.
+            foreach (var cell in _evictions)
+            {
+                if (cell.Instance is not { IsAlive: false } root) continue;
+                _roots.Remove(root);
+                cell.Instance = null;
+            }
+            _evictions.Clear();
+        }
     }
 
     internal void Update(SceneWorld world)
