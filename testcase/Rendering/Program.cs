@@ -244,9 +244,10 @@ if (args is ["--lighting"] or ["--lighting", _])
     return;
 }
 
-if (args is ["--terrain"] or ["--terrain", _])
+if (args is ["--terrain-cpu"] or ["--terrain"] or ["--terrain", _])
 {
     Measure("Partition, streaming and height tiles", TerrainCases.Streaming);
+    if (args is ["--terrain-cpu"]) return;
     Measure("Terrain diagnostics", () => TerrainCases.Gpu(args.Length == 2 ? args[1] : null));
     Measure("Vegetation ranges and LOD", VegetationCases.Layout);
     Measure("Impostors, wind and camera precision", () => VegetationCases.Gpu(args.Length == 2 ? args[1] : null));

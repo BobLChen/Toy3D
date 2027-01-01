@@ -20,7 +20,13 @@ internal static class CoastCases
         Check(world.Changes.Select(p => p.Slot).Distinct().Count() == world.Resident);
         Check(world.Table.Where(e => e.X >= 0).Select(e => e.X).Distinct().Count() == world.Resident);
         Check(world.Dirty.All(d => world.Table[new CoastTerrain.Address((int)d.Y, (int)d.Z, (int)d.W).VirtualId] == d));
-        Check(world.Changes.All(p => p.Values.All(v => float.IsFinite(v.LengthSquared()) && v.W >= 0 && v.W <= 1)));
+        static bool Valid(ReadOnlySpan<Vector4> samples)
+        {
+            foreach (var v in samples)
+                if (!float.IsFinite(v.LengthSquared()) || v.W is < 0 or > 1) return false;
+            return true;
+        }
+        Check(world.Changes.All(p => Valid(p.Values.Span)));
         int count = world.Items.Count;
         Check(count < CoastTerrain.MaxObjects);
         foreach (var kind in Enum.GetValues<CoastTerrain.Kind>())

@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using RuntimeProfiling;
 using Silk.NET.Vulkan;
 using Toy3D;
@@ -124,6 +126,7 @@ internal static class TerrainCases
             Console.WriteLine($"[Terrain] {hidden} PVS exclusions over 81 clusters.");
         }
 
+        Crossings();
         using var temp = new TestDirectory();
         var project = ProjectPaths.Create(temp.Root, "Tiles");
         string directory = Directory.CreateDirectory(Path.Combine(project.Sources, "Terrain", "0")).FullName;
@@ -153,7 +156,7 @@ internal static class TerrainCases
         Check(terrain.TryHeight(new(0, 1), out var shared) && shared == 26.5f);
         Check(terrain.TryHeight(new(0.5f, 1), out var fallback) && fallback == 0);
         Check(terrain.Samples(new(-1, 0, 0))[32 + 2 * 33] == terrain.Samples(new(0, 0, 0))[2 * 33]);
-        Check(terrain.Changes.Single(p => p.Slot == (int)terrain.Table[7].X).Values.All(v => v.Y == 1 && v.Z == 0.5f));
+        Check(terrain.Changes.Single(p => p.Slot == (int)terrain.Table[7].X).Values.ToArray().All(v => v.Y == 1 && v.Z == 0.5f));
         Check(terrain.Items.All(t => t.Shape.W is 0 or 5));
         var table = terrain.Table.ToArray();
         var other = new Vector3(1300, 10, -714);
@@ -222,6 +225,56 @@ internal static class TerrainCases
                 Thread.Sleep(1);
             }
             Check(terrain.Resident <= CoastTerrain.Capacity && terrain.Table.Count(t => t.X >= 0) == terrain.Resident);
+        }
+    }
+
+    private static void Crossings()
+    {
+        using var assets = new AssetManager();
+        var coast = new Coast { Terrain = true, UsePvs = false };
+        coast.SetFeature(F.PCG, false);
+        const int moves = 32;
+        Span<double> samples = stackalloc double[moves];
+        foreach (var (procedural, beacon) in new[] { (true, false), (true, true), (false, false) })
+        foreach (bool clipmap in new[] { true, false })
+        {
+            using var terrain = new CoastTerrain();
+            coast.Beacon = beacon;
+            coast.SetFeature(F.GeometryClipmap, clipmap);
+            coast.SetFeature(F.ProceduralGeneration, procedural);
+            var first = new Vector3(-185, 80, 72);
+            var second = first + Vector3.UnitX * 32;
+            terrain.Update(first, coast, assets, false);
+            var digest = Digest(terrain);
+            if (!procedural)
+            {
+                var flat = terrain.Changes[0].Values;
+                Check(flat.Span.IndexOfAnyExcept(Vector4.Zero) < 0);
+                Check(terrain.Changes.All(page => page.Values.Equals(flat)));
+            }
+            for (int i = 0; i < 6; i++) terrain.Update(i % 2 == 0 ? second : first, coast, assets, false);
+            long before = GC.GetTotalAllocatedBytes(precise: true);
+            int pages = 0;
+            for (int i = 0; i < moves; i++)
+            {
+                long start = Stopwatch.GetTimestamp();
+                terrain.Update(i % 2 == 0 ? second : first, coast, assets, false);
+                samples[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                pages += terrain.DirtyCount;
+            }
+            samples.Sort();
+            long bytes = (GC.GetTotalAllocatedBytes(precise: true) - before) / moves;
+            Check(pages > 0 && Digest(terrain) == digest);
+            Seams(terrain);
+            Console.WriteLine($"[Crossing] generated {procedural}, beacon {beacon}, clipmap {clipmap}, {pages} page writes, median {(samples[15] + samples[16]) * .5:F3} ms, P95 {samples[30]:F3} ms, {bytes} B/move, {digest[..16]}");
+        }
+
+        static string Digest(CoastTerrain terrain)
+        {
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            foreach (var key in terrain.Addresses)
+                hash.AppendData(MemoryMarshal.AsBytes(terrain.Samples(key)));
+            return Convert.ToHexString(hash.GetHashAndReset());
         }
     }
 

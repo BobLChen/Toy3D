@@ -113,23 +113,31 @@ internal sealed partial class CoastTerrain
                 page.Unavailable = true;
             }
             page.Authored = raw != null;
-            for (int z = 0; z < Side; z++)
+            if (raw == null && (!_source.Heightmap || !_source.Procedural))
             {
-                token.ThrowIfCancellationRequested();
-                for (int x = 0; x < Side; x++)
+                page.Low = page.High = 0;
+            }
+            else
+            {
+                var heights = page.AllocateSource();
+                for (int z = 0; z < Side; z++)
                 {
-                    float wx = start.X + step * x, wz = start.Y + step * z;
-                    int i = z * Side + x;
-                    float h = raw == null ? Height(wx, wz) : raw[i];
-                    page.Low = Math.Min(page.Low, h);
-                    page.High = Math.Max(page.High, h);
-                    float e = step * 0.4f;
-                    float dx = raw == null ? (Height(wx + e, wz) - Height(wx - e, wz)) / (2 * e) :
-                        (raw[i + (x < Cells ? 1 : 0)] - raw[i - (x > 0 ? 1 : 0)]) / ((x == 0 || x == Cells ? 1 : 2) * step);
-                    float dz = raw == null ? (Height(wx, wz + e) - Height(wx, wz - e)) / (2 * e) :
-                        (raw[i + (z < Cells ? Side : 0)] - raw[i - (z > 0 ? Side : 0)]) / ((z == 0 || z == Cells ? 1 : 2) * step);
-                    float grass = Fade(0.7f, 2.4f, h) * (1 - Fade(0.48f, 1.18f, MathF.Sqrt(dx * dx + dz * dz)));
-                    page.Texels[i] = new(h, dx, dz, grass);
+                    token.ThrowIfCancellationRequested();
+                    for (int x = 0; x < Side; x++)
+                    {
+                        float wx = start.X + step * x, wz = start.Y + step * z;
+                        int i = z * Side + x;
+                        float h = raw == null ? Height(wx, wz) : raw[i];
+                        page.Low = Math.Min(page.Low, h);
+                        page.High = Math.Max(page.High, h);
+                        float e = step * 0.4f;
+                        float dx = raw == null ? (Height(wx + e, wz) - Height(wx - e, wz)) / (2 * e) :
+                            (raw[i + (x < Cells ? 1 : 0)] - raw[i - (x > 0 ? 1 : 0)]) / ((x == 0 || x == Cells ? 1 : 2) * step);
+                        float dz = raw == null ? (Height(wx, wz + e) - Height(wx, wz - e)) / (2 * e) :
+                            (raw[i + (z < Cells ? Side : 0)] - raw[i - (z > 0 ? Side : 0)]) / ((z == 0 || z == Cells ? 1 : 2) * step);
+                        float grass = Fade(0.7f, 2.4f, h) * (1 - Fade(0.48f, 1.18f, MathF.Sqrt(dx * dx + dz * dz)));
+                        heights[i] = new(h, dx, dz, grass);
+                    }
                 }
             }
             if (!_source.Pcg || key.Level > 3 || page.High < -1.5f) return;

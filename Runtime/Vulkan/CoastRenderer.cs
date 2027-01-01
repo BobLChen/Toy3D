@@ -201,8 +201,12 @@ internal sealed unsafe partial class CoastRenderer
             if (_world.Changes.Count > 0) Upload(2, MemoryMarshal.AsBytes(_world.Table.AsSpan()), stage, CoastTerrain.TableOffset * 16);
             if (_world.DirtyCount > 0)
                 Upload(2, MemoryMarshal.AsBytes(_world.Dirty.AsSpan(0, _world.DirtyCount)), stage, CoastTerrain.DirtyOffset * 16);
-            foreach (var (slot, values) in _world.Changes)
-                Upload(2, MemoryMarshal.AsBytes(values.AsSpan()), stage, (ulong)slot * CoastTerrain.PageSize * 16);
+            var changes = _world.Changes;
+            for (int i = 0; i < changes.Count; i++)
+            {
+                var (slot, values) = changes[i];
+                Upload(2, MemoryMarshal.AsBytes(values.Span), stage, (ulong)slot * CoastTerrain.PageSize * 16);
+            }
         }
         if (!_initialized && _beacon.Length > 0) Upload(4, MemoryMarshal.AsBytes(_beacon.AsSpan()), stage);
         string path = film.LutPath ?? "";

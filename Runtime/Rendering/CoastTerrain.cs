@@ -34,7 +34,12 @@ internal sealed partial class CoastTerrain : IDisposable
     {
         public readonly Address Key = key;
         public readonly int Slot = slot;
-        public readonly Vector4[] Source = new Vector4[PageSize];
+        // Flat fallback tiles share one immutable grid. Boundary corrections
+        // remain private to each page through Stitch's copy-on-write path.
+        private static readonly Vector4[] Flat = new Vector4[PageSize];
+        private Vector4[]? _source;
+        public Vector4[] Source => _source ?? Flat;
+        public Span<Vector4> AllocateSource() => _source = new Vector4[PageSize];
         private Vector4[]? _patched;
         public Vector4[] Texels => _patched ?? Source;
         public Page WithEdges(Vector4[] values)
@@ -64,7 +69,7 @@ internal sealed partial class CoastTerrain : IDisposable
 
     private Dictionary<Address, Page> _pages = [];
     private readonly Dictionary<((int X, int Y, int Z) Eye, TerrainLayout Layout), HashSet<Address>> _visibility = [];
-    private readonly List<(int Slot, Vector4[] Values)> _changes = [];
+    private readonly List<(int Slot, ReadOnlyMemory<Vector4> Values)> _changes = [];
     private (int X, int Y, int Z, Settings Features)? _cell;
     private Sampler _sampler = new(new(0, true, true, true, null), null);
     private Pending? _pending;
@@ -80,7 +85,7 @@ internal sealed partial class CoastTerrain : IDisposable
     internal ReadOnlySpan<Vector4> Samples(Address address) => _pages[address].Texels;
     internal IEnumerable<Address> Addresses => _pages.Keys;
     public Vector3 Origin { get; private set; }
-    public IReadOnlyList<(int Slot, Vector4[] Values)> Changes => _changes;
+    public IReadOnlyList<(int Slot, ReadOnlyMemory<Vector4> Values)> Changes => _changes;
     private List<Item> _spare = [];
     public List<Item> Items { get; private set; } = [];
     public bool InstancesChanged { get; private set; }
