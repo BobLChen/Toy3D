@@ -62,7 +62,7 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
         return Compile(token);
     }
 
-    private BuildResult Compile(CancellationToken token, ImportRequest? request = null)
+    private BuildResult Compile(CancellationToken token, ImportRequest? request = null, LibraryVerifier? verifier = null)
     {
         Directory.CreateDirectory(paths.Library);
         var previous = File.Exists(paths.Manifest) ? AssetCatalog.Open(paths) : null;
@@ -99,8 +99,9 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
                 throw new InvalidDataException($"Duplicate path or asset id at '{path}'.");
         }
 
-        var receipts = CollectImports(sources, indexes, built, request, token);
-        int changed = built.Values.Count(r => previous == null || !previous.TryGet(r.Id, out var prior) || prior.Revision != r.Revision);
+        var receipts = CollectImports(sources, indexes, built, request, token, verifier);
+        int changed = built.Values.Count(r => previous == null || !previous.TryGet(r.Id, out var prior) ||
+            prior.Revision != r.Revision || verifier?.WasDamaged(r.Id) == true);
         foreach (var source in sources.Values)
             if (built.TryGetValue(source.Settings.Id, out var imported) &&
                 !imported.Path.Equals(source.Path, StringComparison.OrdinalIgnoreCase))
@@ -114,8 +115,13 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
         // A move or deletion can change the index even if no asset needs cooking.
         bool reuse = previous != null && previous.Matches(manifest) && File.Exists(paths.Manifest);
         var catalog = reuse ? previous! : new AssetCatalog(manifest);
+        if (verifier != null)
+            foreach (var item in catalog.Entries)
+                if (!verifier.Valid(item))
+                    throw new InvalidDataException($"Cannot restore '{item.Path}'. Restore the original source and reimport it.");
         byte[]? index = reuse ? null : JsonSerializer.SerializeToUtf8Bytes(manifest, ProjectPaths.Json);
         if (index?.Length > 16 * 1024 * 1024) throw new InvalidDataException("Asset index exceeds 16 MB.");
+        token.ThrowIfCancellationRequested();
         foreach (var receipt in receipts)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(receipt.Path)!);
@@ -159,7 +165,8 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
                 Inputs = dependencies.Select(d => new { d.Id, d.Revision }),
             }));
             AssetRecord record;
-            if (previous != null && previous.TryGet(id, out var prior) && prior.Revision == revision && Exists(prior))
+            if (previous != null && previous.TryGet(id, out var prior) && prior.Revision == revision &&
+                (verifier?.Valid(prior) ?? Exists(prior)))
             {
                 record = prior.Path == source.Path ? prior : prior with { Path = source.Path };
             }
@@ -170,7 +177,7 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
                 if (source.Kind == AssetKind.Shader)
                 {
                     blob = revision;
-                    length = CompileShader(source.File, blob);
+                    length = CompileShader(source.File, blob, verifier != null);
                 }
                 else if (source.Kind == AssetKind.Audio)
                 {
@@ -199,7 +206,7 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
                     blob = source.Hash;
                     length = source.Length;
                     string output = ProjectPaths.Resolve(paths.Library, blob + ".br");
-                    ArtifactWriter.CompressSource(source.File, output, blob, length, token);
+                    ArtifactWriter.CompressSource(source.File, output, blob, length, token, replace: verifier != null);
                 }
                 else
                 {
@@ -208,7 +215,7 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
                     length = bytes.Length;
                     blob = Digest(bytes);
                     string output = ProjectPaths.Resolve(paths.Library, blob + ".br");
-                    if (!File.Exists(output))
+                    if (verifier != null || !File.Exists(output))
                     {
                         ProjectPaths.WriteAtomic(output, destination =>
                         {
@@ -300,13 +307,13 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
         ? Suffixes.All(s => File.Exists(ProjectPaths.Resolve(paths.Library, asset.Blob + "/program" + s)))
         : File.Exists(new ProjectAssetStore(paths).Location(asset));
 
-    private int CompileShader(string file, string revision)
+    private int CompileShader(string file, string revision, bool replace)
     {
         var destination = ProjectPaths.Resolve(paths.Library, revision);
         Directory.CreateDirectory(destination);
         // Resolve every target even when a missing first file requires compilation.
         var files = Suffixes.Select(s => ProjectPaths.Resolve(destination, "program" + s)).ToArray();
-        if (!files.All(File.Exists))
+        if (replace || !files.All(File.Exists))
         {
             string? generated = null;
             if (ShaderGraph.IsSource(file))

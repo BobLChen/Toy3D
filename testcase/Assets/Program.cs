@@ -15,6 +15,8 @@ if (args is ["--hearing"])
 
 if (args is [] or ["--audio-queue"]) Measure("Audio page dispatch and retirement", RealtimeAudioCases.PageQueue);
 if (args is ["--audio-queue"]) return;
+if (args is [] or ["--integrity"]) Measure("Library integrity, shared blobs and recovery", IntegrityCases.Run);
+if (args is ["--integrity"]) return;
 if (args is [] or ["--moves"]) Measure("Project moves, trash and concurrent builds", MoveCases.Run);
 if (args is ["--moves"]) return;
 if (args is [] or ["--clip-io"]) Measure("Animation storage, cues and legacy reads", ClipStorageCases.Run);
@@ -800,6 +802,19 @@ static void Shader()
     }
     Check(builder.Build().Built == 1 && File.ReadAllBytes(stem + ".vert.spv").SequenceEqual(originalVertex) &&
         File.Exists(stem + ".frag.spv") && Directory.EnumerateFiles(folder).Count() == 3);
+
+    var corruptArchive = originalArchive.ToArray();
+    corruptArchive[^1] ^= 1;
+    File.WriteAllBytes(stem + ".variants", corruptArchive);
+    Check(builder.CheckLibrary().Single().Id == id);
+    File.WriteAllBytes(stem + ".variants", originalArchive);
+    var corruptVertex = originalVertex.ToArray();
+    corruptVertex[0] ^= 1;
+    File.WriteAllBytes(stem + ".vert.spv", corruptVertex);
+    Check(builder.CheckLibrary().Single().Id == id);
+    Check(builder.RepairLibrary().Built == 1 && builder.CheckLibrary().Length == 0);
+    Check(File.ReadAllBytes(stem + ".vert.spv").SequenceEqual(originalVertex) &&
+        File.ReadAllBytes(stem + ".variants").SequenceEqual(originalArchive));
 
     void Blocked()
     {

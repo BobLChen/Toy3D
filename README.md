@@ -75,6 +75,10 @@ dotnet run -c Release -- --project ../Toy3D-Sample
 
 用 **File → Import assets…** 导入 FBX 或贴图，双击 FBX 加入场景。命令行可用 `dotnet run --project Tools/AssetBuilder -c Release -- --import ../Toy3D-Sample D:\Art\ship.fbx`。保留 `Assets/` 里的 `.toyimport` 索引和工程根目录下的 `Imported/`，移走外部原件后仍可重建。
 
+检查工程中已发布的资源时，可运行 `dotnet run --project Tools/AssetBuilder -c Release -- --check-library ../Toy3D-Sample`。命令只读，按清单校验 `Library/` 与 `Imported/` 中的文件，检查着色器全部变体。返回码 `0` 表示通过，`2` 表示发现缺失或损坏的资源，`1` 表示检查未能完成。
+
+用 `--repair-library` 替换 `--check-library` 可从当前源文件重新构建，复用通过校验的资源，并在发布清单前复检。此操作也会导入源文件的最新修改。若外部原件已移走且导入数据损坏，需要先恢复原件并重新导入。普通增量构建不执行全量校验。
+
 [编辑工作流与快捷键](Editor/Studio/README.md) · [资源导入与依赖](Assets/README.md) · [三维绘制与指标](Runtime/Rendering/README.md) · [开发阶段与验收](ROADMAP.md)
 
 ### 保存 C# 后实时更新

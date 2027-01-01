@@ -25,6 +25,16 @@ try
                 motion.FirstOrDefault(), scale);
             Console.WriteLine($"Retargeted {animation.Path} · {animation.Id}");
             return;
+        case ["--check-library", var checkProject]:
+            var damaged = new ProjectBuilder(new ProjectPaths(checkProject)).CheckLibrary();
+            foreach (var item in damaged) Console.Error.WriteLine($"Missing or damaged artifact for '{item.Path}'.");
+            Console.WriteLine($"Library check · {damaged.Length} damaged");
+            if (damaged.Length != 0) Environment.ExitCode = 2;
+            return;
+        case ["--repair-library", var repairProject]:
+            var repaired = new ProjectBuilder(new ProjectPaths(repairProject)).RepairLibrary();
+            Console.WriteLine($"Library verified · {repaired.Built} built · {repaired.Reused} reused");
+            return;
         case ["--verify", var folder]:
             Console.WriteLine($"Verified {GameRelease.Verify(folder)}");
             return;
@@ -72,6 +82,6 @@ if (args is ["--import", var target, _, ..])
     }
     return;
 }
-if (args is not [var root]) throw new ArgumentException("Usage: Toy3D.AssetBuilder [--new] <project> | --import <project> <file> ... | --retarget <project> <source.fbx> <take> <target.fbx> <new.anim> [motionJoint [scale]] | --merge <base> <local> <incoming> <new scene or prefab> | --publish <project> <new directory> | --verify <build> | --zip <build> <new archive.zip> | --msix <build> <new.msix> <identity> <publisher> <version> [thumbprint] | --patch <old> <new> <changes> | --apply <old> <changes> <new directory>");
+if (args is not [var root]) throw new ArgumentException("Usage: Toy3D.AssetBuilder [--new] <project> | --import <project> <file> ... | --retarget <project> <source.fbx> <take> <target.fbx> <new.anim> [motionJoint [scale]] | --merge <base> <local> <incoming> <new scene or prefab> | --publish <project> <new directory> | --check-library <project> | --repair-library <project> | --verify <build> | --zip <build> <new archive.zip> | --msix <build> <new.msix> <identity> <publisher> <version> [thumbprint] | --patch <old> <new> <changes> | --apply <old> <changes> <new directory>");
 var result = new ProjectBuilder(new ProjectPaths(root)).Build();
 Console.WriteLine($"Assets · {result.Built} built · {result.Reused} reused");

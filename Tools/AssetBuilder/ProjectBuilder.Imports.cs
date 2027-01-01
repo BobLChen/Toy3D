@@ -31,7 +31,7 @@ public sealed partial class ProjectBuilder
 
     private sealed record Receipt(string Path, byte[] Contents);
     private List<Receipt> CollectImports(Dictionary<string, Source> sources, List<string> indexes,
-        Dictionary<Guid, AssetRecord> built, ImportRequest? request, CancellationToken token)
+        Dictionary<Guid, AssetRecord> built, ImportRequest? request, CancellationToken token, LibraryVerifier? verifier)
     {
         var updates = new List<Receipt>();
         var packages = new Dictionary<string, ImportPackage>(StringComparer.OrdinalIgnoreCase);
@@ -81,7 +81,8 @@ public sealed partial class ProjectBuilder
                 ModelVersion = kind == AssetKind.ModelScene ? FbxImporter.Version : null,
                 Usage = kind == AssetKind.Texture ? TextureImporter.InferUsage(source.File) : TextureUsage.Auto,
             }));
-            if (!force && prior?.Current(fingerprint, Path.GetDirectoryName(source.File)!) == true) return;
+            if (!force && prior != null && (verifier == null || verifier.ValidPackage(prior)) &&
+                prior.Current(fingerprint, Path.GetDirectoryName(source.File)!)) return;
             var package = new ImportPackage(paths, source.Path, settings.Id);
             if (kind == AssetKind.Texture)
             {

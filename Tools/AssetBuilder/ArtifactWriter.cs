@@ -6,9 +6,9 @@ namespace Toy3D.Assets.Build;
 
 internal static class ArtifactWriter
 {
-    public static void CompressSource(string file, string output, string digest, int length, CancellationToken token)
+    public static void CompressSource(string file, string output, string digest, int length, CancellationToken token, bool replace = false)
     {
-        if (File.Exists(output)) return;
+        if (!replace && File.Exists(output)) return;
         ProjectPaths.WriteAtomic(output, destination =>
         {
             using var source = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read,
@@ -39,14 +39,17 @@ internal static class ArtifactWriter
 
     // Verify the exact bytes being staged. Legacy names identify the decompressed
     // bytes, so require one complete Brotli stream and cap expansion at the declared size.
-    public static void CopyVerified(string source, string target, AssetRecord asset, CancellationToken token)
+    public static void CopyVerified(string source, string target, AssetRecord asset, CancellationToken token) =>
+        Verify(source, asset, token, target);
+
+    public static void Verify(string source, AssetRecord asset, CancellationToken token, string? target = null)
     {
         const int blockSize = 64 * 1024;
         bool compressed = asset.Storage == AssetStorage.Legacy;
         using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.SequentialScan);
         if (compressed ? input.Length is <= 0 or > ProjectPaths.MaxFile + 1024 * 1024 : input.Length != asset.Length)
             throw Invalid();
-        using var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1);
+        using var output = target == null ? null : new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = ArrayPool<byte>.Shared.Rent(compressed ? blockSize * 2 : blockSize);
         var decoder = default(BrotliDecoder);
@@ -61,7 +64,7 @@ internal static class ArtifactWriter
                 var block = buffer.AsSpan(0, (int)Math.Min(left, blockSize));
                 input.ReadExactly(block);
                 left -= block.Length;
-                output.Write(block);
+                output?.Write(block);
                 if (!compressed)
                 {
                     Append(block);
