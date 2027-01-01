@@ -10,7 +10,7 @@ public sealed partial class AudioMixer
     // Integer phase and unit step let us consume contiguous runs without
     // interpolation, stream checks or a loop-boundary test per sample.
     private void MixContiguousStereo(AudioSource voice, AudioClip? clip, AudioStream? stream,
-        int channels, Span<float> output, bool realtime)
+        int channels, Span<float> output, Span<float> send, bool realtime)
     {
         var state = voice.Parameters;
         var binaural = state.Spatial ? voice.Binaural : null;
@@ -39,10 +39,11 @@ public sealed partial class AudioMixer
                 input = available[..(frames * channels)];
             }
             var block = output[..(2 * frames)];
+            var room = state.ReverbSend > 0 ? send[..frames] : default;
             if (binaural != null)
-            {
-                binaural.MixRun(input, channels, state.Occluded ? .12f : 1, ref voice.LowPass, gain, block);
-            }
+                binaural.MixRun(input, channels, state, ref voice.LowPass, gain, block, room);
+            else if (!room.IsEmpty)
+                MixRoom(input, channels, state, ref voice.LowPass, block, room);
             else if (state.Spatial)
             {
                 var stereo = MemoryMarshal.Cast<float, Vector2>(block);
@@ -59,12 +60,35 @@ public sealed partial class AudioMixer
             else if (channels == 1) MixMono(input, block, state.Left);
             else MixStereo(input, block, state.Left);
 
+            if (!room.IsEmpty) send = send[frames..];
             output = output[block.Length..];
             position += frames;
             if (position == voice.SectionEnd && state.Loop) position = 0;
         }
         Volatile.Write(ref voice.Cursor, position);
         if (position == voice.SectionEnd && (binaural == null || binaural.Drain(output))) voice.Completed = true;
+    }
+
+    private static void MixRoom(ReadOnlySpan<float> input, int channels, in MixParameters state, ref float lowPass,
+        Span<float> output, Span<float> send)
+    {
+        var stereo = MemoryMarshal.Cast<float, Vector2>(output);
+        var gains = new Vector2(state.Left, state.Right);
+        float filter = lowPass, coefficient = state.Occluded ? .12f : 1;
+        for (int i = 0; i < send.Length; i++)
+        {
+            float left = input[i * channels], right = channels == 1 ? left : input[i * 2 + 1];
+            if (state.Spatial)
+            {
+                filter += ((left + right) * .5f - filter) * coefficient;
+                left = right = filter;
+            }
+            // Feed the room from this voice after panning, before summing other voices.
+            var contribution = new Vector2(left, right) * gains;
+            stereo[i] += contribution;
+            send[i] += (contribution.X + contribution.Y) * .5f * state.ReverbSend;
+        }
+        lowPass = filter;
     }
 
     private static void MixStereo(ReadOnlySpan<float> input, Span<float> output, float gain)

@@ -287,17 +287,22 @@ internal static class HeadphoneCases
         var ear = scene.Add<AudioListener>(scene.Create("Head"));
         engine.Tick(1.0 / 60);
         Check(mixer.Voices == count);
-        for (int i = 0; i < 16; i++) mixer.MixRealtime(fresh);
-        long bytes = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
-        for (int i = 0; i < blocks; i++)
+        foreach (float send in new[] { 0f, .65f })
         {
-            ear.Node.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, i * 0.02f);
-            mixer.MixRealtime(fresh);
+            foreach (var node in scene.Nodes)
+                if (node.Get<AudioSource>() is { } channel) channel.ReverbSend = send;
+            for (int i = 0; i < 16; i++) mixer.MixRealtime(fresh);
+            long bytes = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+            for (int i = 0; i < blocks; i++)
+            {
+                ear.Node.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, i * 0.02f);
+                mixer.MixRealtime(fresh);
+            }
+            var duration = Stopwatch.GetElapsedTime(start);
+            bytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
+            Console.WriteLine($"[HRTF] {count} moving voices, 1024 frames, reverb {send} · {duration.TotalMilliseconds / blocks:F3} ms/block · {bytes} B for {blocks} blocks");
+            Check(bytes == 0 && fresh.All(float.IsFinite));
         }
-        var duration = Stopwatch.GetElapsedTime(start);
-        bytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
-        Console.WriteLine($"[HRTF] {count} moving voices, 1024 frames · {duration.TotalMilliseconds / blocks:F3} ms/block · {bytes} B for {blocks} blocks");
-        Check(bytes == 0 && fresh.All(float.IsFinite));
         Check(mixer.Statistics.BinauralBufferBytes == count * 6 * 144 * sizeof(float));
         mixer.SelectOutput("", SpeakerLayout.Stereo);
         Check(mixer.Statistics.BinauralBufferBytes == 0);

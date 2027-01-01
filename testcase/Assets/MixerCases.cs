@@ -11,6 +11,13 @@ internal static class MixerCases
         SilentVoices();
         ExpiredTail();
         Occlusion();
+        foreach (bool stream in new[] { false, true })
+        foreach (int channels in new[] { 1, 2 })
+        {
+            Reverb(stream, channels, false);
+            Reverb(stream, channels, true);
+            Bench(channels, !stream, stream, wet: true);
+        }
         foreach (bool streaming in new[] { false, true })
         foreach (int channels in new[] { 1, 2 })
         foreach (bool spatial in new[] { false, true })
@@ -192,14 +199,55 @@ internal static class MixerCases
         Check(samples.All(float.IsFinite) && samples.Any(v => v != 0));
     }
 
-    private static AssetManager Sound(Guid id, int frames, int channels)
+    private static AssetManager Sound(Guid id, int frames, int channels, int copies = 1)
     {
-        var samples = new float[frames * channels];
+        var samples = new float[frames * channels * copies];
         for (int i = 0; i < samples.Length; i++)
-            samples[i] = .6f * MathF.Sin(.071f * i) + .17f * MathF.Cos(.18f * i);
+        {
+            int index = i / channels / copies * channels + i % channels;
+            samples[i] = .6f * MathF.Sin(.071f * index) + .17f * MathF.Cos(.18f * index);
+        }
         using var bytes = new MemoryStream();
         AudioStream.Save(bytes, new(AudioMixer.SampleRate, channels, samples));
         return OpusCases.Memory(id, bytes.ToArray());
+    }
+
+    private static void Reverb(bool streaming, int channels, bool headphones)
+    {
+        // Doubling every source frame and playing at 2x forces the interpolation
+        // path to visit exactly the same samples, even across pages and loop seams.
+        const int frames = 16411;
+        var id = Guid.NewGuid();
+        float[] Render(int copies)
+        {
+            using var assets = Sound(id, frames, channels, copies);
+            using var world = new SceneWorld();
+            world.Audio.SelectOutput("", SpeakerLayout.Stereo, headphones);
+            foreach (bool spatial in new[] { true, false })
+            {
+                var voice = world.Add<AudioSource>(world.Create("Room"));
+                voice.Sound = id;
+                voice.Spatial = spatial;
+                voice.Node.Transform.Position = new(.6f, 0, -.8f);
+                voice.Streaming = streaming;
+                voice.Pitch = copies;
+                voice.Loop = true;
+                voice.ReverbSend = spatial ? .713f : .529f;
+                voice.Volume = spatial ? .33f : .25f;
+            }
+            using var host = new EngineHost();
+            host.Add(new SceneSimulation(world, assets));
+            host.Start();
+            var result = new float[2 * (frames * 2 + 513)];
+            world.Audio.Mix(result.AsSpan(0, 14));
+            world.Audio.Mix(result.AsSpan(14, 1026));
+            world.Audio.Mix(result.AsSpan(1040));
+            Check(world.Audio.ReverbActive);
+            return result;
+        }
+        var direct = Render(1);
+        var reference = Render(2);
+        Check(direct.AsSpan().SequenceEqual(reference) && direct.Any(v => v != 0));
     }
 
     private static void Compare(int channels, int frames, bool streaming)
@@ -276,7 +324,7 @@ internal static class MixerCases
         Check(!music.Playing && mixer.Voices == 0);
     }
 
-    private static void Bench(int channels, bool spatial, bool streaming)
+    private static void Bench(int channels, bool spatial, bool streaming, bool wet = false)
     {
         const int voices = 128, blocks = 96, frames = 512;
         var id = Guid.NewGuid();
@@ -290,6 +338,7 @@ internal static class MixerCases
             voice.Streaming = streaming;
             voice.Loop = true;
             voice.Volume = (i + 1) * .00008f;
+            if (wet) voice.ReverbSend = .6f;
             voice.Spatial = spatial;
         }
         using var host = new EngineHost();
@@ -320,6 +369,6 @@ internal static class MixerCases
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Check(sum != 0 && double.IsFinite(sum) && allocated == 0);
         Check(sources.All(v => v.Time == (double)((blocks + 8) * frames % 16381) / AudioMixer.SampleRate));
-        Console.WriteLine($"[mixer] {voices} voices, streaming {streaming}, {channels} ch, spatial {spatial}, {frames} frames, {ms / blocks:F4} ms/block, {allocated} B, sum {sum:F6}");
+        Console.WriteLine($"[mixer] {voices} voices, streaming {streaming}, {channels} ch, spatial {spatial}, reverb {wet}, {frames} frames, {ms / blocks:F4} ms/block, {allocated} B, sum {sum:F6}");
     }
 }

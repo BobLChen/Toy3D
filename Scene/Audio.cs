@@ -472,9 +472,9 @@ public sealed partial class AudioMixer
             var stream = voice.Stream;
             int channels = stream?.Channels ?? clip!.Channels;
             if (stride == 2 && channels is 1 or 2 && parameters.Step == 1 &&
-                voice.Cursor == Math.Truncate(voice.Cursor) && parameters.ReverbSend == 0)
+                voice.Cursor == Math.Truncate(voice.Cursor))
             {
-                try { MixContiguousStereo(voice, clip, stream, channels, samples, realtime); }
+                try { MixContiguousStereo(voice, clip, stream, channels, samples, send, realtime); }
                 catch (Exception error) when (realtime && stream != null &&
                     error is IOException or InvalidDataException or UnauthorizedAccessException)
                 {

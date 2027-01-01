@@ -37,33 +37,40 @@ internal sealed class BinauralFilter
         _elevation = elevation;
     }
 
-    public void MixRun(ReadOnlySpan<float> input, int channels, float coefficient, ref float filter,
-        float gain, Span<float> stereo)
+    public void MixRun(ReadOnlySpan<float> input, int channels, in MixParameters state, ref float filter,
+        float gain, Span<float> stereo, Span<float> send)
     {
         _tail = Taps - 1;
-        int j = 0;
+        float coefficient = state.Occluded ? .12f : 1;
         for (int i = 0; i < stereo.Length;)
         {
             if (_fade != 0 || _head is > 0 and < 4 || stereo.Length - i < 8)
             {
-                float mono = channels == 1 ? input[j] : (input[j] + input[j + 1]) * .5f;
-                filter += (mono - filter) * coefficient;
+                Filter(input, channels, i / 2, state, coefficient, ref filter, send);
                 Convolve(filter * gain, ref stereo[i], ref stereo[i + 1]);
-                j += channels;
                 i += 2;
                 continue;
             }
 
             if (_head == 0) _head = Taps;
-            for (int n = 0; n < 4; n++, j += channels)
+            for (int n = 0; n < 4; n++)
             {
-                float mono = channels == 1 ? input[j] : (input[j] + input[j + 1]) * .5f;
-                filter += (mono - filter) * coefficient;
+                Filter(input, channels, i / 2 + n, state, coefficient, ref filter, send);
                 _history[--_head] = filter * gain;
             }
             MixFour(stereo.Slice(i, 8));
             i += 8;
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Filter(ReadOnlySpan<float> input, int channels, int frame, in MixParameters state,
+        float coefficient, ref float filter, Span<float> send)
+    {
+        float mono = channels == 1 ? input[frame] : (input[2 * frame] + input[2 * frame + 1]) * .5f;
+        filter += (mono - filter) * coefficient;
+        // The room receives panned samples before the stereo ear response.
+        if (!send.IsEmpty) send[frame] += (filter * state.Left + filter * state.Right) * .5f * state.ReverbSend;
     }
 
     // Four adjacent windows reuse the same coefficients. Keep the per-sample reduction order
