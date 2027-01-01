@@ -89,7 +89,8 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
     private AssetCatalog? _catalog;
     private long _generation;
     private bool _disposed;
-    private Comparison<Item>? _sort;
+    private readonly List<(int Program, int Texture, int Group)> _drawOrder = [];
+    private readonly List<int> _sortStorage = [];
 
     internal AssetManager Assets => assets;
     /// <summary>Append after Build, back to front. Layers are composited after camera post-processing.</summary>
@@ -344,40 +345,72 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
 
     private void Append(List<Item> items, List<DrawBatch> batches)
     {
-        if (_prototypes.Count == 0 || !Sorted(items)) items.Sort(_sort ??= Compare);
-        int previous = -1;
-        foreach (var item in items)
+        var rows = CollectionsMarshal.AsSpan(items);
+        if (rows.Length > 1 && _keys.Count > 1) GroupItems(rows);
+        _instances.EnsureCapacity(checked(_instances.Count + rows.Length));
+        for (int i = 0; i < rows.Length;)
         {
+            ref readonly var item = ref rows[i];
             var key = _keys[item.Group];
             if (item.Particles != null)
             {
                 ParticleBatches.Add(new(item.Particles, item.Data, key.Mesh.Parts[key.Part]));
                 batches.Add(new(key.Shader, key.Texture, key.Sampler, key.Mesh, key.Part, _instances.Count, 1)
                     { ParticleBatch = ParticleBatches.Count });
+                _instances.Add(item.Data);
+                i++;
+                continue;
             }
-            else if (item.Group == previous) batches[^1] = batches[^1] with { Count = batches[^1].Count + 1 };
-            else batches.Add(new(key.Shader, key.Texture, key.Sampler, key.Mesh, key.Part, _instances.Count, 1));
-            previous = item.Particles != null ? -1 : item.Group;
-            _instances.Add(item.Data);
+            int first = _instances.Count;
+            do _instances.Add(rows[i++].Data);
+            while (i < rows.Length && rows[i].Group == item.Group && rows[i].Particles == null);
+            batches.Add(new(key.Shader, key.Texture, key.Sampler, key.Mesh, key.Part, first, _instances.Count - first));
         }
     }
 
-    private bool Sorted(List<Item> items)
+    private void GroupItems(Span<Item> rows)
     {
-        var rows = CollectionsMarshal.AsSpan(items);
-        for (int i = 1; i < rows.Length; i++)
-            if (rows[i - 1].Group != rows[i].Group && Compare(rows[i - 1], rows[i]) > 0) return false;
-        return true;
-    }
-
-    private int Compare(Item a, Item b)
-    {
-        var x = _keys[a.Group];
-        var y = _keys[b.Group];
-        int order = _programs[x.Shader].CompareTo(_programs[y.Shader]);
-        if (order != 0) return order;
-        order = _images[x.Texture].CompareTo(_images[y.Texture]);
-        return order == 0 ? a.Group.CompareTo(b.Group) : order;
+        // Sort only the distinct draw keys. Each group owns a contiguous range in the output.
+        CollectionsMarshal.SetCount(_sortStorage, checked(_keys.Count + rows.Length));
+        var storage = CollectionsMarshal.AsSpan(_sortStorage);
+        var offsets = storage[.._keys.Count];
+        var order = storage[_keys.Count..];
+        offsets.Clear();
+        foreach (ref readonly var row in rows) offsets[row.Group]++;
+        _drawOrder.Clear();
+        for (int group = 0; group < offsets.Length; ++group)
+        {
+            if (offsets[group] == 0) continue;
+            var key = _keys[group];
+            _drawOrder.Add((_programs[key.Shader], _images[key.Texture], group));
+        }
+        if (_drawOrder.Count == 1) return;
+        _drawOrder.Sort();
+        int start = 0;
+        foreach (var key in _drawOrder)
+        {
+            int count = offsets[key.Group];
+            offsets[key.Group] = start;
+            start += count;
+        }
+        // Stable within a group. Move whole rows in cycles so picking, bounds, PVS and
+        // shadow flags follow the upload order without retaining a second full item buffer.
+        for (int i = 0; i < rows.Length; i++) order[offsets[rows[i].Group]++] = i;
+        for (int i = 0; i < rows.Length; i++)
+        {
+            if (order[i] == i) continue;
+            var saved = rows[i];
+            int index = i;
+            while (order[index] != i)
+            {
+                int next = order[index];
+                rows[index] = rows[next];
+                order[index] = index;
+                index = next;
+            }
+            rows[index] = saved;
+            order[index] = index;
+        }
     }
 
     private static string KeywordNames(Material? material) => material?.Keywords switch

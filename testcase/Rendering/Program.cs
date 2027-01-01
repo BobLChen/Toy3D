@@ -233,6 +233,10 @@ if (args is [] or ["--cpu"] or ["--graph"])
     Measure("Render graph access ordering and transient slots", GraphCases.Run);
 if (args is ["--graph"]) return;
 
+if (args is [] or ["--cpu"] or ["--batches"])
+    Measure("Batch order, instance bounds and shadow metadata", BatchCases.Run);
+if (args is ["--batches"]) return;
+
 if (args is [] or ["--cpu"] or ["--picking"])
     Measure("Dense mesh picking and spatial index lifetime", PickingCases.Run);
 if (args is ["--picking"]) return;
