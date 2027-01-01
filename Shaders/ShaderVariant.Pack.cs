@@ -12,6 +12,35 @@ public sealed partial class ShaderVariant
 {
     private sealed record Stored(long Offset, byte[] Metadata);
 
+    // Default modules live in the two standalone files. All other code follows its archive record.
+    private sealed record StoredStage(Stored Record, int Size, int Prefix, byte[]? Standalone)
+    {
+        public bool Matches(Stream archive, ReadOnlySpan<byte> code)
+        {
+            if (code.Length != Size) return false;
+            if (Standalone != null)
+                return code[..Prefix].SequenceEqual(Standalone.AsSpan(0, Prefix)) &&
+                    code[Prefix..].SequenceEqual(Standalone.AsSpan(Standalone.Length - (Size - Prefix)));
+
+            // Verify exact bytes on a digest hit without retaining all compiled variants.
+            long end = archive.Position;
+            try
+            {
+                archive.Position = Record.Offset + sizeof(int) + Record.Metadata.Length;
+                Span<byte> scratch = stackalloc byte[4096];
+                while (!code.IsEmpty)
+                {
+                    var block = scratch[..Math.Min(code.Length, scratch.Length)];
+                    archive.ReadExactly(block);
+                    if (!code[..block.Length].SequenceEqual(block)) return false;
+                    code = code[block.Length..];
+                }
+                return true;
+            }
+            finally { archive.Position = end; }
+        }
+    }
+
     // The default pair stays independently usable as standard SPIR-V. The archive contains
     // one fixed-size row per combination. Parameters, stage layouts and SPIR-V each have their own index.
     public static ShaderVariantStats Pack(string stem, ShaderDefinition definition,
@@ -22,14 +51,14 @@ public sealed partial class ShaderVariant
         var header = Serialize(definition);
         var digest = SHA256.HashData(header);
         var records = new Dictionary<string, Stored>(StringComparer.Ordinal);
-        var stages = new Dictionary<string, (Stored Record, byte[] Code)>(StringComparer.Ordinal);
+        var stages = new Dictionary<string, StoredStage>(StringComparer.Ordinal);
         int properties = 0, layouts = 0;
         long total = 0, unique = 0;
         var path = stem + ".variants";
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            using (var writer = new BinaryWriter(new FileStream(temporary, FileMode.CreateNew, FileAccess.Write)))
+            using (var writer = new BinaryWriter(new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None)))
             {
                 writer.Write(Magic);
                 writer.Write(header.Length);
@@ -109,7 +138,7 @@ public sealed partial class ShaderVariant
                     var hash = shader.Info.CodeHash;
                     if (stages.TryGetValue(hash, out var existing))
                     {
-                        if (!code.AsSpan().SequenceEqual(existing.Code))
+                        if (!existing.Matches(writer.BaseStream, code))
                             throw new InvalidDataException("Inconsistent SPIR-V digest.");
                         return existing.Record;
                     }
@@ -120,7 +149,7 @@ public sealed partial class ShaderVariant
                     var offset = packed == null ? 0 : SpirvShader.Inspect(MemoryMarshal.Cast<byte, uint>(code)).Offset * sizeof(uint);
                     var item = Store(new CodeRecord(hash, code.Length, offset, (packed?.Length ?? code.Length) - code.Length));
                     if (packed == null) writer.Write(code);
-                    stages.Add(hash, (item, code));
+                    stages.Add(hash, new(item, code.Length, offset, packed));
                     return item;
                 }
             }

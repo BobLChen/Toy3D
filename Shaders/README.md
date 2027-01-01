@@ -112,6 +112,7 @@ var defaults = layout.CreateMaterialDefaults();
 
 ## 存储、内存和校验
 
+- `ShaderCompiler.StageCacheBudgetBytes` 控制一次编译中复用的 GLSL 文本和 SPIR-V 数据预算，默认 16 MB，最多保留 128 个阶段。设为 0 可禁用编译缓存。统计范围不含反射对象、当前编译项和编译器进程。打包器对已写入的代码分块回读核对，缓存逐出不会改变去重结果。
 - `triangle.variants` 保存关键字组、定长索引行和去重数据。根据指令和组内关键字的声明顺序计算混合进制索引。每行的六个偏移分别指向 Pass 名、属性表、顶点与片元布局、顶点与片元代码记录。每类记录按 SHA-256 查找并逐字节核对，两个代码不同的阶段可共享布局，字段名不同的布局也可共享可执行代码。统计中的字节数仅计可执行 SPIR-V。
 - `triangle.vert.spv` 和 `triangle.frag.spv` 保存默认组合的两个标准模块，包含可独立读取的接口。使用 `SpirvShader.Load` 读取单个文件，用 `ShaderProgram.Load` 核对默认配对。变体索引复用这两个模块的代码，并在读取时跳过内嵌的默认接口。其余独有代码直接存放在 `.variants` 中。发布时应将三份产物一起部署。
 - [ShaderVariant.Load](ShaderVariant.cs) 只读取关键字组、一行索引和所引用的元数据。创建管线时通过 `ReadVertex`、`ReadFragment` 填充调用方提供的精确大小的 `Span<uint>`。Runtime 在 Vulkan 调用返回后释放临时内存，不保留字节码或文件句柄。切换或隐藏时，在上一帧的 fence 完成后释放旧管线、布局、描述符池及材质分配。

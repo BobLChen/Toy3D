@@ -12,6 +12,14 @@ public sealed class ShaderCompiler(string glslc = "glslc")
 {
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
+    /// <summary>Retained UTF-16 source and SPIR-V payload per compilation. Zero disables stage reuse.</summary>
+    public int StageCacheBudgetBytes
+    {
+        get;
+        init { ArgumentOutOfRangeException.ThrowIfNegative(value); field = value; }
+    } = 16 * 1024 * 1024;
+
+    private readonly record struct StageKey(string Kind, string Source);
     private sealed record Stage(GlslSource Source, ShaderBytecode Bytecode);
     private sealed record ProgramData(ShaderDefinition Definition, Stage Vertex, Stage Fragment);
 
@@ -54,7 +62,10 @@ public sealed class ShaderCompiler(string glslc = "glslc")
         (definition, int end) = ShaderParser.ParseHeader(ref source);
         if (defaults != null) definition = definition.Variant(definition.VariantIndex(defaults));
 
-        var cache = new Dictionary<(string, string), Stage>();
+        // The source cache only avoids glslc calls. Archive deduplication remains exact after eviction.
+        var cache = new Dictionary<StageKey, (Stage Result, LinkedListNode<StageKey> Node)>();
+        var recent = new LinkedList<StageKey>();
+        long retained = 0;
         return selected =>
         {
             var expanded = Preprocess(path, source, end, selected.EnabledKeywords);
@@ -64,16 +75,34 @@ public sealed class ShaderCompiler(string glslc = "glslc")
 
         Stage CompileStage(string stage, string glsl)
         {
-            var key = (stage, glsl);
-            if (cache.TryGetValue(key, out var result)) return result;
+            var key = new StageKey(stage, glsl);
+            if (cache.TryGetValue(key, out var hit))
+            {
+                recent.Remove(hit.Node);
+                recent.AddLast(hit.Node);
+                return hit.Result;
+            }
             var parsed = ShaderParser.ParseGlsl(glsl);
             var raw = Run(path, "#version 460\n" + glsl, stage, null);
             var layout = SpirvReflection.Read(raw);
             var code = StripDebug(raw);
             var hash = Convert.ToHexString(SHA256.HashData(code));
-            result = new Stage(parsed, new ShaderBytecode(layout with { CodeHash = hash }, code));
-            cache.Add(key, result);
+            var result = new Stage(parsed, new ShaderBytecode(layout with { CodeHash = hash }, code));
+            long bytes = Size(key, result);
+            if (bytes > StageCacheBudgetBytes) return result;
+            while (cache.Count >= 128 || retained + bytes > StageCacheBudgetBytes)
+            {
+                var oldest = recent.First!.Value;
+                recent.RemoveFirst();
+                cache.Remove(oldest, out var evicted);
+                retained -= Size(oldest, evicted.Result);
+            }
+            cache.Add(key, (result, recent.AddLast(key)));
+            retained += bytes;
             return result;
+
+            static long Size(StageKey key, Stage compiled) =>
+                sizeof(char) * (long)key.Source.Length + compiled.Bytecode.Code.Length;
         }
     }
 

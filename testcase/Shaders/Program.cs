@@ -217,6 +217,16 @@ try
     Check(stats is { Variants: 6, UniqueStages: 4, StageLayouts: 3, PropertySets: 2 } &&
         stats.UniqueBytes < stats.TotalBytes, $"independent code, properties and layout indexing: {stats}");
     var original = File.ReadAllBytes(archive);
+    var standaloneVertex = File.ReadAllBytes(vs);
+    var standaloneFragment = File.ReadAllBytes(fs);
+    Reject<ArgumentOutOfRangeException>(() => _ = new ShaderCompiler { StageCacheBudgetBytes = -1 }, "negative cache budget");
+    foreach (int budget in new[] { 0, 4096 })
+    {
+        var bounded = new ShaderCompiler { StageCacheBudgetBytes = budget };
+        Check(bounded.CompileVariants(source, root, ["USE_MAPS"]) == stats, "cache-independent packing statistics");
+        Check(original.SequenceEqual(File.ReadAllBytes(archive)) && standaloneVertex.SequenceEqual(File.ReadAllBytes(vs)) &&
+            standaloneFragment.SequenceEqual(File.ReadAllBytes(fs)), "cache-independent archive and standalone code");
+    }
     File.WriteAllText(source, variants.Replace("gl_Position = -material", "gl_Position = missing * material"));
     Reject(() => compiler.CompileVariants(source, root), "failure in a non-default branch");
     Check(original.SequenceEqual(File.ReadAllBytes(archive)), "failed enumeration preserved archive");
@@ -312,6 +322,7 @@ try
     VerifyCode(contrast);
     VerifyCode(brightness);
     VerifyCode(procedural);
+    PackCases.Run(stem, procedural, VerifyCode);
 
     hashes.Clear();
     TriangleShaderCases.Run(root, VerifyCode, runGpu: args.Length != 0);
