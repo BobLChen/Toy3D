@@ -13,6 +13,7 @@ internal sealed class MeshPickIndex
     private readonly int[] _triangles;
     private readonly Node[] _nodes;
     private int _used = 1;
+    internal int NodeCount => _used;
 
     // Internal nodes have Count == 0 and First points at two adjacent children.
     // A negative count marks an unsplittable leaf.
@@ -31,9 +32,21 @@ internal sealed class MeshPickIndex
         _nodes[0] = new(mesh.Bounds[part], 0, count);
     }
 
+    // The first click may be the only query for a deformed mesh. Compile the
+    // tight loops at full speed before scanning hundreds of thousands of triangles.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     internal static float Scan(MeshData mesh, int part, in Matrix4x4 model, in Ray3 ray, float closest)
     {
         var range = mesh.Parts[part];
+        if (model.IsIdentity)
+        {
+            var vertices = mesh.Vertices;
+            var indices = mesh.Indices;
+            for (int i = range.FirstIndex; i < range.FirstIndex + range.IndexCount; i += 3)
+                if (ray.Intersect(vertices[indices[i]].Position, vertices[indices[i + 1]].Position,
+                    vertices[indices[i + 2]].Position, out float d) && d < closest) closest = d;
+            return closest;
+        }
         for (int i = range.FirstIndex; i < range.FirstIndex + range.IndexCount; i += 3)
             closest = Triangle(mesh, i, model, ray, closest);
         return closest;
@@ -85,12 +98,42 @@ internal sealed class MeshPickIndex
         return ray.Intersect(new(world.Min - pad, world.Max + pad), out var t) ? t : float.PositiveInfinity;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void Split(ref Node node, MeshData mesh)
     {
-        var extent = node.Box.Extents;
-        int axis = extent.Y > extent.X ? 1 : 0;
-        if (extent.Z > extent[axis]) axis = 2;
-        float plane = node.Box.Center[axis] * 3;
+        int axis = Longest(node.Box.Extents);
+        if (Partition(ref node, mesh, axis, node.Box.Center[axis] * 3)) return;
+
+        // Long, thin triangles can all span the longest axis. In that case use
+        // the spread of the centroid sums, without storing a second position array.
+        var low = new Vector3(float.MaxValue);
+        var high = new Vector3(float.MinValue);
+        foreach (int i in _triangles.AsSpan(node.First, node.Count))
+        {
+            var sum = mesh.Vertices[mesh.Indices[i]].Position + mesh.Vertices[mesh.Indices[i + 1]].Position +
+                mesh.Vertices[mesh.Indices[i + 2]].Position;
+            low = Vector3.Min(low, sum);
+            high = Vector3.Max(high, sum);
+        }
+        axis = Longest(high - low);
+        if (low[axis] < high[axis])
+        {
+            float plane = (low[axis] + high[axis]) * .5f;
+            // Adjacent floats may round the midpoint back to the lower endpoint.
+            if (Partition(ref node, mesh, axis, plane > low[axis] ? plane : high[axis])) return;
+        }
+        node = node with { Count = -node.Count };
+
+        static int Longest(Vector3 size)
+        {
+            int axis = size.Y > size.X ? 1 : 0;
+            return size.Z > size[axis] ? 2 : axis;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private bool Partition(ref Node node, MeshData mesh, int axis, float plane)
+    {
         int next = node.First, end = next + node.Count;
         var leftMin = new Vector3(float.MaxValue);
         var leftMax = new Vector3(float.MinValue);
@@ -119,14 +162,11 @@ internal sealed class MeshPickIndex
                 rightMax = Vector3.Max(rightMax, max);
             }
         }
-        if (next == node.First || next == end)
-        {
-            node = node with { Count = -node.Count };
-            return;
-        }
+        if (next == node.First || next == end) return false;
         _nodes[_used] = new(new(leftMin, leftMax), node.First, next - node.First);
         _nodes[_used + 1] = new(new(rightMin, rightMax), next, end - next);
         node = new(node.Box, _used, 0);
         _used += 2;
+        return true;
     }
 }

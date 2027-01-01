@@ -43,6 +43,15 @@ internal static class GeometryCases
         Check(ray.Intersect(c, b, a, out _));
         Check(!ray.Intersect(a, a, c, out _));
         Check(!new Ray3(new(0.9f, -0.9f, 3), -Vector3.UnitZ).Intersect(a, b, c, out _));
+        foreach (float scale in new[] { .001f, 1, 65536 })
+        foreach (float slope in new[] { 0f, 5e-8f, 1e-7f, 2e-7f, .5f })
+        {
+            var grazing = new Ray3(new Vector3(0, .25f, slope * .25f) * scale, new(1, 0, -slope));
+            bool hit = grazing.Intersect(default, Vector3.UnitX * scale, Vector3.UnitY * scale, out distance);
+            Check(hit == (slope > 1e-7f));
+            if (hit) Check(MathF.Abs(distance / scale - .25f * MathF.Sqrt(1 + slope * slope)) < 1e-6f);
+            else Check(distance == 0);
+        }
         foreach (bool ortho in new[] { false, true })
         foreach (float aspect in new[] { 0.6f, 1, 1.777f, 3 })
         {

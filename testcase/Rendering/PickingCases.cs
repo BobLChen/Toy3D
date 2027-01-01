@@ -43,6 +43,9 @@ internal static class PickingCases
             double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
             Check(hits == probes.Length && bytes == 0);
+            MeasureDirect(mesh, shuffle, Matrix4x4.Identity);
+            MeasureDirect(mesh, shuffle, Matrix4x4.CreateScale(-1.5f, .75f, 3) *
+                Matrix4x4.CreateFromYawPitchRoll(.4f, -.2f, .12f) * Matrix4x4.CreateTranslation(22, 3, 1));
             Console.WriteLine($"[picking] {frame.Triangles} triangles, shuffled {shuffle}, first {cold:F3} ms, {hits} picks {ms:F3} ms, {bytes} B, index {frame.PickIndexBytes} B");
         }
 
@@ -83,6 +86,57 @@ internal static class PickingCases
         frame.Build(world, 1);
         Check(frame.Pick(top) == null && frame.PickIndexBytes == 0);
         Compare();
+        LongTriangles();
+    }
+
+    private static void MeasureDirect(MeshData mesh, bool shuffled, Matrix4x4 model)
+    {
+        var rays = new Ray3[16];
+        var normal = Vector3.TransformNormal(-Vector3.UnitZ, model);
+        for (int i = 0; i < rays.Length; i++)
+        {
+            var position = new Vector3((i % 4 - 1.5f) * .47f, (i / 4 - 1.5f) * .47f, 2);
+            rays[i] = new(Vector3.Transform(position, model), normal);
+        }
+        int hits = 0;
+        long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        foreach (var ray in rays)
+            if (MeshPickIndex.Scan(mesh, 0, model, ray, 20) < 20) hits++;
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds / rays.Length;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Check(hits == rays.Length && bytes == 0);
+        Console.WriteLine($"[Direct pick] shuffled {shuffled}, identity {model.IsIdentity}, {ms:F3} ms/ray, {bytes} B");
+    }
+
+    private static void LongTriangles()
+    {
+        // Every triangle spans the longest box axis, but their centers spread across X.
+        const int count = 32768;
+        var vertices = new Vertex[count * 3];
+        for (int i = 0; i < count; i++)
+        {
+            vertices[3 * i] = new(new(i, 0, 0), Vector3.UnitZ, default);
+            vertices[3 * i + 1] = new(new(i + .75f, 0, 0), Vector3.UnitZ, default);
+            vertices[3 * i + 2] = new(new(i, count * 2, 0), Vector3.UnitZ, default);
+        }
+        var mesh = new MeshData(vertices, Enumerable.Range(0, vertices.Length).Select(x => (uint)x).ToArray());
+        var index = new MeshPickIndex(mesh, 0);
+        var rays = new Ray3[128];
+        for (int i = 0; i < rays.Length; i++)
+        {
+            float x = (i * 7919 % count) + (i % 2 == 0 ? .25f : .875f);
+            rays[i] = new(new(x, 1, 3), -Vector3.UnitZ);
+        }
+        foreach (var ray in rays)
+            Check(index.Intersect(mesh, Matrix4x4.Identity, ray, 5) == MeshPickIndex.Scan(mesh, 0, Matrix4x4.Identity, ray, 5));
+        int hits = 0;
+        long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        foreach (var ray in rays)
+            if (index.Intersect(mesh, Matrix4x4.Identity, ray, 5) == 3) hits++;
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Check(hits == rays.Length / 2 && bytes == 0 && index.NodeCount > 1);
+        Console.WriteLine($"[Long triangles] {count} triangles, {rays.Length} picks {ms:F3} ms, {bytes} B");
     }
 
     private static void Compare()
@@ -120,6 +174,7 @@ internal static class PickingCases
         var axis = new Ray3(new(-.99f, -.99f, 2), -Vector3.UnitZ);
         for (int i = 0; i < 4; i++)
             Check(repeated.Intersect(flat, Matrix4x4.Identity, axis, 5) == MeshPickIndex.Scan(flat, 0, Matrix4x4.Identity, axis, 5));
+        Check(repeated.NodeCount == 1);
     }
 
     private static MeshData Grid(int side, bool shuffle)

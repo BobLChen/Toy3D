@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace Toy3D.Core.Geometry;
 
@@ -62,6 +63,7 @@ public readonly record struct Ray3
         return true;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public bool Intersect(Vector3 a, Vector3 b, Vector3 c, out float distance)
     {
         // Two-sided Möller–Trumbore intersection.
