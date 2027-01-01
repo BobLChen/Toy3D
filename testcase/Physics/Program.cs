@@ -35,6 +35,8 @@ static Collider Floor(SceneWorld world)
     return floor;
 }
 
+if (args is [] or ["--static-sync"]) Measure("Static PhysX updates and invalidation", StaticColliderCases.Run);
+if (args is ["--static-sync"]) return;
 if (args is [] or ["--input"]) Measure("Control routing, impulses and input edges", InputCases.Run);
 if (args is ["--input"]) return;
 if (args is [] or ["--sparks"]) Measure("Particle collisions, filtering and rebound", SparkCases.Run);
@@ -852,6 +854,7 @@ Measure("Triangle and convex mesh cooking, shared revisions and removal", () =>
         return id;
     }
     var floor = Mesh([new(-2,0,-2), new(-2,0,2), new(2,0,-2), new(2,0,2)], [0,1,2,1,3,2]);
+    var raised = Mesh([new(-2,1,-2), new(-2,1,2), new(2,1,-2), new(2,1,2)], [0,1,2,1,3,2]);
     var hull = Mesh([new(-0.5f,-0.5f,-0.5f), new(0,0.5f,0), new(0.5f,-0.5f,-0.5f), new(0,-0.5f,0.5f)],
         [0,1,2,2,1,3,3,1,0,0,2,3]);
     var records = data.Select(pair => new AssetRecord(pair.Key, $"{pair.Key}.mesh", AssetKind.Model, new('0',64),
@@ -898,6 +901,13 @@ Measure("Triangle and convex mesh cooking, shared revisions and removal", () =>
     world.Delete(actor);
     host.Tick(Step);
     Check(world.Physics.CollisionMeshCount == 1);
+    filter.Mesh = raised;
+    host.Tick(Step);
+    Check(world.Physics.Raycast(new(0, 2, 0), -Vector3.UnitY, 3, out var moved) && Math.Abs(moved.Distance - 1) < 0.001f);
+    a.Get<Collider>()!.Mesh = floor;
+    host.Tick(Step);
+    Check(world.Physics.Raycast(new(0, 2, 0), -Vector3.UnitY, 3, out moved) && Math.Abs(moved.Distance - 2) < 0.001f);
+    Check(world.Physics.CollisionMeshCount == 1 && store.Opened == 4);
     world.Delete(a);
     host.Tick(Step);
     Check(world.Physics.CollisionMeshCount == 0 && !world.Physics.Loaded);

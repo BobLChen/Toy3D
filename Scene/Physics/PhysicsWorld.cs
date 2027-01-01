@@ -57,7 +57,11 @@ public sealed partial class PhysicsWorld
     {
         if (_engine == null) return;
         CheckThread();
-        foreach (var actor in _actors.Values) actor.Body?.ResetSimulation();
+        foreach (var actor in _actors.Values)
+        {
+            actor.Collider.StaticAt = 0;
+            actor.Body?.ResetSimulation();
+        }
         foreach (var collider in _sources)
             if (collider.Node.Get<Joint>() is { } joint) joint.Broken = false;
         _links.Clear();
@@ -188,6 +192,7 @@ public sealed partial class PhysicsWorld
         }
         foreach (var (joint, link) in _links)
             if (link.First == actor || link.Second == actor) Detach(joint);
+        actor.Collider.StaticAt = 0;
         pxRemove(actor.Handle);
         if (actor.Mesh is { } key) ReleaseMesh(key);
         _actors.Remove(actor.Collider);
@@ -219,6 +224,10 @@ public sealed partial class PhysicsWorld
             if (!Available(collider)) continue;
             var node = collider.Node;
             var body = node.Get<RigidBody>() is { Enabled: true } rigid ? rigid : null;
+            if (body == null && collider.StaticAt != 0 && !node.WorldChangedSince(collider.StaticAt) &&
+                (collider.Shape is not (ColliderShape.TriangleMesh or ColliderShape.ConvexHull) ||
+                    _actors[collider].Mesh == MeshFor(collider))) continue;
+
             var transform = WorldTransform(node, body is { IsKinematic: false }, out int depth);
             var definition = Describe(collider, body, transform.Scale);
             var mesh = MeshFor(collider);
@@ -258,6 +267,7 @@ public sealed partial class PhysicsWorld
                 }
                 actor.Last = state;
             }
+            if (body == null) collider.StaticAt = node.Scene.TransformRevision;
             if (definition.Motion != Motion.Dynamic) continue;
             if (actor.Depth != depth) { actor.Depth = depth; _sort = true; }
             if (apply && body!.Pending.Any)
@@ -314,10 +324,15 @@ public sealed partial class PhysicsWorld
     {
         depth = 0;
         var value = node.Transform.Local;
-        _ = value.Matrix;
+        if (!dynamic)
+        {
+            // Reading World also tracks root-level edits for the next static check.
+            var matrix = node.World;
+            if (node.Parent != null) return Transform3.FromMatrix(matrix);
+        }
+        else _ = value.Matrix;
         value = value with { Rotation = Quaternion.Normalize(value.Rotation) };
         if (node.Parent == null) return value;
-        if (!dynamic) return Transform3.FromMatrix(node.World);
         for (var parent = node.Parent; parent != null; parent = parent.Parent)
         {
             // A rotating body under non-uniform scale would require a sheared local transform.

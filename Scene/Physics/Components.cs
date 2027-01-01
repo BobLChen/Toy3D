@@ -14,18 +14,29 @@ public readonly record struct RaycastHit(Collider Collider, float Distance, Vect
 [EngineType("Collider")]
 public sealed class Collider : Component
 {
-    [EngineProperty] public ColliderShape Shape { get; set; }
-    [EngineProperty] public Guid Mesh { get; set; }
-    [EngineProperty] public Vector3 Center { get; set; }
-    [EngineProperty] public Vector3 Size { get; set; } = Vector3.One;
-    [EngineProperty(Minimum = 0.001, Step = 0.05)] public float Radius { get; set; } = 0.5f;
-    [EngineProperty(Minimum = 0.001, Step = 0.05)] public float Height { get; set; } = 2;
-    [EngineProperty(Minimum = 0, Step = 0.05)] public float StaticFriction { get; set; } = 0.6f;
-    [EngineProperty(Minimum = 0, Step = 0.05)] public float DynamicFriction { get; set; } = 0.5f;
-    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.05)] public float Restitution { get; set; } = 0.1f;
-    [EngineProperty] public bool IsTrigger { get; set; }
-    [EngineProperty(Minimum = 0, Maximum = 31)] public int Layer { get; set; }
-    [EngineProperty] public int CollisionMask { get; set; } = -1;
+    // Nonzero only while a live static actor matches this shape. Activation,
+    // rigid body changes and mesh revisions are checked independently.
+    internal long StaticAt;
+
+    private void Change<T>(ref T current, T value)
+    {
+        if (EqualityComparer<T>.Default.Equals(current, value)) return;
+        current = value;
+        StaticAt = 0;
+    }
+
+    [EngineProperty] public ColliderShape Shape { get; set => Change(ref field, value); }
+    [EngineProperty] public Guid Mesh { get; set => Change(ref field, value); }
+    [EngineProperty] public Vector3 Center { get; set => Change(ref field, value); }
+    [EngineProperty] public Vector3 Size { get; set => Change(ref field, value); } = Vector3.One;
+    [EngineProperty(Minimum = 0.001, Step = 0.05)] public float Radius { get; set => Change(ref field, value); } = 0.5f;
+    [EngineProperty(Minimum = 0.001, Step = 0.05)] public float Height { get; set => Change(ref field, value); } = 2;
+    [EngineProperty(Minimum = 0, Step = 0.05)] public float StaticFriction { get; set => Change(ref field, value); } = 0.6f;
+    [EngineProperty(Minimum = 0, Step = 0.05)] public float DynamicFriction { get; set => Change(ref field, value); } = 0.5f;
+    [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.05)] public float Restitution { get; set => Change(ref field, value); } = 0.1f;
+    [EngineProperty] public bool IsTrigger { get; set => Change(ref field, value); }
+    [EngineProperty(Minimum = 0, Maximum = 31)] public int Layer { get; set => Change(ref field, value); }
+    [EngineProperty] public int CollisionMask { get; set => Change(ref field, value); } = -1;
 
     public event Action<Collision>? Entered;
     public event Action<Collision>? Exited;
