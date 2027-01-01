@@ -31,6 +31,7 @@ public sealed class GameObject : EngineObject
             {
                 field?.RemoveChild(this);
                 value?.AddChild(this);
+                Scene.ActivationRevision++;
             }
             field = value;
             InvalidateWorld();
@@ -66,7 +67,18 @@ public sealed class GameObject : EngineObject
         if (Scene != null) Parent?.RemoveChild(this);
     }
 
-    [EngineProperty] public bool Active { get; set; } = true;
+    [EngineProperty]
+    public bool Active
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            if (Scene != null) Scene.ActivationRevision++;
+        }
+    } = true;
+
     public T? Get<T>() where T : Component
     {
         foreach (var part in _components)
@@ -135,7 +147,17 @@ public sealed class GameObject : EngineObject
 public abstract class Component : EngineObject
 {
     [EngineProperty(Hidden = true, Required = true, ReadOnly = true)] public GameObject Node { get; internal set; } = null!;
-    [EngineProperty(Order = -1)] public bool Enabled { get; set; } = true;
+    [EngineProperty(Order = -1)]
+    public bool Enabled
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            if (this is ScriptComponent && Node?.Scene is { } scene) scene.ActivationRevision++;
+        }
+    } = true;
 }
 
 [EngineType("Transform")]

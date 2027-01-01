@@ -7,7 +7,9 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
     Multiplayer? network = null) : IEngineModule
 {
     private readonly List<ScriptComponent> _active = [];
-    private readonly List<ScriptComponent> _pending = [];
+    private readonly List<ScriptComponent> _scripts = [];
+    private long _scriptRevision = -1, _activationRevision = -1;
+    private bool _client;
     private readonly HashSet<ScriptComponent> _started = [];
 
     private readonly NavigationCrowd _crowd = new();
@@ -84,6 +86,15 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
 
     private void Synchronize(double fixedDelta = 0)
     {
+        long activation = world.ActivationRevision, membership = world.ScriptRevision;
+        bool client = network is { Server: false };
+        if (_activationRevision == activation && _scriptRevision == membership && _client == client)
+        {
+            // Moving navigation surfaces still need their fixed-step refresh.
+            world.Navigation.Sync(_active, fixedDelta);
+            return;
+        }
+
         bool restored = false;
         for (int i = _active.Count - 1; i >= 0; i--)
         {
@@ -99,23 +110,34 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
             _started.Remove(script);
             script.Stop();
         }
-        _pending.Clear();
-        for (int i = 0; i < world.Nodes.Count; i++)
+        // Stop callbacks may have changed membership. Freeze the ordered candidate
+        // list before Start so any further edits are seen at the next boundary.
+        if (_scriptRevision != world.ScriptRevision)
         {
-            var components = world.Nodes[i].Components;
-            for (int j = 0; j < components.Count; j++)
-                if (components[j] is ScriptComponent script && !_started.Contains(script)) _pending.Add(script);
+            _scripts.Clear();
+            for (int i = 0; i < world.Nodes.Count; i++)
+            {
+                var components = world.Nodes[i].Components;
+                for (int j = 0; j < components.Count; j++)
+                    if (components[j] is ScriptComponent script) _scripts.Add(script);
+            }
+            _scriptRevision = world.ScriptRevision;
         }
-        foreach (var script in _pending)
+        int firstNew = _active.Count;
+        foreach (var script in _scripts)
         {
-            if (!Enabled(script)) continue;
+            if (_started.Contains(script) || !Enabled(script)) continue;
             _started.Add(script);
             _active.Add(script);
             script.Start();
         }
         world.Navigation.Sync(_active, fixedDelta);
-        foreach (var script in _pending)
-            if (script is Timeline director && _started.Contains(script) && Enabled(script)) director.SourcesReady();
+        for (int i = firstNew; i < _active.Count; i++)
+            if (_active[i] is Timeline director && Enabled(director)) director.SourcesReady();
+        // A Stop callback can remove a script already visited by the reverse
+        // pass. Recheck activation next time even if discovery saw the removal.
+        _activationRevision = world.ScriptRevision == membership ? activation : -1;
+        _client = client;
     }
 
     public void Stop()
@@ -131,7 +153,8 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
         _active.Clear();
         world.Navigation.Sync(_active);
         _started.Clear();
-        _pending.Clear();
+        _scripts.Clear();
+        _scriptRevision = _activationRevision = -1;
         if (_startedPhysics)
         {
             if (network != null && world.Network == network)

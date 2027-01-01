@@ -78,6 +78,7 @@ public sealed class SceneWorld : IDisposable
 {
     internal const int MaxDepth = 128;
     internal long TransformRevision = 1;
+    internal long ScriptRevision, ActivationRevision;
     private readonly ObjectStore _store;
     private readonly HashSet<Material> _prefabMaterials = [];
     private readonly List<GameObject> _nodes = [];
@@ -170,6 +171,7 @@ public sealed class SceneWorld : IDisposable
     private void Bind(GameObject node, Component part)
     {
         node.Bind(part);
+        if (part is ScriptComponent) ScriptRevision++;
         if (part is Collider collider) Physics.Register(collider);
     }
 
@@ -182,6 +184,7 @@ public sealed class SceneWorld : IDisposable
         }
         if (component is TimelineTrack track) track.ReleaseMedia();
         if (component is Collider collider) Physics.Unregister(collider);
+        if (component is ScriptComponent) ScriptRevision++;
         _store.Destroy(component);
     }
 

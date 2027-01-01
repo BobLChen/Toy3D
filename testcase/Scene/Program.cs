@@ -8,6 +8,8 @@ using static Tests;
 
 using var temp = new TestDirectory();
 
+if (args is [] or ["--scripts"]) Measure("Script discovery, activation and callback mutations", ScriptCases.Run);
+if (args is ["--scripts"]) return;
 if (args is [] or ["--hierarchy"]) Measure("Hierarchy edits, ordering and detached subtrees", HierarchyCases.Run);
 if (args is ["--hierarchy"]) return;
 if (args is [] or ["--transforms"]) Measure("World matrix propagation and hierarchy edits", TransformCases.Run);
