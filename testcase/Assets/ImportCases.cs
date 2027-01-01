@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Text;
 using SkiaSharp;
@@ -8,6 +9,66 @@ using static Tests;
 
 internal static class ImportCases
 {
+    public static void ModelBindings()
+    {
+        using var temp = new TestDirectory();
+        var paths = ProjectPaths.Create(Path.Combine(temp.Root, "project"), "Nested models");
+        var model = new ProjectBuilder(paths).Import(ModelFixture.Create(Path.Combine(temp.Root, "inputs")));
+        using var assets = new AssetManager(paths, 0);
+        var data = assets.ReadFields(model.Id, model.Kind, f => ModelSceneData.Load(f));
+        var clip = data.Elements.Single(e => e.Type == ModelElementType.AnimationStack).Asset;
+        using var world = new SceneWorld();
+        var stray = world.Create("Outside");
+        stray.Transform.ModelElement = data.Nodes[2].Element;
+        var actors = new List<(AnimationPlayer Player, GameObject Target)>();
+        GameObject Actor(GameObject? parent)
+        {
+            var target = world.Create("Animated");
+            target.Transform.ModelElement = data.Nodes[2].Element;
+            var root = world.Create("Model", parent);
+            root.Transform.ModelElement = data.Nodes[0].Element;
+            var player = world.Add<AnimationPlayer>(root);
+            player.Model = model.Id;
+            player.Clip = clip;
+            var mount = world.Create("Socket", root);
+            mount.Transform.ModelElement = data.Nodes[1].Element;
+            // A standalone clip player does not own the model below it.
+            world.Add<AnimationPlayer>(mount).PlayOnStart = false;
+            world.Reparent(target, mount, false);
+            target.Active = false;
+            actors.Add((player, target));
+            return root;
+        }
+        for (int i = 0; i < 48; i++) Actor(Actor(null));
+        var dormant = Actor(actors[0].Player.Node);
+        dormant.Active = false;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            if (pass != 0)
+            {
+                var branch = stray;
+                for (int i = 0; i < 48; i++) branch = world.Create("Branch", branch);
+                for (int i = 0; i < 8192; i++) world.Create("Other", branch);
+            }
+            using (var engine = new Toy3D.Core.EngineHost())
+            {
+                engine.Add(new SceneSimulation(world, assets));
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                long start = Stopwatch.GetTimestamp();
+                engine.Start();
+                double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+                Console.WriteLine($"[Model binding] 96 players in {world.Nodes.Count} nodes, startup {ms:F2} ms, {bytes} B");
+                Check(assets.ResidentCount == 1 && !actors[^1].Player.Playing);
+                for (int i = 0; i < actors.Count - 1; i++) actors[i].Player.Seek(i / 96.0);
+                for (int i = 0; i < actors.Count - 1; i++)
+                    Check(Math.Abs(actors[i].Target.Transform.Position.X - (3 + i / 48.0)) < 1e-5);
+                Check(actors[^1].Target.Transform.Position.X == 0 && stray.Transform.Position.X == 0);
+            }
+            Check(assets.ResidentCount == 0);
+        }
+    }
+
     public static void RoundTrip()
     {
         using var temp = new TestDirectory();

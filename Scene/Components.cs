@@ -13,7 +13,7 @@ public sealed class GameObject : EngineObject
     private readonly List<Component> _components = [];
     public IReadOnlyList<Component> Components => _components;
     public SceneWorld Scene { get; private set; } = null!;
-    private static readonly IComparer<GameObject> SceneOrder =
+    internal static readonly IComparer<GameObject> SceneOrder =
         Comparer<GameObject>.Create((a, b) => a._order.CompareTo(b._order));
     private long _order;
     private List<GameObject>? _children;

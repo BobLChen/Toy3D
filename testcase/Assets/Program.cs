@@ -159,6 +159,8 @@ if (args is ["--verify-imports", var root])
     Measure("Read all imported assets", () => ImportCases.Validate(new ProjectPaths(root)));
     return;
 }
+Measure("Nested animation player bindings and unrelated scene branches", ImportCases.ModelBindings);
+if (args is ["--model-bindings"]) return;
 Measure("FBX and source-independent imports", ImportCases.RoundTrip);
 Measure("FBX skin and progressive morph import", Rig);
 Measure("Skin weight expansion and normalized poses", SkinBindingCases.Run);

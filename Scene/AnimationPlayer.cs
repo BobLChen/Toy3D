@@ -52,9 +52,8 @@ public sealed partial class AnimationPlayer : ScriptComponent
             var assets = Node.Scene.Assets ?? throw new InvalidOperationException("Animation requires a project.");
             var transforms = new Dictionary<int, GameObject>();
             var visible = new List<MeshFilter>();
-            foreach (var item in Node.Scene.Nodes)
+            foreach (var item in ModelNodes())
             {
-                if (!Owned(item)) continue;
                 int element = item.Transform.ModelElement;
                 if (element >= 0)
                 {
@@ -74,14 +73,21 @@ public sealed partial class AnimationPlayer : ScriptComponent
         ApplySkin();
     }
 
-    private bool Owned(GameObject item)
+    private List<GameObject> ModelNodes()
     {
-        for (GameObject? current = item; current != null; current = current.Parent)
-        {
-            if (current == Node) return true;
-            if (current.Get<AnimationPlayer>() is { Model: var model } && model != Guid.Empty) return false;
-        }
-        return false;
+        // A nested model owns its entire branch even when that player is disabled.
+        var nodes = new List<GameObject> { Node };
+        bool ordered = true;
+        for (int i = 0; i < nodes.Count; i++)
+            foreach (var child in nodes[i].Children)
+            {
+                if (child.Get<AnimationPlayer>() is { Model: var model } && model != Guid.Empty) continue;
+                ordered &= GameObject.SceneOrder.Compare(nodes[^1], child) < 0;
+                nodes.Add(child);
+            }
+        // Reparenting and interleaved branches can change the order of joint sums.
+        if (!ordered) nodes.Sort(GameObject.SceneOrder);
+        return nodes;
     }
 
     public void Play(Guid clip, float blendSeconds = 0)
