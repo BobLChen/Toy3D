@@ -13,6 +13,11 @@ Buddy 按申请长度和对齐值中的较大者向上取整到 2 的幂。释�
 
 `SwitchStrategy` 对新申请生效。旧区间保留原来的句柄和偏移，仍由原算法回收。切换期间多个算法的块可以共存，峰值内存可能增加。非当前策略的块清空后立即销毁。当前策略最多缓存一个标准大小的空块，超大请求单独建块，用完即释放。切换范围是 Buffer 内的子分配，底层 `VkDeviceMemory` 仍由 VMA 管理。
 
+池按创建顺序尝试标准块，使用最大剩余容量索引排除肯定放不下的块。索引以请求字节数估算上限，碎片、对齐和算法取整仍由各块的分配器判断。多个候选块都碎片化时仍可能逐块尝试。
+
+- `CapacityBytes` 统计池持有的 Buffer 总容量，包含空块。`LiveBytes` 和 `PendingBytes` 分别统计在用和等待 GPU 完成的请求长度，均不含填充。三者之差不能直接视作可分配的连续空间。
+- `TrimIdle()` 立即释放缓存的空块。`TrimExcess()` 还会压缩池的托管索引和队列，适合加载高峰结束后使用。两者均返回本次释放的 Buffer 容量，不等待 GPU，也不会移动任何在用或待回收的区间。VMA 仍可能保留底层设备内存块。
+
 ### 使用
 
 在创建逻辑设备之后构造 [VmaDevice](VmaDevice.cs)，传入实际使用的 Vulkan API 版本。只有在设备启用了相应能力时，才把 `bufferDeviceAddress` 或 `memoryBudget` 设为 `true`。Runtime 的 [VulkanContext](../Runtime/Vulkan/VulkanContext.cs) 已完成初始化。
@@ -49,11 +54,12 @@ pool.SwitchStrategy(strategy);
 
 ### 验证
 
-在仓库根目录运行。第一条命令覆盖四种算法的边界、随机分配、切换和延迟释放，输出各算法的耗时和元数据开销，无需 GPU。第二条增加 Vulkan 1.4 设备 Buffer 压力测试与 Fence 同步读回。详见[测试方法](../testcase/README.md)和[实测报告](../testcase/BufferMemory/RESULTS.md)。
+在仓库根目录运行。默认覆盖四种算法的边界、随机分配、切换和延迟释放，输出各算法的耗时和元数据开销，无需 GPU。`--gpu` 增加 Vulkan 1.4 设备 Buffer 压力测试与 Fence 同步读回。`--pool` 单独运行基础回归和使用模拟 Buffer 的多页测试，包括不同尺寸的分配、分批回收、分页顺序和索引压缩。详见[测试方法](../testcase/README.md)和[实测报告](../testcase/BufferMemory/RESULTS.md)。
 
 ```powershell
 dotnet run --project testcase/BufferMemory/BufferMemory.csproj -c Release
 dotnet run --project testcase/BufferMemory/BufferMemory.csproj -c Release -- --gpu
+dotnet run --project testcase/BufferMemory/BufferMemory.csproj -c Release -- --pool
 ```
 
 本项目通过第三方绑定 [piko.VulkanMemoryAllocator.Silk.NET 0.0.6](https://www.nuget.org/packages/piko.VulkanMemoryAllocator.Silk.NET/0.0.6) 调用 AMD VMA。包内包含 `win-x64`、`linux-x64` 和 `osx-arm64` 原生库。TLSF 和 Linear 使用 [VMA Virtual Allocator](https://gpuopen-librariesandsdks.github.io/VulkanMemoryAllocator/html/virtual_allocator.html) 管理偏移量。

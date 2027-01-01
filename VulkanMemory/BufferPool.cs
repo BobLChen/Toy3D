@@ -32,20 +32,26 @@ public sealed class BufferPool : IDisposable
         public readonly IRangeAllocator Ranges = ranges;
         public readonly IBufferBlock Block = block;
         public readonly ulong Capacity = capacity;
-        public int InUse;
+        public ulong Requested;
+        public int Slot = -1;
 
         public void Dispose()
         {
-            Ranges.Dispose();
-            Block.Dispose();
+            try { Ranges.Dispose(); }
+            finally { Block.Dispose(); }
         }
     }
 
     private readonly ulong _blockSize;
     private readonly Func<ulong, IBufferBlock> _createBlock;
-    private readonly List<Page> _pages = [];
+    // Leaves follow creation order. Each parent bounds the largest request that could fit
+    // below it. Padding and fragmentation can still make the underlying allocator reject it.
+    private Page?[] _pages = new Page?[4];
+    private ulong[] _maximum = new ulong[8];
+    private int _usedSlots;
+    private int _pageCount;
     private readonly Dictionary<ulong, Page> _live = [];
-    private readonly PriorityQueue<(Page Page, ulong Offset), ulong> _pending = new();
+    private readonly PriorityQueue<(Page Page, ulong Offset, ulong Size), ulong> _pending = new();
     private Page? _idle;
     private ulong _nextId;
     private ulong _completed;
@@ -62,16 +68,12 @@ public sealed class BufferPool : IDisposable
     }
 
     public AllocationStrategy Strategy { get; private set; }
-    public ulong CapacityBytes
-    {
-        get
-        {
-            ulong bytes = 0;
-            foreach (var page in _pages) bytes += page.Capacity;
-            return bytes;
-        }
-    }
-    public int BlockCount => _pages.Count;
+    public ulong CapacityBytes { get; private set; }
+    /// <summary>Requested bytes excluding padding, alignment and retired slices.</summary>
+    public ulong LiveBytes { get; private set; }
+    /// <summary>Requested bytes waiting for GPU completion, excluding padding and alignment.</summary>
+    public ulong PendingBytes { get; private set; }
+    public int BlockCount { get; private set; }
     public int LiveCount => _live.Count;
     public int PendingCount => _pending.Count;
 
@@ -84,13 +86,34 @@ public sealed class BufferPool : IDisposable
         {
             return;
         }
+        TrimIdle();
         Strategy = strategy;
-        if (_idle != null)
+        RebuildIndex(_pages.Length);
+    }
+
+    /// <summary>Release the cached empty block without waiting for or disturbing in-flight allocations.</summary>
+    public ulong TrimIdle()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_idle is not { } page) return 0;
+        _idle = null;
+        Destroy(page);
+        return page.Capacity;
+    }
+
+    /// <summary>Release any idle block and shrink host bookkeeping after a load spike.
+    /// Returns released buffer capacity, excluding host metadata and VMA's own caches.</summary>
+    public ulong TrimExcess()
+    {
+        ulong released = TrimIdle();
+        _live.TrimExcess();
+        _pending.TrimExcess();
+        if (_pages.Length > 4 && _pageCount <= _pages.Length / 2)
         {
-            _pages.Remove(_idle);
-            _idle.Dispose();
-            _idle = null;
+            int length = (int)BitOperations.RoundUpToPowerOf2((uint)Math.Max(4, _pageCount));
+            RebuildIndex(length);
         }
+        return released;
     }
 
     public BufferSlice Allocate(ulong size, ulong alignment = 1)
@@ -102,15 +125,16 @@ public sealed class BufferPool : IDisposable
             throw new ArgumentOutOfRangeException(nameof(alignment));
         }
         ulong id = checked(++_nextId);
-        foreach (var existing in _pages)
+        for (var existing = CandidateAfter(-1, size); existing != null; existing = CandidateAfter(existing.Slot, size))
         {
-            if (existing.Strategy == Strategy && TryAllocate(existing, id, size, alignment, out var slice))
-            {
-                return slice;
-            }
+            if (TryAllocate(existing, id, size, alignment, out var slice)) return slice;
         }
 
         ulong capacity = Math.Max(_blockSize, size);
+        // Reclaim vacant slots in creation order, or grow if fewer than half are vacant.
+        if (capacity == _blockSize && _usedSlots == _pages.Length)
+            RebuildIndex(_pageCount > _pages.Length / 2 ? checked(_pages.Length * 2) : _pages.Length);
+        ulong total = checked(CapacityBytes + capacity);
         var block = _createBlock(capacity);
         IRangeAllocator? ranges = null;
         try
@@ -121,13 +145,14 @@ public sealed class BufferPool : IDisposable
             {
                 throw new InvalidOperationException("A fresh block could not satisfy the allocation.");
             }
-            _pages.Add(page);
+            CapacityBytes = total;
+            BlockCount++;
             return slice;
         }
         catch
         {
-            ranges?.Dispose();
-            block.Dispose();
+            try { ranges?.Dispose(); }
+            finally { block.Dispose(); }
             throw;
         }
     }
@@ -146,13 +171,22 @@ public sealed class BufferPool : IDisposable
             throw new InvalidOperationException("The range allocator returned an invalid slice.");
         }
 
-        _live.Add(id, page);
-        if (_idle == page)
-        {
-            _idle = null;
-        }
-        page.InUse++;
         slice = new BufferSlice(this, id, page.Block.Buffer, offset, size);
+        _live.Add(id, page);
+        if (page == _idle) _idle = null;
+        page.Requested += size;
+        LiveBytes += size;
+        // An oversized request owns its entire dedicated block until release.
+        if (page.Capacity == _blockSize)
+        {
+            if (page.Slot < 0)
+            {
+                page.Slot = _usedSlots++;
+                _pages[page.Slot] = page;
+                _pageCount++;
+            }
+            Update(page.Slot, page.Capacity - page.Requested);
+        }
         return true;
     }
 
@@ -196,15 +230,16 @@ public sealed class BufferPool : IDisposable
     public void Retire(BufferSlice slice, ulong lastSubmission)
     {
         var page = GetLivePage(slice);
-        _live.Remove(slice.Id);
-        if (lastSubmission <= _completed)
-        {
-            Release(page, slice.Offset);
-        }
+        bool ready = lastSubmission <= _completed;
+        if (ready)
+            page.Ranges.Free(slice.Offset);
         else
-        {
-            _pending.Enqueue((page, slice.Offset), lastSubmission);
-        }
+            _pending.Enqueue((page, slice.Offset, slice.Size), lastSubmission);
+
+        _live.Remove(slice.Id);
+        LiveBytes -= slice.Size;
+        if (ready) Release(page, slice.Size);
+        else PendingBytes += slice.Size;
     }
 
     /// <summary>Call after observing fence or timeline completion, never just after queue submission.</summary>
@@ -215,27 +250,101 @@ public sealed class BufferPool : IDisposable
         _completed = completedSubmission;
         while (_pending.TryPeek(out var range, out var lastUse) && lastUse <= _completed)
         {
+            range.Page.Ranges.Free(range.Offset);
             _pending.Dequeue();
-            Release(range.Page, range.Offset);
+            PendingBytes -= range.Size;
+            Release(range.Page, range.Size);
         }
     }
 
-    private void Release(Page page, ulong offset)
+    private Page? CandidateAfter(int slot, ulong size)
     {
-        page.Ranges.Free(offset);
-        page.InUse--;
-        if (page.InUse != 0)
+        if (_maximum[1] < size) return null;
+        int node = 1;
+        if (slot >= 0)
         {
-            return;
+            // Ascend until an unvisited right subtree can satisfy the request.
+            node = _pages.Length + slot;
+            while ((node & 1) != 0 || _maximum[node + 1] < size)
+            {
+                node >>= 1;
+                if (node == 0) return null;
+            }
+            node++;
         }
+        while (node < _pages.Length)
+        {
+            node <<= 1;
+            if (_maximum[node] < size) node++;
+        }
+        return _pages[node - _pages.Length];
+    }
 
-        // Cache at most one empty, normal-sized block for the current strategy.
-        if (_idle == null && page.Strategy == Strategy && page.Capacity == _blockSize)
+    private void Update(int slot, ulong space)
+    {
+        int node = _pages.Length + slot;
+        while (_maximum[node] != space)
         {
-            _idle = page;
-            return;
+            _maximum[node] = space;
+            if (node == 1) return;
+            space = Math.Max(space, _maximum[node ^ 1]);
+            node >>= 1;
         }
-        _pages.Remove(page);
+    }
+
+    private void RebuildIndex(int length)
+    {
+        var previous = _pages;
+        if (length != _pages.Length)
+        {
+            var tree = new ulong[checked(length * 2)];
+            _pages = new Page?[length];
+            _maximum = tree;
+        }
+        else Array.Clear(_maximum);
+
+        int next = 0;
+        for (int i = 0; i < _usedSlots; i++)
+        {
+            if (previous[i] is not { } page) continue;
+            page.Slot = next;
+            _pages[next] = page;
+            if (page.Strategy == Strategy) _maximum[_pages.Length + next] = page.Capacity - page.Requested;
+            next++;
+        }
+        if (previous == _pages) Array.Clear(_pages, next, _usedSlots - next);
+        _usedSlots = next;
+        for (int i = _pages.Length - 1; i > 0; i--)
+            _maximum[i] = Math.Max(_maximum[2 * i], _maximum[2 * i + 1]);
+    }
+
+    private void Release(Page page, ulong size)
+    {
+        page.Requested -= size;
+        if (page.Requested == 0)
+        {
+            // Cache at most one empty, normal-sized block for the current strategy.
+            if (_idle != null || page.Strategy != Strategy || page.Capacity != _blockSize)
+            {
+                Destroy(page);
+                return;
+            }
+            _idle = page;
+        }
+        if (page.Strategy == Strategy) Update(page.Slot, page.Capacity - page.Requested);
+    }
+
+    private void Destroy(Page page)
+    {
+        if (page.Slot >= 0)
+        {
+            Update(page.Slot, 0);
+            _pages[page.Slot] = null;
+            _pageCount--;
+            if (_pageCount == 0) _usedSlots = 0;
+        }
+        CapacityBytes -= page.Capacity;
+        BlockCount--;
         page.Dispose();
     }
 
@@ -249,12 +358,11 @@ public sealed class BufferPool : IDisposable
         {
             throw new InvalidOperationException("Retire all slices and collect their completed submissions first.");
         }
-        foreach (var page in _pages)
-        {
-            page.Dispose();
-        }
-        _pages.Clear();
-        _idle = null;
+        TrimIdle();
+        _pages = [];
+        _maximum = [];
+        _live.TrimExcess();
+        _pending.TrimExcess();
         _disposed = true;
     }
 }

@@ -3,9 +3,9 @@ using System.Runtime.InteropServices;
 using BufferRanges;
 using VulkanMemory;
 
-if (args is not ([] or ["--gpu"]))
+if (args is not ([] or ["--gpu"] or ["--pool"]))
 {
-    throw new ArgumentException("Expected no arguments or --gpu.");
+    throw new ArgumentException("Expected no arguments, --pool or --gpu.");
 }
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 Console.WriteLine("# Buffer 分配算法实测\n");
@@ -24,6 +24,8 @@ foreach (var strategy in strategies)
 CheckBuddy();
 CheckPool();
 Console.WriteLine($"{strategies.Length} 种算法的基础回归、Buddy 分裂与合并、运行中切换、延迟回收和失效句柄检查通过。\n");
+PoolCases.Run(strategies);
+if (args is ["--pool"]) return;
 StressCases.Run(strategies);
 PerformanceCases.Run(strategies);
 MemoryCases.Run(strategies);

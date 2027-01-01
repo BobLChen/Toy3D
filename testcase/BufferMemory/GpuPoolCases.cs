@@ -36,6 +36,8 @@ internal static class GpuPoolCases
         }
         if (allocated != freed) throw new InvalidOperationException("Unbalanced GPU allocations.");
         var retained = memory.GetMemoryUsage();
+        if (pool.TrimIdle() != BlockSize || pool.CapacityBytes != 0 || memory.GetMemoryUsage().AllocationBytes >= retained.AllocationBytes)
+            throw new InvalidOperationException("Trimming did not release the pool's idle VMA allocation.");
         Console.WriteLine($"| {strategy.Name} | {allocated} | {freed} | {Mb(peak):F2} | {Mb(peakAllocations):F2} | {Mb(peakBlocks):F2} | {Mb(retained.AllocationBytes):F2} |");
 
         void Fill(int stride)
@@ -52,6 +54,8 @@ internal static class GpuPoolCases
                     throw new InvalidOperationException("Invalid device buffer range.");
             }
             var usage = memory.GetMemoryUsage();
+            if (pool.LiveBytes != requested || pool.PendingBytes != 0 || pool.CapacityBytes < requested)
+                throw new InvalidOperationException("Invalid buffer pool byte counters.");
             if (usage.AllocationBytes < requested || usage.BlockBytes < usage.AllocationBytes)
                 throw new InvalidOperationException("Invalid VMA device memory counters.");
             peak = Math.Max(peak, requested);
