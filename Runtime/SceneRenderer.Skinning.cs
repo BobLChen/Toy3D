@@ -13,7 +13,19 @@ public readonly record struct SkinningStatistics(int Dispatches, int Vertices, l
 
 public sealed unsafe partial class SceneRenderer
 {
-    private readonly record struct SkinJob(BufferSlice Input, BufferSlice Pose, BufferSlice Output, uint Vertices, uint Bones);
+    private sealed class InfluenceBuffer(SkinDeformer key, BufferSlice slice)
+    {
+        public readonly SkinDeformer Key = key;
+        public readonly BufferSlice Slice = slice;
+        public int Owners;
+        public ulong LastUse;
+    }
+
+    private readonly Dictionary<SkinDeformer, InfluenceBuffer> _influences = new(ReferenceEqualityComparer.Instance);
+    internal int ResidentInfluenceBuffers => _influences.Count;
+
+    private readonly record struct SkinJob(BufferSlice Input, BufferSlice Pose, BufferSlice Output, BufferSlice Weights,
+        uint Vertices, uint Bones);
     private readonly List<SkinJob> _skins = [];
     private Pipeline _skinPipeline;
     private PipelineLayout _meshComputeLayout;
@@ -26,30 +38,49 @@ public sealed unsafe partial class SceneRenderer
     {
         _geometry.Retire(mesh.Slice, mesh.LastUse);
         if (mesh.SkinSource.Size != 0) _geometry.Retire(mesh.SkinSource, mesh.LastUse);
+        if (mesh.Influences is { } shared && --shared.Owners == 0)
+        {
+            _influences.Remove(shared.Key);
+            _geometry.Retire(shared.Slice, shared.LastUse);
+        }
+    }
+
+    private InfluenceBuffer AcquireInfluences(SkinInstance skin, ulong alignment, ref long sourceBytes)
+    {
+        if (!_influences.TryGetValue(skin.Influences, out var shared))
+        {
+            var offsets = MemoryMarshal.AsBytes(skin.Offsets);
+            var weights = MemoryMarshal.AsBytes(skin.Weights);
+            var indices = StageUpload(offsets);
+            var pairs = StageUpload(weights);
+            var slice = _geometry.Allocate(checked((ulong)offsets.Length + (ulong)weights.Length), alignment);
+            shared = new(skin.Influences, slice);
+            _influences.Add(shared.Key, shared);
+            _copies.Add((indices, slice, 0));
+            _copies.Add((pairs, slice, (ulong)offsets.Length));
+            sourceBytes += (long)slice.Size;
+        }
+        shared.Owners++;
+        return shared;
     }
 
     private void QueueSkin(Mesh mesh, SkinInstance skin)
     {
         ulong alignment = Math.Max(16, _styleAlignment);
         long sourceBytes = 0;
+        var influences = mesh.Influences ??= AcquireInfluences(skin, alignment, ref sourceBytes);
+        // Other actors may stop drawing before this one, or in the opposite order.
+        influences.LastUse = _serial;
         if (mesh.SourceRevision != skin.SourceRevision)
         {
             var input = MemoryMarshal.AsBytes(skin.Input);
-            if (mesh.SkinSource.Size == 0)
-            {
-                var offsets = MemoryMarshal.AsBytes(skin.Offsets);
-                var weights = MemoryMarshal.AsBytes(skin.Weights);
-                mesh.SkinSource = _geometry.Allocate(checked((ulong)(input.Length + offsets.Length + weights.Length)), alignment);
-                _copies.Add((StageUpload(offsets), mesh.SkinSource, (ulong)input.Length));
-                _copies.Add((StageUpload(weights), mesh.SkinSource, (ulong)(input.Length + offsets.Length)));
-                sourceBytes += offsets.Length + weights.Length;
-            }
+            if (mesh.SkinSource.Size == 0) mesh.SkinSource = _geometry.Allocate((ulong)input.Length, alignment);
             _copies.Add((StageUpload(input), mesh.SkinSource, 0));
             mesh.SourceRevision = skin.SourceRevision;
             sourceBytes += input.Length;
         }
         var pose = MemoryMarshal.AsBytes(skin.Palette);
-        _skins.Add(new(mesh.SkinSource, StageUpload(pose, alignment), mesh.Slice, (uint)skin.Input.Length,
+        _skins.Add(new(mesh.SkinSource, StageUpload(pose, alignment), mesh.Slice, influences.Slice, (uint)skin.Input.Length,
             (uint)skin.Palette.Length / 2));
         mesh.PoseRevision = skin.PoseRevision;
         LastSkinning = new(_skins.Count, checked(LastSkinning.Vertices + skin.Input.Length),
@@ -58,11 +89,11 @@ public sealed unsafe partial class SceneRenderer
 
     private void CreateMeshLayout()
     {
-        var bindings = stackalloc DescriptorSetLayoutBinding[3];
-        for (uint i = 0; i < 3; i++) bindings[i] = new(i, DescriptorType.StorageBuffer, 1, ShaderStageFlags.ComputeBit);
+        var bindings = stackalloc DescriptorSetLayoutBinding[RenderSlot.MeshStorageBindings];
+        for (uint i = 0; i < RenderSlot.MeshStorageBindings; i++) bindings[i] = new(i, DescriptorType.StorageBuffer, 1, ShaderStageFlags.ComputeBit);
         var layout = new DescriptorSetLayoutCreateInfo
         {
-            SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 3, PBindings = bindings,
+            SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = RenderSlot.MeshStorageBindings, PBindings = bindings,
         };
         Check(_vk.CreateDescriptorSetLayout(_device, &layout, null, out _meshComputeSet), "vkCreateDescriptorSetLayout");
         var set = _meshComputeSet;
@@ -75,22 +106,25 @@ public sealed unsafe partial class SceneRenderer
         Check(_vk.CreatePipelineLayout(_device, &info, null, out _meshComputeLayout), "vkCreatePipelineLayout");
     }
 
-    private void BindMeshCompute(RenderSlot slot, BufferSlice first, BufferSlice second, BufferSlice output, ulong outputBytes)
+    private void BindMeshCompute(RenderSlot slot, BufferSlice first, BufferSlice second, BufferSlice output, ulong outputBytes,
+        BufferSlice influences = default)
     {
         var cmd = slot.Command;
-        var buffers = stackalloc DescriptorBufferInfo[3];
-        var writes = stackalloc WriteDescriptorSet[3];
+        var buffers = stackalloc DescriptorBufferInfo[RenderSlot.MeshStorageBindings];
+        var writes = stackalloc WriteDescriptorSet[RenderSlot.MeshStorageBindings];
         var set = slot.AllocateDescriptor(_meshComputeSet);
         buffers[0] = new(first.Buffer, first.Offset, first.Size);
         buffers[1] = new(second.Buffer, second.Offset, second.Size);
         buffers[2] = new(output.Buffer, output.Offset, outputBytes);
-        for (uint i = 0; i < 3; i++)
+        // Particle kernels use only the first three bindings of the shared layout.
+        buffers[3] = influences.Size == 0 ? buffers[0] : new(influences.Buffer, influences.Offset, influences.Size);
+        for (uint i = 0; i < RenderSlot.MeshStorageBindings; i++)
             writes[i] = new()
             {
                 SType = StructureType.WriteDescriptorSet, DstSet = set, DstBinding = i, DescriptorCount = 1,
                 DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &buffers[i],
             };
-        _vk.UpdateDescriptorSets(_device, 3, writes, 0, null);
+        _vk.UpdateDescriptorSets(_device, RenderSlot.MeshStorageBindings, writes, 0, null);
         _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _meshComputeLayout, 0, 1, &set, 0, null);
     }
 
@@ -108,7 +142,7 @@ public sealed unsafe partial class SceneRenderer
         var constants = stackalloc uint[2];
         foreach (var job in _skins)
         {
-            BindMeshCompute(slot, job.Input, job.Pose, job.Output, job.Vertices * 32UL);
+            BindMeshCompute(slot, job.Input, job.Pose, job.Output, job.Vertices * 32UL, job.Weights);
             constants[0] = job.Vertices;
             constants[1] = job.Bones;
             _vk.CmdPushConstants(cmd, _meshComputeLayout, ShaderStageFlags.ComputeBit, 0, 8, constants);

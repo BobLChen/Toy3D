@@ -92,6 +92,8 @@ internal static class SkinningCases
         float Next() => random.NextSingle() - 0.5f;
         var channel = animation.Morphs.Values.Single();
         float maxPosition = 0, maxNormal = 0;
+        long influenceBytes = 4L * skin.Offsets.Length + 8L * skin.Weights.Length;
+        long inputBytes = 32L * skin.Input.Length;
         var modes = new[] { BufferAlgorithms.FirstFit, BufferAlgorithms.Linear, BufferAlgorithms.Buddy, BufferAlgorithms.Tlsf };
         for (int i = 0; i < 128; i++)
         {
@@ -109,7 +111,8 @@ internal static class SkinningCases
             var image = target.DrawScene(frame, capture: cmd => readback.Copy(cmd, device.Geometry(mesh))).ToArray();
             var cost = device.LastSkinning;
             Check(cost.Dispatches == 2 && cost.Vertices == mesh.Vertices.Length * 2 && cost.PaletteBytes == 2 * 8 * 128);
-            Check((cost.SourceBytes > 0) == (i % 8 == 0) && !skin.HasCpuMesh);
+            long expectedBytes = (i % 8 == 0 ? 2 * inputBytes : 0) + (i % 32 == 0 ? influenceBytes : 0);
+            Check(cost.SourceBytes == expectedBytes && !skin.HasCpuMesh && device.ResidentInfluenceBuffers == 1);
             var gpu = readback.Read<Vertex>();
             var cpu = filter.Deformed!.Vertices;
             Check(skin.HasCpuMesh && gpu.Length == cpu.Length);
@@ -130,6 +133,7 @@ internal static class SkinningCases
             frame.Build(model, 1);
             Check(frame.Skins.Count == 0 && frame.Pick(new(0.55f, 0.55f)) == hit);
             var reference = target.DrawScene(frame);
+            Check(device.ResidentInfluenceBuffers == 0);
             int mismatch = 0;
             for (int k = 0; k < image.Length; k++)
                 if (Vector4.Distance(image[k], reference[k]) > 1e-4f) mismatch++;
@@ -142,6 +146,25 @@ internal static class SkinningCases
             frame.GpuSkinning = true;
         }
         Console.WriteLine($"[Skin] {device.DeviceName} · 128 poses, 8 joints, 4 allocators · max position {maxPosition:G4}, normal {maxNormal:G4}");
+        // Retiring one submesh must leave the other owner's weights resident.
+        frame.Build(model, 1);
+        var beforeHide = target.DrawScene(frame).ToArray();
+        Check(device.LastSkinning.SourceBytes == 2 * inputBytes + influenceBytes);
+        filter.Enabled = false;
+        frame.Build(model, 1);
+        target.DrawScene(frame);
+        Check(frame.Skins.Count == 1 && device.ResidentInfluenceBuffers == 1);
+        filter.Enabled = true;
+        frame.Build(model, 1);
+        var restored = target.DrawScene(frame);
+        Check(restored.SequenceEqual(beforeHide) && device.LastSkinning.SourceBytes == inputBytes);
+        frame.GpuSkinning = false;
+        frame.Build(model, 1);
+        target.DrawScene(frame);
+        Check(device.ResidentInfluenceBuffers == 0);
+        frame.GpuSkinning = true;
+        Console.WriteLine($"[Influences] {influenceBytes} B uploaded once for two submeshes, {inputBytes} B per morph source");
+
         using var realtime = new SceneFrame(assets, new Realtime());
         device.ProfilePasses = true;
         realtime.Build(model, 1);

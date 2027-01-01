@@ -16,6 +16,7 @@ public sealed unsafe partial class SceneRenderer
         public ulong IndexOffset => indexOffset;
         public ulong LastUse;
         public BufferSlice SkinSource;
+        public InfluenceBuffer? Influences;
         public ulong PoseRevision, SourceRevision;
     }
 
