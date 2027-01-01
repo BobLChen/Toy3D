@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Toy3D.Core;
 using Toy3D.Scenes;
 using static Tests;
@@ -38,6 +39,37 @@ internal static class QueryCases
         Check(physics.QueryBufferBytes is > 0 and <= 2048);
         Console.WriteLine($"[queries] {size} actors, one hit, first query allocated {allocated} B, retained {physics.QueryBufferBytes} B");
 
+        Check(Unsafe.SizeOf<PhysX.MotionRay>() == 128);
+        Reject<ArgumentOutOfRangeException>(() => physics.RaycastBatch(new PhysX.MotionRay[33], 1, null));
+        Reject<ArgumentOutOfRangeException>(() => physics.RaycastBatch(
+            [new() { Origin = origin, Direction = new(float.NaN, 0, 0) }], 1, null));
+        void Segments(int mask)
+        {
+            Span<PhysX.MotionRay> rays = stackalloc PhysX.MotionRay[32];
+            for (int count = 0; count <= rays.Length; count++)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    rays[i].Origin = origin;
+                    rays[i].Direction = direction * (3 * i);
+                    rays[i].Count = 1;
+                }
+                physics.RaycastBatch(rays[..count], mask, items[1]);
+                for (int i = 0; i < count; i++)
+                {
+                    var expected = default(RaycastHit);
+                    bool found = i != 0 && physics.Raycast(origin, direction, 3 * i, out expected, mask, false, items[1]);
+                    Check(rays[i].Count == (found ? 1 : 0));
+                    if (!found) continue;
+                    ref readonly var hit = ref rays[i].Hits[0];
+                    Check(hit.Distance == expected.Distance && hit.Normal == expected.Normal && hit.Point == expected.Point);
+                }
+            }
+        }
+        Segments(-1);
+        Segments(1);
+        Segments(0);
+        Check(one[0].Collider == items[0]);
         Collider? Closest() =>
             physics.Raycast(origin, direction, 1536, out var nearest, -1, false, items[1]) ? nearest.Collider : null;
         for (int i = 0; i < 8; i++) Check(Closest() == items[2]);
@@ -88,6 +120,7 @@ internal static class QueryCases
         Check(physics.Raycast(origin, direction, 10, out var hit) && hit.Collider == items[1]);
         world.Delete(items[1].Node);
         items[2].Node.Active = false;
+        Segments(-1);
         Check(physics.Raycast(origin, direction, 20, out hit) && hit.Collider == items[3]);
         Check(!physics.Raycast(origin, direction, 10, out _));
         Check(!physics.RaycastAny(origin, direction, 10));

@@ -36,7 +36,7 @@ public sealed partial class PhysicsWorld
     private Hit[] _scratch = [];
     private RaycastHit[] _hits = [];
     private int _hitCount;
-    private bool _legacyRaycast;
+    private bool _legacyRaycast, _legacyBatch;
 
     /// <summary>Payload bytes retained for native hits and borrowed managed results.</summary>
     public long QueryBufferBytes => _scratch.LongLength * Unsafe.SizeOf<Hit>() + _hits.LongLength * Unsafe.SizeOf<RaycastHit>();
@@ -48,6 +48,58 @@ public sealed partial class PhysicsWorld
         if (!float.IsFinite(length) || length < 1e-10f) throw new ArgumentOutOfRangeException(nameof(direction));
         if (!float.IsFinite(distance) || distance <= 0) throw new ArgumentOutOfRangeException(nameof(distance));
         return direction / length;
+    }
+
+    private Collider? Closest(ReadOnlySpan<Hit> candidates, bool triggers, Collider? ignore, out Hit nearest)
+    {
+        nearest = default;
+        Collider? selected = null;
+        foreach (ref readonly var hit in candidates)
+        {
+            if (selected != null && (hit.Distance > nearest.Distance ||
+                hit.Distance == nearest.Distance && hit.Id >= nearest.Id)) continue;
+            if (Resolve(hit.Id, triggers, ignore) is not { } collider) continue;
+            nearest = hit;
+            selected = collider;
+        }
+        return selected;
+    }
+
+    // Input directions are exact displacements. Return at most one resolved solid hit
+    // per segment, including when several triggers precede the first solid.
+    internal void RaycastBatch(Span<MotionRay> rays, int mask, Collider? ignore)
+    {
+        if (rays.Length > RayBatchSize) throw new ArgumentOutOfRangeException(nameof(rays));
+        if (rays.IsEmpty) return;
+        if (_native == null || mask == 0 || ActorCount == 0)
+        {
+            foreach (ref var ray in rays) ray.Count = 0;
+            return;
+        }
+        CheckThread();
+        foreach (ref var ray in rays)
+        {
+            if (ray.Direction.LengthSquared() <= 1e-10f) { ray.Distance = 0; continue; }
+            ray.Distance = ray.Direction.Length();
+            ray.Direction = UnitRay(ray.Origin, ray.Direction, ray.Distance);
+        }
+        if (!_legacyBatch)
+        {
+            try
+            {
+                if (pxRaycastBatch(_native, ref rays[0], rays.Length, mask) != 1)
+                    throw new InvalidOperationException("Invalid PhysX ray batch.");
+            }
+            catch (EntryPointNotFoundException) { _legacyBatch = true; }
+        }
+        foreach (ref var ray in rays)
+        {
+            if (ray.Distance == 0 || !_legacyBatch && ray.Count == 0) { ray.Count = 0; continue; }
+            ReadOnlySpan<Hit> candidates = !_legacyBatch && (uint)ray.Count <= LocalHits
+                ? ray.Hits[..ray.Count] : Gather(null, ray.Origin, ray.Direction, ray.Distance, mask);
+            ray.Count = Closest(candidates, false, ignore, out var nearest) == null ? 0 : 1;
+            ray.Hits[0] = nearest;
+        }
     }
 
     /// <summary>Test visibility while ignoring up to two colliders. Preserves borrowed multi-hit results.</summary>

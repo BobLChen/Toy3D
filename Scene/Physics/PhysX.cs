@@ -1,5 +1,6 @@
 using Microsoft.Win32.SafeHandles;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
@@ -39,6 +40,21 @@ internal static class PhysX
     [StructLayout(LayoutKind.Sequential)]
     internal readonly record struct Hit(uint Id, float Distance, Vector3 Point, Vector3 Normal);
 
+    internal const int RayBatchSize = 32;
+    internal const int LocalHits = 3;
+
+    [InlineArray(LocalHits)]
+    internal struct RayHits { private Hit _first; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MotionRay
+    {
+        internal Vector3 Origin, Direction;
+        internal float Distance;
+        internal int Count;
+        internal RayHits Hits;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal readonly record struct JointData(Pose First, Pose Second, JointKind Kind, uint Flags, float Minimum,
         float Maximum, float Stiffness, float Damping, float Speed, float Torque, float BreakForce, float BreakTorque);
@@ -75,6 +91,7 @@ internal static class PhysX
     [DllImport(Library)] internal static extern void pxDisconnect(World world, nint joint);
     [DllImport(Library)] internal static extern int pxQuery(World world, in Pose pose, int shape, in Vector3 dimensions,
         in Vector3 direction, float distance, int mask, [Out] Hit[] hits, int capacity);
+    [DllImport(Library)] internal static extern int pxRaycastBatch(World world, ref MotionRay first, int count, int mask);
     [DllImport(Library)] internal static extern uint pxRaycastAny(World world, in Vector3 origin, in Vector3 direction,
         float distance, int mask, uint first, uint second);
     [DllImport(Library)] internal static extern int pxRaycast(World world, in Vector3 origin, in Vector3 direction,

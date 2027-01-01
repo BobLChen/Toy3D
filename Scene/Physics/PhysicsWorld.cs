@@ -176,17 +176,10 @@ public sealed partial class PhysicsWorld
             // A disabled or deleted actor can still block the native ray until the next step.
         }
 
-        uint best = uint.MaxValue;
-        float nearest = float.PositiveInfinity;
-        foreach (ref readonly var candidate in Gather(null, origin, direction, distance, layerMask))
-        {
-            if (candidate.Distance > nearest || candidate.Distance == nearest && candidate.Id >= best) continue;
-            if (Resolve(candidate.Id, triggers, ignore) is not { } collider) continue;
-            nearest = candidate.Distance;
-            best = candidate.Id;
-            hit = new(collider, nearest, candidate.Point, candidate.Normal);
-        }
-        return hit.Collider != null;
+        var candidates = Gather(null, origin, direction, distance, layerMask);
+        if (Closest(candidates, triggers, ignore, out var nearest) is not { } selected) return false;
+        hit = new(selected, nearest.Distance, nearest.Point, nearest.Normal);
+        return true;
     }
 
     internal void Step(double seconds, Vector3 gravity)

@@ -190,7 +190,8 @@ public sealed partial class ParticleEmitter : ScriptComponent
     // displacements. Keep the displacement itself to avoid losing precision far from zero.
     private void MoveWithCollisions(Vector3 origin, float dt, float damping)
     {
-        const int batch = 32;
+        const int batch = PhysX.RayBatchSize;
+        Span<PhysX.MotionRay> rays = stackalloc PhysX.MotionRay[batch];
         Span<Vector3> motions = stackalloc Vector3[batch];
         var physics = Node.Scene.Physics;
         var own = Node.Get<Collider>();
@@ -218,19 +219,29 @@ public sealed partial class ParticleEmitter : ScriptComponent
                 }
                 trace = moving && physics.MayOverlapMotion(min, max, 0, CollisionLayers, own);
             }
+            if (trace)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    ref var p = ref particles[i];
+                    if (!cull) motions[i] = Integrate(ref p, start + i, origin, dt, damping);
+                    rays[i].Origin = p.Position;
+                    rays[i].Direction = motions[i];
+                }
+                physics.RaycastBatch(rays[..count], CollisionLayers, own);
+            }
             int hits = 0;
             for (int i = 0; i < count; i++)
             {
                 ref var p = ref particles[i];
-                var delta = cull ? motions[i] : Integrate(ref p, start + i, origin, dt, damping);
-                if (trace && delta.LengthSquared() > 1e-10f &&
-                    physics.Raycast(p.Position, delta, delta.Length(), out var hit, CollisionLayers, false, own))
+                if (trace && rays[i].Count != 0)
                 {
+                    ref readonly var hit = ref rays[i].Hits[0];
                     p.Position = hit.Point + hit.Normal * 0.002f;
                     p.Velocity = Vector3.Reflect(p.Velocity, hit.Normal) * Bounce;
                     hits++;
                 }
-                else p.Position += delta;
+                else p.Position += motions[i];
             }
             dense = hits * 2 >= count;
         }

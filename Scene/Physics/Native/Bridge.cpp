@@ -30,6 +30,8 @@ namespace
     };
     struct Contact { uint32_t first, second, flags; PxVec3 point, normal, impulse; };
     struct Hit { uint32_t id; float distance; PxVec3 point, normal; };
+    struct MotionRay { PxVec3 origin, direction; float distance; uint32_t count; Hit hits[3]; };
+    static_assert(sizeof(MotionRay) == 128);
     static_assert(sizeof(Pose) == 28 && sizeof(State) == 52 && sizeof(Definition) == 68);
     static_assert(sizeof(Forces) == 48 && sizeof(Contact) == 48 && sizeof(Hit) == 32);
 
@@ -401,6 +403,25 @@ API uint32_t pxRaycastAny(World* world, const PxVec3& origin, const PxVec3& dire
     if (!world->scene->raycast(origin, direction, distance, result, PxHitFlag::eDEFAULT, data, &excluded) || !result.hasBlock)
         return 0;
     return id(result.block.actor);
+}
+
+// Keep up to three candidates per segment. Filtering uses live managed state.
+// An overflow count tells the caller to replay just that segment in full.
+API int pxRaycastBatch(World* world, MotionRay* rays, uint32_t count, uint32_t mask) noexcept
+{
+    if (!world || !rays || count > 32) return 0;
+    const PxQueryFilterData data(PxFilterData(mask, 0, 0, 0),
+        PxQueryFlag::eSTATIC | PxQueryFlag::eDYNAMIC | PxQueryFlag::eNO_BLOCK);
+    for (uint32_t i = 0; i < count; i++)
+    {
+        auto& ray = rays[i];
+        ray.count = 0;
+        if (ray.distance == 0) continue;
+        Hits<PxRaycastHit> result(ray.hits, 3);
+        world->scene->raycast(ray.origin, ray.direction, ray.distance, result, PxHitFlag::eDEFAULT, data);
+        ray.count = result.used;
+    }
+    return 1;
 }
 
 // One shape per actor. Returns the hit count even when only the first capacity hits fit.
