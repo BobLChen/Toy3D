@@ -5,11 +5,114 @@ using System.Text.Json.Nodes;
 using Toy3D.Assets;
 using Toy3D.Assets.Build;
 using Toy3D.Core;
+using Toy3D.Core.Reflection;
 using Toy3D.Scenes;
 using static Tests;
 
 internal static class SaveCases
 {
+    [EngineType("TransitionFault")]
+    private sealed class TransitionFault : ScriptComponent
+    {
+        [EngineProperty] public bool Fail { get; set; }
+        [EngineProperty] public bool RejectDisposal { get; set; }
+        public int Presses, FixedPresses;
+        public override void Start()
+        {
+            if (!Fail) return;
+            Node.Scene.Input.Configure([new("Broken", "Key.D")]);
+            Node.Scene.Input.Pointer = default;
+            throw new InvalidDataException("Failed startup");
+        }
+
+        public override void Update(in FrameTime time)
+        {
+            if (Node.Scene.Input.Pressed("Jump")) Presses++;
+        }
+
+        public override void FixedUpdate(in FrameTime time)
+        {
+            if (Node.Scene.Input.Pressed("Jump")) FixedPresses++;
+        }
+
+        public override void Stop()
+        {
+            if (Fail) throw new InvalidOperationException("Failed stop");
+        }
+
+        protected override void OnDestroyed()
+        {
+            if (RejectDisposal) throw new InvalidOperationException("Failed disposal");
+        }
+    }
+
+    internal static void FailedSwitch(GameSession game, EngineHost host)
+    {
+        var live = game.World;
+        live.Schema.Types.Register<TransitionFault>();
+        var probe = live.Add<TransitionFault>(live.Create("Fault test"));
+        probe.Fail = probe.RejectDisposal = true;
+        game.Save(2);
+        probe.Fail = probe.RejectDisposal = false;
+        var input = live.Input;
+        input.Reset();
+        var bindings = input.Bindings;
+        int revision = input.Revision;
+        input.Pointer = new(17, 28);
+        input.Set("Key.Space", 1);
+        input.Set("Key.ControlRight", 1);
+        input.Set("Key.ControlRight", 0);
+        input.Delta("Mouse.X", 8);
+        float delta = input.Axis("LookX");
+        Exception? failure = null;
+        bool observed = false;
+        game.LoadFailed += _ => throw new InvalidOperationException("Broken observer");
+        game.LoadFailed += e =>
+        {
+            failure = e;
+            observed = !game.Switching && live.Session == game && game.World == live &&
+                input.Pressed("Jump", 2) && input.Released("Jump", 2) && input.Axis("LookX") == delta;
+        };
+        game.Load(2);
+        host.Tick(0);
+        Check(observed && delta > 0 && host.State == EngineState.Running);
+        Check(failure is AggregateException errors &&
+            errors.Flatten().InnerExceptions.Select(e => e.Message).Order().SequenceEqual(["Failed disposal", "Failed startup", "Failed stop"]));
+        Check(live.Input == input && input.Revision == revision && input.Bindings.SequenceEqual(bindings));
+        Check(input.Pointer == new Vector2(17, 28) && input.Held("Jump") && !input.Pressed("Jump"));
+        Check(input.Axis("LookX") == 0 && probe.Presses == 1 && probe.FixedPresses == 0);
+        host.Tick(1.0 / 60);
+        host.Tick(1.0 / 60);
+        Check(probe.Presses == 1 && probe.FixedPresses == 1);
+        input.Set("Key.Space", 0);
+        Check(input.Released("Jump") && !input.Held("Jump"));
+
+        // A retiring scene's cleanup must not abort an already started replacement.
+        probe.RejectDisposal = true;
+        game.OpenScene("Second.toy3d");
+        host.Tick(0);
+        Check(game.World != live && game.World.Session == game && game.World.Input == input);
+        Check(!probe.IsAlive && !game.Switching && host.State == EngineState.Running);
+    }
+
+    internal static void StopDuringLoad(GameSession game, EngineHost host)
+    {
+        var live = game.World;
+        var probe = live.Add<TransitionFault>(live.Create("Pending disposal"));
+        probe.RejectDisposal = true;
+        game.Save(3);
+        probe.RejectDisposal = false;
+        game.Load(3);
+        Check(game.Switching && game.World == live);
+        try { host.Dispose(); throw new Exception("Missing queued disposal failure."); }
+        catch (AggregateException errors)
+        {
+            Check(errors.Flatten().InnerExceptions.Single().Message == "Failed disposal");
+        }
+        Check(!game.Switching && host.State == EngineState.Stopped);
+        Check(!probe.IsAlive && live.Session == null && live.Assets == null);
+    }
+
     public static void Launch()
     {
         using var temp = new TestDirectory();

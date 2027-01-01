@@ -93,14 +93,20 @@ public sealed class GameSession : IEngineModule
     public void Stop()
     {
         _engine = null;
-        _pending?.World.Dispose();
+        var pending = _pending;
         _pending = null;
-        try { _simulation.Stop(); }
-        finally
-        {
-            World.Session = null;
-            if (World != _initial) World.Dispose();
-        }
+        List<Exception> failures = [];
+        if (pending is { } queued) CleanUp(queued.World.Dispose, failures);
+        CleanUp(_simulation.Stop, failures);
+        World.Session = null;
+        if (World != _initial) CleanUp(World.Dispose, failures);
+        if (failures.Count > 0) throw new AggregateException("Game session shutdown failed.", failures);
+    }
+
+    private static void CleanUp(Action action, List<Exception> failures)
+    {
+        try { action(); }
+        catch (Exception error) { failures.Add(error); }
     }
 
     private string SavePath(int slot)
@@ -196,33 +202,44 @@ public sealed class GameSession : IEngineModule
         if (_pending is not { } pending || _engine == null) return;
         var next = pending.World;
         var simulation = new SceneSimulation(next, _assets);
-        next.Session = this;
-        next.Input = _input;
-        next.Audio.Master = Settings.Volume;
-        next.Audio.SelectOutput(Settings.AudioOutput, Settings.Speakers, Settings.Headphones);
-        next.Audio.OutputEnabled = World.Audio.OutputEnabled;
-        try { simulation.Start(_engine); }
+        var restoreInput = _input.CaptureRollback();
+        List<Exception> failures = [];
+        try
+        {
+            next.Session = this;
+            next.Input = _input;
+            next.Audio.Master = Settings.Volume;
+            next.Audio.SelectOutput(Settings.AudioOutput, Settings.Speakers, Settings.Headphones);
+            next.Audio.OutputEnabled = World.Audio.OutputEnabled;
+            simulation.Start(_engine);
+        }
         catch (Exception error)
         {
-            try { simulation.Stop(); }
-            finally
+            failures.Add(error);
+            CleanUp(simulation.Stop, failures);
+            next.Session = null;
+            CleanUp(next.Dispose, failures);
+            // Stop resets the shared action map. Roll it back only after all candidate callbacks finish.
+            restoreInput();
+            _pending = null;
+            var failure = failures.Count == 1 ? error : new AggregateException("Scene startup and cleanup failed.", failures);
+            _engine.Log(LogSeverity.Error, "Scene", failure.Message, failure);
+            foreach (var handler in Delegate.EnumerateInvocationList(LoadFailed))
             {
-                next.Dispose();
-                _pending = null;
+                try { handler(failure); }
+                catch (Exception observer) { _engine.Log(LogSeverity.Error, "Scene", observer.Message, observer); }
             }
-            LoadFailed?.Invoke(error);
-            _engine.Log(LogSeverity.Error, "Scene", error.Message, error);
             return;
         }
         var previous = World;
         previous.Session = null;
-        try { _simulation.Stop(); }
-        catch (Exception error) { _engine.Log(LogSeverity.Error, "Scene", error.Message, error); }
-        if (previous != _initial) previous.Dispose();
+        CleanUp(_simulation.Stop, failures);
+        if (previous != _initial) CleanUp(previous.Dispose, failures);
         _simulation = simulation;
         World = next;
         _scene = pending.Record;
         _pending = null;
+        foreach (var error in failures) _engine.Log(LogSeverity.Error, "Scene", error.Message, error);
         Changed?.Invoke();
     }
 }

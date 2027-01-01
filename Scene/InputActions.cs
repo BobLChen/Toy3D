@@ -221,6 +221,43 @@ public sealed class InputActions
         _resets.Clear();
     }
 
+    // A candidate scene shares this map with the window and the running scene. Preserve
+    // unconsumed edges for both clocks, including impulses that still need their release.
+    internal Action CaptureRollback()
+    {
+        int revision = Revision, phase = _phase;
+        var pointer = Pointer;
+        var bindings = Bindings;
+        var controls = _controls.Where(c => c.Value.Value != 0 || c.Value.Impulse)
+            .Select(c => (c.Key, c.Value.Value, c.Value.Impulse)).ToArray();
+        var states = _states.Select(s => (s.Value, s.Down, s.Up)).ToArray();
+        return () =>
+        {
+            if (Revision != revision)
+            {
+                // Bindings enumerates actions in _states order, preserving the index of each edge.
+                Configure(bindings);
+                Revision = revision;
+            }
+            else Reset();
+            _phase = phase;
+            Pointer = pointer;
+            foreach (var (key, value, impulse) in controls)
+            {
+                var control = _controls[key];
+                control.Value = value;
+                control.Impulse = impulse;
+                if (impulse) _impulses.Add(control);
+            }
+            for (int i = 0; i < states.Length; ++i)
+            {
+                var state = _states[i];
+                (state.Value, state.Down, state.Up) = states[i];
+                if ((state.Down | state.Up) != 0) _edges.Add(state);
+            }
+        };
+    }
+
     public void Reset()
     {
         foreach (var source in _controls.Values) { source.Value = 0; source.Impulse = false; }

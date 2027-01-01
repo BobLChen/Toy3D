@@ -562,9 +562,14 @@ static void Saves()
     Check(!game.Switching && game.ScenePath == "Second.toy3d");
     Exception? loadError = null;
     game.LoadFailed += error => loadError = error;
+    var live = game.World;
+    live.Input.Set("Key.Space", 1);
+    Check(live.Input.Held("Jump"));
     game.OpenScene("Invalid.toy3d");
     engine.Tick(0);
     Check(!game.Switching && loadError is InvalidDataException && game.ScenePath == "Second.toy3d");
+    Check(game.World == live && live.Input.Held("Jump"));
+    SaveCases.FailedSwitch(game, engine);
     var reopened = new GameSession(initial, assets, project, temp.Root);
     Check(reopened.Settings.Language == "zh" && reopened.Settings.Volume == 0.4f &&
         reopened.Settings.AudioOutput == "Preferred endpoint" && reopened.Settings.Speakers == SpeakerLayout.Surround71);
@@ -572,6 +577,7 @@ static void Saves()
     game.Restart();
     engine.Tick(0);
     Check(game.World.Audio.Headphones && new GameSession(initial, assets, project, temp.Root).Settings.Headphones);
+    SaveCases.StopDuringLoad(game, engine);
 }
 
 static void Cook()
