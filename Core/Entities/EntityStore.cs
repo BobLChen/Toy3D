@@ -144,9 +144,8 @@ public sealed partial class EntityStore : IDisposable
     {
         if (!_layouts.TryGetValue(mask, out var layout))
         {
-            if (_layouts.Count == 4096) throw new InvalidOperationException("Archetype limit reached.");
+            if (_layouts.Count == 4096) throw new InvalidOperationException("Archetype limit reached. Trim unused archetypes first.");
             layout = new(mask, this);
-            _layouts.Add(mask, layout);
         }
         int index = layout.Count / layout.Capacity;
         if (index == layout.Blocks.Count)
@@ -154,6 +153,7 @@ public sealed partial class EntityStore : IDisposable
             if (BufferBytes + layout.Bytes > 512L * 1024 * 1024)
                 throw new InvalidOperationException("Component buffer limit reached. Trim unused chunks or remove entities.");
             layout.Blocks.Add(new(layout, this));
+            if (index == 0) _layouts.Add(mask, layout);
             BufferBytes += layout.Bytes;
             Chunks++;
         }
@@ -259,10 +259,13 @@ public sealed partial class EntityStore : IDisposable
             Array.Clear(tail.Data[BitOperations.TrailingZeroCount(bits)]!, last, 1);
     }
 
-    /// <summary>Empty chunks normally stay available for reuse.</summary>
+    /// <summary>Release empty chunks and archetypes. Existing queries and live handles remain valid.</summary>
     public void TrimExcess()
     {
         Own();
+        _filters.Clear();
+        _nextFilter = 0;
+        _work.TrimExcess();
         foreach (var layout in _layouts.Values)
         {
             while (layout.Blocks.Count > 0 && layout.Blocks[^1].Count == 0)
@@ -271,7 +274,10 @@ public sealed partial class EntityStore : IDisposable
                 Chunks--;
                 BufferBytes -= layout.Bytes;
             }
+            if (layout.Count == 0) _layouts.Remove(layout.Mask);
+            else layout.Blocks.TrimExcess();
         }
+        _layouts.TrimExcess();
     }
 
     public void Dispose()
@@ -281,6 +287,7 @@ public sealed partial class EntityStore : IDisposable
         _disposed = true;
         _slots = [];
         _layouts.Clear();
+        _filters.Clear();
         _jobs.Clear();
         _work.Clear();
         Count = Chunks = 0;

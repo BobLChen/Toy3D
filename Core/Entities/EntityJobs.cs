@@ -37,6 +37,48 @@ public sealed partial class EntityStore
 {
     private readonly List<Block> _work = [];
     private readonly Dictionary<Type, object> _jobs = [];
+    private readonly List<LayoutFilter> _filters = [];
+    private int _nextFilter;
+
+    private sealed class LayoutFilter
+    {
+        public ulong Required, Excluded;
+        public int Scanned;
+        public readonly List<Layout> Matches = [];
+    }
+
+    // Layouts are append-only between trims. Cache the matches, never the row counts or blocks.
+    private List<Layout> Match(EntityQuery query)
+    {
+        LayoutFilter? filter = null;
+        foreach (var cached in _filters)
+        {
+            if (cached.Required != query.Required || cached.Excluded != query.Excluded) continue;
+            if (cached.Scanned == _layouts.Count) return cached.Matches;
+            filter = cached;
+            break;
+        }
+
+        if (filter == null)
+        {
+            const int capacity = 16;
+            if (_filters.Count < capacity) _filters.Add(filter = new());
+            else
+            {
+                filter = _filters[_nextFilter];
+                _nextFilter = (_nextFilter + 1) % capacity;
+            }
+            filter.Required = query.Required;
+            filter.Excluded = query.Excluded;
+        }
+        filter.Matches.Clear();
+        foreach (var layout in _layouts.Values)
+            if ((layout.Mask & query.Required) == query.Required && (layout.Mask & query.Excluded) == 0)
+                filter.Matches.Add(layout);
+        filter.Scanned = _layouts.Count;
+        return filter.Matches;
+    }
+
     public int LastWorkers { get; private set; }
     public int LastChunks { get; private set; }
 
@@ -47,9 +89,9 @@ public sealed partial class EntityStore
         if (query.Store != this) throw new ArgumentException("Use a query from this store.");
         if (workers is < 0 or > 64) throw new ArgumentOutOfRangeException(nameof(workers));
         int rows = 0;
-        foreach (var layout in _layouts.Values)
+        foreach (var layout in Match(query))
         {
-            if ((layout.Mask & query.Required) != query.Required || (layout.Mask & query.Excluded) != 0) continue;
+            if (layout.Count == 0) continue;
             rows += layout.Count;
             foreach (var block in layout.Blocks)
             {

@@ -42,7 +42,7 @@ internal static class EntityCases
         Throws<InvalidOperationException>(() => Task.Run(() => store.Create()).GetAwaiter().GetResult());
         store.Destroy(replacement);
         store.TrimExcess();
-        Check(store.Count == 0 && store.BufferBytes == 0 && store.Chunks == 0);
+        Check(store.Count == 0 && store.BufferBytes == 0 && store.Chunks == 0 && store.Archetypes == 0);
 
         const int size = 32768;
         var items = new EntityId[size];
@@ -90,6 +90,8 @@ internal static class EntityCases
         store.Dispose();
         Throws<ObjectDisposedException>(() => store.Create());
 
+        MeasureArchetypes();
+
         const int population = 262144;
         using var serial = new EntityStore();
         using var parallel = new EntityStore();
@@ -130,6 +132,86 @@ internal static class EntityCases
                 $"{ms:F3} ms/step · {entities.BufferBytes / 1048576.0:F2} MB buffers · {allocated} B on caller / {loops} steps");
             if (workers == 1) Check(allocated == 0);
         }
+    }
+
+    private readonly struct NoOp : IEntityJob
+    {
+        public void Execute(EntityChunk chunk) { }
+    }
+
+    private static void MeasureArchetypes()
+    {
+        using var store = new EntityStore();
+        EntityQuery Layout(int mask)
+        {
+            var q = store.Query;
+            if ((mask & 1) != 0) q = q.With<byte>();
+            if ((mask & 2) != 0) q = q.With<sbyte>();
+            if ((mask & 4) != 0) q = q.With<short>();
+            if ((mask & 8) != 0) q = q.With<ushort>();
+            if ((mask & 16) != 0) q = q.With<int>();
+            if ((mask & 32) != 0) q = q.With<uint>();
+            if ((mask & 64) != 0) q = q.With<long>();
+            if ((mask & 128) != 0) q = q.With<ulong>();
+            if ((mask & 256) != 0) q = q.With<float>();
+            if ((mask & 512) != 0) q = q.With<double>();
+            if ((mask & 1024) != 0) q = q.With<Vector2>();
+            if ((mask & 2048) != 0) q = q.With<Vector3>();
+            return q;
+        }
+
+        const int count = 4096;
+        var sparse = Layout(1023).Without<Vector3>();
+        Check(store.Run(sparse, new NoOp(), 1) == 0);
+        var ids = new EntityId[count];
+        for (int i = 0; i < count; ++i) ids[i] = store.Create(Layout(i));
+        var overflow = store.Query.With<Paused>();
+        Throws<InvalidOperationException>(() => store.Create(overflow));
+        Check(store.Archetypes == count && store.Count == count);
+        Throws<InvalidOperationException>(() => store.Set(ids[1023], new Paused()));
+        Check(!store.Has<Paused>(ids[1023]) && store.Alive(ids[1023]));
+        Check(store.Run(sparse, new NoOp(), 1) == 2 && store.LastChunks == 2);
+        const int loops = 8192;
+        long allocated = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        int visited = 0;
+        for (int i = 0; i < loops; i++) visited += store.Run(sparse, new NoOp(), 1);
+        var elapsed = Stopwatch.GetElapsedTime(start);
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        Check(visited == loops * 2 && allocated == 0);
+        Console.WriteLine($"[Archetypes] {loops} queries across {count} layouts in {elapsed.TotalMilliseconds:F2} ms, {allocated} B");
+        for (int i = 0; i < 96; i++)
+        {
+            int mask = (i * 231) & 2047;
+            var query = Layout(mask).Without<Vector3>();
+            Check(store.Run(query, new NoOp(), 1) == (2048 >> BitOperations.PopCount((uint)mask)));
+        }
+        Check(store.Run(sparse, new NoOp(), 1) == 2);
+        for (int i = 0; i < count; i++) if (i != 1023) store.Destroy(ids[i]);
+        Check(store.Run(sparse, new NoOp(), 1) == 1);
+        var recreated = store.Create(Layout(2047));
+        Check(!store.Alive(ids[2047]) && store.Run(sparse, new NoOp(), 1) == 2);
+        store.Destroy(recreated);
+        store.TrimExcess();
+        Console.WriteLine($"[Archetypes] {store.Archetypes} layouts retained for {store.Count} live row");
+        Check(store.Archetypes == 1 && store.Chunks == 1 && store.Alive(ids[1023]));
+        Check(store.Run(sparse, new NoOp(), 1) == 1);
+        var next = store.Create(overflow);
+        Check(store.Has<Paused>(next) && store.Run(sparse, new NoOp(), 1) == 1);
+        var newcomer = store.Create(Layout(2047));
+        Check(store.Run(sparse, new NoOp(), 1) == 2);
+        store.Set(newcomer, Vector3.UnitX);
+        Check(store.Run(sparse, new NoOp(), 1) == 1);
+        store.Remove<Vector3>(newcomer);
+        Check(store.Run(sparse, new NoOp(), 1) == 2);
+        Check(store.Run(sparse, new Clear(), 2) == 2);
+        store.TrimExcess();
+        Check(store.Archetypes == 1 && store.Count == 1 && store.Run(sparse, new NoOp(), 1) == 0);
+        Check(store.Run(overflow, new Clear()) == 1);
+        store.TrimExcess();
+        Check(store.Archetypes == 0 && store.BufferBytes == 0 && store.Run(overflow, new NoOp()) == 0);
+        store.Create(overflow);
+        Check(store.Run(overflow, new NoOp(), 1) == 1);
     }
 
     private readonly record struct Step(float Delta) : IEntityJob
