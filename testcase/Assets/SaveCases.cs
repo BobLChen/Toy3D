@@ -19,7 +19,9 @@ internal static class SaveCases
         [EngineProperty] public bool Fail { get; set; }
         [EngineProperty] public bool RejectDisposal { get; set; }
         public int Presses, FixedPresses;
+        [ThreadStatic] public static Action? Creating;
         public Action? Destroying;
+        protected override void OnCreated() => Creating?.Invoke();
         public override void Start()
         {
             if (!Fail) return;
@@ -151,7 +153,27 @@ internal static class SaveCases
             observed = !game.Switching && live.Session == game && game.World == live &&
                 input.Pressed("Jump", 2) && input.Released("Jump", 2) && input.Axis("LookX") == delta;
         };
-        game.Load(2);
+        Task.Run(() =>
+        {
+            Reject<InvalidOperationException>(() => game.Load(2));
+            Reject<InvalidOperationException>(() => game.Save(2));
+            Reject<InvalidOperationException>(() => game.OpenScene("Second.toy3d"));
+        }).GetAwaiter().GetResult();
+        Check(!game.Switching && !game.Saving);
+        int activations = 0;
+        TransitionFault.Creating = () =>
+        {
+            ++activations;
+            Check(game.Switching && host.State == EngineState.Running);
+            Reject<InvalidOperationException>(() => game.OpenScene("Second.toy3d"));
+            Reject<InvalidOperationException>(() => game.Save(2));
+            Reject<InvalidOperationException>(game.Stop);
+            Reject<InvalidOperationException>(host.Dispose);
+            Reject<InvalidOperationException>(() => host.Tick(0));
+        };
+        try { game.Load(2); }
+        finally { TransitionFault.Creating = null; }
+        Check(activations == 1 && game.Switching && game.World == live);
         host.Tick(0);
         Check(observed && delta > 0 && host.State == EngineState.Running);
         Check(failure is AggregateException errors &&
@@ -167,8 +189,22 @@ internal static class SaveCases
 
         // A retiring scene's cleanup must not abort an already started replacement.
         probe.RejectDisposal = true;
-        game.OpenScene("Second.toy3d");
-        host.Tick(0);
+        bool notified = false;
+        void RejectNotice() => throw new InvalidOperationException("Broken scene listener");
+        void Changed() => notified = game.World != live && game.World.Session == game && !game.Switching;
+        game.Changed += RejectNotice;
+        game.Changed += Changed;
+        try
+        {
+            game.OpenScene("Second.toy3d");
+            host.Tick(0);
+        }
+        finally
+        {
+            game.Changed -= RejectNotice;
+            game.Changed -= Changed;
+        }
+        Check(notified);
         Check(game.World != live && game.World.Session == game && game.World.Input == input);
         Check(!probe.IsAlive && !game.Switching && host.State == EngineState.Running);
     }

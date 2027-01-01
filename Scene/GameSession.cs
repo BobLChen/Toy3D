@@ -33,7 +33,8 @@ public sealed class GameSession : IEngineModule, IEngineAccess
     private EngineHost? _engine;
     private AssetRecord _scene;
     private Task? _write;
-    private bool _capturing;
+    private enum Operation { Idle, Capture, Load }
+    private Operation _operation;
     private int _writingSlot;
     private (SceneWorld World, AssetRecord Record)? _pending;
     private const int Header = 8 + 4 + 16 + 32, MaxState = 16 * 1024 * 1024;
@@ -42,8 +43,8 @@ public sealed class GameSession : IEngineModule, IEngineAccess
     public SceneWorld World { get; private set; }
     public DesktopSettings Settings { get; private set; }
     public string ScenePath => _scene.Path;
-    public bool Switching => _pending != null;
-    public bool Saving => _capturing || _write is { IsCompleted: false };
+    public bool Switching => _operation == Operation.Load || _pending != null;
+    public bool Saving => _operation == Operation.Capture || _write is { IsCompleted: false };
     public event Action? Changed;
     public event Action<Exception>? LoadFailed;
 
@@ -84,7 +85,32 @@ public sealed class GameSession : IEngineModule, IEngineAccess
     }
 
     void IEngineModule.ValidateStart(EngineHost engine) => RequireIdle();
-    void IEngineAccess.CheckAccess() => World.CheckAccess();
+    void IEngineAccess.CheckAccess()
+    {
+        CheckBetweenOperations();
+        World.CheckAccess();
+    }
+
+    private void CheckBetweenOperations()
+    {
+        if (_operation != Operation.Idle) throw new InvalidOperationException("A scene snapshot is in progress.");
+    }
+
+    // Script getters and activation hooks execute synchronously on the owner thread.
+    // Reserve the session before reading any data so a nested request cannot replace a candidate.
+    private Scope Begin(Operation operation)
+    {
+        if (_engine == null || Switching || _operation != Operation.Idle || operation == Operation.Capture && Saving)
+            throw new InvalidOperationException("A scene operation cannot start now.");
+        _engine.CheckOwner();
+        _operation = operation;
+        return new(this);
+    }
+
+    private readonly ref struct Scope(GameSession session)
+    {
+        public void Dispose() => session._operation = Operation.Idle;
+    }
 
     private void RequireIdle()
     {
@@ -107,6 +133,7 @@ public sealed class GameSession : IEngineModule, IEngineAccess
 
     public void Stop()
     {
+        CheckBetweenOperations();
         _engine = null;
         var pending = _pending;
         _pending = null;
@@ -146,12 +173,10 @@ public sealed class GameSession : IEngineModule, IEngineAccess
 
     private SavePacket CaptureSave(int slot, bool overwrite)
     {
-        if (_engine == null || Switching || Saving) throw new InvalidOperationException("A save cannot start now.");
+        using var operation = Begin(Operation.Capture);
         string path = SavePath(slot);
         _writingSlot = slot;
-        _capturing = true;
-        try { return new(path, _scene, World.CaptureSnapshot(MaxState), overwrite); }
-        finally { _capturing = false; }
+        return new(path, _scene, World.CaptureSnapshot(MaxState), overwrite);
     }
 
     // No live engine or scene references may be read on the file worker.
@@ -196,6 +221,7 @@ public sealed class GameSession : IEngineModule, IEngineAccess
 
     public void Load(int slot)
     {
+        using var operation = Begin(Operation.Load);
         if (slot == _writingSlot && Saving) throw new InvalidOperationException("This save is being written.");
         var bytes = ProjectPaths.ReadBytes(SavePath(slot), Header + MaxState + SHA256.HashSizeInBytes);
         if (bytes.Length <= Header || !bytes.AsSpan(0, 8).SequenceEqual(Magic))
@@ -216,6 +242,7 @@ public sealed class GameSession : IEngineModule, IEngineAccess
 
     public void OpenScene(string path)
     {
+        using var operation = Begin(Operation.Load);
         var record = _assets.Catalog[path];
         if (record.Kind != AssetKind.Scene) throw new InvalidDataException("Expected a game scene.");
         using var lease = _assets.Acquire(record.Id);
@@ -224,12 +251,11 @@ public sealed class GameSession : IEngineModule, IEngineAccess
 
     private void Queue(AssetRecord record, ReadOnlyMemory<byte> contents, string? savedRevision = null)
     {
-        if (_engine == null || Switching) throw new InvalidOperationException("A scene cannot be queued now.");
         var candidate = savedRevision == null || record.Revision.Equals(savedRevision, StringComparison.OrdinalIgnoreCase)
             ? SceneWorld.Deserialize(contents, World.Schema)
             : Upgrade(record, contents, savedRevision);
         _pending = (candidate, record);
-        _engine.Post(Commit);
+        _engine!.Post(Commit);
     }
 
     private SceneWorld Upgrade(AssetRecord record, ReadOnlyMemory<byte> contents, string revision)
@@ -254,13 +280,18 @@ public sealed class GameSession : IEngineModule, IEngineAccess
             next.Validate();
             return next;
         }
-        catch { next.Dispose(); throw; }
+        catch (Exception failure)
+        {
+            try { next.Dispose(); }
+            catch (Exception cleanup) { throw new AggregateException(failure, cleanup); }
+            throw;
+        }
     }
 
     // Start the candidate before releasing the active simulation. Failed starts leave the old scene playable.
     private void Commit()
     {
-        if (_pending is not { } pending || _engine == null) return;
+        if (_pending is not { } pending || _engine is not { } engine) return;
         var next = pending.World;
         var simulation = new SceneSimulation(next, _assets);
         var restoreInput = _input.CaptureRollback();
@@ -272,7 +303,7 @@ public sealed class GameSession : IEngineModule, IEngineAccess
             next.Audio.Master = Settings.Volume;
             next.Audio.SelectOutput(Settings.AudioOutput, Settings.Speakers, Settings.Headphones);
             next.Audio.OutputEnabled = World.Audio.OutputEnabled;
-            simulation.Start(_engine);
+            simulation.Start(engine);
         }
         catch (Exception error)
         {
@@ -284,11 +315,11 @@ public sealed class GameSession : IEngineModule, IEngineAccess
             restoreInput();
             _pending = null;
             var failure = failures.Count == 1 ? error : new AggregateException("Scene startup and cleanup failed.", failures);
-            _engine.Log(LogSeverity.Error, "Scene", failure.Message, failure);
+            engine.Log(LogSeverity.Error, "Scene", failure.Message, failure);
             foreach (var handler in Delegate.EnumerateInvocationList(LoadFailed))
             {
                 try { handler(failure); }
-                catch (Exception observer) { _engine.Log(LogSeverity.Error, "Scene", observer.Message, observer); }
+                catch (Exception observer) { engine.Log(LogSeverity.Error, "Scene", observer.Message, observer); }
             }
             return;
         }
@@ -300,7 +331,11 @@ public sealed class GameSession : IEngineModule, IEngineAccess
         World = next;
         _scene = pending.Record;
         _pending = null;
-        foreach (var error in failures) _engine.Log(LogSeverity.Error, "Scene", error.Message, error);
-        Changed?.Invoke();
+        foreach (var error in failures) engine.Log(LogSeverity.Error, "Scene", error.Message, error);
+        foreach (var handler in Delegate.EnumerateInvocationList(Changed))
+        {
+            try { handler(); }
+            catch (Exception observer) { engine.Log(LogSeverity.Error, "Scene", observer.Message, observer); }
+        }
     }
 }

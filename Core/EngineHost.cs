@@ -256,7 +256,7 @@ public sealed class EngineHost : IDisposable
         throw new AggregateException("Engine shutdown failed.", errors);
     }
 
-    private void CheckOwner()
+    internal void CheckOwner()
     {
         if (Environment.CurrentManagedThreadId != _owner)
             throw new InvalidOperationException("Use Post to schedule work on the engine thread.");
