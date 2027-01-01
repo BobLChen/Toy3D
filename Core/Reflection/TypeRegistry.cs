@@ -29,8 +29,22 @@ public sealed class EnginePropertyAttribute : Attribute
 /// <summary>Scoped to a document or host. No process-wide references to script assemblies.</summary>
 public sealed class TypeRegistry
 {
-    private readonly Dictionary<Type, EngineTypeInfo> _byType = [];
-    private readonly Dictionary<string, EngineTypeInfo> _byName = new(StringComparer.Ordinal);
+    private readonly Dictionary<Type, EngineTypeInfo> _byType;
+    private readonly Dictionary<string, EngineTypeInfo> _byName;
+
+    public TypeRegistry()
+    {
+        _byType = [];
+        _byName = new(StringComparer.Ordinal);
+    }
+
+    /// <summary>Share immutable descriptors, keeping subsequent registrations local to each registry.</summary>
+    public TypeRegistry(TypeRegistry source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        _byType = new(source._byType);
+        _byName = new(source._byName, StringComparer.Ordinal);
+    }
 
     public int Count => _byType.Count;
     public EngineTypeInfo Get<T>() where T : EngineObject => Get(typeof(T));

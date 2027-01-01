@@ -9,6 +9,7 @@ internal static class ScriptCases
 {
     internal static void Run()
     {
+        SchemaIsolation();
         HostOwnership();
         Disposal();
         Mutations();
@@ -57,6 +58,48 @@ internal static class ScriptCases
         parent.Active = true;
         engine.Tick(0);
         Check(agents.All(a => a.Starts == a.Stops + 1));
+    }
+
+    private static void SchemaIsolation()
+    {
+        var first = new SceneSchema();
+        int count = first.Types.Count;
+        first.Types.Register<ScriptProbe>();
+        const int samples = 32;
+        long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        var schemas = new SceneSchema[samples];
+        for (int i = 0; i < samples; i++) schemas[i] = new SceneSchema();
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Schema] {count} types, {samples} schemas {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F2} ms, {bytes / samples} B/schema");
+        Check(bytes < 32768 * samples);
+        foreach (var schema in schemas)
+        {
+            Check(schema.Types.Get<Transform>() == first.Types.Get<Transform>() && schema.Scripts == first.Scripts);
+            Check(schema.Types != first.Types && schema.Serializer != first.Serializer && schema.Types.Count == count);
+            Reject<InvalidOperationException>(() => schema.Types.Get<ScriptProbe>());
+        }
+        using var world = new SceneWorld(first);
+        var probe = world.Add<ScriptProbe>(world.Create("Local only"));
+        var saved = world.Serialize();
+        Reject<InvalidDataException>(() => SceneWorld.Deserialize(saved, schemas[0]));
+        schemas[0].Types.Register<ScriptProbe>();
+        using var copy = SceneWorld.Deserialize(saved, schemas[0]);
+        Check(copy.Find<ScriptProbe>(probe.Id) is { IsAlive: true });
+        Reject<InvalidOperationException>(() => schemas[1].Types.Get<ScriptProbe>());
+#if DEBUG
+        var handlers = typeof(SceneSchema).Assembly.GetCustomAttributes(
+            typeof(System.Reflection.Metadata.MetadataUpdateHandlerAttribute), false);
+        var handler = handlers.Cast<System.Reflection.Metadata.MetadataUpdateHandlerAttribute>()
+            .Single(h => h.HandlerType == typeof(SceneSchema));
+        handler.HandlerType.GetMethod("ClearCache")!.Invoke(null, [null]);
+#endif
+        Parallel.For(0, samples, i => schemas[i] = new SceneSchema());
+        var updated = schemas[0].Types.Get<Transform>();
+        Check(schemas.All(schema => schema.Types.Get<Transform>() == updated && schema.Types.Count == count));
+#if DEBUG
+        Check(updated != first.Types.Get<Transform>() && schemas[0].Scripts != first.Scripts);
+        Check(world.Serialize().AsSpan().SequenceEqual(saved));
+#endif
     }
 
     private static void HostOwnership()

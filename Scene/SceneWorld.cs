@@ -6,38 +6,61 @@ using Toy3D.Core.Objects;
 using Toy3D.Core.Reflection;
 using Toy3D.Core.Serialization;
 
+#if DEBUG
+[assembly: System.Reflection.Metadata.MetadataUpdateHandler(typeof(Toy3D.Scenes.SceneSchema))]
+#endif
+
 namespace Toy3D.Scenes;
 
 public sealed class SceneSchema
 {
-    public IReadOnlyList<ScriptEntry> Scripts { get; } = ScriptEntry.Discover();
-    public TypeRegistry Types { get; } = new();
+    // Only the scene assembly's compiled definitions are shared. Never publish
+    // a document's custom registrations or migrations to the next project.
+    private sealed record Builtins(TypeRegistry Types, IReadOnlyList<ScriptEntry> Scripts);
+    private static volatile Lazy<Builtins> _builtins = new(Discover);
+
+#if DEBUG
+    public static void ClearCache(Type[]? updatedTypes) => _builtins = new(Discover);
+#endif
+
+    public IReadOnlyList<ScriptEntry> Scripts { get; }
+    public TypeRegistry Types { get; }
     public ObjectSerializer Serializer { get; }
+
+    private static Builtins Discover()
+    {
+        var scripts = ScriptEntry.Discover();
+        var types = new TypeRegistry();
+        types.Register<SceneSettings>();
+        types.Register<GameObject>();
+        types.Register<Transform>();
+        types.Register<MeshFilter>();
+        types.Register<MeshFragment>();
+        types.Register<MeshRenderer>();
+        types.Register<Material>();
+        types.Register<Camera>();
+        types.Register<DirectionalLight>();
+        types.Register<LocalLight>();
+        types.Register<Collider>();
+        types.Register<RigidBody>();
+        types.Register<Joint>();
+        types.Register<NetworkTransform>();
+        types.Register<SaveTransfer>();
+        types.Register<TimelineTrack>();
+        types.Register<SunAndSky>();
+        types.Register<CoastLighting>();
+        types.Register<Ocean>();
+        types.Register<CoastFilm>();
+        types.Register<CoastEffects>();
+        foreach (var script in scripts) script.Register(types);
+        return new(types, scripts);
+    }
 
     public SceneSchema()
     {
-        Types.Register<SceneSettings>();
-        Types.Register<GameObject>();
-        Types.Register<Transform>();
-        Types.Register<MeshFilter>();
-        Types.Register<MeshFragment>();
-        Types.Register<MeshRenderer>();
-        Types.Register<Material>();
-        Types.Register<Camera>();
-        Types.Register<DirectionalLight>();
-        Types.Register<LocalLight>();
-        Types.Register<Collider>();
-        Types.Register<RigidBody>();
-        Types.Register<Joint>();
-        Types.Register<NetworkTransform>();
-        Types.Register<SaveTransfer>();
-        Types.Register<TimelineTrack>();
-        Types.Register<SunAndSky>();
-        Types.Register<CoastLighting>();
-        Types.Register<Ocean>();
-        Types.Register<CoastFilm>();
-        Types.Register<CoastEffects>();
-        foreach (var script in Scripts) script.Register(Types);
+        var builtins = _builtins.Value;
+        Scripts = builtins.Scripts;
+        Types = new(builtins.Types);
         Serializer = new(Types);
         // Existing scenes implicitly included the headland and its emitters. New scenes opt in.
         Serializer.AddMigration<Coast>(1, fields =>
