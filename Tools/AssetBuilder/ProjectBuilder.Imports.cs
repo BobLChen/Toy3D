@@ -58,9 +58,7 @@ public sealed partial class ProjectBuilder
             if (settings.Id == Guid.Empty || prior != null && prior.Id != settings.Id)
                 throw new InvalidDataException("Invalid or changed import identity.");
             using var input = File.OpenRead(request.File);
-            if (input.Length > ProjectPaths.MaxFile) throw new InvalidDataException("Oversized import.");
-            Cook(new(request.Path, request.File, settings, KindOf(request.File),
-                Convert.ToHexString(SHA256.HashData(input))), false, true);
+            Cook(Discover(request.Path, request.File, settings, input), false, true);
         }
         foreach (var package in packages.Values)
         {

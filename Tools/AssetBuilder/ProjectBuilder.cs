@@ -18,8 +18,17 @@ public sealed record BuildResult(AssetCatalog Catalog, int Built, int Reused);
 /// <summary>Content-addressed outputs. Only a successful build publishes a new catalog.</summary>
 public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImporter[] importers)
 {
-    private sealed record Source(string Path, string File, ImportSettings Settings, AssetKind Kind, string Hash);
+    private sealed record Source(string Path, string File, ImportSettings Settings, AssetKind Kind, string Hash, int Length);
     private readonly Dictionary<AssetKind, IAssetImporter> _importers = Defaults(importers);
+
+    private static Source Discover(string path, string file, ImportSettings settings, FileStream stream)
+    {
+        long length = stream.Length;
+        if (length > ProjectPaths.MaxFile) throw new InvalidDataException($"Oversized source '{path}'.");
+        string hash = Convert.ToHexString(SHA256.HashData(stream));
+        if (stream.Position != length) throw new IOException($"Source changed during discovery: {path}.");
+        return new(path, file, settings, KindOf(file), hash, (int)length);
+    }
 
     private static Dictionary<AssetKind, IAssetImporter> Defaults(IAssetImporter[] overrides)
     {
@@ -88,10 +97,8 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
             }
             var settings = ProjectPaths.ReadJson<ImportSettings>(meta);
             using var stream = File.OpenRead(file);
-            if (stream.Length > ProjectPaths.MaxFile) throw new InvalidDataException($"Oversized source '{path}'.");
-            var hash = Convert.ToHexString(SHA256.HashData(stream));
             if (settings.Id == Guid.Empty || !ids.Add(settings.Id) ||
-                !sources.TryAdd(path, new(path, file, settings, KindOf(file), hash)))
+                !sources.TryAdd(path, Discover(path, file, settings, stream)))
                 throw new InvalidDataException($"Duplicate path or asset id at '{path}'.");
         }
 
@@ -178,6 +185,13 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
                     var mesh = gltf.Load(source.File, source.Settings, file => ResolveDependency(file).Id);
                     (blob, length) = ArtifactWriter.Save(paths.Library, mesh.Save);
                 }
+                else if (importer == null && source.Kind != AssetKind.Animation)
+                {
+                    blob = source.Hash;
+                    length = source.Length;
+                    string output = ProjectPaths.Resolve(paths.Library, blob + ".br");
+                    ArtifactWriter.CompressSource(source.File, output, blob, length, token);
+                }
                 else
                 {
                     byte[] bytes = importer?.Import(source.File, source.Settings, file => Lookup(file).Settings.Id)
@@ -186,13 +200,16 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
                     if (bytes.Length > ProjectPaths.MaxFile) throw new InvalidDataException("Compiled asset too large.");
                     length = bytes.Length;
                     blob = Digest(bytes);
+                    if (importer == null && blob != source.Hash)
+                        throw new IOException($"Source changed during import: {source.Path}.");
                     string output = ProjectPaths.Resolve(paths.Library, blob + ".br");
                     if (!File.Exists(output))
                     {
-                        using var compressed = new MemoryStream();
-                        using (var encoder = new BrotliStream(compressed, CompressionLevel.Fastest, leaveOpen: true))
+                        ProjectPaths.WriteAtomic(output, destination =>
+                        {
+                            using var encoder = new BrotliStream(destination, CompressionLevel.Fastest, leaveOpen: true);
                             encoder.Write(bytes);
-                        ProjectPaths.WriteAtomic(output, compressed.ToArray());
+                        });
                     }
                 }
                 changed++;

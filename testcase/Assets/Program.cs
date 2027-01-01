@@ -6,6 +6,8 @@ using Toy3D.Assets.Build;
 using Toy3D.Scenes;
 using static Tests;
 
+if (args is [] or ["--raw-import"]) Measure("Streaming raw imports and source consistency", RawImportCases.Run);
+if (args is ["--raw-import"]) return;
 if (args is [] or ["--atomic"]) Measure("Atomic span and stream writes", AtomicWrites);
 if (args is ["--atomic"]) return;
 
