@@ -65,6 +65,7 @@ public sealed class GameObject : EngineObject
     protected override void OnDestroyed()
     {
         if (Scene == null) return;
+        InvalidateWorld();
         Parent?.RemoveChild(this);
         if (_children is { Count: > 0 }) Scene.ActivationRevision++;
     }
@@ -133,6 +134,12 @@ public sealed class GameObject : EngineObject
             if (Volatile.Read(ref _checkedAt) != revision) UpdateWorld(revision, SceneWorld.MaxDepth);
             return _world;
         }
+    }
+
+    internal bool WorldChangedSince(long revision)
+    {
+        _ = World;
+        return _changedAt > revision;
     }
 
     internal void InvalidateWorld()

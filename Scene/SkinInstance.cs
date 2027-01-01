@@ -139,6 +139,7 @@ internal sealed partial class SkinInstance : IDisposable
     private Vertex[]? _vertices;
     private MeshData? _cpu;
     private readonly MorphBinding[] _morphs;
+    private long _paletteRevision;
 
     private SkinInstance(AssetManager assets, MeshFilter filter, SkinCluster[] clusters, Dictionary<int, GameObject> nodes,
         ModelSceneData data, List<int>? elements, Dictionary<int, ModelMorphChannel> definitions,
@@ -209,15 +210,28 @@ internal sealed partial class SkinInstance : IDisposable
     public void Update()
     {
         if (!_filter.IsAlive || !_filter.Enabled || !_filter.Node.ActiveInHierarchy) return;
-        var local = Transform3.Inverse(_filter.Node.World);
         bool sourceChanged = _filter.Skin != this;
-        bool changed = sourceChanged;
-        for (int i = 0; i < _bones.Length; i++)
+        bool changed = sourceChanged || _paletteRevision == 0;
+        long revision = _filter.Node.Scene.TransformRevision;
+        if (changed || revision != _paletteRevision)
         {
-            if (!_bones[i].IsAlive) { if (_filter.Skin == this) _filter.Skin = null; return; }
-            var m = _inverse[i] * _bones[i].World * local;
-            changed |= _palette[i] != m;
-            _palette[i] = m;
+            long previous = _paletteRevision;
+            // A failed transform evaluation must force a complete retry before
+            // the CPU mesh or raster stream can reuse a partially updated palette.
+            _paletteRevision = 0;
+            bool all = changed || _filter.Node.WorldChangedSince(previous);
+            Matrix4x4? local = null;
+            for (int i = 0; i < _bones.Length; i++)
+            {
+                var bone = _bones[i];
+                if (!bone.IsAlive) { if (_filter.Skin == this) _filter.Skin = null; return; }
+                if (!all && !bone.WorldChangedSince(previous)) continue;
+                local ??= Transform3.Inverse(_filter.Node.World);
+                var m = _inverse[i] * bone.World * local.Value;
+                changed |= _palette[i] != m;
+                _palette[i] = m;
+            }
+            _paletteRevision = revision;
         }
         foreach (var morph in _morphs) sourceChanged |= morph.Changed;
         if (!changed && !sourceChanged) return;

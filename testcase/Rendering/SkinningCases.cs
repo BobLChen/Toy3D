@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using RuntimeProfiling;
 using Toy3D;
@@ -210,9 +211,82 @@ internal static class SkinningCases
         frame.GpuSkinning = true;
         frame.Build(model, 1);
         Check(target.DrawScene(frame).SequenceEqual(idle));
+        CheckUpdates(animation, filter, bones, channel);
         instance.Active = false;
         frame.Build(model, 1);
         target.DrawScene(frame);
         Check(device.LastSkinning == default && frame.Skins.Count == 0 && device.Statistics.DrawCalls == 0);
+    }
+
+    private static void CheckUpdates(AnimationPlayer animation, MeshFilter filter, GameObject[] bones, MorphChannel channel)
+    {
+        var world = filter.Node.Scene;
+        var other = world.Create("Unrelated");
+        var skin = filter.Skin!;
+        var original = filter.Deformed;
+        ulong pose = skin.PoseRevision, source = skin.SourceRevision;
+        foreach (string mode in new[] { "idle", "unrelated", "one", "all" })
+        {
+            const int repeats = 16384;
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            long start = Stopwatch.GetTimestamp();
+            for (int i = 0; i < repeats; i++)
+            {
+                float x = (i & 1) * 0.25f;
+                if (mode == "unrelated")
+                {
+                    other.Transform.Position = new(x, 0, 0);
+                    _ = other.World;
+                }
+                if (mode == "one") bones[1].Transform.Position = new(x, 0, 0);
+                if (mode == "all")
+                    foreach (var bone in bones) bone.Transform.Position = new(x, 0, 0);
+                animation.ApplySkin();
+            }
+            double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Console.WriteLine($"[Palette] {mode}, {repeats} updates, {ms:F3} ms, {allocated} B");
+            Check(allocated == 0 && skin.SourceRevision == source);
+            if (mode is "idle" or "unrelated") Check(skin.PoseRevision == pose && filter.Deformed == original);
+            else Check(skin.PoseRevision > pose);
+            pose = skin.PoseRevision;
+        }
+
+        void CompareFullUpdate()
+        {
+            animation.ApplySkin();
+            var palette = skin.Palette[..(skin.Palette.Length / 2)].ToArray();
+            var vertices = filter.Deformed!.Vertices.ToArray();
+            filter.Skin = null;
+            animation.ApplySkin();
+            Check(filter.Skin == skin && palette.AsSpan().SequenceEqual(skin.Palette[..palette.Length]));
+            Check(vertices.AsSpan().SequenceEqual(filter.Deformed!.Vertices));
+        }
+
+        channel.Override(0.375f);
+        animation.ApplySkin();
+        Check(skin.SourceRevision == source + 1 && skin.PoseRevision == pose + 1);
+        CompareFullUpdate();
+        world.Reparent(bones[0], other, false);
+        CompareFullUpdate();
+        other.Transform.Position = Vector3.UnitY;
+        CompareFullUpdate();
+        filter.Enabled = false;
+        filter.Node.Transform.Position = Vector3.UnitX;
+        bones[4].Transform.Rotation = Quaternion.CreateFromYawPitchRoll(0.4f, 0.2f, 0.1f);
+        animation.ApplySkin();
+        filter.Enabled = true;
+        CompareFullUpdate();
+        var cached = filter.Deformed;
+        bones[0].Transform.Position = -Vector3.UnitX;
+        bones[^1].Transform.Scale = Vector3.Zero;
+        Reject<ArgumentException>(animation.ApplySkin);
+        bones[^1].Transform.Scale = Vector3.One;
+        animation.ApplySkin();
+        Check(filter.Deformed != cached);
+        CompareFullUpdate();
+        world.Delete(bones[5]);
+        animation.ApplySkin();
+        Check(filter.Skin == null);
     }
 }
