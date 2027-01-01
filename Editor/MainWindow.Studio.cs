@@ -132,7 +132,8 @@ public sealed partial class MainWindow
                         Item("Save selection as prefab…", () => RunStudio(() => Preset(true))),
                         Item("Save material as…", () => RunStudio(() => Preset(false))), new Separator(),
                         Item("Import assets…", ImportAssets), Item("Project settings", () => studio.Select(null)),
-                        Item("Build Windows player…", () => RunStudio(BuildWindows)),
+                        Item("Build Windows player…", () => RunStudio(() => BuildWindows(false))),
+                        Item("Build Windows player (ReadyToRun)…", () => RunStudio(() => BuildWindows(true))),
                         Item("Triangle sample", () => RunStudio(() => ChangeScene(null, null, triangle: true))),
                         new Separator(), Item("Exit", Close),
                     },
@@ -237,7 +238,7 @@ public sealed partial class MainWindow
 
     private bool _publishing;
 
-    private async Task BuildWindows()
+    private async Task BuildWindows(bool readyToRun)
     {
         if (_publishing) throw new InvalidOperationException("A build is already in progress.");
         if (_workspace.Studio is not { Project: not null } studio) throw new InvalidOperationException("Open a project first.");
@@ -251,8 +252,8 @@ public sealed partial class MainWindow
         _publishing = true;
         try
         {
-            _workspace.Log("Building Windows x64 player…");
-            var game = await studio.BuildWindowsAsync(Path.Combine(path, $"Windows-{DateTime.Now:yyyyMMdd-HHmmss}"));
+            _workspace.Log(readyToRun ? "Building Windows x64 player with ReadyToRun…" : "Building Windows x64 player…");
+            var game = await studio.BuildWindowsAsync(Path.Combine(path, $"Windows-{DateTime.Now:yyyyMMdd-HHmmss}"), readyToRun);
             if (!_shuttingDown) _workspace.Log($"Built {game}", LogLevel.Ready);
         }
         finally { _publishing = false; }

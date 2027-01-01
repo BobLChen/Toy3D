@@ -35,6 +35,12 @@ try
             var repaired = new ProjectBuilder(new ProjectPaths(repairProject)).RepairLibrary();
             Console.WriteLine($"Library verified · {repaired.Built} built · {repaired.Reused} reused");
             return;
+        case ["--publish", var game, var output, .. var options]:
+            if (options is not ([] or ["--ready-to-run"]))
+                throw new ArgumentException("Usage: --publish <project> <new directory> [--ready-to-run]");
+            Console.WriteLine(await new ProjectBuilder(new ProjectPaths(game))
+                .PublishWindowsAsync(output, default, readyToRun: options.Length != 0));
+            return;
         case ["--verify", var folder]:
             Console.WriteLine($"Verified {GameRelease.Verify(folder)}");
             return;
@@ -61,11 +67,6 @@ catch (Exception error) when (error is IOException or InvalidDataException or Un
     return;
 }
 
-if (args is ["--publish", var game, var output])
-{
-    Console.WriteLine(await new ProjectBuilder(new ProjectPaths(game)).PublishWindowsAsync(output));
-    return;
-}
 if (args is ["--new", var directory])
 {
     var project = StarterProject.Create(directory);
@@ -82,6 +83,6 @@ if (args is ["--import", var target, _, ..])
     }
     return;
 }
-if (args is not [var root]) throw new ArgumentException("Usage: Toy3D.AssetBuilder [--new] <project> | --import <project> <file> ... | --retarget <project> <source.fbx> <take> <target.fbx> <new.anim> [motionJoint [scale]] | --merge <base> <local> <incoming> <new scene or prefab> | --publish <project> <new directory> | --check-library <project> | --repair-library <project> | --verify <build> | --zip <build> <new archive.zip> | --msix <build> <new.msix> <identity> <publisher> <version> [thumbprint] | --patch <old> <new> <changes> | --apply <old> <changes> <new directory>");
+if (args is not [var root]) throw new ArgumentException("Usage: Toy3D.AssetBuilder [--new] <project> | --import <project> <file> ... | --retarget <project> <source.fbx> <take> <target.fbx> <new.anim> [motionJoint [scale]] | --merge <base> <local> <incoming> <new scene or prefab> | --publish <project> <new directory> [--ready-to-run] | --check-library <project> | --repair-library <project> | --verify <build> | --zip <build> <new archive.zip> | --msix <build> <new.msix> <identity> <publisher> <version> [thumbprint] | --patch <old> <new> <changes> | --apply <old> <changes> <new directory>");
 var result = new ProjectBuilder(new ProjectPaths(root)).Build();
 Console.WriteLine($"Assets · {result.Built} built · {result.Reused} reused");

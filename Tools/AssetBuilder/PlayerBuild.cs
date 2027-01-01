@@ -9,7 +9,11 @@ namespace Toy3D.Assets.Build;
 public sealed partial class ProjectBuilder
 {
     // Resolve the engine from the built tool, never from the editable game project.
-    public async Task<string> PublishWindowsAsync(string output, CancellationToken token = default)
+    public Task<string> PublishWindowsAsync(string output, CancellationToken token = default) =>
+        PublishWindowsAsync(output, token, readyToRun: false);
+
+    /// <summary>Optionally precompile the self-contained player as a composite ReadyToRun image.</summary>
+    public async Task<string> PublishWindowsAsync(string output, CancellationToken token, bool readyToRun)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Build on Windows x64.");
         token.ThrowIfCancellationRequested();
@@ -26,6 +30,11 @@ public sealed partial class ProjectBuilder
             ArgumentList = { "publish", player, "-c", "Release", "-r", "win-x64", "--self-contained",
                 "-p:DebugType=None", "-p:Toy3DShipping=true", "-o", staging.FullName, "-v:q" },
         };
+        if (readyToRun)
+        {
+            info.ArgumentList.Add("-p:PublishReadyToRun=true");
+            info.ArgumentList.Add("-p:PublishReadyToRunComposite=true");
+        }
         using var process = Process.Start(info) ?? throw new IOException("Cannot run dotnet publish.");
         using var cancel = token.Register(() => { try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } });
         var stdout = process.StandardOutput.ReadToEndAsync();
@@ -36,6 +45,8 @@ public sealed partial class ProjectBuilder
         if (process.ExitCode != 0) throw new IOException($"Player build failed. {log[..Math.Min(2048, log.Length)]}");
         foreach (var file in new[] { "Toy3D.exe", "coreclr.dll", "Toy3D.PhysX.dll", "resources/mesh.variants" })
             if (!File.Exists(ProjectPaths.Resolve(staging.FullName, file))) throw new IOException($"Missing {file}.");
+        if (readyToRun && !File.Exists(ProjectPaths.Resolve(staging.FullName, "Toy3D.r2r.dll")))
+            throw new IOException("The requested composite ReadyToRun image was not produced.");
         GameRelease.Create(staging.FullName);
         publication.Commit(token);
         return Path.Combine(publication.Target, "Toy3D.exe");

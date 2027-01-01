@@ -21,6 +21,11 @@ internal sealed partial class SceneSmokeTest(MainWindow window, Workspace host)
         await Task.Delay(400);
         Check(window.GetVisualDescendants().OfType<StudioHierarchy>().Any(), "Hierarchy");
         Check(window.GetVisualDescendants().OfType<StudioProject>().Any(), "Project");
+        var fileMenu = window.GetVisualDescendants().OfType<Menu>().SelectMany(m => m.Items.OfType<MenuItem>())
+            .Single(m => m.Header as string == "_File");
+        var commands = fileMenu.Items.OfType<MenuItem>().Select(m => m.Header as string).ToArray();
+        Check(commands.Contains("Build Windows player…") && commands.Contains("Build Windows player (ReadyToRun)…"),
+            "Standard and precompiled Windows exports");
         var inspector = window.GetVisualDescendants().OfType<StudioInspector>().Single();
         Check(inspector.GetVisualDescendants().OfType<TextBox>().Any(), "Inspector");
         if (studio.Project?.Settings.Name == "Scene merge smoke test" &&
