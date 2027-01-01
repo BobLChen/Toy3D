@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -7,7 +8,19 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace Toy3D.HotReload;
 
-internal sealed record ModuleImage(byte[] Dll, byte[] Pdb, IReadOnlySet<string> ChangedFiles);
+internal sealed record ModuleImage(byte[] Dll, byte[] Pdb, IReadOnlyDictionary<string, ImmutableArray<byte>> Sources)
+{
+    public IReadOnlySet<string> ChangesSince(IReadOnlyDictionary<string, ImmutableArray<byte>> active)
+    {
+        var changed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (path, checksum) in Sources)
+            if (!active.TryGetValue(path, out var prior) || !checksum.AsSpan().SequenceEqual(prior.AsSpan()))
+                changed.Add(path);
+        foreach (var path in active.Keys)
+            if (!Sources.ContainsKey(path)) changed.Add(path);
+        return changed;
+    }
+}
 
 internal sealed class ModuleCompiler(string directory)
 {
@@ -34,26 +47,28 @@ internal sealed class ModuleCompiler(string directory)
                 optimizationLevel: OptimizationLevel.Debug, nullableContextOptions: NullableContextOptions.Enable));
         var next = _compilation;
         var previous = next.SyntaxTrees.ToDictionary(tree => tree.FilePath);
-        var changed = new HashSet<string>(StringComparer.Ordinal);
+        bool changed = false;
+        Span<byte> checksum = stackalloc byte[SHA256.HashSizeInBytes];
         foreach (var path in Sources(directory))
         {
             cancellation.ThrowIfCancellationRequested();
-            using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var text = SourceText.From(stream, Encoding.UTF8, SourceHashAlgorithm.Sha256);
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan);
             if (previous.Remove(path, out var tree))
             {
-                if (tree.GetText(cancellation).GetChecksum().AsSpan().SequenceEqual(text.GetChecksum().AsSpan()))
-                    continue;
-                next = next.ReplaceSyntaxTree(tree, tree.WithChangedText(text));
+                // Watchers may coalesce events and timestamps may be preserved. Compare the
+                // raw bytes with the portable PDB checksum before allocating Roslyn text.
+                SHA256.HashData(stream, checksum);
+                if (checksum.SequenceEqual(tree.GetText(cancellation).GetChecksum().AsSpan())) continue;
+                stream.Position = 0;
             }
-            else
-            {
-                next = next.AddSyntaxTrees(CSharpSyntaxTree.ParseText(text, ParseOptions, path, cancellation));
-            }
-            changed.Add(path);
+            var text = SourceText.From(stream, Encoding.UTF8, SourceHashAlgorithm.Sha256);
+            next = tree == null
+                ? next.AddSyntaxTrees(CSharpSyntaxTree.ParseText(text, ParseOptions, path, cancellation))
+                : next.ReplaceSyntaxTree(tree, tree.WithChangedText(text));
+            changed = true;
         }
-        changed.UnionWith(previous.Keys);
-        if (!first && changed.Count == 0) return null;
+        if (!first && !changed && previous.Count == 0) return null;
         _compilation = next.RemoveSyntaxTrees(previous.Values);
 
         using var dll = new MemoryStream();
@@ -66,7 +81,11 @@ internal sealed class ModuleCompiler(string directory)
             var errors = result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Take(5);
             throw new InvalidOperationException(string.Join(Environment.NewLine, errors));
         }
-        return new ModuleImage(dll.ToArray(), pdb.ToArray(), changed);
+        // A compilation may fail activation or be superseded in the UI queue. Keep
+        // only checksums with the image so the host can compare with what actually ran.
+        var sources = _compilation.SyntaxTrees.ToDictionary(t => t.FilePath,
+            t => t.GetText(cancellation).GetChecksum(), StringComparer.Ordinal);
+        return new ModuleImage(dll.ToArray(), pdb.ToArray(), sources);
     }
 
     private static IEnumerable<string> Sources(string directory)

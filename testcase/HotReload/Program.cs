@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using Toy3D.HotReload;
 
-ProjectCoverage.Check();
+if (args is []) ProjectCoverage.Check();
 
 var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
     "Documents", "Codex", $"Toy3D-HotReload-{Guid.NewGuid():N}");
@@ -20,6 +20,8 @@ bool error = false;
 
 try
 {
+    if (args is [] or ["--scan"]) SourceScanCases.Run(directory);
+    if (args is ["--scan"]) return;
     Exercise();
     for (int i = 0; i < 10 && contexts.Any(c => c.IsAlive); i++)
     {
@@ -66,11 +68,34 @@ void Exercise()
     File.WriteAllText(helper, "static class Value { public static int Number => 12; }");
     Expect(42, "1 file changed");
 
+    // Leave a successful build waiting on the host while another file changes.
+    File.WriteAllText(helper, "static class Value { public const int Number = 14; }");
+    if (!queue.TryTake(out var skipped, 10000)) throw new Exception("Missing postponed update.");
+    Save("Value.Number + 40");
+    if (!queue.TryTake(out var latest, 10000)) throw new Exception("Missing subsequent update.");
+    skipped();
+    if (current!() != 42) throw new Exception("A superseded build was installed.");
+    latest();
+    if (current!() != 54 || message?.Contains("2 files changed") != true)
+        throw new Exception($"Lost edits across skipped builds: {message}");
+
+    File.WriteAllText(helper, "static class Value { public const int Number = Unknown; }");
+    Expect(54, "CS0103", failure: true);
+    Save("Value.Number + 50");
+    Expect(54, "CS0103", failure: true);
+    File.WriteAllText(helper, "static class Value { public const int Number = 15; }");
+    Expect(65, "2 files changed");
+
+    Save("Value.Number > 0 ? throw new System.Exception(\"install failed\") : 70");
+    Expect(65, "install failed", failure: true);
+    File.WriteAllText(helper, "static class Value { public const int Number = -1; }");
+    Expect(70, "2 files changed");
+
     Save("123");
     if (!queue.TryTake(out var late, 10000)) throw new Exception("Missing queued update.");
     module.Dispose();
     late();
-    if (current!() != 42 || contexts.Count != 5) throw new Exception("Unexpected activation after shutdown.");
+    if (current!() != 70 || contexts.Count != 8) throw new Exception("Unexpected activation after shutdown.");
     current = null;
 }
 

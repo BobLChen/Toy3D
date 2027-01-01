@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.Loader;
@@ -17,6 +18,9 @@ public sealed class LiveAssembly : IDisposable
     private readonly Action<Assembly, IReadOnlySet<string>> _install;
     private readonly Action<string, bool> _report;
     private AssemblyLoadContext? _active;
+    private IReadOnlyDictionary<string, ImmutableArray<byte>> _activeSources = ImmutableDictionary<string, ImmutableArray<byte>>.Empty;
+    private readonly Lock _publication = new();
+    private Action? _pending;
     private long _revision;
     private bool _disposed;
 
@@ -95,22 +99,37 @@ public sealed class LiveAssembly : IDisposable
 
     private void Publish(Action apply)
     {
-        long revision = Interlocked.Increment(ref _revision);
+        // Queued callbacks keep only a revision. A busy UI thread must not retain
+        // the DLL, PDB and source snapshot of every superseded compilation.
+        long revision;
+        lock (_publication)
+        {
+            revision = ++_revision;
+            _pending = apply;
+        }
         _post(() =>
         {
-            if (!_disposed && revision == Interlocked.Read(ref _revision)) apply();
+            Action? latest;
+            lock (_publication)
+            {
+                if (revision != _revision) return;
+                latest = _pending;
+                _pending = null;
+            }
+            if (!_disposed) latest?.Invoke();
         });
     }
 
     private void Activate(ModuleImage image, long milliseconds)
     {
+        var changed = image.ChangesSince(_activeSources);
         var next = new AssemblyLoadContext(_name, isCollectible: true);
         try
         {
             using var dll = new MemoryStream(image.Dll);
             using var pdb = new MemoryStream(image.Pdb);
             var assembly = next.LoadFromStream(dll, pdb);
-            _install(assembly, image.ChangedFiles);
+            _install(assembly, changed);
         }
         catch (Exception ex)
         {
@@ -121,7 +140,8 @@ public sealed class LiveAssembly : IDisposable
 
         _active?.Unload();
         _active = next;
-        var files = image.ChangedFiles.Count == 1 ? "1 file" : $"{image.ChangedFiles.Count} files";
+        _activeSources = image.Sources;
+        var files = changed.Count == 1 ? "1 file" : $"{changed.Count} files";
         _report($"{_name}  ·  {files} changed  ·  {milliseconds} ms", false);
     }
 
@@ -133,7 +153,9 @@ public sealed class LiveAssembly : IDisposable
         _stop.Cancel();
         _worker.GetAwaiter().GetResult();
         _stop.Dispose();
+        _pending = null;
         _active?.Unload();
         _active = null;
+        _activeSources = ImmutableDictionary<string, ImmutableArray<byte>>.Empty;
     }
 }
