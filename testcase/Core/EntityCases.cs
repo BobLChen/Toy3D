@@ -94,6 +94,7 @@ internal static class EntityCases
         StructuralChanges();
         BulkDelete();
         BatchRollback();
+        TrimSlots();
 
         const int population = 262144;
         using var serial = new EntityStore();
@@ -255,17 +256,18 @@ internal static class EntityCases
         Throws<InvalidOperationException>(() => store.Create(store.Query.With<Weight>(), 1, new Defaults()));
         Throws<ApplicationException>(() => store.Create(layout, count, new Populate(leaked, true)));
         Check(store.Count == 0 && store.BufferBytes == 0 && store.Chunks == 0 && store.Archetypes == 0);
-        Check(leaked[500] != default && !leaked.Any(store.Alive));
+        Check(store.SlotBytes == 0 && leaked[500] != default && !leaked.Any(store.Alive));
         var keep = store.Create(layout);
         store.Set(keep, new Weight(-7));
         store.Create(layout, count, new Defaults());
         Check(!leaked.Any(store.Alive));
         store.Run(layout, new ClearExceptFirst(keep), 1);
         Check(store.Count == 1 && store.Get<Weight>(keep).Value == -7);
-        long before = store.BufferBytes;
+        store.TrimExcess();
+        long before = store.ReservedBytes;
         int chunks = store.Chunks;
         Throws<ApplicationException>(() => store.Create(layout, count, new Populate(leaked, true)));
-        Check(store.Count == 1 && store.BufferBytes == before && store.Chunks == chunks &&
+        Check(store.Count == 1 && store.ReservedBytes == before && store.Chunks == chunks &&
             store.Get<Weight>(keep).Value == -7 && !leaked.Any(store.Alive));
         store.Create(layout, count, new Defaults());
         Check(store.Count == count + 1 && store.Get<Weight>(keep).Value == -7 && !leaked.Any(store.Alive));
@@ -282,6 +284,48 @@ internal static class EntityCases
         {
             for (int i = 0; i < chunk.Count; i++)
                 if (chunk.Entities[i] != Keep) chunk.Destroy(i);
+        }
+    }
+
+    private static void TrimSlots()
+    {
+        const int count = 262144;
+        using var store = new EntityStore();
+        var layout = store.Query.With<Weight>();
+        var ids = new EntityId[count];
+        for (int i = 0; i < count; i++) ids[i] = store.Create(layout);
+        store.Set(ids[127], new Weight(17));
+        long peak = store.SlotBytes;
+        var original = ids[^1];
+        for (int i = 0; i < 16; i++)
+        {
+            store.Destroy(ids[^1]);
+            ids[^1] = store.Create(layout);
+        }
+        for (int i = 129; i < count - 1; i++) store.Destroy(ids[i]);
+        store.TrimExcess();
+        Check(store.SlotBytes == peak && store.Alive(ids[^1]));
+        store.Destroy(ids[3]);
+        store.Destroy(ids[^1]);
+        store.Destroy(ids[9]);
+        store.Destroy(ids[128]);
+        store.TrimExcess();
+        Console.WriteLine($"[Slot trim] {peak} B to {store.SlotBytes} B for {store.Count} live entities");
+        Check(store.SlotBytes * count == peak * 128 && store.Get<Weight>(ids[127]).Value == 17);
+        Check(store.Create(layout).Slot == 9 && store.Create(layout).Slot == 3);
+        for (int i = 128; i < count; i++) Check(store.Create(layout).Slot == i);
+        Check(!store.Alive(original) && !store.Alive(ids[3]) && !store.Alive(ids[9]));
+        for (int i = 128; i < count; i++) Check(!store.Alive(ids[i]));
+        for (int cycle = 0; cycle < 4; cycle++)
+        {
+            store.Run(layout, new WholeChunks(), 4);
+            store.TrimExcess();
+            Check(store.ReservedBytes == 0 && store.Count == 0 && !ids.Any(store.Alive));
+            var old = ids[0];
+            ids[0] = store.Create(layout);
+            Check(ids[0].Slot == 0 && !store.Alive(old));
+            for (int i = 1; i < count; i++) store.Create(layout);
+            Check(!store.Alive(original) && !store.Alive(ids[^1]) && store.Count == count);
         }
     }
 

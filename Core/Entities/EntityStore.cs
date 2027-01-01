@@ -39,12 +39,16 @@ public sealed partial class EntityStore : IDisposable
     private readonly List<Column> _columns = [];
     private readonly Dictionary<ulong, Layout> _layouts = [];
     private Slot[] _slots = [];
-    private int _next, _retired, _free = -1;
+    private int _next, _retired, _retiredEnd, _free = -1;
+    private uint _futureGeneration;
     private bool _disposed, _running;
     public int Count { get; private set; }
     public int Archetypes => _layouts.Count;
     public int Chunks { get; private set; }
     public long BufferBytes { get; private set; }
+    public long SlotBytes => _slots.LongLength * Unsafe.SizeOf<Slot>();
+    /// <summary>Reserved column, entity ID, deletion flag and slot payloads, excluding managed object headers.</summary>
+    public long ReservedBytes => BufferBytes + SlotBytes;
     public EntityQuery Query => new(this);
 
     private struct Slot
@@ -135,7 +139,7 @@ public sealed partial class EntityStore : IDisposable
         if (index == _slots.Length)
         {
             if (index >= MaxEntities) throw new InvalidOperationException("Entity limit reached.");
-            Array.Resize(ref _slots, Math.Max(128, index * 2));
+            GrowSlots(Math.Max(128, index * 2));
         }
         ref var slot = ref _slots[index];
         var entity = new EntityId(_identity, index, slot.Generation);
@@ -268,7 +272,12 @@ public sealed partial class EntityStore : IDisposable
         ref var slot = ref _slots[index];
         slot.Block = null;
         Count--;
-        if (slot.Generation == uint.MaxValue) { _retired++; return; }
+        if (slot.Generation == uint.MaxValue)
+        {
+            _retired++;
+            _retiredEnd = Math.Max(_retiredEnd, index + 1);
+            return;
+        }
         slot.Generation++;
         slot.Row = _free;
         _free = index;
@@ -295,7 +304,43 @@ public sealed partial class EntityStore : IDisposable
             Array.Clear(block.Data[BitOperations.TrailingZeroCount(bits)]!, start, length);
     }
 
-    /// <summary>Release empty chunks and archetypes. Existing queries and live handles remain valid.</summary>
+    private static int SlotCapacity(int count) =>
+        count == 0 ? 0 : (int)BitOperations.RoundUpToPowerOf2((uint)Math.Max(128, count));
+
+    private void GrowSlots(int capacity)
+    {
+        int start = _slots.Length;
+        Array.Resize(ref _slots, capacity);
+        if (_futureGeneration != 0)
+            _slots.AsSpan(start).Fill(new Slot { Generation = _futureGeneration });
+    }
+
+    private void ShrinkSlots(Slot[] smaller)
+    {
+        int keep = smaller.Length;
+        Array.Copy(_slots, smaller, keep);
+        if (_next > keep)
+        {
+            // Keep the reuse order of retained slots. Discarded slots already advanced
+            // their generations on release, so regrowth must start at least that high.
+            ref int link = ref _free;
+            for (int i = _free; i >= 0; i = _slots[i].Row)
+            {
+                if (i >= keep)
+                {
+                    _futureGeneration = Math.Max(_futureGeneration, _slots[i].Generation);
+                    continue;
+                }
+                link = i;
+                link = ref smaller[i].Row;
+            }
+            link = -1;
+            _next = keep;
+        }
+        _slots = smaller;
+    }
+
+    /// <summary>Release empty chunks, archetypes and unused slot capacity without moving live handles.</summary>
     public void TrimExcess()
     {
         Own();
@@ -314,6 +359,10 @@ public sealed partial class EntityStore : IDisposable
             else layout.Blocks.TrimExcess();
         }
         _layouts.TrimExcess();
+        int end = _next;
+        while (end > _retiredEnd && _slots[end - 1].Block == null) end--;
+        int keep = SlotCapacity(end);
+        if (keep < _slots.Length) ShrinkSlots(keep == 0 ? [] : new Slot[keep]);
     }
 
     public void Dispose()

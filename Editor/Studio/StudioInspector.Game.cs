@@ -247,7 +247,7 @@ internal sealed partial class StudioInspector
             info.Text = $"Step {scene.Physics.Steps:N0}    ·    {scene.Physics.ActorCount} bodies    ·    {scene.Physics.JointCount} joints\n" +
                 $"{scene.Audio.Voices} voices    ·    {session.Assets.ResidentBytes / 1048576.0:F2} MB assets";
             if (scene.EntityCount > 0)
-                info.Text += $"\n{scene.EntityCount:N0} entities    ·    {scene.Entities.Chunks} chunks    ·    {scene.Entities.BufferBytes / 1048576.0:F2} MB";
+                info.Text += $"\n{scene.EntityCount:N0} entities    ·    {scene.Entities.Chunks} chunks    ·    {scene.Entities.ReservedBytes / 1048576.0:F2} MB";
             if (node?.Get<Toy3D.Gameplay.WaveField>() is { } field)
                 info.Text += $"\nWave field    ·    {field.LastChunks} chunks    ·    {field.LastWorkers} lanes";
             if (scene.Audio.MixerThreadId != 0)

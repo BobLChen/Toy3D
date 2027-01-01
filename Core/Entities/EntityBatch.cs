@@ -1,5 +1,3 @@
-using System.Numerics;
-
 namespace Toy3D.Core.Entities;
 
 public interface IEntityInitializer
@@ -48,9 +46,9 @@ public sealed partial class EntityStore
         int required = (original + count + layout.Capacity - 1) / layout.Capacity;
         if (required > chunks && BufferBytes + (long)(required - chunks) * layout.Bytes > MaxBuffers)
             throw new InvalidOperationException("Component buffer limit reached. Trim unused chunks or remove entities.");
+        var originalSlots = _slots;
         int slots = Count + _retired + count;
-        if (slots > _slots.Length)
-            Array.Resize(ref _slots, (int)BitOperations.RoundUpToPowerOf2((uint)Math.Max(128, slots)));
+        if (slots > _slots.Length) GrowSlots(SlotCapacity(slots));
 
         _running = true;
         try
@@ -95,6 +93,7 @@ public sealed partial class EntityStore
             Chunks -= added;
             BufferBytes -= (long)added * layout.Bytes;
             if (chunks == 0) _layouts.Remove(layout.Mask);
+            if (_slots != originalSlots && _retiredEnd <= originalSlots.Length) ShrinkSlots(originalSlots);
             throw;
         }
         finally { _running = false; }

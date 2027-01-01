@@ -78,12 +78,13 @@ internal sealed partial class SceneSmokeTest(MainWindow window, Workspace host)
             Check(studio.Frame.Pick(new(0.5f), out var entity) == prototype && studio.World.Entities.Alive(entity), "Entity picking");
             var store = studio.World.Entities;
             await Task.Delay(250);
-            Check(inspector.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text?.Contains("entities") == true),
+            Check(inspector.GetVisualDescendants().OfType<TextBlock>().Any(t =>
+                t.Text?.Contains($"{store.Count:N0} entities    ·    {store.Chunks} chunks    ·    {store.ReservedBytes / 1048576.0:F2} MB") == true),
                 "Live entity statistics");
-            Console.WriteLine($"[Field] {store.Count} entities · {field.LastChunks} chunks · {field.LastWorkers} lanes · {store.BufferBytes} bytes");
+            Console.WriteLine($"[Field] {store.Count} entities · {field.LastChunks} chunks · {field.LastWorkers} lanes · {store.BufferBytes} B columns · {store.SlotBytes} B slots");
             host.TogglePreview();
             await Frame(host.Frames);
-            Check(store.Count == 0 && store.Chunks == 0 && studio.World.EntityCount == 0 &&
+            Check(store.Count == 0 && store.Chunks == 0 && store.ReservedBytes == 0 && studio.World.EntityCount == 0 &&
                 studio.World.Serialize().SequenceEqual(editorScene), "Release transient columns");
             window.Close();
             return;
