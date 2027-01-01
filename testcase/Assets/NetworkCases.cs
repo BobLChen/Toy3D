@@ -17,8 +17,15 @@ internal static class NetworkCases
         private readonly ProjectAssetStore _source = new(project);
         public Guid Missing;
 
-        public Stream OpenRead(AssetRecord record) =>
-            record.Id == Missing ? throw new IOException("Prefab temporarily unavailable.") : _source.OpenRead(record);
+        public int Reads, Failures;
+
+        public Stream OpenRead(AssetRecord record)
+        {
+            Reads++;
+            if (record.Id != Missing) return _source.OpenRead(record);
+            Failures++;
+            throw new IOException("Prefab temporarily unavailable.");
+        }
     }
 
     public static void FailedUpdate()
@@ -77,12 +84,14 @@ internal static class NetworkCases
         var replacement = host.Spawn(one, Transform3.Identity);
         var other = host.Spawn(two, Transform3.Identity);
         player.Transform.Position = new(17, 3, -1);
+        store.Reads = 0;
         store.Missing = two;
         PumpUntil(() => link.DeferredSnapshots > 0);
         long accepted = link.Snapshots;
         ulong acknowledged = link.LastAcknowledged;
         PumpUntil(() => link.DeferredSnapshots >= 3);
         Check(link.ReplicaLoadError == "Prefab temporarily unavailable.");
+        Check(store.Failures == link.DeferredSnapshots && store.Reads == store.Failures + 1);
         Check(link.Snapshots == accepted && link.LastAcknowledged == acknowledged);
         Check(local.IsAlive && link.FindSpawn(id) == local && link.SpawnedCount == 1);
         Check(client.Nodes.Count == 2 && client.Materials.Single() == surface && remote.ResidentCount == 0);
@@ -91,11 +100,47 @@ internal static class NetworkCases
         Check(link.Connections == 1);
         store.Missing = default;
         PumpUntil(() => link.SpawnedCount == 2);
+        Check(store.Reads == store.Failures + 3);
         Check(link.ReplicaLoadError == null && link.Snapshots > accepted && link.LastAcknowledged > acknowledged);
         Check(!local.IsAlive && !surface.IsAlive && client.Nodes.Count == 3 && client.Materials.Count() == 2);
         Check(link.FindSpawn(replacement.Get<NetworkTransform>()!.SpawnId) != null);
         Check(link.FindSpawn(other.Get<NetworkTransform>()!.SpawnId)?.Name == "Two");
         Check(client.Nodes[0].Transform.Local == player.Transform.Local);
+
+        host.Despawn(replacement);
+        host.Despawn(other);
+        var actors = new GameObject[Multiplayer.MaxSpawned];
+        for (int i = 0; i < actors.Length; i++)
+            actors[i] = host.Spawn(one, Transform3.Identity with { Position = new(i, 1, 2) });
+        store.Reads = 0;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        PumpUntil(() => link.SpawnedCount == actors.Length);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Replicas] {actors.Length} instances, {store.Reads} reads, {allocated} B, {timer.Elapsed.TotalMilliseconds:F2} ms including loopback");
+        Check(store.Reads == 1 && remote.ResidentCount == 0);
+        var surfaces = new HashSet<Material>();
+        foreach (var actor in actors)
+        {
+            var copy = link.FindSpawn(actor.Get<NetworkTransform>()!.SpawnId)!;
+            Check(copy.Transform.Local == actor.Transform.Local);
+            var material = copy.Get<MeshRenderer>()!.Material!;
+            Check(material.Exposure == 1 && surfaces.Add(material));
+            material.Exposure = 2;
+            host.Despawn(actor);
+        }
+        PumpUntil(() => link.SpawnedCount == 0);
+        Check(client.Nodes.Count == 1 && !client.Materials.Any() && surfaces.All(m => !m.IsAlive));
+
+        // A newer authoritative snapshot can drop an unavailable type entirely.
+        long errors = link.DeferredSnapshots;
+        store.Missing = two;
+        var transient = host.Spawn(two, Transform3.Identity);
+        PumpUntil(() => link.DeferredSnapshots > errors);
+        host.Despawn(transient);
+        var recovered = host.Spawn(one, Transform3.Identity);
+        PumpUntil(() => link.FindSpawn(recovered.Get<NetworkTransform>()!.SpawnId) != null);
+        Check(link.ReplicaLoadError == null && client.Materials.Count() == 1 && remote.ResidentCount == 0);
     }
 
     private static void Run(bool secure)

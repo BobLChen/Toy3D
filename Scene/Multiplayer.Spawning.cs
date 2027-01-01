@@ -16,6 +16,7 @@ public sealed partial class Multiplayer
     private readonly HashSet<uint> _received = [];
     private Guid[] _prefabs = [];
     private uint _sequence;
+    private ushort? _failedPrefab;
     public int SpawnedCount => _spawned.Count;
 
     /// <summary>Full snapshots skipped because local prefab storage was unavailable.</summary>
@@ -82,9 +83,9 @@ public sealed partial class Multiplayer
         if (!Server || _world.Network != this) throw new InvalidOperationException("Only an active server can spawn objects.");
     }
 
-    private NetworkTransform Create(uint id, ushort type)
+    private NetworkTransform Create(uint id, ushort type, SceneWorld.PrefabBatch? batch = null)
     {
-        var root = _world.Instantiate(_prefabs[type]);
+        var root = batch?.Instantiate(_prefabs[type]) ?? _world.Instantiate(_prefabs[type]);
         try
         {
             var item = root.Get<NetworkTransform>() ?? _world.Add<NetworkTransform>(root);
@@ -121,6 +122,8 @@ public sealed partial class Multiplayer
         // Validate the entire bounded list before making changes. A full list also handles late joins and skipped sends.
         Span<Incoming> incoming = stackalloc Incoming[data.Length / SpawnStride];
         _received.Clear();
+        int additions = 0;
+        ushort? retry = null;
         for (int i = 0; i < incoming.Length; i++, data = data[SpawnStride..])
         {
             uint id = BinaryPrimitives.ReadUInt32LittleEndian(data);
@@ -129,19 +132,30 @@ public sealed partial class Multiplayer
             if (id == 0 || type >= _prefabs.Length || !_received.Add(id) ||
                 !first && prior.Prefab != type || !ReadTransform(data[6..], out var state))
                 return SpawnResult.Invalid;
+            if (first)
+            {
+                additions++;
+                if (type == _failedPrefab) retry = type;
+            }
             incoming[i] = new(id, type, state, first);
         }
 
         // Keep the previous replicas live until every addition is ready. Only the new roots
         // belong to this attempt. The next snapshot describes the complete set again.
-        Span<uint> added = stackalloc uint[incoming.Length];
+        Span<uint> added = stackalloc uint[additions];
         int count = 0;
+        ushort? loading = retry;
         try
         {
+            // Check the missing input first on retries. Hold its bytes through the
+            // normal load so even a zero-budget cache need not open it twice.
+            using var probe = retry is { } missing ? _world.Assets!.Acquire(_prefabs[missing]) : null;
+            using var batch = additions > 1 ? new SceneWorld.PrefabBatch(_world) : null;
             foreach (ref readonly var spawn in incoming)
             {
                 if (!spawn.First) continue;
-                Create(spawn.Id, spawn.Prefab);
+                loading = spawn.Prefab;
+                Create(spawn.Id, spawn.Prefab, batch);
                 added[count++] = spawn.Id;
             }
         }
@@ -150,6 +164,7 @@ public sealed partial class Multiplayer
             try { RemoveSpawns(added[..count]); }
             catch (Exception cleanup) { throw new AggregateException(failure, cleanup); }
             if (failure is not (IOException or UnauthorizedAccessException)) throw;
+            _failedPrefab = loading;
             ReplicaLoadError = failure.Message;
             DeferredSnapshots++;
             return SpawnResult.Deferred;

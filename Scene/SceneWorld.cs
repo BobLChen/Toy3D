@@ -424,6 +424,41 @@ public sealed partial class SceneWorld : IDisposable
         return Instantiate(prefab, parent, true);
     }
 
+    // Bound template memory to one prefab for the duration of a spawn batch. Every
+    // instance still gets fresh identities, references, component state and materials.
+    internal sealed class PrefabBatch(SceneWorld world) : IDisposable
+    {
+        private Guid _asset;
+        private SceneWorld? _template;
+
+        internal GameObject Instantiate(Guid asset)
+        {
+            if (_template == null || _asset != asset)
+            {
+                Clear();
+                _template = world.LoadAsset(asset, AssetKind.Prefab);
+                _asset = asset;
+                // Preserve per-load construction and destruction callbacks on project types.
+                if (_template._store.Objects.Any(static item => item.GetType().Assembly != typeof(SceneWorld).Assembly))
+                {
+                    using var single = _template;
+                    _template = null;
+                    return world.Instantiate(single, null, true);
+                }
+            }
+            return world.Instantiate(_template, null, true);
+        }
+
+        public void Dispose() => Clear();
+
+        private void Clear()
+        {
+            var previous = _template;
+            _template = null;
+            previous?.Dispose();
+        }
+    }
+
     internal SceneWorld ReadCell(byte[] content)
     {
         var prefab = Deserialize(content, Schema);

@@ -457,6 +457,7 @@ public sealed partial class Multiplayer : IDisposable
             case SpawnResult.Invalid: peer.Dead = true; return;
             case SpawnResult.Deferred: return;
         }
+        _failedPrefab = null;
         ReplicaLoadError = null;
         for (int i = 0; i < states.Length; i++)
         {
