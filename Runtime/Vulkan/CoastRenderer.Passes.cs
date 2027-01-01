@@ -86,10 +86,22 @@ internal sealed unsafe partial class CoastRenderer
         if (_meshCount > 0 && detail)
             TraceScene.Barrier(_vk, _cmd, Stage.VertexInputBit | Stage.DrawIndirectBit,
                 Access.VertexAttributeReadBit | Access.IndirectCommandReadBit, Stage.ComputeShaderBit, Access.ShaderStorageWriteBit);
-        Push(detail ? 2u : _graph.Features.Occlusion ? 1u : 0u,
-            (uint)_meshCount, (uint)(_meshStart / 4), (uint)sizeof(InstanceData) / 4);
-        uint jobs = (uint)(_world.Items.Count + _meshCount);
-        if (jobs != 0) Dispatch("cull", (jobs + 63) / 64, 1);
+        uint meshes = (uint)_meshCount, start = (uint)(_meshStart / 4), stride = (uint)sizeof(InstanceData) / 4;
+        uint meshGroups = (meshes + 63) / 64;
+        uint groups = ((uint)_world.Items.Count + 63) / 64 + meshGroups;
+        if (groups == 0) return;
+        Push(detail ? 2u : _graph.Features.Occlusion ? 1u : 0u, meshes, start, stride);
+        Dispatch("cull", groups, 1);
+        if (meshGroups <= 1) return;
+
+        // A single workgroup can scatter its own mask. Across workgroups, scan
+        // visibility counts first, then write visible instances in input order.
+        ComputeBarrier();
+        Push(3, meshes, start, stride);
+        Dispatch("cull", 1, 1);
+        ComputeBarrier();
+        Push(4, meshes, start, stride);
+        Dispatch("cull", meshGroups, 1);
     }
 
     internal void Shadows(Execution c) => Geometry(GeometryPass.Shadows, c.Slot, c.Frame, c.DrawObjects);

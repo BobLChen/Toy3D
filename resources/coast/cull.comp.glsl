@@ -86,19 +86,19 @@ vec3 streamVector(uint start)
 }
 
 // Each mesh/material batch owns its own compact output range. No readback or drawIndirectFirstInstance required.
-void cullMesh(uint id)
+bool cullMesh(uint id)
 {
-    uint phase=cmd.value.x, count=cmd.value.y, start=cmd.value.z, stride=cmd.value.w;
+    uint phase=cmd.value.x, start=cmd.value.z;
     uint b=start+id*8u;
     vec3 center=streamVector(b), extent=streamVector(b+4u);
     float radius=length(extent);
     bool large=radius>=0.15*length(center-scene.eyeTime.xyz);
-    if ((phase==1u && !large) || (phase==2u && large)) return;
+    if ((phase==1u && !large) || (phase==2u && large)) return false;
     // Camera-invisible casters are still needed in the shadow draws and acceleration structure.
     if ((draws.values[b+3u]&0x80000000u)!=0u)
     {
         atomicAdd(draws.values[107],1u);
-        return;
+        return false;
     }
     mat4 planes=transpose(scene.vp);
     if (enabled(F_FrustumCulling))
@@ -109,7 +109,7 @@ void cullMesh(uint id)
         {
             mark(center,2u);
             atomicAdd(draws.values[107],1u);
-            return;
+            return false;
         }
     }
     if (phase==2u && hidden(center,radius,planes))
@@ -117,28 +117,101 @@ void cullMesh(uint id)
         mark(center,3u);
         atomicAdd(draws.values[105],1u);
         atomicAdd(draws.values[107],1u);
-        return;
+        return false;
     }
     mark(center,1u);
     uint command=draws.values[b+3u]+(phase==2u ? 5u : 0u);
-    uint index=draws.values[b+7u]+atomicAdd(draws.values[command+1u],1u);
-    uint source=start+8u*count+stride*id;
-    uint target=start+8u*count+stride*(count+index);
-    for (uint i=0u;i<stride;i++) draws.values[target+i]=draws.values[source+i];
+    atomicAdd(draws.values[command+1u],1u);
     atomicAdd(draws.values[106],1u);
     atomicAdd(draws.values[108],draws.values[command]/3u);
     atomicAdd(draws.values[126],1u);
+    return true;
+}
+
+// Atomic reservation gives a different draw order when workgroups finish in a
+// different order. Store one visibility bit per instance and rank it within its
+// original batch so that equal-depth fragments have deterministic winners.
+shared uint localMask[2];
+shared uint chunkTotals[64];
+
+uint maskStart()
+{
+    return cmd.value.z+cmd.value.y*(8u+2u*cmd.value.w);
+}
+
+uint maskWords() { return (cmd.value.y+31u)/32u; }
+
+// One group scans contiguous chunks of mask words. No subgroup-size dependency.
+void scanMasks()
+{
+    uint lane=gl_LocalInvocationID.x, words=maskWords(), start=maskStart();
+    uint chunk=(words+63u)/64u;
+    uint first=lane*chunk, end=min(first+chunk,words);
+    uint total=0u;
+    for (uint i=first;i<end;i++) total+=bitCount(draws.values[start+i]);
+    chunkTotals[lane]=total;
+    barrier();
+    uint prefix=0u;
+    for (uint i=0u;i<lane;i++) prefix+=chunkTotals[i];
+    for (uint i=first;i<end;i++)
+    {
+        draws.values[start+words+i]=prefix;
+        prefix+=bitCount(draws.values[start+i]);
+    }
+}
+
+uint visibleBefore(uint id)
+{
+    uint word=id/32u, lower=(1u<<(id%32u))-1u;
+    if (cmd.value.y<=64u)
+        return (word==0u ? 0u : uint(bitCount(localMask[0])))+bitCount(localMask[word]&lower);
+    uint start=maskStart();
+    return draws.values[start+maskWords()+word]+bitCount(draws.values[start+word]&lower);
+}
+
+void scatterMesh(uint id)
+{
+    uint count=cmd.value.y, start=cmd.value.z, stride=cmd.value.w;
+    uint first=draws.values[start+id*8u+7u];
+    uint index=first+visibleBefore(id)-visibleBefore(first);
+    uint source=start+8u*count+stride*id;
+    uint target=start+8u*count+stride*(count+index);
+    for (uint i=0u;i<stride;i++) draws.values[target+i]=draws.values[source+i];
+}
+
+void meshGroup(uint group)
+{
+    uint lane=gl_LocalInvocationID.x, id=group*64u+lane;
+    if (lane<2u) localMask[lane]=0u;
+    barrier();
+    bool visible=id<cmd.value.y && cullMesh(id);
+    if (visible) atomicOr(localMask[lane/32u],1u<<(lane%32u));
+    barrier();
+    if (cmd.value.y<=64u)
+    {
+        if (visible) scatterMesh(id);
+    }
+    else if (lane<2u && group*2u+lane<maskWords())
+        draws.values[maskStart()+group*2u+lane]=localMask[lane];
 }
 
 void main()
 {
     uint id = gl_GlobalInvocationID.x;
-    if (id >= uint(scene.counts.x))
+    if (cmd.value.x==3u) { scanMasks(); return; }
+    if (cmd.value.x==4u)
     {
-        uint mesh = id - uint(scene.counts.x);
-        if (mesh < cmd.value.y) cullMesh(mesh);
+        if (id<cmd.value.y && (draws.values[maskStart()+id/32u]&(1u<<(id%32u)))!=0u)
+            scatterMesh(id);
         return;
     }
+    uint objectGroups=(uint(scene.counts.x)+63u)/64u;
+    if (gl_WorkGroupID.x>=objectGroups)
+    {
+        meshGroup(gl_WorkGroupID.x-objectGroups);
+        return;
+    }
+    if (id>=uint(scene.counts.x)) return;
     Item obj = objects.values[id];
     vec3 center = obj.bounds.xyz;
     // The sign of the radius masks only primary visibility. Hidden props can still cast shadows.

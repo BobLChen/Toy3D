@@ -745,6 +745,63 @@ internal static class SceneRenderingCases
         Check(maxFog < 0.001);
     }
 
+    public static void MeshOrder(string? directory)
+    {
+        using var scene = new SceneWorld();
+        using var assets = new AssetManager();
+        using var frame = new SceneFrame(assets);
+        using var device = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
+        const int size = 128;
+        using var target = new FloatRenderTarget(device, size, size);
+        var camera = scene.Add<Camera>(scene.Create("Camera"));
+        camera.Node.Transform.Position = new(0, 0, 4);
+        scene.Settings.MainCamera = camera;
+        var settings = scene.Create("Settings");
+        var world = scene.Add<Coast>(settings);
+        world.Animate = false;
+        world.View = CoastView.Albedo;
+        var film = scene.Add<CoastFilm>(settings);
+        film.Reconstruction = Reconstruction.Native;
+        film.AutoExposure = false;
+        film.FilmGrain = 0;
+        var mat = scene.CreateMaterial("Coplanar");
+        int count = 0;
+        Vector4[] Draw(bool indirect)
+        {
+            world.SetFeature(F.GPUDriven, indirect);
+            frame.Build(scene, 1);
+            var image = target.DrawScene(frame).ToArray();
+            Check(device.Landscape!.IndirectInstances == (indirect ? frame.OpaqueCount : 0));
+            return image;
+        }
+
+        int mismatches = 0;
+        foreach (int length in new[] { 31, 32, 33, 63, 64, 65, 257, 1025, 2049 })
+        {
+            for (; count < length; count++)
+            {
+                var box = scene.CreateMesh(Primitive.Cube, mat);
+                box.Get<MeshRenderer>()!.TintOverride = new(count == 0 ? 1 : 0, count / 1024f, (count % 64) / 64f, 1);
+            }
+            world.SetFeature(F.OcclusionCulling, false);
+            var cpu = Draw(false);
+            Check(cpu[(size * size + size) / 2] != cpu[0]);
+            var colors = new HashSet<Vector4>();
+            float error = 0;
+            for (int i = 0; i < 8; ++i)
+            {
+                world.SetFeature(F.OcclusionCulling, i >= 4);
+                var gpu = Draw(true);
+                colors.Add(gpu[(size * size + size) / 2]);
+                error = Math.Max(error, MaxError(cpu, gpu));
+                if (directory != null && i == 0) VisibilityCases.Save(directory, $"Order{length}", gpu, size, size);
+            }
+            Console.WriteLine($"[Mesh order] {count} instances, {colors.Count} colors, max error {error:F6}");
+            if (error > 1e-4f) mismatches++;
+        }
+        Check(mismatches == 0);
+    }
+
     public static void MeshVisibility(string? directory, string? profile = null)
     {
         using var scene = new SceneWorld();
@@ -838,12 +895,12 @@ internal static class SceneRenderingCases
         foreach (var box in cubes) box.Active = true;
         Draw(true);
         Check(device.Landscape.DrawCommands.Size == before && device.Landscape.IndirectInstances == 4098);
+    }
 
-        static float MaxError(Vector4[] a, Vector4[] b)
-        {
-            float error = 0;
-            for (int i = 0; i < a.Length; i++) error = Math.Max(error,Vector4.Distance(a[i],b[i]));
-            return error;
-        }
+    private static float MaxError(Vector4[] a, Vector4[] b)
+    {
+        float error = 0;
+        for (int i = 0; i < a.Length; i++) error = Math.Max(error, Vector4.Distance(a[i], b[i]));
+        return error;
     }
 }

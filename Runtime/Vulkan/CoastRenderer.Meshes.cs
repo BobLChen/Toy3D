@@ -8,26 +8,34 @@ namespace Toy3D.Vulkan;
 
 internal sealed unsafe partial class CoastRenderer
 {
-    // Binding 3 ends with bounds, source instances, a compacted vertex stream and two commands per batch.
-    // The two dispatches reuse the output stream only after the occluder pass finishes reading it.
+    // Binding 3 ends with bounds, source and compacted instances, mask/scan data, then two commands per batch.
+    // The detail phase reuses the output stream after the occluder pass finishes reading it.
     internal readonly record struct IndirectMeshes(BufferSlice Slice, ulong Vertices, ulong Commands);
     private readonly record struct MeshBounds(Vector3 Center, uint Command, Vector3 Extent, uint First);
     // Avoid replacing the shared draw buffer for the first few objects in a new scene.
     private const int InitialMeshCapacity = 16;
+    // Each block of 32 meshes needs one visibility mask and one exclusive prefix.
+    private static ulong ScanBytes(uint count) => count <= 64 ? 0 : 8UL * ((count + 31) / 32);
     private static ulong BytesPerMesh => (ulong)(sizeof(MeshBounds) + 2 * sizeof(InstanceData) + 2 * sizeof(DrawIndexedIndirectCommand));
+    private static ulong MeshBytes(uint count) => count * BytesPerMesh + ScanBytes(count);
     private MeshBounds[] _bounds = new MeshBounds[InitialMeshCapacity];
     private DrawIndexedIndirectCommand[] _commands = new DrawIndexedIndirectCommand[2 * InitialMeshCapacity];
     private ulong _meshStart, _drawLimit;
     private int _meshCount, _smallFrames;
     private ulong InputOffset => _meshStart + (ulong)_meshCount * (ulong)sizeof(MeshBounds);
     private ulong StreamSize => (ulong)_meshCount * (ulong)sizeof(InstanceData);
-    private ulong CommandOffset => InputOffset + 2 * StreamSize;
+    private ulong CommandOffset => InputOffset + 2 * StreamSize + ScanBytes((uint)_meshCount);
     internal int IndirectInstances => _meshCount;
 
     private void ReserveMeshes(int count, Action waitForSlots)
     {
         // Keep a bounded working set. On an oversized frame the same batches are still drawn by the CPU.
-        uint maximum = (uint)Math.Min(65535UL * 64, (_drawLimit - _meshStart) / BytesPerMesh);
+        // Streaming can change the terrain count later in this submission.
+        uint terrainGroups = _terrain ? (CoastTerrain.MaxObjects + 63u) / 64 : 0;
+        ulong available = _drawLimit - _meshStart;
+        // The scan consumes a quarter byte per instance, rounded up to a complete pair of words.
+        uint maximum = (uint)Math.Min((65535UL - terrainGroups) * 64, 4 * available / (4 * BytesPerMesh + 1));
+        if (MeshBytes(maximum) > available) maximum--;
         _meshCount = count <= maximum ? count : 0;
         bool underused = _bounds.Length > InitialMeshCapacity && _meshCount <= _bounds.Length / 4;
         _smallFrames = underused ? _smallFrames + 1 : 0;
@@ -37,7 +45,7 @@ internal sealed unsafe partial class CoastRenderer
         var bounds = new MeshBounds[capacity];
         var commands = new DrawIndexedIndirectCommand[capacity * 2];
         waitForSlots();
-        ResizeBuffer(3, _meshStart + capacity * BytesPerMesh);
+        ResizeBuffer(3, _meshStart + MeshBytes(capacity));
         _bounds = bounds;
         _commands = commands;
     }
