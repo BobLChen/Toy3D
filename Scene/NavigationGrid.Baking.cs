@@ -27,6 +27,7 @@ public sealed partial class NavigationGrid
         _baked = null;
         _jumps.Clear();
         _islands = [];
+        _flood = null;
         JumpLimitReached = false;
         _previous.Clear();
         _latest.Clear();
@@ -106,15 +107,8 @@ public sealed partial class NavigationGrid
         int length = _area * Levels;
         _mesh = null;
         _baked = null;
+        if (_heights.Length != length || Mode != NavigationMode.Grid) ReleaseSearch();
         if (_heights.Length != length) _heights = new float[length];
-        int searchSize = Mode == NavigationMode.Grid ? length : 0;
-        if (_cost.Length != searchSize)
-        {
-            _cost = new float[searchSize];
-            _parent = new int[searchSize];
-            _open.Clear();
-            _open.TrimExcess();
-        }
         _elapsed = Walkable = 0;
         LastChanged = LastRebuiltTiles = 0;
         _first = Node.World.Translation - new Vector3(Columns - 1, 0, Rows - 1) * (CellSize / 2);

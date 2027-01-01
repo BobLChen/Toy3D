@@ -30,8 +30,21 @@ public sealed partial class NavigationGrid : ScriptComponent
     private PolygonNavigation? _mesh;
     private Vector3 _first;
     private int _area;
-    private float[] _heights = [], _cost = [];
-    private int[] _parent = [];
+    private float[] _heights = [];
+
+    // Each search reuses pages in encounter order. The lookup is sparse: traversing
+    // a different part of a large map does not retain another set of pages.
+    private const int PageSize = 128;
+    private readonly record struct Visit(float Cost, int ParentPlusOne);
+    private sealed class SearchPage(int size)
+    {
+        public readonly Visit[] Cells = new Visit[size];
+        public int Index;
+    }
+
+    private SearchPage?[] _lookup = [];
+    private readonly List<SearchPage> _pages = [];
+    private int _used;
     private readonly PriorityQueue<int, float> _open = new();
     private double _elapsed;
 
@@ -39,11 +52,43 @@ public sealed partial class NavigationGrid : ScriptComponent
     public override void Stop()
     {
         _mesh = null;
-        _heights = _cost = [];
-        _parent = [];
-        _open.Clear();
+        _heights = [];
+        ReleaseSearch();
         Walkable = 0;
         ClearBake();
+    }
+
+    private void ReleaseSearch()
+    {
+        _lookup = [];
+        _pages.Clear();
+        _pages.TrimExcess();
+        _used = 0;
+        _open.Clear();
+        _open.TrimExcess();
+    }
+
+    private ref Visit Record(int index)
+    {
+        int block = index / PageSize;
+        var page = _lookup[block];
+        if (page == null)
+        {
+            if (_used == _pages.Count)
+            {
+                page = new SearchPage(Math.Min(PageSize, _heights.Length));
+                _pages.Add(page);
+            }
+            else
+            {
+                page = _pages[_used];
+                Array.Clear(page.Cells);
+            }
+            _used++;
+            page.Index = block;
+            _lookup[block] = page;
+        }
+        return ref page.Cells[index % PageSize];
     }
 
     public bool FindPath(Vector3 start, Vector3 goal, List<Vector3> result)
@@ -59,19 +104,30 @@ public sealed partial class NavigationGrid : ScriptComponent
             return _mesh != null && _mesh.Route(start with { Y = floor }, goal with { Y = _heights[to] }, result);
         }
         if (from < 0 || _jumps.Count > 0 && _islands[from] != _islands[to]) return false;
-        Array.Fill(_cost, float.PositiveInfinity);
+        if (from == to)
+        {
+            result.Add(Point(from));
+            return true;
+        }
+        if (_lookup.Length == 0) _lookup = new SearchPage?[(_heights.Length + PageSize - 1) / PageSize];
+        for (int i = 0; i < _used; i++) _lookup[_pages[i].Index] = null;
+        _used = 0;
         _open.Clear();
         _open.Enqueue(from, 0);
-        _cost[from] = 0;
-        _parent[from] = -1;
-        while (_open.TryDequeue(out int at, out _))
+        Record(from) = new(0, from + 1);
+        var target = Point(to);
+        while (_open.TryDequeue(out int at, out float estimate))
         {
             if (at == to)
             {
-                for (int i = to; i >= 0; i = _parent[i]) result.Add(Point(i));
+                for (int i = to; i != from; i = Record(i).ParentPlusOne - 1) result.Add(Point(i));
+                result.Add(Point(from));
                 result.Reverse();
                 return true;
             }
+            var origin = Point(at);
+            float previous = Record(at).Cost;
+            if (estimate > previous + Vector3.Distance(origin, target)) continue;
             int cell = at % _area;
             int x = cell % Columns, z = cell / Columns;
             for (int dz = -1; dz <= 1; dz++)
@@ -82,11 +138,12 @@ public sealed partial class NavigationGrid : ScriptComponent
                 {
                     if (!Pass(at, next)) continue;
                     if (dx != 0 && dz != 0 && (!Corner(at, next, cell + dx) || !Corner(at, next, cell + dz * Columns))) continue;
-                    float cost = _cost[at] + Vector3.Distance(Point(at), Point(next));
-                    if (cost >= _cost[next]) continue;
-                    _cost[next] = cost;
-                    _parent[next] = at;
-                    _open.Enqueue(next, cost + Vector3.Distance(Point(next), Point(to)));
+                    var point = new Vector3(_first.X + (x + dx) * CellSize, _heights[next], _first.Z + (z + dz) * CellSize);
+                    float cost = previous + Vector3.Distance(origin, point);
+                    ref var visit = ref Record(next);
+                    if (cost >= (visit.ParentPlusOne == 0 ? float.PositiveInfinity : visit.Cost)) continue;
+                    visit = new(cost, at + 1);
+                    _open.Enqueue(next, cost + Vector3.Distance(point, target));
                 }
             }
         }

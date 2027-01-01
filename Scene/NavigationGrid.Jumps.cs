@@ -17,6 +17,7 @@ public sealed partial class NavigationGrid
     public const int MaxGeneratedJumps = 64;
     private readonly List<NavigationJump> _jumps = [];
     private int[] _islands = [];
+    private Queue<int>? _flood;
     public ReadOnlySpan<NavigationJump> GeneratedJumps => CollectionsMarshal.AsSpan(_jumps);
     public bool JumpLimitReached { get; private set; }
 
@@ -24,7 +25,11 @@ public sealed partial class NavigationGrid
     {
         _jumps.Clear();
         JumpLimitReached = false;
-        if (AutoJumpDistance == 0 || Mode != NavigationMode.Grid) _islands = [];
+        if (AutoJumpDistance == 0 || Mode != NavigationMode.Grid)
+        {
+            _islands = [];
+            _flood = null;
+        }
         if (AutoJumpDistance == 0) return;
         int span = (int)MathF.Floor(AutoJumpDistance / CellSize);
         int inset = (int)Math.Min(256, MathF.Ceiling(Radius / CellSize));
@@ -113,19 +118,19 @@ public sealed partial class NavigationGrid
     private void LabelIslands()
     {
         // A grid diagonal always requires a connected cardinal corner. A four-way flood gives the same islands.
-        // Reuse the A* predecessor array as a queue during baking.
+        var flood = _flood ??= new Queue<int>();
+        flood.Clear();
         if (_islands.Length != _heights.Length) _islands = new int[_heights.Length];
         else Array.Clear(_islands);
-        int island = 0, tail = 0;
+        int island = 0;
         for (int i = 0; i < _heights.Length; ++i)
         {
             if (_islands[i] != 0 || !float.IsFinite(_heights[i])) continue;
             _islands[i] = ++island;
-            _parent[0] = i;
-            tail = 1;
-            for (int head = 0; head < tail; head++)
+            flood.Enqueue(i);
+            while (flood.TryDequeue(out int at))
             {
-                int at = _parent[head], cell = at % _area;
+                int cell = at % _area;
                 if (cell % Columns != 0) Visit(at, cell - 1);
                 if (cell % Columns != Columns - 1) Visit(at, cell + 1);
                 if (cell >= Columns) Visit(at, cell - Columns);
@@ -139,7 +144,7 @@ public sealed partial class NavigationGrid
                 if (_islands[next] == 0 && Pass(at, next))
                 {
                     _islands[next] = island;
-                    _parent[tail++] = next;
+                    flood.Enqueue(next);
                 }
         }
     }
