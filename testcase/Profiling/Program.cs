@@ -4,6 +4,10 @@ using System.Text.Json;
 using Toy3D.Diagnostics;
 using static Tests;
 
+if (args is not ([] or ["--stacks"])) throw new ArgumentException("Expected no arguments or --stacks.");
+Measure("Managed stack aggregation and export", StackCases.Run);
+if (args is ["--stacks"]) return;
+
 Measure("In-process EventPipe sampling and allocation stacks", () =>
 {
     Reject<ArgumentOutOfRangeException>(() => ManagedSampler.CaptureAsync(TimeSpan.Zero));

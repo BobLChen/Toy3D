@@ -81,6 +81,7 @@ public static class ManagedSampler
         cancellation.ThrowIfCancellationRequested();
         result.Duration = timer.Elapsed;
         result.LostEvents = source.EventsLost;
+        result.Complete();
         return result;
 
         void Add(TraceEvent e, StackMetric metric, long amount)
@@ -111,17 +112,13 @@ public static class ManagedSampler
                     }
                     path[length++] = name;
                 }
-                if (stack != null)
-                {
-                    result.Truncated++;
-                    parent = result.Insert(parent, "[truncated]", tid);
-                }
+                if (stack != null) parent = result.Insert(parent, "[truncated]", tid);
                 for (int i = length - 1; i >= 0 && parent != null; --i) parent = result.Insert(parent, path[i], tid);
                 if (parent == null) { result.Dropped++; return; }
                 leaf = parent;
                 if (cache.Count < MaxCache) cache.Add(key, leaf);
             }
-            leaf.Record(metric, amount);
+            result.Record(leaf, metric, amount);
         }
     }
 }
