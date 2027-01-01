@@ -15,6 +15,7 @@ internal static class ParticleGraphCases
         Expressions();
         Capacity();
         Storage();
+        Growth();
     }
 
     private static ParticleEmitter Create(SceneWorld scene)
@@ -161,6 +162,69 @@ internal static class ParticleGraphCases
             Check(e.Appearance(i).Tint == colors[source]);
         }
         e.Stop();
+    }
+
+    private static void Growth()
+    {
+        using var scene = new SceneWorld();
+        ParticleEmitter Start(int capacity)
+        {
+            var emitter = Create(scene);
+            emitter.Capacity = capacity;
+            emitter.Spread = .8f;
+            emitter.SetGraph([
+                new(1, ParticleOp.Age, 0, 0),
+                new(2, ParticleOp.Size, 0, 0, 1),
+                new(3, ParticleOp.Random, 0, 0),
+                new(4, ParticleOp.Tint, 0, 0, 3),
+            ]);
+            emitter.Start();
+            return emitter;
+        }
+
+        var sparse = Start(65536);
+        Check(sparse.CpuParticleBytes == 0);
+        sparse.Emit(149);
+        Console.WriteLine($"[CPU particle growth] 149 of {sparse.Capacity}, {sparse.CpuParticleBytes} B, {sparse.GraphParticleBytes} B graph");
+        Check(sparse.CpuParticleBytes == 256 * 88 && sparse.GraphParticleBytes == 256 * 36);
+        sparse.Stop();
+        Check(sparse.CpuParticleBytes == 0);
+
+        const int capacity = 1301;
+        var growing = Start(capacity);
+        var reference = Start(capacity);
+        reference.Emit(int.MaxValue);
+        foreach (int expected in new[] { 1, 2, 17, 149, 256, 257, 901, capacity })
+        {
+            growing.Emit(expected - growing.Live.Length);
+            int slots = Math.Min(capacity, (int)BitOperations.RoundUpToPowerOf2((uint)expected));
+            Check(growing.CpuParticleBytes == slots * 88 && growing.Live.Length == expected);
+            Compare();
+        }
+        Tick(growing, 1.8);
+        Tick(reference, 1.8);
+        Check(growing.Live.Length == reference.Live.Length && growing.Live.Length is > 0 and < capacity);
+        Compare();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        growing.Emit(int.MaxValue);
+        Check(GC.GetAllocatedBytesForCurrentThread() == before && growing.Live.Length == capacity);
+        reference.Emit(int.MaxValue);
+        Tick(growing, .01);
+        Tick(reference, .01);
+        Compare();
+        growing.Stop();
+        reference.Stop();
+
+        void Compare()
+        {
+            for (int i = 0; i < growing.Live.Length; i++)
+            {
+                var p = growing.Live[i];
+                var other = reference.Live[i];
+                Check(p.Position == other.Position && p.Velocity == other.Velocity && p.Spin == other.Spin);
+                Check(growing.Appearance(i) == reference.Appearance(i));
+            }
+        }
     }
 
     private static void Storage()

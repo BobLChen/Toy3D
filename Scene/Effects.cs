@@ -65,6 +65,8 @@ public sealed partial class ParticleEmitter : ScriptComponent
     [EngineProperty] public int Seed { get; set; } = 1;
     /// <summary>CPU simulation only. Device-local particles are never read back for gameplay.</summary>
     public ReadOnlySpan<Particle> Live => _particles.AsSpan(0, _count);
+    /// <summary>Reserved CPU particle state and optional graph columns, excluding array headers.</summary>
+    public int CpuParticleBytes => _particles.Length * Unsafe.SizeOf<Particle>() + GraphParticleBytes;
     private Particle[] _particles = [];
     private Random? _random;
     private int _count;
@@ -88,8 +90,10 @@ public sealed partial class ParticleEmitter : ScriptComponent
         ArgumentOutOfRangeException.ThrowIfNegative(count);
         if (_random == null || count == 0) return;
         if (UsesGpu) { Record(0, count); return; }
-        if (_particles.Length == 0) _particles = new Particle[Capacity];
-        count = Math.Min(count, _particles.Length - _count);
+        if (Capacity is < 1 or > 65536) throw new InvalidDataException("Invalid CPU particle capacity.");
+        count = Math.Min(count, Capacity - _count);
+        if (count <= 0) return;
+        if (_count + count > _particles.Length) Grow(_count + count);
         var pose = Node.World;
         var launch = Vector3.TransformNormal(LaunchVelocity, pose);
         for (int i = 0; i < count; i++)
@@ -105,6 +109,25 @@ public sealed partial class ParticleEmitter : ScriptComponent
             };
             if (_kernel != null) Spawn(_count, pose, new(spread, speed));
             _count++;
+        }
+    }
+
+    private void Grow(int required)
+    {
+        int length = Math.Min(Capacity, (int)BitOperations.RoundUpToPowerOf2((uint)required));
+        // Publish the columns together. Every new row is fully initialized by Emit
+        // and Spawn before becoming visible in the live span.
+        var particles = Expand(_particles);
+        var seeds = _kernel?.UsesSeed == true ? Expand(_seeds) : _seeds;
+        var sizes = _kernel?.VariableSize == true ? Expand(_sizes) : _sizes;
+        var tints = _kernel?.VariableTint == true ? Expand(_tints) : _tints;
+        (_particles, _seeds, _sizes, _tints) = (particles, seeds, sizes, tints);
+
+        T[] Expand<T>(T[] source) where T : unmanaged
+        {
+            var result = GC.AllocateUninitializedArray<T>(length);
+            source.AsSpan(0, _count).CopyTo(result);
+            return result;
         }
     }
 

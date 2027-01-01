@@ -88,7 +88,7 @@ dotnet run --project Tools/AssetBuilder -c Release -- --msix .\bin\GameV2 .\bin\
 
 Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子模板。采用有上限的世界空间实例池，支持初始爆发、连续发射、脚本 Emit、加速度、随机种子、颜色大小渐变和可选的 PhysX 射线反弹。颜色的透明度需要透明材质。停止或停用会释放实例池。播放时可在 Inspector 试发射并查看粒子数。Signal Run 的拾取物会关闭自身的光源，并在拾取者身上触发粒子和声音。联机时由服务器指定拾取者，重连不重播旧特效。
 
-[粒子节点图](Editor/Studio/README.md#粒子节点图) 参考 [Unreal Niagara](https://dev.epicgames.com/documentation/unreal-engine/overview-of-niagara-effects-for-unreal-engine?lang=en-US) 区分出生和持续更新。[CPU 求值器](Scene/ParticleGraph.cs) 接受最多 64 个节点，校验连接和环路后，只把接通输出的分支编译到对应阶段。停止或未运行时可用 `emitter.SetGraph(ParticleGraph.Halo())` 或 `ParticleGraph.Vortex()` 设置。单条指令的输出分量限于 ±10,000，大小和颜色倍率限于 0 到 100。含逐帧指令的发射器首次发射时为每个槽额外分配 36 字节，以便保存随机值和显示结果。纯出生图与默认发射器省去这部分存储。
+[粒子节点图](Editor/Studio/README.md#粒子节点图) 参考 [Unreal Niagara](https://dev.epicgames.com/documentation/unreal-engine/overview-of-niagara-effects-for-unreal-engine?lang=en-US) 区分出生和持续更新。[CPU 求值器](Scene/ParticleGraph.cs) 接受最多 64 个节点，校验连接和环路后，只把接通输出的分支编译到对应阶段。停止或未运行时可用 `emitter.SetGraph(ParticleGraph.Halo())` 或 `ParticleGraph.Vortex()` 设置。单条指令的输出分量限于 ±10,000，大小和颜色倍率限于 0 到 100。CPU 粒子池在发射时按需扩容到 2 的幂，最多分配 Capacity 个槽。每个槽的基础状态占 52 字节。仅在逐帧计算需要时分配随机种子、大小和颜色列，分别增加 16、4 和 16 字节。粒子过期后空槽可复用，停止发射器会释放数组引用。`ParticleEmitter.CpuParticleBytes` 包含当前预留的基础状态和节点图数据，`GraphParticleBytes` 只计附加列。
 
 ![Halo 粒子经共享 Vulkan 管线绘制的实测画面](Runtime/Rendering/ParticleHalo.png)
 

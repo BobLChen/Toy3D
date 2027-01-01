@@ -61,23 +61,11 @@ public sealed partial class ParticleEmitter
             p.Previous = p.Position;
             p.Velocity += Vector3.TransformNormal(initial.Impulse, pose);
         }
-        if (_kernel.UsesSeed)
-        {
-            if (_seeds.Length == 0) _seeds = new Vector4[_particles.Length];
-            _seeds[index] = seed;
-        }
+        if (_kernel.UsesSeed) _seeds[index] = seed;
         if (!_kernel.VariableSize && !_kernel.VariableTint) return;
         var state = _kernel.Evaluate(false, p, pose.Translation, seed);
-        if (_kernel.VariableSize)
-        {
-            if (_sizes.Length == 0) _sizes = new float[_particles.Length];
-            _sizes[index] = state.Size;
-        }
-        if (_kernel.VariableTint)
-        {
-            if (_tints.Length == 0) _tints = new Vector4[_particles.Length];
-            _tints[index] = state.Tint;
-        }
+        if (_kernel.VariableSize) _sizes[index] = state.Size;
+        if (_kernel.VariableTint) _tints[index] = state.Tint;
     }
 
     public (float Size, Vector4 Tint) Appearance(int index)
