@@ -10,6 +10,12 @@ using Toy3D.Scenes;
 using VulkanMemory;
 using static Tests;
 
+if (args is ["--path"] or ["--path", _])
+{
+    Measure("Path tracing", () => PathTracingCases.Run(World(), args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--pipelines"])
 {
     Measure("Vulkan 1.4 readback", Gpu);
@@ -254,6 +260,10 @@ if (args is ["--graph"]) return;
 if (args is [] or ["--cpu"] or ["--batches"])
     Measure("Batch order, instance bounds and shadow metadata", BatchCases.Run);
 if (args is ["--batches"]) return;
+
+if (args is [] or ["--cpu"] or ["--trace-geometry"])
+    Measure("Path tracing multipart mesh streams", PathTracingCases.Geometry);
+if (args is ["--trace-geometry"]) return;
 
 if (args is [] or ["--cpu"] or ["--picking"])
     Measure("Dense mesh picking and spatial index lifetime", PickingCases.Run);

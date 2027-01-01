@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using RuntimeProfiling;
 using SkiaSharp;
@@ -11,7 +12,83 @@ using static Tests;
 
 internal static class PathTracingCases
 {
-    public static void Run(SceneWorld source)
+    public static void Geometry()
+    {
+        const int side = 128, stride = side + 1;
+        var vertices = new Vertex[stride * stride];
+        var indices = new uint[side * side * 6];
+        var parts = new MeshPart[side];
+        for (int i = 0; i < vertices.Length; i++)
+            vertices[i] = new(new(i % stride, i / stride, 0), Vector3.UnitZ, new Vector2(i % stride, i / stride) / side);
+        for (int y = 0; y < side; y++)
+        {
+            parts[y] = new(y * side * 6, side * 6, Vector4.One);
+            for (int x = 0; x < side; x++)
+            {
+                uint a = (uint)(y * stride + x);
+                ReadOnlySpan<uint> face = [a, a + 1, a + stride, a + stride, a + 1, a + stride + 1];
+                face.CopyTo(indices.AsSpan((y * side + x) * 6));
+            }
+        }
+        var mesh = new MeshData(vertices, indices, parts);
+        var texture = new TextureData(1, 1, 1, false, [255, 255, 255, 255]);
+        TraceObject Row(int i) => new(mesh, i,
+            new(Matrix4x4.CreateScale(2, 3, 1), new(i, 0, 0, 1), new(0.5f, 2)),
+            SurfaceModel.Diffuse, 1, 1, i % 2 == 0 ? Vector3.One : default, texture, default, null, 0, null, null);
+        var rows = Enumerable.Range(0, side).Select(Row).ToArray();
+        _ = new TraceGeometry([rows[0]]);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        var data = new TraceGeometry(rows);
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Trace streams] {side} parts, {data.Vertices.Length} vertices, {ms:F3} ms, {bytes} B");
+        Check(data.Vertices.Length == vertices.Length);
+        Check(data.Triangles == indices.Length / 3 && data.Maps.Count == 1 && data.Materials.Length == side);
+        int lights = data.Triangles / 2;
+        Check(data.Indices[1] == lights && BitConverter.UInt32BitsToSingle(data.Indices[2]) == 3 * lights);
+        int light = 0;
+        for (int t = 0; t < data.Triangles; t++)
+        {
+            int row = t / (2 * side);
+            Check(data.Indices[4 + indices.Length + t] == row && data.Materials[row].Color.X == row);
+            if (row % 2 != 0) continue;
+            int offset = 4 + 4 * data.Triangles + 2 * light;
+            Check(data.Indices[offset] == t && BitConverter.UInt32BitsToSingle(data.Indices[offset + 1]) == (float)++light / lights);
+        }
+        Verify(data, rows);
+        var other = rows[0].Instance with { Model = Matrix4x4.CreateTranslation(10, -10, 0) };
+        TraceObject[] subset = [rows[^1], rows[0], rows[0] with { Instance = other },
+            rows[1] with { Instance = other with { Tiling = Vector2.One } }];
+        var compact = new TraceGeometry(subset);
+        Check(compact.Vertices.Length == 8 * stride);
+        Verify(compact, subset);
+        var flat = new MeshData(vertices, [0, 0, 0, 0, 1, stride]);
+        var degenerate = new TraceGeometry([rows[0] with { Mesh = flat }]);
+        Check(degenerate.Indices.Length == 14 && degenerate.Indices[1] == 1 && degenerate.Indices[^2] == 1 &&
+            BitConverter.UInt32BitsToSingle(degenerate.Indices[^1]) == 1 && degenerate.Vertices.Length == 3);
+        var empty = new TraceGeometry([]);
+        Check(empty.Vertices.Length == 0 && empty.Indices is [0, 0, 0, 0]);
+
+        static void Verify(TraceGeometry trace, TraceObject[] source)
+        {
+            int cursor = 4;
+            foreach (var row in source)
+            {
+                var part = row.Mesh.Parts[row.Part];
+                foreach (var index in row.Mesh.Indices.AsSpan(part.FirstIndex, part.IndexCount))
+                {
+                    var v = row.Mesh.Vertices[index];
+                    var p = trace.Vertices[trace.Indices[cursor++]];
+                    var uv = v.UV * row.Instance.Tiling;
+                    Check(p.PositionU == new Vector4(Vector3.Transform(v.Position, row.Instance.Model), uv.X) &&
+                        p.NormalV == new Vector4(Vector3.UnitZ, uv.Y));
+                }
+            }
+        }
+    }
+
+    public static void Run(SceneWorld source, string? output = null)
     {
         using var world = source;
         using var assets = new AssetManager();
@@ -61,7 +138,20 @@ internal static class PathTracingCases
         Check(background.Z > background.X && device.TraceSamples == 1 && device.Statistics.Triangles == 12);
         material.Tint = new(0.85f, 0.15f, 0.2f, 1);
         settings.TraceView = TraceView.Albedo;
-        Check(Vector4.Distance(Center(), material.Tint) < 0.001f);
+        frame.Build(world, 1);
+        var plain = target.DrawScene(frame).ToArray();
+        Check(Vector4.Distance(plain[32 * 64 + 32], material.Tint) < 0.001f);
+        var mesh = frame.TraceObjects.Single().Mesh;
+        var filter = cube.Get<MeshFilter>()!;
+        filter.Deformed = new MeshData(mesh.Vertices, mesh.Indices,
+            Enumerable.Range(0, 12).Select(i => new MeshPart(i * 3, 3, Vector4.One)).ToArray());
+        frame.Build(world, 1);
+        var split = target.DrawScene(frame).ToArray();
+        if (output != null) VisibilityCases.Save(output, "split", split, 64, 64);
+        int differences = split.Where((pixel, i) => pixel != plain[i]).Count();
+        Console.WriteLine($"[Trace split] {frame.TraceObjects.Count} parts, {differences} changed pixels");
+        Check(frame.TraceObjects.Count == 12 && differences == 0);
+        filter.Deformed = null;
         settings.TraceView = TraceView.Normals;
         Check(Vector4.Distance(Center(), new(0.5f, 0.5f, 1, 1)) < 0.001f);
         settings.TraceView = TraceView.Roughness;
