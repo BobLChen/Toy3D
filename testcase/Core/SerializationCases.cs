@@ -83,6 +83,7 @@ internal static class SerializationCases
     public static void Run()
     {
         ScalarValues();
+        TypedRestoration();
         PropertyAccess();
         SnapshotMembership();
         CollectibleProperties();
@@ -173,6 +174,66 @@ internal static class SerializationCases
         Check(source.Destroy(local) && target.Destroy(existing) && codec.ContentEquals(source, before));
     }
 
+    [EngineType("Typed")]
+    private sealed class Typed : EngineObject
+    {
+        [EngineProperty(Required = true, Minimum = 0, Maximum = 1)] public int Level { get; private set; }
+        [EngineProperty] public sbyte S8 { get; set; }
+        [EngineProperty] public byte U8 { get; set; }
+        [EngineProperty] public short S16 { get; set; }
+        [EngineProperty] public ushort U16 { get; set; }
+        [EngineProperty] public uint U32 { get; set; }
+        [EngineProperty] public long S64 { get; set; }
+        [EngineProperty] public ulong U64 { get; set; }
+        [EngineProperty] public Vector2 UV { get; set; }
+        [EngineProperty(Name = "颜色")] public Vector4 Color { get; set; }
+        [EngineProperty] public decimal Amount { get; set; }
+        [EngineProperty] public double Seconds { get; set; }
+    }
+
+    private static void TypedRestoration()
+    {
+        var types = Types();
+        types.Register<Typed>();
+        var codec = new ObjectSerializer(types);
+        using var store = new ObjectStore();
+        var item = store.Create<Typed>();
+        item.S8 = sbyte.MinValue;
+        item.S16 = short.MinValue;
+        item.S64 = long.MinValue;
+        item.U8 = byte.MaxValue;
+        item.U16 = ushort.MaxValue;
+        item.U32 = uint.MaxValue;
+        item.U64 = ulong.MaxValue;
+        item.UV = new(1, -1);
+        item.Color = Vector4.One;
+        item.Amount = decimal.MaxValue;
+        item.Seconds = double.Epsilon;
+        var snapshot = codec.Serialize(store);
+        using var copy = codec.Deserialize(snapshot);
+        Check(codec.ContentEquals(copy, snapshot));
+        var document = JsonNode.Parse(snapshot)!;
+        var data = document["objects"]![0]!["data"]!.AsObject();
+        byte[] Bytes() => JsonSerializer.SerializeToUtf8Bytes(document);
+        data["Level"] = 1;
+        using var changed = codec.Deserialize(Bytes());
+        Check(changed.Find<Typed>(item.Id)!.Level == 1);
+        data["Level"] = 2;
+        Throws<InvalidDataException>(() => codec.Deserialize(Bytes()));
+        data["Level"] = null;
+        Throws<InvalidDataException>(() => codec.Deserialize(Bytes()));
+        data.Remove("Level");
+        Throws<InvalidDataException>(() => codec.Deserialize(Bytes()));
+        data.Add("Level", 0);
+        using var reordered = codec.Deserialize(Bytes());
+        Check(codec.ContentEquals(reordered, snapshot));
+        data["U8"] = -1;
+        Throws<InvalidDataException>(() => codec.Deserialize(Bytes()));
+        data["U8"] = 1;
+        data["颜色"] = new JsonArray(1, 2);
+        Throws<InvalidDataException>(() => codec.Deserialize(Bytes()));
+    }
+
     private abstract class BasePose : EngineObject
     {
         [EngineProperty] public virtual Vector3 Position { get; set; }
@@ -225,6 +286,16 @@ internal static class SerializationCases
         var item = copy.Find<Pose>(last.Id)!;
         Check(item.Rotation == Quaternion.Identity && item.Index == last.Index && item.Position == last.Position);
         Check(item.Layer == 1 && item.Speed == -1 && item.Target == item.Id && !item.Enabled);
+        before = GC.GetAllocatedBytesForCurrentThread();
+        start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < 8; i++)
+        {
+            using var graph = codec.Deserialize(snapshot);
+            Check(graph.Count == 1024 && graph.Find<Pose>(last.Id)?.Position == item.Position);
+        }
+        bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Property read] 8192 poses, {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F2} ms, {bytes} B");
+        Check(bytes < 4 * 1024 * 1024);
         last.Fail = true;
         Throws<System.Reflection.TargetInvocationException>(() => codec.Serialize(store));
         last.Fail = false;

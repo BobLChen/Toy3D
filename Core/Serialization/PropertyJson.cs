@@ -139,26 +139,35 @@ internal static class PropertyJson
             if (!Enum.IsDefined(type, name)) throw new InvalidDataException($"Unknown {type.Name} value.");
             return Enum.Parse(type, name);
         }
-        if (type == typeof(Vector2)) return ReadVector2(json);
-        if (type == typeof(Vector3)) return ReadVector3(json);
-        if (type == typeof(Vector4)) return ReadVector4(json);
-        if (type == typeof(Quaternion)) return ReadRotation(json);
-        if (type == typeof(Guid)) return json.GetGuid();
+        if (type == typeof(string)) return json.GetString();
+        return ReadValue<object>(json, type);
+    }
+
+    internal static T ReadValue<T>(JsonElement json) where T : struct => ReadValue<T>(json, typeof(T));
+
+    // The typed path specializes to an exact value type. Reflection and nullable
+    // properties reuse the same conversion rules with T = object.
+    private static T ReadValue<T>(JsonElement json, Type type)
+    {
+        if (type == typeof(Vector2)) return (T)(object)ReadVector2(json);
+        if (type == typeof(Vector3)) return (T)(object)ReadVector3(json);
+        if (type == typeof(Vector4)) return (T)(object)ReadVector4(json);
+        if (type == typeof(Quaternion)) return (T)(object)ReadRotation(json);
+        if (type == typeof(Guid)) return (T)(object)json.GetGuid();
         return Type.GetTypeCode(type) switch
         {
-            TypeCode.Boolean => json.GetBoolean(),
-            TypeCode.String => json.GetString(),
-            TypeCode.SByte => json.GetSByte(),
-            TypeCode.Byte => json.GetByte(),
-            TypeCode.Int16 => json.GetInt16(),
-            TypeCode.UInt16 => json.GetUInt16(),
-            TypeCode.Int32 => json.GetInt32(),
-            TypeCode.UInt32 => json.GetUInt32(),
-            TypeCode.Int64 => json.GetInt64(),
-            TypeCode.UInt64 => json.GetUInt64(),
-            TypeCode.Single => json.GetSingle(),
-            TypeCode.Double => json.GetDouble(),
-            TypeCode.Decimal => json.GetDecimal(),
+            TypeCode.Boolean => (T)(object)json.GetBoolean(),
+            TypeCode.SByte => (T)(object)json.GetSByte(),
+            TypeCode.Byte => (T)(object)json.GetByte(),
+            TypeCode.Int16 => (T)(object)json.GetInt16(),
+            TypeCode.UInt16 => (T)(object)json.GetUInt16(),
+            TypeCode.Int32 => (T)(object)json.GetInt32(),
+            TypeCode.UInt32 => (T)(object)json.GetUInt32(),
+            TypeCode.Int64 => (T)(object)json.GetInt64(),
+            TypeCode.UInt64 => (T)(object)json.GetUInt64(),
+            TypeCode.Single => (T)(object)json.GetSingle(),
+            TypeCode.Double => (T)(object)json.GetDouble(),
+            TypeCode.Decimal => (T)(object)json.GetDecimal(),
             _ => throw new InvalidDataException("Unsupported property type.")
         };
     }

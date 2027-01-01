@@ -300,6 +300,8 @@ internal static class HistoryCases
         var elapsed = Stopwatch.GetElapsedTime(start);
         allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
         var bytes = doc.HistoryBytes;
+        long restoring = GC.GetAllocatedBytesForCurrentThread();
+        start = Stopwatch.GetTimestamp();
         int retained = 0;
         while (doc.CanUndo)
         {
@@ -307,6 +309,8 @@ internal static class HistoryCases
             Check(doc.Selected.Single().Name == $"Edit {64 - retained}");
             ++retained;
         }
+        restoring = GC.GetAllocatedBytesForCurrentThread() - restoring;
+        Console.WriteLine($"[History restore] {retained} undos, {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1} ms, {restoring} B allocated");
         Check(retained == 64 && bytes < size + 8192 && doc.HistoryBytes < size + 8192);
         Console.WriteLine($"[History] {size} B world, 65 edits in {elapsed.TotalMilliseconds:F1} ms, {allocated} B allocated, {bytes} B retained, {retained} undos");
     }

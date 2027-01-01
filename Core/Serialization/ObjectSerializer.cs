@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -89,12 +90,12 @@ public sealed partial class ObjectSerializer
             writer.WriteNumber("version", type.Version);
             writer.WriteString("name", item.Name ?? throw new InvalidDataException("Missing object name."));
             writer.WriteStartObject("data");
-            foreach (ref readonly var field in PropertyWriter.For(type))
+            foreach (ref readonly var field in PropertyCodec.For(type))
             {
                 writer.WritePropertyName(field.Name);
-                if (field.WriteValue != null)
+                if (field.Value != null)
                 {
-                    field.WriteValue(writer, item);
+                    field.Value.Write(writer, item);
                     CheckSize(writer.BytesCommitted + writer.BytesPending);
                     continue;
                 }
@@ -124,48 +125,80 @@ public sealed partial class ObjectSerializer
         writer.Flush();
     }
 
+    private readonly record struct Record(EngineObject Item, EngineTypeInfo Type, JsonElement Data);
+
     public ObjectStore Deserialize(ReadOnlyMemory<byte> utf8)
     {
         CheckSize(utf8.Length);
         var store = new ObjectStore();
+        Record[]? records = null;
         try
         {
             using var batch = store.GuardMembership();
             using var document = JsonDocument.Parse(utf8, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             var root = document.RootElement;
-            if (root.GetPropertyCount() != 3 || root.GetProperty("format").GetString() != "Toy3D" ||
-                root.GetProperty("version").GetInt32() != FormatVersion)
+            if (root.GetPropertyCount() != 3 || !root.GetProperty("format"u8).ValueEquals("Toy3D"u8) ||
+                root.GetProperty("version"u8).GetInt32() != FormatVersion)
                 throw new InvalidDataException("Unknown document format or version.");
-            var objects = root.GetProperty("objects");
-            if (objects.GetArrayLength() > _maxObjects) throw new InvalidDataException("Too many objects.");
-            var records = new List<(EngineObject Item, EngineTypeInfo Type, JsonElement Data)>(objects.GetArrayLength());
+            var objects = root.GetProperty("objects"u8);
+            int count = objects.GetArrayLength();
+            if (count > _maxObjects) throw new InvalidDataException("Too many objects.");
+            batch.Reserve(count);
+            records = ArrayPool<Record>.Shared.Rent(count);
+            int written = 0;
+            EngineTypeInfo? current = null, previous = null;
             foreach (var record in objects.EnumerateArray())
             {
                 if (record.GetPropertyCount() != 5) throw new InvalidDataException("Unexpected object record.");
-                var id = record.GetProperty("id").GetGuid();
-                var type = _registry.Get(record.GetProperty("type").GetString()!);
-                var data = Upgrade(type, record.GetProperty("version").GetInt32(), record.GetProperty("data"));
+                var id = record.GetProperty("id"u8).GetGuid();
+                // Repeated component types and alternating node/transform records dominate scene files.
+                var key = record.GetProperty("type"u8);
+                if (current == null || !key.ValueEquals(current.Name))
+                {
+                    var next = previous != null && key.ValueEquals(previous.Name) ? previous : _registry.Get(key.GetString()!);
+                    (previous, current) = (current, next);
+                }
+                var type = current;
+                var data = Upgrade(type, record.GetProperty("version"u8).GetInt32(), record.GetProperty("data"u8));
                 var item = type.Factory();
-                item.Name = record.GetProperty("name").GetString() ?? throw new InvalidDataException("Missing object name.");
+                var name = record.GetProperty("name"u8);
+                item.Name = name.ValueEquals(type.Name) ? type.Name :
+                    name.GetString() ?? throw new InvalidDataException("Missing object name.");
                 batch.Attach(item, id);
-                records.Add((item, type, data));
+                records[written++] = new(item, type, data);
             }
 
             int remaining = _maxElements;
-            foreach (var (item, type, data) in records)
+            foreach (var (item, type, data) in records.AsSpan(0, written))
             {
+                var fields = PropertyCodec.For(type);
+                int index = 0;
                 foreach (var field in data.EnumerateObject())
                 {
-                    if (!type.TryGet(field.Name, out var property) || property == null || property.Transient)
+                    // Engine snapshots are in schema order. Still accept reordered and migrated data.
+                    int slot = index++;
+                    EnginePropertyInfo? property;
+                    if (slot < fields.Length && field.NameEquals(fields[slot].Utf8Name))
+                    {
+                        if (fields[slot].Value is { } codec)
+                        {
+                            codec.Read(field.Value, item);
+                            continue;
+                        }
+                        property = fields[slot].Property;
+                    }
+                    else if (!type.TryGet(field.Name, out property) || property == null || property.Transient)
                         throw new InvalidDataException($"Unexpected property on {type.Name}: {field.Name}.");
                     var value = PropertyJson.Read(field.Value, property, store, ref remaining);
                     property.Restore(item, value);
                 }
-                foreach (var property in type.StoredProperties)
+                foreach (ref readonly var field in fields)
                 {
-                    if (property.Required && !data.TryGetProperty(property.Name, out _))
+                    var property = field.Property;
+                    if (property.Required && !data.TryGetProperty(field.Utf8Name, out _))
                         throw new InvalidDataException($"Missing required property {type.Name}.{property.Name}.");
-                    property.Validate(item, property.GetValue(item));
+                    if (field.Value is { } codec) codec.Validate(item);
+                    else property.Validate(item, property.GetValue(item));
                 }
             }
             batch.ActivateAll();
@@ -179,6 +212,11 @@ public sealed partial class ObjectSerializer
                 InvalidOperationException or KeyNotFoundException or TargetInvocationException)
                 throw new InvalidDataException("Invalid Toy3D object graph.", error);
             throw;
+        }
+        finally
+        {
+            // Records reference components, collectible script types and the input document.
+            if (records != null) ArrayPool<Record>.Shared.Return(records, clearArray: true);
         }
     }
 

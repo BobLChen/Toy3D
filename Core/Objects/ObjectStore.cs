@@ -84,6 +84,8 @@ public sealed class ObjectStore : IDisposable
 
     internal readonly ref struct MembershipGuard(ObjectStore store)
     {
+        public void Reserve(int count) => store._byId.EnsureCapacity(count);
+
         // Only the batch owner may attach, activate and roll back while the graph is incomplete.
         public void Attach(EngineObject value, Guid id) => store.Attach(value, id);
 

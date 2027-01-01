@@ -17,6 +17,7 @@ public sealed class EnginePropertyInfo
     public string Name { get; }
     public string MemberName => _member.Name;
     internal MethodInfo? Getter => (_member as PropertyInfo)?.GetMethod;
+    internal MethodInfo? Setter => (_member as PropertyInfo)?.SetMethod;
     public string Label => _settings.Label ?? MemberName;
     public string Group => _settings.Group;
     public int Order => _settings.Order;
