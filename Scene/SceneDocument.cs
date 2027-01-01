@@ -54,6 +54,23 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
     private EngineHost? _engine;
     private Guid[] _selection = [];
     private Guid[] _editSelection = [];
+    private bool _changing, _disposed;
+
+    // A merge function or component callback may call back into this document.
+    // Finish publishing the scene and history together before accepting another change.
+    private Transition Enter()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_changing) throw new InvalidOperationException("A document transition is already in progress.");
+        EditWorld.CheckCanDispose();
+        _changing = true;
+        return new(this);
+    }
+
+    private readonly ref struct Transition(SceneDocument document)
+    {
+        public void Dispose() => document._changing = false;
+    }
 
     public SceneWorld EditWorld { get; private set; } = scene;
     public SceneWorld World => _play ?? EditWorld;
@@ -75,20 +92,30 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
         }
     }
 
-    public void Select(IEnumerable<Guid> ids) =>
+    public void Select(IEnumerable<Guid> ids)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         _selection = ids.Distinct().Where(id => World.Find<GameObject>(id) != null).ToArray();
+    }
 
     public void BeginEdit()
     {
+        using var transition = Enter();
         if (Playing || Editing) throw new InvalidOperationException("End the current operation first.");
         _before = Capture();
     }
 
     public void EndEdit(bool commit = true)
     {
+        using var transition = Enter();
         var before = _before ?? throw new InvalidOperationException("No edit in progress.");
         _before = null;
-        if (!commit) { Restore(before); Recycle(before.Content); return; }
+        if (!commit)
+        {
+            using var retired = Swap(before.Content, before.Selection);
+            Recycle(before.Content);
+            return;
+        }
         try
         {
             if (!EditWorld.ContentEquals(before.Content))
@@ -99,24 +126,36 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
             else Recycle(before.Content);
             Select(_selection);
         }
-        catch { Restore(before); throw; }
+        catch (Exception failure)
+        {
+            try { Swap(before.Content, before.Selection).Dispose(); }
+            catch (Exception rollback) { throw new AggregateException(failure, rollback); }
+            throw;
+        }
     }
 
     public void Edit(Action<SceneWorld> change)
     {
         BeginEdit();
         try { change(EditWorld); }
-        catch { EndEdit(false); throw; }
+        catch (Exception failure)
+        {
+            try { EndEdit(false); }
+            catch (Exception rollback) { throw new AggregateException(failure, rollback); }
+            throw;
+        }
         EndEdit();
     }
 
     public void Undo()
     {
+        using var transition = Enter();
         if (CanUndo) Move(_undo, _redo);
     }
 
     public void Redo()
     {
+        using var transition = Enter();
         if (CanRedo) Move(_redo, _undo);
     }
 
@@ -124,12 +163,8 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
     {
         var current = Capture();
         var item = from[^1];
-        if (item.Expected != null)
-        {
-            byte[] result = _rebase!(item.Expected, item.Content, current.Content);
-            Restore(item with { Content = result });
-        }
-        else Restore(item);
+        var result = item.Expected == null ? item.Content : _rebase!(item.Expected, item.Content, current.Content);
+        using var retired = Swap(result, item.Selection);
         from.RemoveAt(from.Count - 1);
         // The base is the stored revision, even when a collaborator's changes were merged into the world.
         if (from.Count != 0)
@@ -181,26 +216,28 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
         }
     }
 
-    private void Restore(Snapshot snapshot)
+    // Retire the old world after committing history. Destruction callbacks may fail
+    // even though every old object was detached and the new world is already live.
+    private SceneWorld Swap(ReadOnlyMemory<byte> content, Guid[] selection)
     {
         var previous = EditWorld;
-        EditWorld = SceneWorld.Deserialize(snapshot.Content, previous.Schema);
-        Select(snapshot.Selection);
-        previous.Dispose();
+        previous.CheckCanDispose();
+        EditWorld = SceneWorld.Deserialize(content, previous.Schema);
+        Select(selection);
+        return previous;
     }
 
     /// <summary>Rebase undo onto the disk revision so undoing our edits keeps other authors' changes.</summary>
     public void Integrate(ReadOnlyMemory<byte> merged, ReadOnlyMemory<byte> incoming)
     {
+        using var transition = Enter();
         if (Playing || Editing) throw new InvalidOperationException("End the current operation first.");
-        var previous = EditWorld;
-        var next = SceneWorld.Deserialize(merged, previous.Schema);
+        EditWorld.ThrowIfDisposed();
+        var selection = _selection;
+        using var retired = Swap(merged, selection);
         _undo.Clear();
         _redo.Clear();
-        if (!merged.Span.SequenceEqual(incoming.Span)) Push(_undo, new(incoming.ToArray(), _selection));
-        EditWorld = next;
-        Select(_selection);
-        previous.Dispose();
+        if (!merged.Span.SequenceEqual(incoming.Span)) Push(_undo, new(incoming.ToArray(), selection));
     }
 
     // Only the boundary between local edits and a remote revision needs a second snapshot.
@@ -215,10 +252,11 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
     public void Rebase(ReadOnlyMemory<byte> merged,
         Func<ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, byte[]> transform)
     {
+        using var transition = Enter();
         if (Playing || Editing) throw new InvalidOperationException("End the current operation first.");
         ArgumentNullException.ThrowIfNull(transform);
         var before = EditWorld.Serialize();
-        Restore(new(merged.ToArray(), _selection));
+        using var retired = Swap(merged, _selection);
         _discarded = null;
         _rebase = transform;
         Remember(_undo, before);
@@ -227,6 +265,7 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
 
     public void Play()
     {
+        using var transition = Enter();
         if (Playing || Editing) throw new InvalidOperationException("End the current operation first.");
         _editSelection = _selection;
         _play = SceneWorld.Deserialize(EditWorld.Serialize(), EditWorld.Schema);
@@ -238,7 +277,12 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
             _play.Audio.OutputEnabled = true;
             _engine.Start();
         }
-        catch { Stop(); throw; }
+        catch (Exception failure)
+        {
+            try { StopPlay(); }
+            catch (Exception cleanup) { throw new AggregateException(failure, cleanup); }
+            throw;
+        }
     }
 
     public void Tick(double seconds) => _engine?.Tick(seconds);
@@ -246,29 +290,44 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
 
     public void Stop()
     {
-        if (!Playing) return;
-        var world = _play!;
+        using var transition = Enter();
+        StopPlay();
+    }
+
+    private void StopPlay()
+    {
+        if (_play == null) return;
+        var world = _play;
+        world.CheckCanStop();
+        Exception? error = null;
         try { _engine?.Dispose(); }
-        finally
-        {
-            _engine = null;
-            _play = null;
-            _selection = _editSelection;
-            world.Dispose();
-        }
+        catch (Exception failure) when (_engine?.State == EngineState.Stopped) { error = failure; }
+        // A rejected stop (wrong thread or a running callback) leaves both owners intact.
+        _engine = null;
+        _play = null;
+        _selection = _editSelection;
+        _editSelection = [];
+        try { world.Dispose(); }
+        catch (Exception cleanup) when (error != null) { throw new AggregateException(error, cleanup); }
+        if (error != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
     }
 
     public void Dispose()
     {
-        try { Stop(); }
-        finally
-        {
-            _undo.Clear();
-            _redo.Clear();
-            _before = null;
-            _discarded = null;
-            _rebase = null;
-            EditWorld.Dispose();
-        }
+        if (_disposed) return;
+        using var transition = Enter();
+        Exception? error = null;
+        try { StopPlay(); }
+        catch (Exception failure) when (!Playing) { error = failure; }
+        _disposed = true;
+        _undo.Clear();
+        _redo.Clear();
+        _selection = _editSelection = [];
+        _before = null;
+        _discarded = null;
+        _rebase = null;
+        try { EditWorld.Dispose(); }
+        catch (Exception cleanup) when (error != null) { throw new AggregateException(error, cleanup); }
+        if (error != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
     }
 }

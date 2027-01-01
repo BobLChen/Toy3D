@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Toy3D.Core.Entities;
 using Toy3D.Scenes;
 using static Tests;
 
@@ -81,11 +82,118 @@ internal static class HistoryCases
         doc.Dispose();
         Check(doc.HistoryBytes == 0 && !doc.CanRedo && !doc.CanUndo);
         SnapshotOwnership();
+        DocumentLifetime();
+        PlaybackLifetime();
         if (benchmark)
         {
             MeasureHistory();
             LargeReplacements();
         }
+    }
+
+    private static void DocumentLifetime()
+    {
+        var schema = new SceneSchema();
+        schema.Types.Register<ScriptProbe>();
+        using var doc = new SceneDocument(new SceneWorld(schema));
+        var node = doc.World.Create("Original");
+        var script = doc.World.Add<ScriptProbe>(node);
+        var revision = doc.World.Serialize();
+        doc.Select([node.Id]);
+        doc.Edit(_ => node.Name = "Edited");
+        script.Destroying = () => throw new IOException("Retired world");
+        Reject<AggregateException>(doc.Undo);
+        Check(!node.IsAlive && doc.Selected.Single().Name == "Original");
+        Check(!doc.CanUndo && doc.CanRedo);
+        doc.Redo();
+        Check(doc.Selected.Single().Name == "Edited" && doc.CanUndo && !doc.CanRedo);
+
+        var live = doc.EditWorld;
+        long history = doc.HistoryBytes;
+        Reject<InvalidDataException>(() => doc.Integrate("{}"u8.ToArray(), revision));
+        using (var host = new Toy3D.Core.EngineHost())
+        {
+            host.Add(new SceneSimulation(live));
+            host.Start();
+            Reject<InvalidOperationException>(doc.Undo);
+            Reject<InvalidOperationException>(() => doc.Integrate(revision, revision));
+            Reject<InvalidOperationException>(doc.Dispose);
+            Check(doc.EditWorld == live && doc.CanUndo && history == doc.HistoryBytes);
+        }
+
+        bool called = false;
+        doc.World.Find<ScriptProbe>(script.Id)!.Destroying = () =>
+        {
+            called = true;
+            Reject<InvalidOperationException>(doc.Undo);
+            Reject<InvalidOperationException>(doc.Dispose);
+            throw new IOException("Retired during rebase");
+        };
+        bool merged = false;
+        Reject<AggregateException>(() => doc.Rebase(revision, (_, previous, _) =>
+        {
+            Reject<InvalidOperationException>(doc.Redo);
+            merged = true;
+            return previous.ToArray();
+        }));
+        Check(called && !merged && doc.CanUndo);
+        doc.Undo();
+        Check(merged && doc.CanRedo && !doc.CanUndo);
+        doc.Redo();
+        doc.Dispose();
+        Reject<ObjectDisposedException>(() => doc.Integrate(revision, revision));
+        Reject<ObjectDisposedException>(doc.BeginEdit);
+        Check(doc.Selection.Count == 0 && doc.HistoryBytes == 0 && !doc.Playing);
+    }
+
+    private readonly record struct DuringJob(Action Attempt) : IEntityJob
+    {
+        public void Execute(EntityChunk chunk) => Attempt();
+    }
+
+    private static void PlaybackLifetime()
+    {
+        var schema = new SceneSchema();
+        schema.Types.Register<ScriptProbe>();
+        using var doc = new SceneDocument(new SceneWorld(schema));
+        var node = doc.World.Create("Edit node");
+        var probe = doc.World.Add<ScriptProbe>(node);
+        doc.Select([node.Id]);
+        doc.Edit(_ => node.Name = "Ready");
+        var editStore = doc.World.Entities;
+        var entity = editStore.Create();
+        editStore.Run(editStore.Query, new DuringJob(() => Reject<InvalidOperationException>(doc.Undo)));
+        Check(editStore.Alive(entity) && doc.CanUndo && node.IsAlive);
+        doc.Play();
+        var play = doc.World;
+        var running = play.Find<ScriptProbe>(probe.Id)!;
+        void RejectStop()
+        {
+            Reject<InvalidOperationException>(doc.Stop);
+            Reject<InvalidOperationException>(doc.Dispose);
+            Check(doc.Playing && doc.World == play && running.IsAlive);
+        }
+        var updates = 0;
+        running.Updating = () => { ++updates; RejectStop(); };
+        doc.Tick(0);
+        Check(updates == 1);
+        play.Entities.Create();
+        play.Entities.Run(play.Entities.Query, new DuringJob(RejectStop));
+        Task.Run(RejectStop).GetAwaiter().GetResult();
+        doc.Tick(0);
+        Check(updates == 2);
+        running.Stopping = () => throw new IOException("Stop failed");
+        running.Destroying = () => throw new IOException("Destroy failed");
+        AggregateException? failure = null;
+        try { doc.Stop(); }
+        catch (AggregateException error) { failure = error.Flatten(); }
+        Check(failure?.InnerExceptions is [IOException, IOException]);
+        Check(!doc.Playing && !running.IsAlive && doc.Selected.Single() == node && doc.CanUndo);
+        doc.Play();
+        Check(doc.Playing);
+        doc.Stop();
+        doc.Undo();
+        Check(doc.Selected.Single().Name == "Edit node" && !node.IsAlive);
     }
 
     private static void SnapshotOwnership()

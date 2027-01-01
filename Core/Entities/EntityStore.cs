@@ -365,6 +365,11 @@ public sealed partial class EntityStore : IDisposable
         if (keep < _slots.Length) ShrinkSlots(keep == 0 ? [] : new Slot[keep]);
     }
 
+    internal void CheckCanDispose()
+    {
+        if (!_disposed) Own();
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
