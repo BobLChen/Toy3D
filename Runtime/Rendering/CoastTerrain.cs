@@ -97,11 +97,14 @@ internal sealed partial class CoastTerrain : IDisposable
     public const float BeaconY = 5.4f;
     public static readonly Vector3 Beacon = new(-10, BeaconY, -18);
 
+    private const uint HashX = 0x8DA6B343u, HashZ = 0xD8163841u, HashSeed = 0xCB1AB31Fu;
+    private const uint MixFirst = 0x7feb352du, MixSecond = 0x846ca68bu;
+
     public static uint Hash(int x, int z, int seed)
     {
-        uint h = (uint)x * 0x8DA6B343u ^ (uint)z * 0xD8163841u ^ (uint)seed * 0xCB1AB31Fu;
-        h = (h ^ (h >> 16)) * 0x7feb352du;
-        h = (h ^ (h >> 15)) * 0x846ca68bu;
+        uint h = (uint)x * HashX ^ (uint)z * HashZ ^ (uint)seed * HashSeed;
+        h = (h ^ (h >> 16)) * MixFirst;
+        h = (h ^ (h >> 15)) * MixSecond;
         return h ^ (h >> 16);
     }
 

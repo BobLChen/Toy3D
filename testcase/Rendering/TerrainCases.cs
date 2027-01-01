@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using System.Security.Cryptography;
 using RuntimeProfiling;
 using Silk.NET.Vulkan;
@@ -32,6 +33,7 @@ internal static class TerrainCases
 
     public static void Streaming()
     {
+        OctaveParity();
         var random = new Random(4873);
         foreach (var lod in new[] { true, false })
             foreach (var rings in new[] { true, false })
@@ -246,6 +248,7 @@ internal static class TerrainCases
             var second = first + Vector3.UnitX * 32;
             terrain.Update(first, coast, assets, false);
             var digest = Digest(terrain);
+            if (procedural && clipmap) MeasureHeights(terrain, beacon);
             if (!procedural)
             {
                 var flat = terrain.Changes[0].Values;
@@ -276,6 +279,46 @@ internal static class TerrainCases
                 hash.AppendData(MemoryMarshal.AsBytes(terrain.Samples(key)));
             return Convert.ToHexString(hash.GetHashAndReset());
         }
+    }
+
+    private static void OctaveParity()
+    {
+        var random = new Random(8319);
+        for (int p = 0; p < 4096; p++)
+        {
+            float extent = p == 0 ? 0 : p % 2 == 0 ? 300 : 5_000_000;
+            float x = (random.NextSingle() * 2 - 1) * extent;
+            float z = (random.NextSingle() * 2 - 1) * extent;
+            int seed = random.Next(int.MinValue, int.MaxValue);
+            var actual = CoastTerrain.SampleOctaves(x, z, seed);
+            float frequency = 0.004f;
+            for (int i = 0; i < 8; i++)
+            {
+                float u = i == 7 ? x * 0.0075f : x * frequency + 12.3f;
+                float v = i == 7 ? z * 0.0075f : z * frequency - 3.7f;
+                Check(actual[i] == CoastTerrain.ScalarNoise(u, v, seed));
+                frequency *= 2.07f;
+            }
+        }
+    }
+
+    private static void MeasureHeights(CoastTerrain terrain, bool beacon)
+    {
+        const int side = 256;
+        var values = new float[side * side];
+        Span<double> times = stackalloc double[11];
+        for (int iteration = -4; iteration < times.Length; iteration++)
+        {
+            long start = Stopwatch.GetTimestamp();
+            for (int z = 0; z < side; z++)
+                for (int x = 0; x < side; x++)
+                    values[z * side + x] = terrain.Height(x * 1.5f - 192, z * 1.5f - 192);
+            if (iteration >= 0) times[iteration] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+        times.Sort();
+        Check(values.All(float.IsFinite));
+        var digest = SHA256.HashData(MemoryMarshal.AsBytes(values.AsSpan()));
+        Console.WriteLine($"[Height] SIMD {Vector256.IsHardwareAccelerated}, beacon {beacon}, {values.Length} samples, median {times[5]:F3} ms, {Convert.ToHexString(digest[..8])}");
     }
 
     private static void Seams(CoastTerrain world)
