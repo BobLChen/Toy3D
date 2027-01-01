@@ -15,6 +15,8 @@ internal static class SkinBindingCases
         Measure(true);
         Compare(false);
         Compare(true);
+        ParallelPoses(64);
+        ParallelPoses(128);
         new SkinDeformer([], []).Apply([], [], []);
         Reject<InvalidDataException>(() => new SkinDeformer([0], [Bone([0], [])]));
         Reject<InvalidDataException>(() => new SkinDeformer([0], [Bone([0], [float.NaN])]));
@@ -22,6 +24,27 @@ internal static class SkinBindingCases
         Reject<InvalidDataException>(() => new SkinDeformer([1], [Bone([1, 1], [float.MaxValue, float.MaxValue])]));
         Reject<InvalidDataException>(() => new SkinDeformer(new uint[4001],
             [Bone(new uint[2000], Enumerable.Repeat(1f, 2000).ToArray())]));
+    }
+
+    private static void ParallelPoses(int count)
+    {
+        var points = Enumerable.Range(0, count).Select(i => (uint)i).ToArray();
+        var skin = new SkinDeformer(points, points.Select(i => Bone([i], [1])).ToArray());
+        var source = points.Select(i => new Vertex(new(i, 1, 2), Vector3.UnitY, default)).ToArray();
+        var invalid = Enumerable.Repeat(Matrix4x4.Identity, count).ToArray();
+        invalid[^1] = default;
+        Reject<ArgumentException>(() => skin.Apply(source, invalid, new Vertex[count]));
+        var valid = new bool[256];
+        Parallel.For(0, valid.Length, pose =>
+        {
+            var rotation = Matrix4x4.CreateRotationZ(pose * 0.013f);
+            var palette = Enumerable.Repeat(rotation, count).ToArray();
+            var expected = Vector3.TransformNormal(Vector3.UnitY, rotation);
+            var output = new Vertex[count];
+            skin.Apply(source, palette, output);
+            valid[pose] = output.All(v => Vector3.DistanceSquared(v.Normal, expected) < 1e-10f);
+        });
+        Check(valid.All(ok => ok));
     }
 
     private static void Compare(bool sparse)

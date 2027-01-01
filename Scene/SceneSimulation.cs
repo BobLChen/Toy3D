@@ -125,13 +125,15 @@ public sealed class SceneSimulation(SceneWorld world, Toy3D.Assets.AssetManager?
             _scriptRevision = world.ScriptRevision;
         }
         int firstNew = _active.Count;
+        SkinInstance.BindingPlan? model = null;
         foreach (var script in _scripts)
         {
             if (_started.Contains(script) || !Enabled(script)) continue;
             _started.Add(script);
             _active.Add(script);
             _schedule.Add(script);
-            script.Start();
+            if (script is AnimationPlayer player) player.StartWithBindings(ref model);
+            else script.Start();
         }
         world.Navigation.Sync(_schedule.Navigation, fixedDelta);
         for (int i = firstNew; i < _active.Count; i++)

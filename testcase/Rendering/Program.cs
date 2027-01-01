@@ -119,8 +119,10 @@ if (args is ["--ui"] or ["--ui", _])
     return;
 }
 
-if (args is ["--skin"] or ["--skin", _])
+if (args is ["--skin-batch"] or ["--skin"] or ["--skin", _])
 {
+    Measure("Shared rig data and independent actor poses", SkinBatchCases.Run);
+    if (args is ["--skin-batch"]) return;
     Measure("Vulkan skinning and CPU reference", () => SkinningCases.Run(args.Length == 2 ? args[1] : null));
     return;
 }

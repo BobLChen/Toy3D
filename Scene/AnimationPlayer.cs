@@ -48,6 +48,12 @@ public sealed partial class AnimationPlayer : ScriptComponent
 
     public override void Start()
     {
+        SkinInstance.BindingPlan? plan = null;
+        StartWithBindings(ref plan);
+    }
+
+    internal void StartWithBindings(ref SkinInstance.BindingPlan? plan)
+    {
         if (Model == Guid.Empty) _nodes.Add(0, new(Node.Transform));
         else
         {
@@ -61,7 +67,8 @@ public sealed partial class AnimationPlayer : ScriptComponent
                 if (element >= 0) _nodes.Add(element, new(item.Transform));
                 if (item.Get<MeshFilter>() is { Shape: Primitive.Imported } mesh) visible.Add(mesh);
             }
-            SkinInstance.Bind(assets, Model, id => _nodes.GetValueOrDefault(id)?.Transform.Node, visible, _skins, _morphs);
+            if (plan == null || !plan.Matches(assets, Model)) plan = new(assets, Model);
+            plan.Bind(assets, id => _nodes.GetValueOrDefault(id)?.Transform.Node, visible, _skins, _morphs);
         }
         ValidateBlend();
         if (PlayOnStart && Node.Get<TimelineTrack>()?.Controls(AssetKind.Animation) != true)

@@ -30,20 +30,30 @@ public sealed class MorphChannel
     public void Reset() => _manual = null;
 }
 
-/// <summary>Compiled sparse offsets for all seam duplicates. Interpolate between the two surrounding keys.</summary>
-internal sealed class MorphBinding
+internal sealed class MorphBinding(MorphChannel channel, MorphCurve curve)
+{
+    private float _last = float.NaN;
+    public bool Changed => _last != channel.Weight;
+
+    public void Apply(Span<Vertex> vertices)
+    {
+        _last = channel.Weight;
+        curve.Apply(vertices, _last);
+    }
+}
+
+/// <summary>Immutable sparse offsets for all seam duplicates, shared by instances of the same mesh.</summary>
+internal sealed class MorphCurve
 {
     private readonly record struct Offset(int Vertex, Vector3 Position, Vector3 Normal);
     private readonly record struct Frame(float At, Offset[] Offsets);
     private readonly Frame[] _frames;
-    private readonly MorphChannel _channel;
-    private float _last = float.NaN;
-    public bool Changed => _last != _channel.Weight;
+    public int Element { get; }
 
-    public MorphBinding(MorphChannel channel, ModelMorphChannel data, ControlPointMap indices,
+    public MorphCurve(ModelMorphChannel data, ControlPointMap indices,
         ModelSceneData model, AssetManager assets, ref int remaining)
     {
-        _channel = channel;
+        Element = data.Element;
         var keys = new SortedDictionary<float, Offset[]> { [0] = [] };
         foreach (var key in data.Keys)
         {
@@ -68,18 +78,17 @@ internal sealed class MorphBinding
         _frames = keys.Select(k => new Frame(k.Key, k.Value)).ToArray();
     }
 
-    public void Apply(Span<Vertex> vertices)
+    public void Apply(Span<Vertex> vertices, float weight)
     {
-        _last = _channel.Weight;
         int upper = 0;
-        while (upper < _frames.Length && _frames[upper].At < _last) upper++;
+        while (upper < _frames.Length && _frames[upper].At < weight) upper++;
         if (upper == 0 || upper == _frames.Length)
             Add(vertices, _frames[Math.Min(upper, _frames.Length - 1)], 1);
         else
         {
             var a = _frames[upper - 1];
             var b = _frames[upper];
-            float t = (_last - a.At) / (b.At - a.At);
+            float t = (weight - a.At) / (b.At - a.At);
             Add(vertices, a, 1 - t);
             Add(vertices, b, t);
         }

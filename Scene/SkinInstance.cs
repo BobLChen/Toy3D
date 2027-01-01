@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Numerics;
 using Toy3D.Assets;
 using Toy3D.Core.Geometry;
@@ -51,14 +52,14 @@ public sealed class SkinDeformer
     internal int[] Offsets { get; }
     internal Weight[] Weights { get; }
     internal int MaximumWeights { get; }
-    private readonly Matrix4x4[] _normals;
+    private readonly int _boneCount;
 
     public SkinDeformer(uint[] points, SkinCluster[] clusters) : this(new ControlPointMap(points), clusters) { }
 
     internal SkinDeformer(ControlPointMap vertices, SkinCluster[] clusters)
     {
         VertexCount = vertices.Count;
-        _normals = new Matrix4x4[clusters.Length];
+        _boneCount = clusters.Length;
         Offsets = new int[VertexCount + 1];
         if (clusters.Length == 0) { Weights = []; return; }
 
@@ -108,9 +109,25 @@ public sealed class SkinDeformer
 
     public void Apply(ReadOnlySpan<Vertex> source, ReadOnlySpan<Matrix4x4> matrices, Span<Vertex> output)
     {
-        if (matrices.Length != _normals.Length || source.Length != VertexCount || output.Length != VertexCount ||
+        if (matrices.Length != _boneCount || source.Length != VertexCount || output.Length != VertexCount ||
             source.Overlaps(output)) throw new ArgumentException("Invalid skinning buffers.");
-        for (int i = 0; i < matrices.Length; i++) _normals[i] = Matrix4x4.Transpose(Transform3.Inverse(matrices[i]));
+        Matrix4x4[]? rented = null;
+        Span<Matrix4x4> normals = matrices.Length <= 64 ? stackalloc Matrix4x4[matrices.Length] :
+            (rented = ArrayPool<Matrix4x4>.Shared.Rent(matrices.Length));
+        try
+        {
+            for (int i = 0; i < matrices.Length; i++) normals[i] = Matrix4x4.Transpose(Transform3.Inverse(matrices[i]));
+            Apply(source, matrices, normals, output);
+        }
+        finally
+        {
+            if (rented != null) ArrayPool<Matrix4x4>.Shared.Return(rented);
+        }
+    }
+
+    private void Apply(ReadOnlySpan<Vertex> source, ReadOnlySpan<Matrix4x4> matrices,
+        ReadOnlySpan<Matrix4x4> normals, Span<Vertex> output)
+    {
         for (int v = 0; v < source.Length; v++)
         {
             var rest = source[v];
@@ -120,7 +137,7 @@ public sealed class SkinDeformer
             {
                 var w = Weights[i];
                 position += w.Value * (Vector3.Transform(rest.Position, matrices[w.Bone]) - rest.Position);
-                normal += w.Value * (Vector3.TransformNormal(rest.Normal, _normals[w.Bone]) - rest.Normal);
+                normal += w.Value * (Vector3.TransformNormal(rest.Normal, normals[w.Bone]) - rest.Normal);
             }
             if (normal.LengthSquared() > 1e-12f) normal = Vector3.Normalize(normal);
             output[v] = new(position, normal, rest.UV);
@@ -142,69 +159,22 @@ internal sealed partial class SkinInstance : IDisposable
     private long _paletteRevision;
 
     private SkinInstance(AssetManager assets, MeshFilter filter, SkinCluster[] clusters, Func<int, GameObject?> bone,
-        ModelSceneData data, List<int>? elements, Dictionary<int, ModelMorphChannel> definitions,
-        Dictionary<int, MorphChannel> channels, ref int budget)
+        SkinDeformer deformer, MorphCurve[] curves, Dictionary<int, MorphChannel> channels)
     {
         _filter = filter;
-        var points = assets.ReadFields(filter.Mesh, AssetKind.Model, MeshData.LoadControlPoints);
-        _bones = clusters.Select(c => bone(c.BoneElement)!).ToArray();
-        _inverse = clusters.Select(c => c.InverseBind).ToArray();
+        _bones = new GameObject[clusters.Length];
+        _inverse = new Matrix4x4[clusters.Length];
+        for (int i = 0; i < clusters.Length; i++)
+        {
+            _bones[i] = bone(clusters[i].BoneElement)!;
+            _inverse[i] = clusters[i].InverseBind;
+        }
         _palette = new Matrix4x4[2 * _bones.Length];
-        _morphs = new MorphBinding[elements?.Count ?? 0];
-        _morphed = _morphs.Length > 0 ? new Vertex[points.Length] : [];
-        var indices = new ControlPointMap(points);
-        if (elements != null)
-        {
-            for (int i = 0; i < elements.Count; i++)
-            {
-                int id = elements[i];
-                _morphs[i] = new(channels[id], definitions[id], indices, data, assets, ref budget);
-            }
-        }
-        _deformer = new(indices, clusters);
+        _morphs = new MorphBinding[curves.Length];
+        _morphed = _morphs.Length > 0 ? new Vertex[deformer.VertexCount] : [];
+        for (int i = 0; i < curves.Length; i++) _morphs[i] = new(channels[curves[i].Element], curves[i]);
+        _deformer = deformer;
         _mesh = assets.AcquireMesh(filter.Mesh);
-    }
-
-    public static void Bind(AssetManager assets, Guid model, Func<int, GameObject?> bone, List<MeshFilter> filters,
-        List<SkinInstance> result, Dictionary<int, MorphChannel> channels)
-    {
-        var data = assets.ReadFields(model, AssetKind.ModelScene, f => ModelSceneData.Load(f));
-        var sources = data.Connections.ToLookup(c => c.To, c => c.From);
-        var clusters = new Dictionary<Guid, SkinCluster[]>();
-        foreach (var mesh in data.Connections)
-        {
-            if (data.Elements[mesh.From].Type != ModelElementType.SkinDeformer ||
-                data.Elements[mesh.To].Type != ModelElementType.Mesh) continue;
-            var weights = sources[mesh.From].Select(i => data.Elements[i]).Where(e => e.Type == ModelElementType.SkinCluster)
-                .Select(e => assets.ReadFields(e.Asset, AssetKind.Skin, SkinCluster.Load))
-                .Where(c => bone(c.BoneElement) != null).ToArray();
-            if (weights.Length != 0) clusters[data.Elements[mesh.To].Asset] = weights;
-        }
-        var definitions = data.Morphs.ToDictionary(c => c.Element);
-        var byMesh = new Dictionary<Guid, List<int>>();
-        foreach (var link in data.Connections)
-        {
-            if (data.Elements[link.From].Type != ModelElementType.BlendDeformer ||
-                data.Elements[link.To].Type != ModelElementType.Mesh) continue;
-            var id = data.Elements[link.To].Asset;
-            foreach (int element in sources[link.From])
-            {
-                if (!definitions.TryGetValue(element, out var channel)) continue;
-                if (!byMesh.TryGetValue(id, out var list)) byMesh.Add(id, list = []);
-                list.Add(element);
-                channels.TryAdd(element, new(element, data.Elements[element].Name, channel.Default));
-            }
-        }
-        int budget = 8_000_000;
-        foreach (var filter in filters)
-        {
-            clusters.TryGetValue(filter.Mesh, out var weights);
-            byMesh.TryGetValue(filter.Mesh, out var elements);
-            if (weights == null && elements == null) continue;
-            if (filter.Node.Get<Cloth>() is { Enabled: true })
-                throw new InvalidDataException("Cloth and skin or morph animation require separate mesh filters.");
-            result.Add(new(assets, filter, weights ?? [], bone, data, elements, definitions, channels, ref budget));
-        }
     }
 
     public void Update()
