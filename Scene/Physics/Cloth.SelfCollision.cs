@@ -5,8 +5,11 @@ namespace Toy3D.Scenes;
 public sealed partial class Cloth
 {
     private readonly record struct Cell(int X, int Y, int Z);
-    private Dictionary<Cell, int>? _grid;
-    private int[] _next = [];
+    private Cell[] _cells = [];
+    private int[] _next = [], _heads = [];
+    // Upper bound for a dense contact grid in cells. Zero keeps only sparse buckets.
+    internal int DenseContactLimit { get; set; } = 1 << 18;
+    internal int DenseContactCells { get; private set; }
     private float _spacing;
     public int SelfContacts { get; private set; }
     public int SelfCandidates { get; private set; }
@@ -25,14 +28,21 @@ public sealed partial class Cloth
     private void ClearContacts()
     {
         SelfContacts = SelfCandidates = 0;
-        _grid = null;
-        _next = [];
+        _cells = [];
+        _next = _heads = [];
+        DenseContactCells = 0;
     }
 
     private void SeparateLayers()
     {
-        var grid = _grid ??= new(_positions.Length);
-        if (_next.Length != _positions.Length) _next = new int[_positions.Length];
+        if (_next.Length != _positions.Length)
+        {
+            _next = new int[_positions.Length];
+            _cells = new Cell[_positions.Length];
+            // Both layouts use the same bucket heads. Changing the extent while the
+            // fabric moves cannot grow the workspace until the topology changes.
+            _heads = new int[BitOperations.RoundUpToPowerOf2(3u * (uint)_positions.Length)];
+        }
         float distance = LayerSpacing;
         var margin = new Vector3(distance);
         float inverse = 1 / (_surface?.CellSize ?? _spacing);
@@ -42,12 +52,33 @@ public sealed partial class Cloth
         // list of indices. A vertex occurs once even when a face spans several buckets.
         for (int pass = 0; pass < Math.Min(Iterations, 3); pass++)
         {
-            grid.Clear();
+            var lower = _positions[0];
+            var upper = lower;
+            foreach (var p in _positions)
+            {
+                lower = Vector3.Min(lower, p);
+                upper = Vector3.Max(upper, p);
+            }
+            var start = Bucket(lower);
+            var stop = Bucket(upper);
+            int width = stop.X - start.X + 1, height = stop.Y - start.Y + 1, depth = stop.Z - start.Z + 1;
+            // Check volume before multiplying the third dimension. Teleports can span millions of cells.
+            int limit = Math.Min(DenseContactLimit, _heads.Length);
+            bool dense = (long)width * height <= limit / depth;
+            DenseContactCells = dense ? width * height * depth : 0;
+            Array.Clear(_heads, 0, dense ? DenseContactCells : _heads.Length);
             for (int i = 0; i < _positions.Length; i++)
             {
-                var cell = Bucket(_positions[i]);
-                _next[i] = grid.GetValueOrDefault(cell, -1);
-                grid[cell] = i;
+                var c = Bucket(_positions[i]);
+                int id;
+                if (dense) id = ((c.Z - start.Z) * height + c.Y - start.Y) * width + c.X - start.X;
+                else
+                {
+                    _cells[i] = c;
+                    id = c.GetHashCode() & (_heads.Length - 1);
+                }
+                _next[i] = _heads[id] - 1;
+                _heads[id] = i + 1;
             }
             int contacts = SelfContacts;
             for (int k = 0; k < _indices.Length; k += 3)
@@ -64,11 +95,30 @@ public sealed partial class Cloth
                     for (int i = 0; i < _positions.Length; i++) Resolve(i, a, b, c, min, max, distance);
                     continue;
                 }
-                for (int z = lo.Z; z <= hi.Z; z++)
-                for (int y = lo.Y; y <= hi.Y; y++)
-                for (int x = lo.X; x <= hi.X; x++)
-                    if (grid.TryGetValue(new(x, y, z), out int head))
-                        for (int i = head; i >= 0; i = _next[i]) Resolve(i, a, b, c, min, max, distance);
+                if (dense)
+                {
+                    int x0 = Math.Max(lo.X, start.X), x1 = Math.Min(hi.X, stop.X);
+                    for (int z = Math.Max(lo.Z, start.Z); z <= Math.Min(hi.Z, stop.Z); z++)
+                    for (int y = Math.Max(lo.Y, start.Y); y <= Math.Min(hi.Y, stop.Y); y++)
+                    {
+                        int row = ((z - start.Z) * height + y - start.Y) * width - start.X;
+                        for (int x = x0; x <= x1; x++)
+                        for (int i = _heads[row + x] - 1; i >= 0; i = _next[i])
+                            Resolve(i, a, b, c, min, max, distance);
+                    }
+                }
+                else
+                {
+                    for (int z = lo.Z; z <= hi.Z; z++)
+                    for (int y = lo.Y; y <= hi.Y; y++)
+                    for (int x = lo.X; x <= hi.X; x++)
+                    {
+                        var cell = new Cell(x, y, z);
+                        int head = _heads[cell.GetHashCode() & (_heads.Length - 1)] - 1;
+                        for (int i = head; i >= 0; i = _next[i])
+                            if (_cells[i] == cell) Resolve(i, a, b, c, min, max, distance);
+                    }
+                }
             }
             if (SelfContacts == contacts) break;
         }

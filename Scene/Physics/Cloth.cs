@@ -175,7 +175,7 @@ public sealed partial class Cloth : ScriptComponent
         }
         SelfContacts = SelfCandidates = 0;
         if (SelfDistance > 0 && _spacing > 1e-6f) SeparateLayers();
-        else if (_grid != null) ClearContacts();
+        else if (_next.Length != 0) ClearContacts();
         if (CollisionRadius > 0 && CollisionLayers != 0 && Node.Scene.Physics.Loaded) Collide();
         _dirty = true;
     }

@@ -81,12 +81,46 @@ internal static class FabricContactCases
         engine.Tick(dt);
         Check(cloth.Positions.ToArray().All(p => float.IsFinite(p.LengthSquared())));
 
+        Check(cloth.DenseContactCells == 0);
+        var time = new FrameTime(0, dt, 0, 0, dt);
+        var sparse = copy.Find<Cloth>(cloth.Id)!;
+        sparse.DenseContactLimit = 0;
+        cloth.SelfDistance = sparse.SelfDistance;
+        var random = new Random(717);
+        int denseSteps = 0, sparseSteps = 0, contacts = 0;
+        for (int trial = 0; trial < 16; trial++)
+        {
+            cloth.Reset();
+            sparse.Reset();
+            for (int y = 13; y <= 24; y++)
+            for (int x = 0; x < width; x++)
+            {
+                var point = cloth.Positions[(24 - y) * width + x];
+                point += new Vector3(0.039f, -0.04f, 0.03f * random.NextSingle() - 0.015f);
+                if (trial % 4 == 3 && x == 0 && y == 24) point += new Vector3(150, -100, 350);
+                cloth.SetParticlePosition(y * width + x, point);
+                sparse.SetParticlePosition(y * width + x, point);
+            }
+            for (int step = 0; step < 6; step++)
+            {
+                cloth.FixedUpdate(time);
+                sparse.FixedUpdate(time);
+                Check(sparse.DenseContactCells == 0 && cloth.DenseContactCells <= 6 * cloth.Positions.Length);
+                Check(cloth.Positions.SequenceEqual(sparse.Positions));
+                Check(cloth.SelfCandidates == sparse.SelfCandidates && cloth.SelfContacts == sparse.SelfContacts);
+                if (cloth.DenseContactCells > 0) denseSteps++;
+                else sparseSteps++;
+                contacts += cloth.SelfContacts;
+            }
+        }
+        Console.WriteLine($"[Fold] {denseSteps} dense, {sparseSteps} sparse steps, {contacts} contacts matched");
+        Check(denseSteps > 0 && sparseSteps > 0 && contacts > 0);
+
         cloth.Columns = cloth.Rows = 48;
         cloth.BendCompliance = 0.005f;
         cloth.Compliance = 1e-5f;
         cloth.SelfDistance = 0.015f;
         cloth.Reset();
-        var time = new FrameTime(0, dt, 0, 0, dt);
         foreach (float distance in new[] { 0f, 0.015f })
         {
             cloth.SelfDistance = distance;
@@ -108,7 +142,7 @@ internal static class FabricContactCases
         }
         cloth.SelfDistance = 0;
         engine.Tick(dt);
-        Check(cloth.SelfCandidates == 0 && cloth.SelfContacts == 0);
+        Check(cloth.SelfCandidates == 0 && cloth.SelfContacts == 0 && cloth.DenseContactCells == 0);
         cloth.Enabled = false;
         engine.Tick(dt);
         Check(cloth.Positions.IsEmpty && cloth.LayerSpacing == 0);
