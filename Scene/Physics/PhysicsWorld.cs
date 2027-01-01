@@ -204,10 +204,17 @@ public sealed partial class PhysicsWorld
             if (_sort)
             {
                 // Parents must be written first even if a child was registered before its parent.
-                _dynamic.Sort(static (a, b) => a.Depth.CompareTo(b.Depth));
+                // Group siblings at each depth so they can share one inverse.
+                _dynamic.Sort(static (a, b) =>
+                {
+                    int depth = a.Depth.CompareTo(b.Depth);
+                    if (depth != 0 || a.Depth == 0) return depth;
+                    return GameObject.SceneOrder.Compare(a.Body!.Node.Parent!, b.Body!.Node.Parent!);
+                });
                 _sort = false;
             }
-            foreach (var actor in _dynamic) ReadBack(actor);
+            ParentFrame frame = default;
+            foreach (var actor in _dynamic) ReadBack(actor, ref frame);
             for (int i = 0; i < count; i++)
             {
                 pxContactEvent(_native, i, out var contact);
@@ -458,7 +465,10 @@ public sealed partial class PhysicsWorld
             var p = parent.Transform.Local;
             if (p.Scale.X <= 0 || p.Scale.X != p.Scale.Y || p.Scale.X != p.Scale.Z)
                 throw new InvalidDataException($"Dynamic body '{node.Name}' needs positive uniform parent scales.");
-            value = new(Vector3.Transform(value.Position, p.Matrix),
+            // A root's cached world matrix is its exact local matrix. Intermediate
+            // ancestors still compose in the original order for sleeping-body comparisons.
+            var matrix = parent.Parent == null ? parent.World : p.Matrix;
+            value = new(Vector3.Transform(value.Position, matrix),
                 Quaternion.Normalize(Quaternion.Normalize(p.Rotation) * value.Rotation), value.Scale * p.Scale.X);
             depth++;
         }
@@ -466,7 +476,28 @@ public sealed partial class PhysicsWorld
         return value;
     }
 
-    private static void ReadBack(Actor actor)
+    // Only valid for this readback pass. Parent updates are complete before children,
+    // and callbacks run afterwards. Reparenting at the same depth is still safe.
+    private struct ParentFrame
+    {
+        private GameObject? _parent;
+        private Matrix4x4 _inverse;
+        private Quaternion _rotation;
+
+        public Pose ToLocal(GameObject parent, Pose pose)
+        {
+            if (_parent != parent)
+            {
+                var matrix = parent.World;
+                _rotation = Quaternion.Inverse(Transform3.FromMatrix(matrix).Rotation);
+                _inverse = Transform3.Inverse(matrix);
+                _parent = parent;
+            }
+            return new(Vector3.Transform(pose.Position, _inverse), Quaternion.Normalize(_rotation * pose.Rotation));
+        }
+    }
+
+    private static void ReadBack(Actor actor, ref ParentFrame frame)
     {
         var body = actor.Body!;
         body.IsSleeping = pxRead(actor.Handle, out var state) != 0;
@@ -476,14 +507,7 @@ public sealed partial class PhysicsWorld
         body.LinearVelocity = state.Linear;
         body.AngularVelocity = state.Angular;
         var node = body.Node;
-        var pose = state.Pose;
-        if (node.Parent != null)
-        {
-            var parent = node.Parent.World;
-            var q = Transform3.FromMatrix(parent).Rotation;
-            pose = new(Vector3.Transform(pose.Position, Transform3.Inverse(parent)),
-                Quaternion.Normalize(Quaternion.Inverse(q) * pose.Rotation));
-        }
+        var pose = node.Parent is { } parent ? frame.ToLocal(parent, state.Pose) : state.Pose;
         node.Transform.Position = pose.Position;
         node.Transform.Rotation = Quaternion.Normalize(pose.Rotation);
         // Compare against the exact round-trip representation so sleeping bodies are not woken by rounding.

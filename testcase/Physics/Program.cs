@@ -39,6 +39,8 @@ if (args is [] or ["--removals"]) Measure("Collider removal, contacts and joint 
 if (args is ["--removals"]) return;
 if (args is [] or ["--static-sync"]) Measure("Static PhysX updates and invalidation", StaticColliderCases.Run);
 if (args is ["--static-sync"]) return;
+if (args is [] or ["--dynamic-sync"]) Measure("Dynamic bodies under moving parent hierarchies", DynamicColliderCases.Run);
+if (args is ["--dynamic-sync"]) return;
 if (args is [] or ["--input"]) Measure("Control routing, impulses and input edges", InputCases.Run);
 if (args is ["--input"]) return;
 if (args is [] or ["--sparks"]) Measure("Particle collisions, filtering and rebound", SparkCases.Run);
