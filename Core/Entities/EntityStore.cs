@@ -77,7 +77,8 @@ public sealed partial class EntityStore : IDisposable
         internal readonly Layout Layout;
         internal readonly EntityId[] Entities;
         internal readonly bool[] Deleted;
-        internal bool HasDeletes;
+        internal int DeleteCount;
+        internal int MovedEnd;
         internal readonly Array?[] Data = new Array[64];
         internal int Count;
 
@@ -105,8 +106,8 @@ public sealed partial class EntityStore : IDisposable
     {
         Own();
         if (_ids.TryGetValue(typeof(T), out int id)) return id;
-        if (_columns.Count == 64 || Unsafe.SizeOf<T>() > 32768)
-            throw new InvalidOperationException("Use at most 64 component types of up to 32 KB each.");
+        if (_columns.Count == 64 || Unsafe.SizeOf<T>() > 32768 || RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+            throw new InvalidOperationException("Use at most 64 unmanaged component types of up to 32 KB each.");
         id = _columns.Count;
         _columns.Add(new(Unsafe.SizeOf<T>(), static n => new T[n]));
         _ids.Add(typeof(T), id);
@@ -132,6 +133,13 @@ public sealed partial class EntityStore : IDisposable
         ref var slot = ref _slots[index];
         var entity = new EntityId(_identity, index, slot.Generation);
         var block = Append(archetype.Required, entity);
+        // Only migrations can leave nonzero data outside the live range. A new
+        // entity observes default values even when reusing a migrated row.
+        if (block.MovedEnd >= block.Count)
+        {
+            ClearColumns(block, block.Count - 1, block.MovedEnd - block.Count + 1);
+            block.MovedEnd = 0;
+        }
         if (_free < 0) _next++;
         else _free = slot.Row;
         slot.Block = block;
@@ -212,7 +220,11 @@ public sealed partial class EntityStore : IDisposable
         var destination = Append(mask, id);
         int row = destination.Count - 1;
         Copy(source, slot.Row, destination, row, source.Layout.Mask & mask);
-        Erase(source, slot.Row);
+        // Every destination column is either copied or written by Set<T>. The
+        // unmanaged source suffix can be overwritten directly by a later move.
+        if (destination.Count == destination.MovedEnd) destination.MovedEnd = 0;
+        var tail = Erase(source, slot.Row);
+        tail.MovedEnd = Math.Max(tail.MovedEnd, tail.Count + 1);
         slot.Block = destination;
         slot.Row = row;
     }
@@ -229,12 +241,14 @@ public sealed partial class EntityStore : IDisposable
     public void Destroy(EntityId entity)
     {
         ref var slot = ref Locate(entity);
-        Destroy(ref slot, entity.Slot);
+        var tail = Erase(slot.Block!, slot.Row);
+        ClearColumns(tail, tail.Count, 1);
+        Recycle(entity.Slot);
     }
 
-    private void Destroy(ref Slot slot, int index)
+    private void Recycle(int index)
     {
-        Erase(slot.Block!, slot.Row);
+        ref var slot = ref _slots[index];
         slot.Block = null;
         Count--;
         if (slot.Generation == uint.MaxValue) return;
@@ -243,7 +257,7 @@ public sealed partial class EntityStore : IDisposable
         _free = index;
     }
 
-    private void Erase(Block block, int row)
+    private Block Erase(Block block, int row)
     {
         var layout = block.Layout;
         var tail = layout.Blocks[--layout.Count / layout.Capacity];
@@ -255,8 +269,13 @@ public sealed partial class EntityStore : IDisposable
             _slots[other.Slot].Row = row;
             Copy(tail, last, block, row, layout.Mask);
         }
-        for (ulong bits = layout.Mask; bits != 0; bits &= bits - 1)
-            Array.Clear(tail.Data[BitOperations.TrailingZeroCount(bits)]!, last, 1);
+        return tail;
+    }
+
+    private static void ClearColumns(Block block, int start, int length)
+    {
+        for (ulong bits = block.Layout.Mask; bits != 0; bits &= bits - 1)
+            Array.Clear(block.Data[BitOperations.TrailingZeroCount(bits)]!, start, length);
     }
 
     /// <summary>Release empty chunks and archetypes. Existing queries and live handles remain valid.</summary>

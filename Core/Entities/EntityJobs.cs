@@ -29,8 +29,13 @@ public readonly ref struct EntityChunk
     public void Destroy(int row)
     {
         if ((uint)row >= (uint)Count) throw new ArgumentOutOfRangeException(nameof(row));
-        _block.Deleted[row] = _block.HasDeletes = true;
+        if (_block.DeleteCount == Count || _block.Deleted[row]) return;
+        _block.Deleted[row] = true;
+        ++_block.DeleteCount;
     }
+
+    /// <summary>Defer removal of every row in this chunk. A failed job discards the request.</summary>
+    public void DestroyAll() => _block.DeleteCount = Count;
 }
 
 public sealed partial class EntityStore
@@ -129,19 +134,46 @@ public sealed partial class EntityStore
             for (int i = _work.Count - 1; i >= 0; i--)
             {
                 var block = _work[i];
-                if (!block.HasDeletes) continue;
-                for (int row = block.Count - 1; row >= 0; row--)
-                {
-                    if (!block.Deleted[row]) continue;
-                    block.Deleted[row] = false;
-                    if (!completed) continue;
-                    int index = block.Entities[row].Slot;
-                    Destroy(ref _slots[index], index);
-                }
-                block.HasDeletes = false;
+                if (block.DeleteCount == 0) continue;
+                int count = block.Count;
+                if (completed) ApplyDeletes(block);
+                block.Deleted.AsSpan(0, count).Clear();
+                block.DeleteCount = 0;
             }
             _work.Clear();
             _running = false;
+        }
+    }
+
+    private void ApplyDeletes(Block block)
+    {
+        var layout = block.Layout;
+        int previous = layout.Count;
+        bool all = block.DeleteCount == block.Count;
+        if (all && layout.Blocks[(previous - 1) / layout.Capacity] == block)
+        {
+            for (int i = block.Count - 1; i >= 0; --i) Recycle(block.Entities[i].Slot);
+            ClearColumns(block, 0, block.Count);
+            layout.Count -= block.Count;
+            block.Count = 0;
+            return;
+        }
+        for (int i = block.Count - 1; i >= 0; --i)
+        {
+            if (!all && !block.Deleted[i]) continue;
+            int index = block.Entities[i].Slot;
+            Erase(block, i);
+            Recycle(index);
+        }
+
+        // Even a sparse selection vacates a contiguous suffix in at most two
+        // tail chunks. Clear each column there once, preserving reverse swap order.
+        for (int start = layout.Count; start < previous;)
+        {
+            int tail = Math.DivRem(start, layout.Capacity, out int row);
+            int length = Math.Min(previous - start, layout.Capacity - row);
+            ClearColumns(layout.Blocks[tail], row, length);
+            start += length;
         }
     }
 

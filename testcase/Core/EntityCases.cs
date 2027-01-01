@@ -91,6 +91,8 @@ internal static class EntityCases
         Throws<ObjectDisposedException>(() => store.Create());
 
         MeasureArchetypes();
+        StructuralChanges();
+        BulkDelete();
 
         const int population = 262144;
         using var serial = new EntityStore();
@@ -132,6 +134,137 @@ internal static class EntityCases
                 $"{ms:F3} ms/step · {entities.BufferBytes / 1048576.0:F2} MB buffers · {allocated} B on caller / {loops} steps");
             if (workers == 1) Check(allocated == 0);
         }
+    }
+
+    private static void StructuralChanges()
+    {
+        const int count = 65536;
+        using var store = new EntityStore();
+        var layout = store.Query.With<Position>().With<Velocity>().With<Weight>().With<Vector4>()
+            .With<Matrix4x4>().With<Quaternion>().With<ulong>().With<double>();
+        var ids = new EntityId[count];
+        void Fill()
+        {
+            for (int i = 0; i < count; ++i)
+            {
+                var id = ids[i] = store.Create(layout);
+                store.Set(id, new Weight(i));
+                store.Set(id, new Velocity(new(i, -i, 0)));
+                store.Set(id, Matrix4x4.CreateTranslation(i, i, 0));
+            }
+        }
+        void Migrate()
+        {
+            for (int i = 0; i < count; ++i) store.Set(ids[i], new Paused());
+            for (int i = count - 1; i >= 0; --i) store.Remove<Paused>(ids[i]);
+        }
+        void Erase() => store.Run(layout, new Clear(), 1);
+        Fill();
+        Migrate();
+        Erase();
+        Fill();
+        store.Run(layout, new WholeChunks(), 1);
+        Time("create and set", Fill);
+        Time("add and remove", Migrate);
+        for (int i = 0; i < count; ++i)
+            Check(store.Get<Weight>(ids[i]).Value == i && store.Get<Velocity>(ids[i]).Value == new Vector3(i, -i, 0) &&
+                store.Get<Matrix4x4>(ids[i]).Translation == new Vector3(i, i, 0) && !store.Has<Paused>(ids[i]));
+        Time("erase every third", () => store.Run(layout, new Delete(), 1));
+        Time("erase remaining", Erase);
+        Check(store.Count == 0);
+        Fill();
+        Time("erase all", Erase);
+        Fill();
+        Time("whole chunks", () => store.Run(layout, new WholeChunks(), 1));
+        for (int i = 0; i < count; ++i)
+        {
+            var id = store.Create(layout);
+            Check(!store.Alive(ids[i]) && store.Get<Weight>(id) == default &&
+                store.Get<Velocity>(id) == default && store.Get<Matrix4x4>(id) == default);
+        }
+
+        void Time(string label, Action action)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+            action();
+            double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Console.WriteLine($"[Structural] {count} entities, {label}, {ms:F3} ms, {bytes} B");
+            Check(bytes == 0);
+        }
+    }
+
+    private static void BulkDelete()
+    {
+        using var store = new EntityStore();
+        using var reference = new EntityStore();
+        const int count = 5011;
+        var flags = new bool[count];
+        var ids = new EntityId[count];
+        var serial = new EntityId[count];
+        var query = store.Query.With<Weight>();
+        var plain = reference.Query.With<Weight>();
+        for (int i = 0; i < count; ++i)
+        {
+            ids[i] = store.Create(query);
+            serial[i] = reference.Create(plain);
+            store.Set(ids[i], new Weight(i));
+            reference.Set(serial[i], new Weight(i));
+        }
+        Throws<InvalidOperationException>(() => store.Run(query, new DeletePattern(null), 4));
+        Check(store.Count == count && ids.All(store.Alive));
+        Check(store.Run(query, new DeletePattern(flags), 4) == count);
+        for (int i = count - 1; i >= 0; --i)
+            if (flags[i]) reference.Destroy(serial[i]);
+        Check(store.Count == reference.Count && store.Count > 0);
+        for (int i = 0; i < count; ++i)
+        {
+            Check(store.Alive(ids[i]) == !flags[i]);
+            if (!flags[i]) Check(store.Get<Weight>(ids[i]) == reference.Get<Weight>(serial[i]));
+        }
+        while (store.Count < count)
+        {
+            var a = store.Create(query);
+            var b = reference.Create(plain);
+            Check(a.Slot == b.Slot && a.Generation == b.Generation && store.Get<Weight>(a) == default);
+        }
+        // Migrated rows must be initialized before a plain creation can expose them.
+        for (int i = 0; i < count; i++)
+        {
+            var handle = store.Create(query);
+            store.Set(handle, new Weight(-1));
+            store.Set(handle, new Paused());
+            var next = store.Create(query);
+            Check(store.Get<Weight>(next) == default && store.Get<Weight>(handle).Value == -1);
+        }
+        store.Run(query, new WholeChunks(), 4);
+        Check(store.Count == 0);
+    }
+
+    private readonly record struct DeletePattern(bool[]? Flags) : IEntityJob
+    {
+        public void Execute(EntityChunk chunk)
+        {
+            if (Flags == null)
+            {
+                chunk.DestroyAll();
+                throw new InvalidOperationException("Discard whole-chunk deletes.");
+            }
+            bool all = chunk.Entities[0].Slot % 2048 == 0;
+            if (all) { chunk.Destroy(0); chunk.DestroyAll(); chunk.Destroy(0); }
+            for (int i = 0; i < chunk.Count; ++i)
+            {
+                int at = chunk.Entities[i].Slot;
+                if (!all && at % 3 != 0) continue;
+                Flags[at] = true;
+                if (!all) { chunk.Destroy(i); chunk.Destroy(i); }
+            }
+        }
+    }
+
+    private readonly struct WholeChunks : IEntityJob
+    {
+        public void Execute(EntityChunk chunk) => chunk.DestroyAll();
     }
 
     private readonly struct NoOp : IEntityJob
