@@ -33,6 +33,35 @@ internal static class CrowdCases
 
         var random = new Random(1045);
         var samples = new List<Sample>();
+        // Pair up fast and slow walkers just inside/outside first contact at the
+        // horizon. Place cells on both sides of the origin and repeat after a shift.
+        int turned = 0;
+        foreach (float time in new[] { .1f, .7f, 3f })
+        foreach (float shift in new[] { 0f, -65536f })
+        foreach (bool mixed in new[] { false, true })
+        {
+            samples.Clear();
+            for (int i = 0; i < scripts.Count; i++)
+            {
+                int pair = i / 2;
+                bool other = i % 2 != 0;
+                var agent = (NavigationAgent)scripts[i];
+                var motor = motors[i];
+                float ahead = pair % 2 == 0 ? 5 : 40;
+                float incoming = (pair % 3) switch { 0 => 0, 1 => 1, _ => 96 };
+                motor.Speed = other ? incoming : ahead;
+                motor.Intent = other ? -Vector2.UnitX : Vector2.UnitX;
+                agent.PredictionSeconds = other && mixed ? .1f : time;
+                float gap = (ahead + incoming) * time + .78f + (pair % 5 - 2) * .007f;
+                var p = new Vector3(shift + (other ? gap : 0), 0, (pair - 48) * 16);
+                agent.Node.Transform.Position = p;
+                samples.Add(new(motor, new(p.X, -p.Z), motor.Intent * motor.Speed, agent.PredictionSeconds));
+            }
+            Verify();
+            for (int i = 0; i < scripts.Count; i += 2)
+                if (Vector2.DistanceSquared(motors[i].Intent, Vector2.UnitX) > 1e-4f) turned++;
+        }
+        Check(turned > 0);
         for (int trial = 0; trial < 20; trial++)
         {
             if (trial == 18) scripts.RemoveRange(24, scripts.Count - 24);
@@ -70,13 +99,18 @@ internal static class CrowdCases
                 samples.Add(new(motor, new(p.X, -p.Z), motor.Intent * motor.Speed,
                     agent.Avoidance ? agent.PredictionSeconds : 0));
             }
+            Verify();
+        }
+        crowd.Clear();
+
+        void Verify()
+        {
             samples.Sort(static (a, b) => a.Position.X.CompareTo(b.Position.X));
             var expected = samples.Select(a => Reference(a, samples)).ToArray();
             crowd.Resolve(scripts);
             for (int i = 0; i < samples.Count; i++)
                 Check(Vector2.DistanceSquared(expected[i], samples[i].Motor.Intent) < 1e-10f);
         }
-        crowd.Clear();
 
         void MeasureLayout(string name, Func<int, Vector3> position, bool cross = false, bool varying = false)
         {
