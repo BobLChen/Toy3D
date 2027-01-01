@@ -86,6 +86,22 @@ internal static class LiveCases
             Check(final.Nodes.Count(n => n.Name == $"Writer {i} transaction {edit}") == 1);
         foreach (var client in writers) Check(client.Exchange(client.Initial, seed).Content.Span.SequenceEqual(latest.Content.Span));
         Console.WriteLine($"[Live] {authors} concurrent writers, {authors * each} edits, revision {latest.Number}, {start.Elapsed.TotalMilliseconds:F0} ms");
+        // Force frequent handoffs of the lock file without publishing another revision.
+        int staleReads = 0;
+        Parallel.ForEach(writers, client =>
+        {
+            for (int i = 0; i < 192; i++)
+            {
+                LiveScene.Revision head;
+                try { head = client.Exchange(common, local); }
+                catch (IOException) { continue; }
+                if (head.Number != latest.Number || !head.Content.Span.SequenceEqual(latest.Content.Span))
+                    throw new InvalidDataException("A stale writer changed the session.");
+                Interlocked.Increment(ref staleReads);
+            }
+        });
+        Check(staleReads > 0 && !File.Exists(file + ".edit.tmp"));
+        Check(host.Exchange(latest, latest.Content) == latest);
         var revision = File.ReadAllBytes(file);
         var damaged = revision.ToArray();
         damaged[^1] ^= 1;

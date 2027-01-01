@@ -5,7 +5,41 @@ namespace Toy3D.Scenes;
 /// <summary>Owns the editable graph. Play runs on a separate graph with matching IDs.</summary>
 public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? assets = null, Toy3D.Assets.ProjectPaths? project = null) : IDisposable
 {
-    private sealed record Snapshot(byte[] Content, Guid[] Selection, byte[]? Expected = null);
+    // Each stack has one self-contained head. Older entries reuse the common ends of
+    // their immediate successor, so discarding the oldest entry never breaks the chain.
+    private sealed record Snapshot(byte[] Content, Guid[] Selection, byte[]? Expected = null)
+    {
+        private int Prefix { get; init; }
+        private int Suffix { get; init; }
+        public long Bytes => (long)Content.Length + (Expected?.Length ?? 0) + 16L * Selection.Length;
+
+        public Snapshot Compact(byte[] newer)
+        {
+            int prefix = Content.AsSpan().CommonPrefixLength(newer);
+            int suffix = 0;
+            // Compare disjoint matching slices from the end, halving the search range on each step.
+            for (int remaining = Math.Min(Content.Length, newer.Length) - prefix; remaining > 0; remaining >>= 1)
+            {
+                int count = (remaining + 1) >> 1;
+                int end = suffix + count;
+                if (Content.AsSpan(Content.Length - end, count).SequenceEqual(newer.AsSpan(newer.Length - end, count)))
+                    suffix = end;
+            }
+            if (prefix + suffix < 128) return this;
+            return this with { Content = Content[prefix..^suffix], Prefix = prefix, Suffix = suffix };
+        }
+
+        public Snapshot Expand(byte[] newer)
+        {
+            if (Prefix + Suffix == 0) return this;
+            var content = GC.AllocateUninitializedArray<byte>(Prefix + Content.Length + Suffix);
+            newer.AsSpan(0, Prefix).CopyTo(content);
+            Content.CopyTo(content, Prefix);
+            newer.AsSpan(^Suffix).CopyTo(content.AsSpan(Prefix + Content.Length));
+            return new(content, Selection, Expected);
+        }
+    }
+
     private Func<ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, byte[]>? _rebase;
     private readonly List<Snapshot> _undo = [], _redo = [];
     private Snapshot? _before;
@@ -20,6 +54,8 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
     public IEnumerable<GameObject> Selected => _selection.Select(World.Find<GameObject>).OfType<GameObject>();
     public bool Playing => _play != null;
     public bool Editing => _before != null;
+    /// <summary>Stored undo and redo payloads, including selection IDs, excluding the active transaction.</summary>
+    public long HistoryBytes => _undo.Sum(s => s.Bytes) + _redo.Sum(s => s.Bytes);
     public bool CanUndo => !Playing && !Editing && _undo.Count != 0;
     public bool CanRedo => !Playing && !Editing && _redo.Count != 0;
     public bool Paused
@@ -87,7 +123,14 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
         }
         else Restore(item);
         from.RemoveAt(from.Count - 1);
-        if (item.Expected != null) Remember(from, item.Content);
+        // The base is the stored revision, even when a collaborator's changes were merged into the world.
+        if (from.Count != 0)
+        {
+            var head = from[^1].Expand(item.Content);
+            if (item.Expected != null && head.Expected == null) head = head with { Expected = item.Content };
+            from[^1] = head;
+            Trim(from);
+        }
         Push(to, current);
     }
 
@@ -95,14 +138,19 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
 
     private static void Push(List<Snapshot> stack, Snapshot snapshot)
     {
+        if (stack.Count != 0) stack[^1] = stack[^1].Compact(snapshot.Content);
         stack.Add(snapshot);
         Trim(stack);
     }
 
     private static void Trim(List<Snapshot> stack)
     {
-        while (stack.Count > 64 || stack.Sum(s => (long)s.Content.Length + (s.Expected?.Length ?? 0)) > 64L * 1024 * 1024)
+        long size = stack.Sum(s => s.Bytes);
+        while (stack.Count > 64 || size > 64L * 1024 * 1024)
+        {
+            size -= stack[0].Bytes;
             stack.RemoveAt(0);
+        }
     }
 
     private void Restore(Snapshot snapshot)
@@ -184,6 +232,13 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
     public void Dispose()
     {
         try { Stop(); }
-        finally { EditWorld.Dispose(); }
+        finally
+        {
+            _undo.Clear();
+            _redo.Clear();
+            _before = null;
+            _rebase = null;
+            EditWorld.Dispose();
+        }
     }
 }

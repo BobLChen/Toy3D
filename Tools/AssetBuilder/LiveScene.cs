@@ -105,8 +105,7 @@ public sealed class LiveScene
     {
         bool publish = !common.Content.Span.SequenceEqual(local.Span);
         if (publish && local.Length is 0 or > Limit) throw new InvalidDataException("Invalid local scene size.");
-        using var guard = publish ? new FileStream(FileName + ".edit.tmp", FileMode.CreateNew, FileAccess.Write,
-            FileShare.None, 1, FileOptions.DeleteOnClose) : null;
+        using var guard = publish ? SceneMerge.LockForEdit(FileName) : null;
         using (var reader = Open())
         {
             var head = ReadHeader(reader, out var session, out var seed);

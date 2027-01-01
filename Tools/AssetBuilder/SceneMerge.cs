@@ -90,6 +90,24 @@ public sealed class SceneMerge
         return _merged?.ToArray() ?? Combine(choices!)!;
     }
 
+    internal static FileStream LockForEdit(string file)
+    {
+        string path = file + ".edit.tmp";
+        for (int attempt = 0; ; ++attempt)
+        {
+            try
+            {
+                return new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+            }
+            catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows() && attempt < 3)
+            {
+                // A competing DeleteOnClose can leave the name briefly pending deletion.
+                // Retry only acquisition. Persistent permission errors and ordinary lock contention propagate.
+                Thread.Sleep(1 << attempt);
+            }
+        }
+    }
+
     /// <summary>Only commit a reviewed editor snapshot if neither side changed during review.</summary>
     public byte[] Commit(string file, SceneWorld current, IReadOnlyList<MergeChoice>? choices = null)
     {
@@ -98,8 +116,7 @@ public sealed class SceneMerge
             throw new InvalidOperationException("Local changes during review. Save again to refresh the comparison.");
         byte[] output = Resolve(choices);
         // A cooperating writer cannot replace the target between our last read and the atomic rename.
-        using var guard = new FileStream(_file + ".edit.tmp", FileMode.CreateNew, FileAccess.Write, FileShare.None, 1,
-            FileOptions.DeleteOnClose);
+        using var guard = LockForEdit(_file);
         if (!_disk.AsSpan().SequenceEqual(Read(_file)))
             throw new IOException("File changed again on disk. Save again to review the latest version.");
         if (!output.AsSpan().SequenceEqual(_incoming)) ProjectPaths.WriteAtomic(_file, output);
