@@ -12,7 +12,7 @@ public sealed partial class NavigationGrid
     private Configuration Parameters => new(Node.World.Translation, Mode, Columns, Rows, Levels, CellSize, Radius,
         Clearance, MaxStep, MaxSlope, GroundLayers, ObstacleLayers, AutoJumpDistance, JumpRise, JumpDrop, JumpSpacing);
     private Configuration? _baked;
-    private bool Current => _baked is { } previous && previous == Parameters;
+    internal bool Current => _baked is { } previous && previous == Parameters;
     private GeometrySnapshot _previous = new(), _latest = new();
     private readonly List<int> _changed = [];
     private bool[] _marked = [];

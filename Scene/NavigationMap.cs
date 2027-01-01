@@ -7,7 +7,11 @@ public sealed class NavigationMap
 {
     private readonly record struct Edge(NavigationLink? Link, NavigationGrid From, NavigationGrid To,
         Vector3 Start, Vector3 End, LinkMotion Motion, float Price);
-    private readonly List<(NavigationGrid Grid, int Revision)> _surfaces = [];
+    private readonly record struct Projection(Vector3 Position, GameObject? Requested, NavigationGrid? Grid, Vector3 Floor);
+    private readonly List<(NavigationGrid Grid, int Revision, bool Current)> _surfaces = [];
+    private readonly List<Projection> _projections = [];
+    private readonly Dictionary<NavigationGrid, int> _outgoing = [];
+    private int[] _next = [];
     private readonly List<Edge> _edges = [];
     private readonly List<Vector3> _segment = [];
     private readonly List<int> _chain = [];
@@ -17,6 +21,7 @@ public sealed class NavigationMap
     private int[] _parents = [];
     private float[] _costs = [];
     private int _manualEdges;
+    private bool _syncIncomplete;
 
     public int Revision { get; private set; }
     public int Connections => _edges.Count;
@@ -24,13 +29,15 @@ public sealed class NavigationMap
 
     internal void Sync(List<ScriptComponent> active, double fixedDelta = 0)
     {
-        int areas = 0, edges = 0;
-        bool changed = false;
+        int areas = 0, edges = 0, endpoints = 0;
+        // After an interrupted refresh, reconstruct both indices before reusing any projection.
+        bool changed = _syncIncomplete;
+        _syncIncomplete = true;
         foreach (var component in active)
         {
             if (component is not NavigationGrid grid) continue;
             if (fixedDelta > 0) grid.Refresh(fixedDelta);
-            var entry = (grid, grid.Revision);
+            var entry = (grid, grid.Revision, grid.Current);
             if (areas == _surfaces.Count) { _surfaces.Add(entry); changed = true; }
             else if (_surfaces[areas] != entry) { _surfaces[areas] = entry; changed = true; }
             areas++;
@@ -40,46 +47,69 @@ public sealed class NavigationMap
             _surfaces.RemoveRange(areas, _surfaces.Count - areas);
             changed = true;
         }
+        if (changed) _projections.Clear();
         foreach (var component in active)
         {
             if (component is not NavigationLink link || link.Landing is not { IsAlive: true, ActiveInHierarchy: true } end) continue;
             link.Validate();
-            var from = Surface(link.Node.World.Translation, link.FromSurface, out var a);
-            var to = Surface(end.World.Translation, link.ToSurface, out var b);
+            var from = Project(link.Node.World.Translation, link.FromSurface, out var a);
+            var to = Project(end.World.Translation, link.ToSurface, out var b);
             if (from == null || to == null || ((a - b) with { Y = 0 }).LengthSquared() < 1e-6f) continue;
             float price = Vector3.Distance(a, b) * link.Cost;
             Include(new(link, from, to, a, b, link.Motion, price));
             if (link.Bidirectional) Include(new(link, to, from, b, a, link.Motion, price));
         }
-        if (!changed && edges == _manualEdges) return;
+        if (endpoints < _projections.Count) _projections.RemoveRange(endpoints, _projections.Count - endpoints);
+        if (!changed && edges == _manualEdges)
+        {
+            _syncIncomplete = false;
+            return;
+        }
         _manualEdges = edges;
-        foreach (var (grid, _) in _surfaces)
+        IndexEdges(edges);
+        foreach (var (grid, _, current) in _surfaces)
         foreach (ref readonly var jump in grid.GeneratedJumps)
         {
             // A one-way authored link also suppresses the generated return trip in the same lane.
-            if (Authored(grid, jump)) continue;
+            if (!current || Authored(grid, jump)) continue;
             float price = Vector3.Distance(jump.Start, jump.End) * 1.25f;
             Include(new(null, grid, grid, jump.Start, jump.End, LinkMotion.Jump, price));
             if (jump.Bidirectional) Include(new(null, grid, grid, jump.End, jump.Start, LinkMotion.Jump, price));
         }
-        if (edges != _edges.Count)
-        {
-            _edges.RemoveRange(edges, _edges.Count - edges);
-            changed = true;
-        }
-        if (!changed) return;
+        if (edges != _edges.Count) _edges.RemoveRange(edges, _edges.Count - edges);
+        if (edges != _manualEdges) IndexEdges(edges);
         _lengths.Clear();
         _minimumPrice = 1;
         foreach (var edge in _edges)
             if (edge.Link != null) _minimumPrice = Math.Min(_minimumPrice, edge.Link.Cost);
         Revision++;
+        _syncIncomplete = false;
+
+        NavigationGrid? Project(Vector3 position, GameObject? requested, out Vector3 floor)
+        {
+            int index = endpoints++;
+            if (index < _projections.Count)
+            {
+                var cached = _projections[index];
+                if (cached.Position == position && cached.Requested == requested)
+                {
+                    floor = cached.Floor;
+                    return cached.Grid;
+                }
+            }
+            var grid = Surface(position, requested, out floor);
+            var entry = new Projection(position, requested, grid, floor);
+            if (index == _projections.Count) _projections.Add(entry);
+            else _projections[index] = entry;
+            return grid;
+        }
 
         bool Authored(NavigationGrid grid, in NavigationJump jump)
         {
-            for (int i = 0; i < _manualEdges; ++i)
+            for (int i = _outgoing.GetValueOrDefault(grid, -1); i >= 0; i = _next[i])
             {
                 var edge = _edges[i];
-                if (edge.From == grid && edge.To == grid && grid.NearJump(edge.Start, edge.End, jump.Start, jump.End))
+                if (edge.To == grid && grid.NearJump(edge.Start, edge.End, jump.Start, jump.End))
                     return true;
             }
             return false;
@@ -93,12 +123,25 @@ public sealed class NavigationMap
         }
     }
 
+    private void IndexEdges(int count)
+    {
+        _outgoing.Clear();
+        if (_next.Length < count) _next = new int[count];
+        // Prepend in reverse so searches and equal-cost ties retain authored order.
+        for (int i = count - 1; i >= 0; i--)
+        {
+            var from = _edges[i].From;
+            _next[i] = _outgoing.GetValueOrDefault(from, -1);
+            _outgoing[from] = i;
+        }
+    }
+
     private NavigationGrid? Surface(Vector3 point, GameObject? requested, out Vector3 floor)
     {
         NavigationGrid? best = null;
         float distance = float.PositiveInfinity;
         floor = default;
-        foreach (var (grid, _) in _surfaces)
+        foreach (var (grid, _, _) in _surfaces)
         {
             if (requested != null && grid.Node != requested || !grid.TryFloor(point, out var p)) continue;
             float error = Math.Abs(point.Y - p.Y);
@@ -119,7 +162,7 @@ public sealed class NavigationMap
     {
         points.Clear();
         crossings.Clear();
-        if (!float.IsFinite(start.LengthSquared() + goal.LengthSquared()) || At(start) is not { } source) return false;
+        if (_syncIncomplete || !float.IsFinite(start.LengthSquared() + goal.LengthSquared()) || At(start) is not { } source) return false;
         if (motor != null)
         {
             if (motor.Node.Scene != source.Node.Scene) throw new ArgumentException("Expected a motor in this scene.", nameof(motor));
@@ -152,10 +195,10 @@ public sealed class NavigationMap
                 float total = cost + Distance(origin, goal);
                 if (total < best) { target = at; best = total; }
             }
-            for (int i = 0; i < root; ++i)
+            for (int i = _outgoing.GetValueOrDefault(grid, -1); i >= 0; i = _next[i])
             {
                 var edge = _edges[i];
-                if (edge.From != grid || cost + edge.Price + Vector3.Distance(origin, edge.Start) >= Math.Min(_costs[i], best)) continue;
+                if (cost + edge.Price + Vector3.Distance(origin, edge.Start) >= Math.Min(_costs[i], best)) continue;
                 if (at == root || !_lengths.TryGetValue((at, i), out float distance))
                 {
                     distance = grid.FindPath(origin, edge.Start, _segment) ? Distance(origin, edge.Start) : float.PositiveInfinity;

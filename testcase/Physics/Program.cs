@@ -47,6 +47,9 @@ if (args is ["--crowd"]) return;
 if (args is [] or ["--bake"] or ["--navigation"])
     Measure("Incremental navigation geometry, tiles and route invalidation", NavigationBakeCases.Run);
 if (args is ["--bake"]) return;
+if (args is [] or ["--routes"] or ["--navigation"])
+    Measure("Multi-surface navigation and route invalidation", RouteCases.Run);
+if (args is ["--routes"]) return;
 if (args is [] or ["--links"] or ["--navigation"])
     Measure("Navigation links, cost, reach and motor traversal", NavigationLinkCases.Run);
 if (args is ["--links"]) return;
