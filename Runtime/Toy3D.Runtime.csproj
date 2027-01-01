@@ -37,16 +37,17 @@
   <Import Project="../Shaders/Toy3D.Shaders.targets" />
 
   <ItemGroup>
-    <Kernel Include="../resources/coast/*.comp.glsl" Stage="comp" />
-    <Kernel Include="../resources/coast/*.mesh.glsl" Stage="mesh" />
+    <Kernel Include="../resources/coast/*.comp.glsl;../resources/coast/*.mesh.glsl" />
     <KernelOutput Include="@(Kernel->'$(IntermediateOutputPath)resources/coast/%(Filename).spv')" />
     <None Include="@(KernelOutput)" TargetPath="resources/coast/%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <FileWrites Include="@(KernelOutput)" />
+    <UpToDateCheckBuilt Include="@(KernelOutput->'$(TargetDir)resources/coast/%(Filename)%(Extension)')" />
+    <FileWrites Include="@(KernelOutput);@(Kernel->'$(IntermediateOutputPath)resources/coast/%(Filename).inputs');$(IntermediateOutputPath)Toy3D.Kernels.list" />
   </ItemGroup>
   <Target Name="CompileCoastKernels" BeforeTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true' and '@(Kernel)' != ''"
-          Inputs="@(VulkanSource);$(MSBuildProjectFullPath)" Outputs="@(KernelOutput)">
-    <MakeDir Directories="$(IntermediateOutputPath)resources/coast" />
-    <Exec Command="&quot;$(VulkanShaderCompiler)&quot; --target-env=vulkan1.4 -O -fshader-stage=%(Kernel.Stage) &quot;%(Kernel.FullPath)&quot; -o &quot;$(IntermediateOutputPath)resources/coast/%(Kernel.Filename).spv&quot;" />
+          DependsOnTargets="ResolveProjectReferences;GetVulkanShaderToolchain">
+    <WriteLinesToFile File="$(IntermediateOutputPath)Toy3D.Kernels.list" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="$(_ShaderToolSignature);@(Kernel->'%(FullPath)')" />
+    <Exec Command="dotnet &quot;@(ShaderCompilerPath)&quot; --kernels &quot;$(IntermediateOutputPath)Toy3D.Kernels.list&quot; &quot;$(IntermediateOutputPath)resources/coast&quot; &quot;$(VulkanShaderCompiler)&quot;" />
   </Target>
 </Project>

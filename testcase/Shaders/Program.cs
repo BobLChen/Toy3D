@@ -76,7 +76,7 @@ var archive = stem + ".variants";
 var scratch = Path.Combine(root, "stage.spv");
 try
 {
-    if (args is not ["--publish"]) IncrementalCases.Run(root);
+    if (args is not ["--publish"]) IncrementalCases.Run(root, Validate);
     if (args is ["--incremental"])
     {
         Console.WriteLine($"PASS · {Count} incremental shader checks");

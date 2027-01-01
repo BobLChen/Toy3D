@@ -8,9 +8,9 @@ if (args.Length < 2)
 
 try
 {
-    if (args is ["--build", var manifest, var directory, var tool])
+    if (args is ["--build" or "--kernels", var manifest, var directory, var tool])
     {
-        ShaderBuild.Run(manifest, directory, tool);
+        ShaderBuild.Run(manifest, directory, tool, kernels: args[0] == "--kernels");
         return 0;
     }
 

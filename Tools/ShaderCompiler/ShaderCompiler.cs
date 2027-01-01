@@ -139,6 +139,10 @@ public sealed class ShaderCompiler(string glslc = "glslc")
         return code[..(next * sizeof(uint))];
     }
 
+    internal byte[] CompileKernel(string file, string source, string stage) =>
+        stage is "comp" or "mesh" ? Run(file, source, stage, null) :
+        throw new ArgumentException("Expected a compute or mesh shader.", nameof(stage));
+
     private byte[] Run(string file, string source, string stage, string[]? keywords)
     {
         var start = new ProcessStartInfo(glslc)
@@ -159,7 +163,8 @@ public sealed class ShaderCompiler(string glslc = "glslc")
         else
         {
             start.ArgumentList.Add("-O");
-            start.ArgumentList.Add("-g"); // Preserve OpName and OpMemberName for reflection.
+            // Only material shaders need OpName and OpMemberName for reflection.
+            if (stage is "vert" or "frag") start.ArgumentList.Add("-g");
         }
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not launch glslc.");
         var diagnostics = ReadOutput(process.StandardError.BaseStream, 1024 * 1024);

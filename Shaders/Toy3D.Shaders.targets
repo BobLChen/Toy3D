@@ -32,9 +32,7 @@
     </ItemGroup>
   </Target>
 
-  <Target Name="CompileVulkanShaders" AfterTargets="ResolveProjectReferences"
-          DependsOnTargets="CollectVulkanShaderOutputs"
-          Condition="'$(DesignTimeBuild)' != 'true' and '@(VulkanShader)' != ''">
+  <Target Name="GetVulkanShaderToolchain">
     <!-- Assembly version metadata changes on every commit. Track actual compiler inputs instead. -->
     <GetFileHash Files="@(ShaderLibrarySource)">
       <Output TaskParameter="Items" ItemName="_ShaderToolInputs" />
@@ -42,6 +40,11 @@
     <PropertyGroup>
       <_ShaderToolSignature>$(NETCoreSdkVersion)|$(Configuration)|@(_ShaderToolInputs->'%(FileHash)', ',')</_ShaderToolSignature>
     </PropertyGroup>
+  </Target>
+
+  <Target Name="CompileVulkanShaders" AfterTargets="ResolveProjectReferences"
+          DependsOnTargets="CollectVulkanShaderOutputs;GetVulkanShaderToolchain"
+          Condition="'$(DesignTimeBuild)' != 'true' and '@(VulkanShader)' != ''">
     <WriteLinesToFile File="$(IntermediateOutputPath)Toy3D.Shaders.list" Overwrite="true" WriteOnlyWhenDifferent="true"
                       Lines="$(_ShaderToolSignature);@(VulkanShader->'%(FullPath)')" />
     <Exec Command="dotnet &quot;@(ShaderCompilerPath)&quot; --build &quot;$(IntermediateOutputPath)Toy3D.Shaders.list&quot; &quot;$(IntermediateOutputPath)resources&quot; &quot;$(VulkanShaderCompiler)&quot;" />

@@ -7,7 +7,7 @@ internal static class ShaderBuild
 {
     // The build writes a toolchain signature followed by absolute shader paths. File names
     // stay out of the command shell, including paths from projects outside the engine.
-    internal static int Run(string manifest, string directory, string tool)
+    internal static int Run(string manifest, string directory, string tool, bool kernels = false)
     {
         Directory.CreateDirectory(directory);
         using var guard = new FileStream(Path.Combine(directory, ".shaderbuild.lock"), FileMode.CreateNew,
@@ -22,45 +22,62 @@ internal static class ShaderBuild
         while (input.ReadLine() is { } path)
         {
             string name = Path.GetFileNameWithoutExtension(path);
-            if (!Path.IsPathFullyQualified(path) || !path.EndsWith(".shader", StringComparison.OrdinalIgnoreCase) ||
-                name.Length == 0 || !names.Add(name))
+            string stage = kernels ? Path.GetExtension(name).ToLowerInvariant() : "";
+            string extension = kernels ? ".glsl" : ".shader";
+            if (!Path.IsPathFullyQualified(path) || !path.EndsWith(extension, StringComparison.OrdinalIgnoreCase) ||
+                name.Length <= stage.Length || (kernels && stage is not (".comp" or ".mesh")) || !names.Add(name))
                 throw new InvalidDataException($"Invalid or duplicate shader path '{path}'.");
             string stem = Path.Combine(directory, name);
             string stamp = stem + ".inputs";
+            string[] outputs = kernels ? [stem + ".spv"] : [stem + ".vert.spv", stem + ".frag.spv", stem + ".variants"];
             string source = ShaderSource.Read(path);
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             hash.AppendData(toolchain);
+            hash.AppendData(Encoding.ASCII.GetBytes(stage));
             hash.AppendData(Encoding.UTF8.GetBytes(source));
             string key = Convert.ToHexString(hash.GetHashAndReset());
-            if (Current(stem, stamp, key)) continue;
+            if (Current(outputs, stamp, key)) continue;
 
             // Compile exactly the expanded text we measured, even if an include changes during a build.
-            var stats = compiler.CompileExpanded(path, source, directory);
-            string pending = stamp + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
+            if (kernels)
             {
-                File.WriteAllText(pending, Fingerprint(stem, key));
-                File.Move(pending, stamp, overwrite: true);
+                var code = compiler.CompileKernel(path, source, stage[1..]);
+                Publish(outputs[0], code);
+                Console.WriteLine($"{Path.GetFileName(path)}: {code.Length} bytes.");
             }
-            finally { File.Delete(pending); }
-            Report(path, stats);
+            else
+            {
+                Report(path, compiler.CompileExpanded(path, source, directory));
+            }
+            Publish(stamp, Encoding.ASCII.GetBytes(Fingerprint(outputs, key)));
             built++;
         }
-        Console.WriteLine($"Toy3D shaders built {built} of {names.Count}");
+        Console.WriteLine($"Toy3D {(kernels ? "kernels" : "shaders")} built {built} of {names.Count}");
         return built;
     }
 
-    private static bool Current(string stem, string stamp, string key)
+    private static void Publish(string path, byte[] data)
     {
-        if (!File.Exists(stamp) || new FileInfo(stamp).Length != 4 * SHA256.HashSizeInBytes * 2 ||
-            !File.Exists(stem + ".vert.spv") || !File.Exists(stem + ".frag.spv") || !File.Exists(stem + ".variants"))
-            return false;
-        string previous = File.ReadAllText(stamp);
-        return previous.StartsWith(key, StringComparison.Ordinal) && previous == Fingerprint(stem, key);
+        string pending = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllBytes(pending, data);
+            File.Move(pending, path, overwrite: true);
+        }
+        finally { File.Delete(pending); }
     }
 
-    private static string Fingerprint(string stem, string key) =>
-        key + Digest(stem + ".vert.spv") + Digest(stem + ".frag.spv") + Digest(stem + ".variants");
+    private static bool Current(string[] outputs, string stamp, string key)
+    {
+        if (!File.Exists(stamp) || new FileInfo(stamp).Length != (1 + outputs.Length) * SHA256.HashSizeInBytes * 2 ||
+            !outputs.All(File.Exists))
+            return false;
+        string previous = File.ReadAllText(stamp);
+        return previous.StartsWith(key, StringComparison.Ordinal) && previous == Fingerprint(outputs, key);
+    }
+
+    private static string Fingerprint(string[] outputs, string key) =>
+        key + string.Concat(outputs.Select(Digest));
 
     private static string Digest(string path)
     {
