@@ -192,11 +192,11 @@ public sealed partial class SceneWorld : IDisposable
         if (component is Transform) throw new InvalidOperationException("Every GameObject needs a transform.");
         if (component is Camera camera) ForgetCameras([camera]);
         if (component is Timeline)
-            foreach (var node in _nodes)
-                if (node.Get<TimelineTrack>() is { } track && track.Director == component.Node) track.Director = null;
+            foreach (var track in Components<TimelineTrack>())
+                if (track.Director == component.Node) track.Director = null;
         if (component is Blackboard)
-            foreach (var node in _nodes)
-                if (node.Get<NavigationAgent>() is { } agent && agent.BlackboardNode == component.Node) agent.BlackboardNode = null;
+            foreach (var agent in Components<NavigationAgent>())
+                if (agent.BlackboardNode == component.Node) agent.BlackboardNode = null;
         component.Node.Unbind(component);
         Destroy(component);
         if (component is MeshRenderer) ReleaseUnusedPrefabMaterials();
@@ -205,7 +205,7 @@ public sealed partial class SceneWorld : IDisposable
     private void ForgetCameras(HashSet<Camera> cameras)
     {
         if (Settings.MainCamera is { } main && cameras.Contains(main)) Settings.MainCamera = null;
-        foreach (var node in _nodes) node.Get<Timeline>()?.RemoveCameras(cameras);
+        foreach (var timeline in Components<Timeline>()) timeline.RemoveCameras(cameras);
     }
 
     public void Delete(GameObject root)

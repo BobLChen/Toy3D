@@ -16,6 +16,8 @@ if (args is [] or ["--hierarchy"]) Measure("Hierarchy edits, ordering and detach
 if (args is ["--hierarchy"]) return;
 if (args is [] or ["--transforms"]) Measure("World matrix propagation and hierarchy edits", TransformCases.Run);
 if (args is ["--transforms"]) return;
+if (args is [] or ["--bindings"]) Measure("Timeline membership, order and rebinding", TimelineCases.Bindings);
+if (args is ["--bindings"]) return;
 if (args is [] or ["--retime"]) Measure("Timeline track edits and sparse channel relocation", RetimingCases.Run);
 if (args is ["--retime"]) return;
 if (args is [] or ["--curves"]) Measure("Bezier easing, retiming, channels and round trip", TimelineCases.Curves);

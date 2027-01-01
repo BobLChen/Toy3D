@@ -7,6 +7,48 @@ using static Tests;
 
 internal static class TimelineCases
 {
+    internal static void Bindings()
+    {
+        using var scene = new SceneWorld();
+        var director = scene.Add<Timeline>(scene.Create("A"));
+        var other = scene.Add<Timeline>(scene.Create("B"));
+        var first = scene.Create("First");
+        for (int i = 0; i < 16384; ++i) scene.Create("Decor");
+        for (int i = 0; i < 64; ++i)
+        {
+            var track = scene.Add<TimelineTrack>(scene.Create("Track"));
+            track.Director = (i % 2 == 0 ? director : other).Node;
+            track.Capture(0);
+        }
+        const int calls = 128;
+        director.Rebind();
+        long before = GC.GetAllocatedBytesForCurrentThread(), start = System.Diagnostics.Stopwatch.GetTimestamp();
+        for (int i = 0; i < calls; i++) director.Rebind();
+        double ms = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Track binding] {calls} rebinds, 64 tracks and 16384 unrelated nodes, {ms:F3} ms, {bytes} B");
+        var a = director.Tracks();
+        Check(bytes == 0 && a.Length == 32 && other.Tracks().Length == 32);
+        var inserted = scene.Add<TimelineTrack>(first);
+        inserted.Director = director.Node;
+        inserted.Enabled = false;
+        first.Active = false;
+        a[0].Director = other.Node;
+        director.Rebind();
+        var b = director.Tracks();
+        Check(b.Length == 32 && b[0] == inserted && a[0] != inserted && b[1] == a[1]);
+        b[0] = b[1];
+        Check(director.Tracks()[0] == inserted && other.Tracks()[0] == a[0]);
+        a[1].Times[0] = double.NaN;
+        Reject<InvalidDataException>(director.Rebind);
+        a[1].Times[0] = 0;
+        scene.Remove(inserted);
+        director.Rebind();
+        Check(director.Tracks().Length == 31);
+        scene.Remove(director);
+        Check(a[1].Director == null && a[0].Director == other.Node && other.Tracks().Length == 33);
+    }
+
     public static void Curves()
     {
         using var scene = new SceneWorld();

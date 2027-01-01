@@ -24,8 +24,28 @@ public sealed partial class Timeline : PresentationScript
     private TimelineTrack[] _tracks = [];
     private bool _ready;
 
-    public TimelineTrack[] Tracks() => Node.Scene.Nodes.Select(n => n.Get<TimelineTrack>())
-        .OfType<TimelineTrack>().Where(t => t.Director == Node).ToArray();
+    public TimelineTrack[] Tracks() => CollectTracks(null);
+
+    private TimelineTrack[] CollectTracks(TimelineTrack[]? previous)
+    {
+        // Director links are editable without a structural change. Match the current
+        // order before reusing the private binding, and always isolate caller snapshots.
+        var candidates = Node.Scene.Components<TimelineTrack>();
+        int count = 0;
+        foreach (var track in candidates)
+        {
+            if (track.Director != Node) continue;
+            if (previous != null && (count >= previous.Length || previous[count] != track)) previous = null;
+            count++;
+        }
+        if (previous?.Length == count) return previous;
+        if (count == 0) return [];
+        var result = new TimelineTrack[count];
+        int index = 0;
+        foreach (var track in candidates)
+            if (track.Director == Node) result[index++] = track;
+        return result;
+    }
 
     internal void Validate()
     {
@@ -37,7 +57,7 @@ public sealed partial class Timeline : PresentationScript
     public void Rebind()
     {
         Validate();
-        var next = Tracks();
+        var next = CollectTracks(_tracks);
         foreach (var track in next) track.Validate();
         foreach (var track in _tracks) if (!track.IsAlive || track.Director != Node) track.ReleaseMedia();
         _tracks = next;

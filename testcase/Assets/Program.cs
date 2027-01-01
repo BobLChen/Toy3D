@@ -7,6 +7,12 @@ using Toy3D.Assets.Build;
 using Toy3D.Scenes;
 using static Tests;
 
+if (args is ["--hearing"])
+{
+    Measure("Spatial audio and AI hearing", Sound);
+    return;
+}
+
 if (args is [] or ["--audio-queue"]) Measure("Audio page dispatch and retirement", RealtimeAudioCases.PageQueue);
 if (args is ["--audio-queue"]) return;
 if (args is [] or ["--moves"]) Measure("Project moves, trash and concurrent builds", MoveCases.Run);
@@ -394,8 +400,41 @@ static void Sound()
     world.Audio.Mix(samples);
     Check(samples[479] == 0.25f && samples[480] == 0);
     Check(!emitter.Playing && world.Audio.Voices == 0 && assets.ResidentCount == 0);
+    const int calls = 128;
+    var actors = world.Create("Actors");
+    var early = world.Create("Late listener", actors);
+    for (int i = 0; i < 16384; ++i) world.Create("Decor", actors);
+    var agents = new NavigationAgent[32];
+    for (int i = 0; i < agents.Length; ++i)
+        agents[i] = world.Add<NavigationAgent>(world.Create("Guard", actors));
+    var self = world.Add<NavigationAgent>(emitter.Node);
+    emitter.NoiseRadius = 5;
+    emitter.Node.Transform.Position = Vector3.UnitX;
+    agents[0].Node.Transform.Position = new(6, 0, 0);
+    agents[1].HearingRange = 0.1f;
+    agents[2].Enabled = false;
+    agents[3].Node.Active = false;
     emitter.Play();
-    world.Delete(emitter.Node);
+    Check(agents[0].LastStimulus == Vector3.UnitX && agents[1].LastStimulus == default &&
+        agents[2].LastStimulus == default && agents[3].LastStimulus == default && self.LastStimulus == default);
+    var late = world.Add<NavigationAgent>(early);
+    world.Remove(agents[5]);
+    emitter.Node.Transform.Position = Vector3.UnitY;
+    emitter.Play();
+    Check(agents[0].LastStimulus == Vector3.UnitX && agents[5].LastStimulus == Vector3.UnitX &&
+        late.LastStimulus == Vector3.UnitY && agents[^1].LastStimulus == Vector3.UnitY);
+    actors.Active = false;
+    emitter.Node.Transform.Position = Vector3.UnitZ;
+    emitter.Play();
+    Check(agents[^1].LastStimulus == Vector3.UnitY);
+    actors.Active = true;
+    long before = GC.GetAllocatedBytesForCurrentThread(), start = System.Diagnostics.Stopwatch.GetTimestamp();
+    for (int i = 0; i < calls; ++i) emitter.Play();
+    double ms = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+    long bytesAllocated = GC.GetAllocatedBytesForCurrentThread() - before;
+    Console.WriteLine($"[Hearing] {calls} sounds, 16384 unrelated nodes, {ms:F3} ms, {bytesAllocated} B");
+    Check(agents[^1].LastStimulus == Vector3.UnitZ && self.LastStimulus == default && world.Audio.Voices == 1);
+    world.DeleteMany([actors, emitter.Node]);
     engine.Tick(0.01);
     Check(assets.ResidentCount == 0);
 }

@@ -43,14 +43,11 @@ public sealed class RenderControls
     {
         this.scene = scene;
         this.world = world;
-        lighting = Find<CoastLighting>();
-        settings = Find<CoastFilm>();
-        ocean = Find<Ocean>();
-        sky = Find<SunAndSky>();
-        effects = Find<CoastEffects>();
-
-        T? Find<T>() where T : Component => scene.Nodes.Where(n => n.ActiveInHierarchy)
-            .Select(n => n.Get<T>()).FirstOrDefault(c => c is { Enabled: true });
+        lighting = scene.FirstActive<CoastLighting>();
+        settings = scene.FirstActive<CoastFilm>();
+        ocean = scene.FirstActive<Ocean>();
+        sky = scene.FirstActive<SunAndSky>();
+        effects = scene.FirstActive<CoastEffects>();
     }
 
     public bool Enabled(RenderFeature feature) =>

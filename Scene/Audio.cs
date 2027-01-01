@@ -87,8 +87,8 @@ public sealed class AudioSource : ScriptComponent
         if (owner == null && NoiseRadius > 0)
         {
             var point = Node.World.Translation;
-            foreach (var node in scene.Nodes)
-                if (node != Node) node.Get<NavigationAgent>()?.Hear(point, NoiseRadius);
+            foreach (var agent in scene.Components<NavigationAgent>())
+                if (agent.Node != Node) agent.Hear(point, NoiseRadius);
         }
     }
 
