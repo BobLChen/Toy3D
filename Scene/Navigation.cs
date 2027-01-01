@@ -30,6 +30,7 @@ public sealed partial class NavigationGrid : ScriptComponent
     private PolygonNavigation? _mesh;
     private Vector3 _first;
     private int _area;
+    private bool _uniform;
     private float[] _heights = [];
 
     // Each search reuses pages in encounter order. The lookup is sparse: traversing
@@ -109,6 +110,11 @@ public sealed partial class NavigationGrid : ScriptComponent
             result.Add(Point(from));
             return true;
         }
+        if (_uniform && from / _area == to / _area && _heights[from] == _heights[to])
+        {
+            if (TryFlatRoute(from, to, result)) return true;
+            result.Clear();
+        }
         if (_lookup.Length == 0) _lookup = new SearchPage?[(_heights.Length + PageSize - 1) / PageSize];
         for (int i = 0; i < _used; i++) _lookup[_pages[i].Index] = null;
         _used = 0;
@@ -127,7 +133,7 @@ public sealed partial class NavigationGrid : ScriptComponent
             }
             var origin = Point(at);
             float previous = Record(at).Cost;
-            if (estimate > previous + Vector3.Distance(origin, target)) continue;
+            if (estimate > previous + Estimate(origin, target)) continue;
             int cell = at % _area;
             int x = cell % Columns, z = cell / Columns;
             for (int dz = -1; dz <= 1; dz++)
@@ -143,11 +149,56 @@ public sealed partial class NavigationGrid : ScriptComponent
                     ref var visit = ref Record(next);
                     if (cost >= (visit.ParentPlusOne == 0 ? float.PositiveInfinity : visit.Cost)) continue;
                     visit = new(cost, at + 1);
-                    _open.Enqueue(next, cost + Vector3.Distance(point, target));
+                    _open.Enqueue(next, cost + Estimate(point, target));
                 }
             }
         }
         return false;
+    }
+
+    // Large world offsets can round neighboring coordinates to unequal intervals.
+    // Only use the octile lower bound when the actual world-space steps agree.
+    private bool UniformSteps(float first, int count)
+    {
+        float previous = first;
+        for (int i = 1; i < count; i++)
+        {
+            float next = first + i * CellSize;
+            if (next - previous != CellSize) return false;
+            previous = next;
+        }
+        return true;
+    }
+
+    private float Estimate(Vector3 from, Vector3 to)
+    {
+        if (!_uniform) return Vector3.Distance(from, to);
+        var d = Vector3.Abs(from - to);
+        float horizontal = Math.Max(d.X, d.Z) + (float)(Math.Sqrt(2) - 1) * Math.Min(d.X, d.Z);
+        return d.Y == 0 ? horizontal : MathF.Sqrt(horizontal * horizontal + d.Y * d.Y);
+    }
+
+    // A level run with the maximum possible diagonal count attains the lower bound.
+    // A blocked corner, different deck or elevation change falls back to the full search.
+    private bool TryFlatRoute(int from, int to, List<Vector3> result)
+    {
+        int dx = to % Columns - from % Columns, dz = to / Columns - from / Columns;
+        int sx = Math.Sign(dx), sz = Math.Sign(dz) * Columns;
+        int width = Math.Abs(dx), depth = Math.Abs(dz);
+        int steps = Math.Max(width, depth);
+        float y = _heights[from];
+        int at = from;
+        result.Add(Point(at));
+        for (int i = 1; i <= steps; i++)
+        {
+            int next = from + (i * width + steps / 2) / steps * sx + (i * depth + steps / 2) / steps * sz;
+            if (_heights[next] != y) return false;
+            if (next - at == sx + sz && sx != 0 && sz != 0 &&
+                (!Corner(at, next, at % _area + sx) || !Corner(at, next, at % _area + sz))) return false;
+            result.Add(Point(next));
+            at = next;
+        }
+        return true;
     }
 
     internal bool TryFloor(Vector3 position, out Vector3 floor)

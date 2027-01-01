@@ -112,6 +112,7 @@ public sealed partial class NavigationGrid
         _elapsed = Walkable = 0;
         LastChanged = LastRebuiltTiles = 0;
         _first = Node.World.Translation - new Vector3(Columns - 1, 0, Rows - 1) * (CellSize / 2);
+        _uniform = Mode == NavigationMode.Grid && UniformSteps(_first.X, Columns) && UniformSteps(_first.Z, Rows);
         Array.Fill(_heights, float.NaN);
         Array.Clear(_marked);
         Sample(true);
