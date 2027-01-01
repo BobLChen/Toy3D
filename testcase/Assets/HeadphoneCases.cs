@@ -90,6 +90,13 @@ internal static class HeadphoneCases
         }
 
         var right = Response(Vector3.UnitX);
+        var tail = new float[right.Length];
+        source.Play();
+        mixer.Mix(tail.AsSpan(0, 2));
+        source.Volume = 0;
+        mixer.Mix(tail.AsSpan(2));
+        Check(!source.Playing && tail.SequenceEqual(right));
+        source.Volume = 1;
         var left = Response(-Vector3.UnitX);
         var front = Response(-Vector3.UnitZ);
         var back = Response(Vector3.UnitZ);

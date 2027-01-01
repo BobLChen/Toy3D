@@ -8,6 +8,7 @@ internal static class MixerCases
 {
     internal static void Run()
     {
+        SilentVoices();
         ExpiredTail();
         Occlusion();
         foreach (bool streaming in new[] { false, true })
@@ -18,6 +19,59 @@ internal static class MixerCases
         foreach (int channels in new[] { 1, 2 })
         foreach (int frames in new[] { 1, 3, 7, 31, 512, 1024, 1031 })
             Compare(channels, frames, streaming);
+    }
+
+    private static void SilentVoices()
+    {
+        const int frames = 32771, count = 128, blocks = 80;
+        var id = Guid.NewGuid();
+        using var assets = Sound(id, frames, 2);
+        using var world = new SceneWorld();
+        var mixer = world.Audio;
+        mixer.SetVolume(AudioBus.Music, 0);
+        var voices = new AudioSource[count];
+        for (int i = 0; i < count; i++)
+        {
+            var source = voices[i] = world.Add<AudioSource>(world.Create("Distant"));
+            source.Sound = id;
+            source.Streaming = source.Loop = true;
+            source.Spatial = i % 3 == 2;
+            if (i % 3 == 0) source.Volume = 0;
+            if (i % 3 == 1) source.Bus = AudioBus.Music;
+            source.Node.Transform.Position = new(0, 0, -100);
+        }
+        using var host = new EngineHost();
+        host.Add(new SceneSimulation(world, assets));
+        host.Start();
+        var samples = new float[1024];
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < blocks; i++) mixer.Mix(samples);
+        var elapsed = Stopwatch.GetElapsedTime(start);
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        int buffered = voices.Sum(v => v.BufferedBytes);
+        Console.WriteLine($"[Silent] {count} streams x {blocks} blocks, {elapsed.TotalMilliseconds:F2} ms, {bytes} B, {buffered} B PCM");
+        Check(buffered == 0 && !samples.AsSpan().ContainsAnyExcept(0f));
+        mixer.MixRealtime(samples);
+        int cursor = ((blocks + 1) * samples.Length / 2) % frames;
+        Check(voices.All(v => v.Time == (double)cursor / AudioMixer.SampleRate && v.StarvedFrames == 0));
+        voices[0].Volume = 1;
+        mixer.Mix(samples);
+        using var reference = assets.AcquireAudio(id);
+        Check(reference.Value.Samples.AsSpan(cursor * 2, samples.Length).SequenceEqual(samples));
+        Check(voices[0].BufferedBytes > 0 && voices.Skip(1).All(v => v.BufferedBytes == 0));
+        voices[0].Stop();
+        var voice = voices[2];
+        voice.Pitch = 0.625f;
+        voice.Seek((frames - 3.5) / AudioMixer.SampleRate);
+        mixer.MixRealtime(samples.AsSpan(0, 14));
+        Check(Math.Abs(voice.Time * AudioMixer.SampleRate - 0.875) < 1e-9 && voice.StarvedFrames == 0);
+        voice.Loop = false;
+        voice.Seek((frames - 3.5) / AudioMixer.SampleRate);
+        mixer.MixRealtime(samples.AsSpan(0, 10));
+        Check(voice.Playing);
+        mixer.MixRealtime(samples.AsSpan(0, 2));
+        Check(!voice.Playing && voices[1].BufferedBytes == 0);
     }
 
     private static void ExpiredTail()

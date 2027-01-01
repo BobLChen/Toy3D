@@ -82,7 +82,8 @@ public sealed class AudioSource : ScriptComponent
         Parameters = default;
         Completed = false;
         PlaybackError = null;
-        if (scene.Audio.OutputEnabled) stream?.PrepareWindow((int)Cursor, owner == null && Loop);
+        if (stream != null && scene.Audio.OutputEnabled && Volume != 0 && scene.Audio.Volume(Bus) != 0)
+            stream.PrepareWindow((int)Cursor, owner == null && Loop);
         scene.Audio.Register(this);
         if (owner == null && NoiseRadius > 0)
         {
@@ -106,7 +107,8 @@ public sealed class AudioSource : ScriptComponent
         {
             int frames = SectionEnd;
             Cursor = Math.Min(double.BitDecrement(frames), seconds * (Stream?.SampleRate ?? Lease!.Value.SampleRate));
-            if (mixer.OutputEnabled) Stream?.PrepareWindow((int)Cursor, Loop);
+            if (Stream != null && mixer.OutputEnabled && Volume != 0 && mixer.Volume(Bus) != 0)
+                Stream.PrepareWindow((int)Cursor, Loop);
             Completed = false;
             PlaybackError = null;
             LowPass = BassA = BassB = 0;
@@ -318,7 +320,8 @@ public sealed partial class AudioMixer
                 var voice = _voices[i];
                 voice.Parameters = states[i];
                 if (!voice.Spatial) voice.Binaural = null;
-                else if (Headphones && states[i].Active) voice.Binaural ??= new();
+                else if (Headphones && states[i].Active && (states[i].Left != 0 || states[i].Right != 0))
+                    voice.Binaural ??= new();
             }
             if (room != null || _room?.Active != true) _room = room;
             _outputGain = Master;
@@ -417,6 +420,12 @@ public sealed partial class AudioMixer
             var parameters = voice.Parameters;
             if (!parameters.Active || voice.Completed) continue;
             active = true;
+            // A live headphone filter can still contribute delayed samples after gain reaches zero.
+            if (parameters.Left == 0 && parameters.Right == 0 && voice.Binaural == null)
+            {
+                AdvanceSilent(voice, parameters, frameCount);
+                continue;
+            }
             var clip = voice.Lease?.Value;
             var stream = voice.Stream;
             int channels = stream?.Channels ?? clip!.Channels;
@@ -551,6 +560,31 @@ public sealed partial class AudioMixer
         _room?.Mix(send, samples, stride);
         for (int i = 0; i < samples.Length; i++) samples[i] = Math.Clamp(samples[i] * _outputGain, -1, 1);
         return active;
+    }
+
+    private static void AdvanceSilent(AudioSource voice, in MixParameters state, int count)
+    {
+        voice.LowPass = voice.BassA = voice.BassB = 0;
+        double cursor = voice.Cursor;
+        int end = voice.SectionEnd;
+        if (state.Step == 1 && cursor == Math.Truncate(cursor))
+        {
+            cursor += count;
+            if (cursor >= end) cursor = state.Loop ? cursor % end : end;
+        }
+        else
+        {
+            // Match the audible resampler's rounding even across multiple wraps in a block.
+            for (int i = 0; i < count; i++)
+            {
+                cursor += state.Step;
+                if (cursor < end) continue;
+                if (!state.Loop) { cursor = end; break; }
+                cursor %= end;
+            }
+        }
+        Volatile.Write(ref voice.Cursor, cursor);
+        if (cursor == end) voice.Completed = true;
     }
 
     public void SetPaused(bool paused)

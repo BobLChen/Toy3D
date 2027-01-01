@@ -192,6 +192,14 @@ internal static class RealtimeAudioCases
             store.Watch = true;
             try
             {
+                fx.Paused = true;
+                music.Volume = 0;
+                scene.Audio.MixRealtime(block, layout);
+                Check(Math.Abs(music.Time - 256d / AudioMixer.SampleRate) < 1e-12 && music.StarvedFrames == 0);
+                Check(!store.Entered.IsSet && music.BufferedBytes == 0 && !block.AsSpan().ContainsAnyExcept(0f));
+                music.Seek(0);
+                music.Volume = 1;
+                fx.Paused = false;
                 scene.Audio.MixRealtime(block, layout);
                 Check(store.Entered.Wait(3000) && store.MainReads == 0);
                 Check(music.Time == 0 && music.StarvedFrames == block.Length / stride && fx.Time > 0);
