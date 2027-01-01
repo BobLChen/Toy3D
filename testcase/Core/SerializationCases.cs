@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -81,6 +83,8 @@ internal static class SerializationCases
     public static void Run()
     {
         ScalarValues();
+        PropertyAccess();
+        CollectibleProperties();
         RoundTrip();
         CopyGraph();
         Migrations();
@@ -88,6 +92,104 @@ internal static class SerializationCases
         Limits();
         SegmentedOutput();
         Files();
+    }
+
+    private abstract class BasePose : EngineObject
+    {
+        [EngineProperty] public virtual Vector3 Position { get; set; }
+        [EngineProperty] public bool Enabled { get; set; }
+    }
+
+    [EngineType("Pose")]
+    private sealed class Pose : BasePose
+    {
+        public bool Fail;
+        public override Vector3 Position
+        {
+            get => Fail ? throw new IOException("Read failed") : base.Position;
+            set => base.Position = value;
+        }
+        [EngineProperty(Name = "朝向")] public Quaternion Rotation { get; set; }
+        [EngineProperty] public int Index { get; set; }
+        [EngineProperty(Minimum = -2, Maximum = 5)] public float Speed { get; set; }
+        [EngineProperty(Minimum = 0, Maximum = 1)] public int Layer { get; set; }
+        [EngineProperty] public Guid Target { get; set; }
+    }
+
+    private static void PropertyAccess()
+    {
+        var types = Types();
+        types.Register<Pose>();
+        var codec = new ObjectSerializer(types);
+        using var store = new ObjectStore();
+        Pose last = null!;
+        for (int i = 0; i < 1024; i++)
+        {
+            last = store.Create<Pose>();
+            last.Position = new(i, i * .125f, i - 1);
+            last.Enabled = (i & 1) == 0;
+            last.Rotation = Quaternion.Identity;
+            last.Index = i;
+            last.Target = last.Id;
+            last.Speed = -1;
+            last.Layer = i % 2;
+        }
+        var snapshot = codec.Serialize(store);
+        Check(codec.ContentEquals(store, snapshot));
+        long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < 8; i++) Check(codec.ContentEquals(store, snapshot));
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Property write] 8192 poses, {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F2} ms, {bytes} B");
+        Check(bytes < 128 * 1024);
+        using var copy = codec.Deserialize(snapshot);
+        Check(codec.ContentEquals(copy, snapshot));
+        var item = copy.Find<Pose>(last.Id)!;
+        Check(item.Rotation == Quaternion.Identity && item.Index == last.Index && item.Position == last.Position);
+        Check(item.Layer == 1 && item.Speed == -1 && item.Target == item.Id && !item.Enabled);
+        last.Fail = true;
+        Throws<System.Reflection.TargetInvocationException>(() => codec.Serialize(store));
+        last.Fail = false;
+        last.Position = new(float.NaN);
+        Throws<ArgumentOutOfRangeException>(() => codec.Serialize(store));
+        last.Position = item.Position;
+        last.Layer = 2;
+        Throws<ArgumentOutOfRangeException>(() => codec.Serialize(store));
+        last.Layer = 1;
+        last.Speed = -2.1f;
+        Throws<ArgumentOutOfRangeException>(() => codec.Serialize(store));
+    }
+
+    private static void CollectibleProperties()
+    {
+        var reference = WriteInContext();
+        for (int i = 0; i < 10 && reference.IsAlive; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+        Check(!reference.IsAlive);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static WeakReference WriteInContext()
+        {
+            // Load only the script types in a collectible context. The registry and
+            // serialization code live on in the host after the document is closed.
+            var context = new AssemblyLoadContext("Property writer", isCollectible: true);
+            try
+            {
+                var script = context.LoadFromAssemblyPath(typeof(SerializationCases).Assembly.Location);
+                var type = script.GetType(typeof(Pose).FullName!, throwOnError: true)!;
+                var types = new TypeRegistry();
+                typeof(TypeRegistry).GetMethod(nameof(TypeRegistry.Register))!.MakeGenericMethod(type).Invoke(types, null);
+                using var store = new ObjectStore();
+                typeof(ObjectStore).GetMethod(nameof(ObjectStore.Create))!.MakeGenericMethod(type).Invoke(store, [null]);
+                var codec = new ObjectSerializer(types);
+                using var copy = codec.Deserialize(codec.Serialize(store));
+                Check(copy.Objects.Single().GetType() == type);
+                return new(context);
+            }
+            finally { context.Unload(); }
+        }
     }
 
     private static void CopyGraph()

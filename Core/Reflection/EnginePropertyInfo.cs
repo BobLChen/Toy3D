@@ -16,6 +16,7 @@ public sealed class EnginePropertyInfo
     private readonly bool _unrestrictedElements;
     public string Name { get; }
     public string MemberName => _member.Name;
+    internal MethodInfo? Getter => (_member as PropertyInfo)?.GetMethod;
     public string Label => _settings.Label ?? MemberName;
     public string Group => _settings.Group;
     public int Order => _settings.Order;
@@ -127,7 +128,7 @@ public sealed class EnginePropertyInfo
         else ((PropertyInfo)_member).SetValue(instance, value);
     }
 
-    private void CheckTarget(EngineObject instance)
+    internal void CheckTarget(EngineObject instance)
     {
         if (!_member.DeclaringType!.IsInstanceOfType(instance) || !instance.IsAlive)
             throw new ArgumentException($"Expected a live {_member.DeclaringType.Name}.", nameof(instance));
@@ -198,9 +199,15 @@ public sealed class EnginePropertyInfo
             throw new ArgumentException($"Foreign or destroyed reference in {Name}.");
         if (value is Enum item && !Enum.IsDefined(item.GetType(), item))
             throw new ArgumentException($"Undefined enum value in {Name}.");
-        if (DecimalRange is { } range)
+        ValidateNumber(value);
+    }
+
+    // The serializer can validate a typed getter result here before it is boxed.
+    internal void ValidateNumber<T>(T value)
+    {
+        if (DecimalRange is { } range && (range.Minimum != decimal.MinValue || range.Maximum != decimal.MaxValue))
         {
-            var number = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+            decimal number = value is int integer ? integer : Convert.ToDecimal(value, CultureInfo.InvariantCulture);
             if (number < range.Minimum || number > range.Maximum) throw new ArgumentOutOfRangeException(Name);
         }
         if (value switch

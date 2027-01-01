@@ -44,7 +44,7 @@ internal static class PropertyJson
         }
     }
 
-    private static void WriteScalar(Utf8JsonWriter writer, object? value)
+    internal static void WriteScalar<T>(Utf8JsonWriter writer, T value)
     {
         switch (value)
         {

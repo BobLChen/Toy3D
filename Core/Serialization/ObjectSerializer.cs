@@ -72,8 +72,16 @@ public sealed partial class ObjectSerializer
             writer.WriteNumber("version", type.Version);
             writer.WriteString("name", item.Name ?? throw new InvalidDataException("Missing object name."));
             writer.WriteStartObject("data");
-            foreach (var property in type.StoredProperties)
+            foreach (ref readonly var field in PropertyWriter.For(type))
             {
+                writer.WritePropertyName(field.Name);
+                if (field.WriteValue != null)
+                {
+                    field.WriteValue(writer, item);
+                    CheckSize(writer.BytesCommitted + writer.BytesPending);
+                    continue;
+                }
+                var property = field.Property;
                 var value = property.GetValue(item);
                 if (omit != null)
                 {
@@ -87,7 +95,6 @@ public sealed partial class ObjectSerializer
                         throw new InvalidDataException($"Collection references an omitted object in {property.Name}.");
                 }
                 property.Validate(item, value);
-                writer.WritePropertyName(property.Name);
                 PropertyJson.Write(writer, value, property.ElementType, ref remaining);
                 CheckSize(writer.BytesCommitted + writer.BytesPending);
             }
