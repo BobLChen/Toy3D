@@ -59,15 +59,23 @@ internal sealed class FrameHistory
     private int _head;
     public int Count { get; private set; }
     public int Selected { get; private set; } = -1;
+    public long Revision { get; private set; }
     public bool Visible { get; set; }
     public bool Recording => Visible && Selected < 0;
     public Sample this[int index] => index >= 0 && index < Count
         ? _ring[(_head + Capacity - Count + index) % Capacity]! : throw new ArgumentOutOfRangeException(nameof(index));
 
-    public void Select(int index) => Selected = Math.Clamp(index, -1, Count - 1);
+    public void Select(int index)
+    {
+        index = Math.Clamp(index, -1, Count - 1);
+        if (Selected == index) return;
+        Selected = index;
+        Revision++;
+    }
 
     public void Clear()
     {
+        Revision++;
         Array.Clear(_ring);
         _head = Count = 0;
         Selected = -1;
@@ -107,6 +115,7 @@ internal sealed class FrameHistory
         Array.Clear(frame.Passes, 0, frame.PassCount);
         frame.PassCount = 0;
         Array.Clear(frame.Graphs);
+        Revision++;
         _head = (_head + 1) % Capacity;
         Count = Math.Min(Count + 1, Capacity);
         for (int i = Count - 1; i >= 0; i--)

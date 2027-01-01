@@ -26,6 +26,9 @@ internal sealed class StudioProfiler : WorkspaceView
         var summary = Value(Secondary);
         var detail = Value(Secondary);
         var passes = Value(Text);
+        var table = new PassTable();
+        long rendered = -1;
+        bool showingStats = false;
         var cursor = Value(Amber);
         var chart = new Chart(history) { ClipToBounds = true };
         ToolTip.SetTip(chart, "Select a frame to freeze. CPU includes simulation, extraction and submission.");
@@ -193,24 +196,29 @@ internal sealed class StudioProfiler : WorkspaceView
 
         void Refresh()
         {
-            if (body.IsVisible) chart.InvalidateVisual();
             capture.IsEnabled = studio.PendingCapture == null;
             replay.IsVisible = capture.IsVisible && studio.LastCapture != null;
+            if (rendered == history.Revision && showingStats == resources.IsVisible) return;
+            rendered = history.Revision;
+            showingStats = resources.IsVisible;
+            if (body.IsVisible) chart.InvalidateVisual();
+            int display = history.Display;
             pause.Content = history.Selected < 0 ? "Freeze" : "Resume";
             pause.IsEnabled = history.Count > 0;
             export.IsEnabled = !exporting && history.Count > 0;
             stats.IsEnabled = resources.IsVisible || history.Count > 0;
-            graph.IsEnabled = history.Display >= 0 && history[history.Display].PassCount > 0;
-            previous.IsEnabled = history.Display > 0;
-            next.IsEnabled = history.Display < history.Count - 1;
-            counters.IsVisible = history.Display >= 0;
-            if (history.Display < 0)
+            graph.IsEnabled = display >= 0 && history[display].PassCount > 0;
+            previous.IsEnabled = display > 0;
+            next.IsEnabled = display < history.Count - 1;
+            counters.IsVisible = display >= 0;
+            if (display < 0)
             {
+                ToolTip.SetTip(summary, null);
                 cpu.Text = "Waiting for frames";
                 gpu.Text = cursor.Text = summary.Text = detail.Text = passes.Text = "";
                 return;
             }
-            var sample = history[history.Display];
+            var sample = history[display];
             cpu.Text = $"CPU {sample.Cpu:F2} ms";
             gpu.Text = sample.Gpu == null ? "GPU —" : $"GPU {sample.Gpu:F2} ms";
             cursor.Text = $"#{sample.Id}";
@@ -230,10 +238,7 @@ internal sealed class StudioProfiler : WorkspaceView
                 (sample.Skinning.Dispatches == 0 ? "" : $"\nSkinning   {sample.Skinning.Dispatches} dispatches   ·   " +
                     $"{sample.Skinning.Vertices:N0} vertices\n{sample.Skinning.PaletteBytes / 1024.0:F2} KB pose   ·   " +
                     $"{sample.Skinning.SourceBytes / 1024.0:F2} KB source"));
-            passes.Text = sample.PassCount == 0 ? "No pass timestamps" :
-                string.Join("\n", sample.Passes.Take(sample.PassCount).OrderByDescending(p => p.GpuMilliseconds ?? p.CpuMilliseconds)
-                    .Select(p => $"{(p.Name.Length > 17 ? p.Name[..16] + "…" : p.Name),-17}{p.CpuMilliseconds,8:F3}" +
-                        $"{(p.GpuMilliseconds?.ToString("F3") ?? "—"),8}{p.ThreadAllocatedBytes / 1024.0,8:F1}"));
+            passes.Text = table.Format(sample.Passes.AsSpan(0, sample.PassCount));
         }
 
         async void Export()

@@ -1308,6 +1308,10 @@ internal sealed partial class SceneSmokeTest(MainWindow window, Workspace host)
         Check(!history.Recording && history.Count == count, "Freeze frame history");
         var sample = history[history.Display];
         Check(sample.PassCount > 0 && sample.Draws > 0 && sample.Cpu > 0 && sample.Bodies > 0, "Profiler data");
+        CheckPassTable(sample);
+        long revision = history.Revision;
+        history.Select(history.Display);
+        Check(history.Revision == revision, "Repeated selection keeps the rendered frame");
         var frozen = history.Capture();
         using var bytes = new MemoryStream();
         frozen.Write(bytes);
@@ -1389,6 +1393,34 @@ internal sealed partial class SceneSmokeTest(MainWindow window, Workspace host)
         host.DockFactory.SetActiveDockable(host.DockFactory.Console);
         await Frame(host.Frames);
         Check(!history.Visible, "Inactive profiler");
+    }
+
+    private static void CheckPassTable(FrameHistory.Sample sample)
+    {
+        var table = new PassTable();
+        var passes = sample.Passes.AsSpan(0, sample.PassCount).ToArray();
+        string Reference() => string.Join("\n", passes.OrderByDescending(p => p.GpuMilliseconds ?? p.CpuMilliseconds)
+            .Select(p => $"{(p.Name.Length > 17 ? p.Name[..16] + "…" : p.Name),-17}{p.CpuMilliseconds,8:F3}" +
+                $"{(p.GpuMilliseconds?.ToString("F3") ?? "—"),8}{p.ThreadAllocatedBytes / 1024.0,8:F1}"));
+        string expected = Reference();
+        Check(table.Format(passes) == expected, "Preserve sorted profiler timing text");
+        Check(table.Format([]) == "No pass timestamps", "Clear empty timings");
+        var ties = table.Format([new("Before", 1, null), new("After", 5, 1), new("Longest pass label", 3, 2)]);
+        Check(ties.StartsWith("Longest pass lab…") && ties.IndexOf("Before") < ties.IndexOf("After") && ties.Contains('—'),
+            "GPU precedence, stable ties, truncation and missing timestamps");
+        Check(!table.Format([new("123456789012345🌊xyz", 0, null)]).Any(char.IsSurrogate),
+            "Truncate without splitting a surrogate pair");
+        const int count = 128;
+        for (int i = 0; i < 8; i++) _ = table.Format(passes);
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < count; i++) _ = Reference();
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+        start = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < count; i++) _ = table.Format(passes);
+        long actual = GC.GetAllocatedBytesForCurrentThread() - start;
+        Console.WriteLine($"[Pass table] {passes.Length} passes, {count} updates, {bytes} B reference, {actual} B formatted");
+        Check(actual < bytes && actual <= count * (expected.Length * sizeof(char) + 128), "Bound timing display allocations");
+        Check(sample.Passes.AsSpan(0, sample.PassCount).SequenceEqual(passes), "Keep capture order");
     }
 
     private async Task InspectStacks(StudioProfiler panel, string folder)
