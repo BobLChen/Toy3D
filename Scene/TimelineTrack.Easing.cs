@@ -16,7 +16,7 @@ public sealed partial class TimelineTrack
     /// <summary>Normalized outgoing control pair (x1, y1, x2, y2). Null inherits Curve.</summary>
     public Vector4? EasingAt(int segment)
     {
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)segment, (uint)Math.Max(0, Times.Length - 1));
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)segment, (uint)Math.Max(0, _times.Length - 1));
         var handles = Handles(segment);
         return handles == Inherit ? null : handles;
     }
@@ -28,7 +28,7 @@ public sealed partial class TimelineTrack
         if (handles is { } p && !ValidHandles(p)) throw new ArgumentOutOfRangeException(nameof(handles));
         if (Easing.Length == 0)
         {
-            Easing = new Vector4[Times.Length];
+            Easing = new Vector4[_times.Length];
             Array.Fill(Easing, Inherit);
         }
         Easing[segment] = handles ?? Inherit;

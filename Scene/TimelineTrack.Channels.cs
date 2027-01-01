@@ -20,48 +20,70 @@ public sealed partial class TimelineTrack
 
     private void ValidateChannels()
     {
-        if (ChannelKeys.Length != ChannelCurves.Length || ChannelKeys.Length > Times.Length * (int)TimelineChannel.Blue)
+        if (ChannelKeys.Length != ChannelCurves.Length || ChannelKeys.Length > _times.Length * (int)TimelineChannel.Blue)
             throw new InvalidDataException("Mismatched timeline channel controls.");
         int last = -1;
         for (int i = 0; i < ChannelKeys.Length; ++i)
         {
             int code = ChannelKeys[i];
-            if (code <= last || code / Stride >= Times.Length || code % Stride is < 1 or > (int)TimelineChannel.Blue ||
+            if (code <= last || code / Stride >= _times.Length || code % Stride is < 1 or > (int)TimelineChannel.Blue ||
                 !ValidHandles(ChannelCurves[i]))
                 throw new InvalidDataException("Invalid timeline channel or control point.");
             last = code;
         }
     }
 
-    private void ReorderChannels(List<Key> keys)
+    // Channel zero is never stored, so the complement is always an insertion point.
+    private int FirstChannel(int row) => ~Array.BinarySearch(ChannelKeys, row * Stride);
+
+    private void ShiftChannels(int row, bool insert)
     {
         if (ChannelKeys.Length == 0) return;
-        var map = new int[Times.Length];
-        Array.Fill(map, -1);
-        for (int i = 0; i < keys.Count; i++)
-            if (keys[i].Source >= 0) map[keys[i].Source] = i;
-        int used = 0;
-        for (int j = 0; j < ChannelKeys.Length; j++)
+        int first = FirstChannel(row);
+        if (!insert)
         {
-            int code = ChannelKeys[j];
-            int row = map[code / Stride];
-            if (row < 0) continue;
-            ChannelKeys[used] = row * Stride + code % Stride;
-            ChannelCurves[used++] = ChannelCurves[j];
+            int after = FirstChannel(row + 1);
+            if (after != first)
+            {
+                ChannelKeys = [.. ChannelKeys.AsSpan(0, first), .. ChannelKeys.AsSpan(after)];
+                ChannelCurves = [.. ChannelCurves.AsSpan(0, first), .. ChannelCurves.AsSpan(after)];
+            }
         }
-        if (used < ChannelKeys.Length)
+        int delta = insert ? Stride : -Stride;
+        for (int i = first; i < ChannelKeys.Length; i++) ChannelKeys[i] += delta;
+    }
+
+    private void MoveChannels(int from, int to)
+    {
+        if (ChannelKeys.Length == 0) return;
+        int first = FirstChannel(from), after = FirstChannel(from + 1);
+        int count = after - first;
+        // A row has at most one override for each of the twelve scalar/rotation channels.
+        Span<int> codes = stackalloc int[(int)TimelineChannel.Blue];
+        Span<Vector4> values = stackalloc Vector4[(int)TimelineChannel.Blue];
+        ChannelKeys.AsSpan(first, count).CopyTo(codes);
+        ChannelCurves.AsSpan(first, count).CopyTo(values);
+        int start = from < to ? after : FirstChannel(to);
+        int end = from < to ? FirstChannel(to + 1) : first;
+        int shifted = from < to ? first : start + count;
+        int delta = from < to ? -Stride : Stride;
+        int length = end - start;
+        Array.Copy(ChannelKeys, start, ChannelKeys, shifted, length);
+        Array.Copy(ChannelCurves, start, ChannelCurves, shifted, length);
+        for (int i = shifted; i < shifted + length; i++) ChannelKeys[i] += delta;
+        int destination = from < to ? end - count : start;
+        for (int i = 0; i < count; i++)
         {
-            ChannelKeys = ChannelKeys[..used];
-            ChannelCurves = ChannelCurves[..used];
+            ChannelKeys[destination + i] = codes[i] + (to - from) * Stride;
+            ChannelCurves[destination + i] = values[i];
         }
-        Array.Sort(ChannelKeys, ChannelCurves);
     }
 
     /// <summary>Read an explicit override. Null means the channel inherits the segment, then the track.</summary>
     public Vector4? EasingAt(int segment, TimelineChannel channel)
     {
         if (channel == TimelineChannel.All) return EasingAt(segment);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)segment, (uint)Math.Max(0, Times.Length - 1));
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)segment, (uint)Math.Max(0, _times.Length - 1));
         if (channel is < TimelineChannel.PositionX or > TimelineChannel.Blue)
             throw new ArgumentOutOfRangeException(nameof(channel));
         int i = Array.BinarySearch(ChannelKeys, segment * Stride + (int)channel);
@@ -98,17 +120,17 @@ public sealed partial class TimelineTrack
     private void SampleChannels(int i, int j, double time, Span<float> result)
     {
         if (i == j) { result.Clear(); return; }
-        double fraction = (time - Times[i]) / (Times[j] - Times[i]);
+        double fraction = (time - _times[i]) / (_times[j] - _times[i]);
         result.Fill(Progress(i, fraction));
         if (ChannelKeys.Length == 0) return;
-        int first = ~Array.BinarySearch(ChannelKeys, i * Stride);
+        int first = FirstChannel(i);
         for (int k = first; k < ChannelKeys.Length && ChannelKeys[k] / Stride == i; ++k)
             result[ChannelKeys[k] % Stride] = Interpolate(fraction, ChannelCurves[k]);
     }
 
     public float ValueAt(int key, TimelineChannel channel)
     {
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)key, (uint)Times.Length);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)key, (uint)_times.Length);
         return channel switch
         {
             >= TimelineChannel.PositionX and <= TimelineChannel.PositionZ => Positions[key][channel - TimelineChannel.PositionX],
@@ -135,7 +157,7 @@ public sealed partial class TimelineTrack
         else if (channel <= TimelineChannel.Intensity) lens[channel - TimelineChannel.FieldOfView] = value;
         else color[channel - TimelineChannel.Red] = value;
         var edited = current with { Pose = new(position, pose.Rotation, scale), LensAndPower = lens, Color = color };
-        ValidateKeys(Times.Length, i => i == key ? edited : Read(i));
+        ValidateKey(edited, key, CheckTimes());
         Positions[key] = position;
         Scales[key] = scale;
         LensAndPower[key] = lens;

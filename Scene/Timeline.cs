@@ -125,103 +125,180 @@ public sealed partial class TimelineTrack : Component
     [EngineProperty] public bool AnimatePose { get; set; } = true;
     [EngineProperty] public bool AnimateLens { get; set; } = true;
     [EngineProperty] public bool AnimateLight { get; set; } = true;
-    [EngineProperty(Hidden = true)] public double[] Times { get; private set; } = [];
+    private double[] _times = [];
+    private bool _sharedTimes;
+
+    // An inspector can retain a key-time array while later edits change the track.
+    [EngineProperty(Hidden = true)]
+    public double[] Times
+    {
+        get { _sharedTimes = true; return _times; }
+        private set { _times = value; _sharedTimes = true; }
+    }
     [EngineProperty(Hidden = true)] private Vector3[] Positions { get; set; } = [];
     [EngineProperty(Hidden = true)] private Quaternion[] Rotations { get; set; } = [];
     [EngineProperty(Hidden = true)] private Vector3[] Scales { get; set; } = [];
     [EngineProperty(Hidden = true)] private Vector3[] Colors { get; set; } = [];
     [EngineProperty(Hidden = true)] private Vector2[] LensAndPower { get; set; } = [];
 
-    private readonly record struct Key(int Source, double Time, Transform3 Pose, Vector3 Color, Vector2 LensAndPower, Vector4 Handles);
+    private readonly record struct Key(double Time, Transform3 Pose, Vector3 Color, Vector2 LensAndPower, Vector4 Handles);
 
-    private Key Read(int i) => new(i, Times[i], new(Positions[i], Rotations[i], Scales[i]), Colors[i], LensAndPower[i], Handles(i));
+    private Key Read(int i) => new(_times[i], new(Positions[i], Rotations[i], Scales[i]), Colors[i], LensAndPower[i], Handles(i));
 
     public void Capture(double time)
     {
         var lamp = Node.Get<LocalLight>();
         var sun = Node.Get<DirectionalLight>();
         var camera = Node.Get<Camera>();
-        int index = Array.IndexOf(Times, time);
-        var key = new Key(index, time, Node.Transform.Local, lamp?.Color ?? sun?.Color ?? Vector3.One,
+        double end = CheckTimes();
+        int index = Array.BinarySearch(_times, time);
+        var key = new Key(time, Node.Transform.Local, lamp?.Color ?? sun?.Color ?? Vector3.One,
             new(camera?.FieldOfViewDegrees ?? 55, lamp?.Intensity ?? sun?.Intensity ?? 1), Handles(index));
-        Replace(index, key);
+        ValidateKey(key, index, end);
+        var rotation = Quaternion.Normalize(key.Pose.Rotation);
+        if (index >= 0)
+        {
+            Positions[index] = key.Pose.Position;
+            Rotations[index] = rotation;
+            Scales[index] = key.Pose.Scale;
+            Colors[index] = key.Color;
+            LensAndPower[index] = key.LensAndPower;
+            return;
+        }
+        if (_times.Length >= MaxKeys) throw new InvalidDataException("Excessive timeline key count.");
+        int at = ~index;
+        _times = Insert(_times, time);
+        _sharedTimes = false;
+        Positions = Insert(Positions, key.Pose.Position);
+        Rotations = Insert(Rotations, rotation);
+        Scales = Insert(Scales, key.Pose.Scale);
+        Colors = Insert(Colors, key.Color);
+        LensAndPower = Insert(LensAndPower, key.LensAndPower);
+        if (Easing.Length != 0) Easing = Insert(Easing, Inherit);
+        ShiftChannels(at, insert: true);
+
+        T[] Insert<T>(T[] data, T value) => [.. data.AsSpan(0, at), value, .. data.AsSpan(at)];
     }
 
     public void Move(int index, double time)
     {
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)index, (uint)Times.Length);
-        if (Times[index] == time) return;
-        if (Times.Contains(time)) throw new InvalidOperationException("Another key already occupies this time.");
-        Replace(index, Read(index) with { Time = time });
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)index, (uint)_times.Length);
+        if (_times[index] == time) return;
+        double end = CheckTimes(index);
+        if (!(time >= 0 && time <= end && double.IsFinite(time))) throw new InvalidDataException("Invalid key time.");
+        int destination = Array.BinarySearch(_times, time);
+        if (destination >= 0) throw new InvalidOperationException("Another key already occupies this time.");
+        destination = ~destination;
+        if (destination > index) destination--;
+        if (_sharedTimes)
+        {
+            _times = (double[])_times.Clone();
+            _sharedTimes = false;
+        }
+        if (destination != index)
+        {
+            Relocate(_times);
+            Relocate(Positions);
+            Relocate(Rotations);
+            Relocate(Scales);
+            Relocate(Colors);
+            Relocate(LensAndPower);
+            if (Easing.Length != 0) Relocate(Easing);
+            MoveChannels(index, destination);
+        }
+        _times[destination] = time;
+
+        void Relocate<T>(T[] data)
+        {
+            var item = data[index];
+            if (index < destination) Array.Copy(data, index + 1, data, index, destination - index);
+            else Array.Copy(data, destination, data, destination + 1, index - destination);
+            data[destination] = item;
+        }
     }
 
     public void RemoveAt(int index)
     {
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)index, (uint)Times.Length);
-        Replace(index, null);
-    }
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)index, (uint)_times.Length);
+        CheckTimes(index);
+        _times = Remove(_times);
+        _sharedTimes = false;
+        Positions = Remove(Positions);
+        Rotations = Remove(Rotations);
+        Scales = Remove(Scales);
+        Colors = Remove(Colors);
+        LensAndPower = Remove(LensAndPower);
+        if (Easing.Length != 0)
+        {
+            Easing = Remove(Easing);
+            if (Array.TrueForAll(Easing, h => h == Inherit)) Easing = [];
+        }
+        ShiftChannels(index, insert: false);
 
-    private void Replace(int index, Key? replacement)
-    {
-        var keys = new List<Key>(Times.Length + 1);
-        for (int i = 0; i < Times.Length; i++) if (i != index) keys.Add(Read(i));
-        if (replacement is { } key) keys.Add(key);
-        keys.Sort(static (a, b) => a.Time.CompareTo(b.Time));
-        ValidateKeys(keys.Count, i => keys[i]);
-        ReorderChannels(keys);
-        Times = keys.Select(k => k.Time).ToArray();
-        Positions = keys.Select(k => k.Pose.Position).ToArray();
-        Rotations = keys.Select(k => Quaternion.Normalize(k.Pose.Rotation)).ToArray();
-        Scales = keys.Select(k => k.Pose.Scale).ToArray();
-        Colors = keys.Select(k => k.Color).ToArray();
-        LensAndPower = keys.Select(k => k.LensAndPower).ToArray();
-        Easing = keys.Any(k => k.Handles != Inherit) ? keys.Select(k => k.Handles).ToArray() : [];
+        T[] Remove<T>(T[] data) => [.. data.AsSpan(0, index), .. data.AsSpan(index + 1)];
     }
 
     internal void Validate()
     {
-        int n = Times.Length;
+        int n = _times.Length;
         if (Easing.Length != 0 && Easing.Length != n) throw new InvalidDataException("Mismatched easing keys.");
         if (n != Positions.Length || n != Rotations.Length || n != Scales.Length || n != Colors.Length || n != LensAndPower.Length)
             throw new InvalidDataException("Mismatched timeline key channels.");
-        ValidateKeys(n, Read);
+        double end = CheckTimes();
+        for (int i = 0; i < n; i++) ValidateKey(Read(i), i, end);
         ValidateChannels();
         ValidateMedia();
     }
 
-    private void ValidateKeys(int count, Func<int, Key> read)
+    // The public array is mutable. Check its ordering before using binary search
+    // after it has escaped. Private arrays stay sorted by construction.
+    private double CheckTimes(int removing = -1)
     {
-        if (count > MaxKeys) throw new InvalidDataException("Excessive timeline key count.");
+        if (_times.Length > MaxKeys) throw new InvalidDataException("Excessive timeline key count.");
         var director = Director?.Get<Timeline>();
         if (Director != null && director == null) throw new InvalidDataException("Select a Timeline as the track director.");
         double end = director?.Duration ?? Timeline.MaxSeconds;
-        double previous = -1;
-        Vector3 scale = default;
-        for (int i = 0; i < count; i++)
+        if (_sharedTimes)
         {
-            var key = read(i);
-            if (!(key.Time >= 0 && key.Time > previous && key.Time <= end &&
-                key.LensAndPower.X is >= 1 and <= 175 && key.LensAndPower.Y is >= 0 and <= 100000 &&
-                float.IsFinite(key.Color.LengthSquared()) && Vector3.Min(key.Color, Vector3.Zero) == Vector3.Zero))
-                throw new InvalidDataException("Invalid key or duration shorter than the last key.");
-            if (key.Handles != Inherit && !ValidHandles(key.Handles))
-                throw new InvalidDataException("Invalid timeline easing controls.");
-            _ = key.Pose.Matrix;
-            var next = key.Pose.Scale;
-            if (i != 0 && (MathF.Sign(scale.X) != MathF.Sign(next.X) || MathF.Sign(scale.Y) != MathF.Sign(next.Y) ||
-                MathF.Sign(scale.Z) != MathF.Sign(next.Z)))
-                throw new InvalidDataException("Interpolating between these scales would cross zero.");
-            previous = key.Time;
-            scale = next;
+            double previous = -1;
+            foreach (double time in _times)
+            {
+                if (!(time >= 0 && time > previous && double.IsFinite(time)))
+                    throw new InvalidDataException("Invalid timeline key order.");
+                previous = time;
+            }
         }
+        int last = _times.Length - 1;
+        if (last == removing) last--;
+        if (last >= 0 && !(_times[last] <= end)) throw new InvalidDataException("Duration shorter than the last key.");
+        return end;
+    }
+
+    private void ValidateKey(in Key key, int index, double end)
+    {
+        if (!(key.Time >= 0 && key.Time <= end && double.IsFinite(key.Time) &&
+            key.LensAndPower.X is >= 1 and <= 175 && key.LensAndPower.Y is >= 0 and <= 100000 &&
+            float.IsFinite(key.Color.LengthSquared()) && Vector3.Min(key.Color, Vector3.Zero) == Vector3.Zero))
+            throw new InvalidDataException("Invalid key or duration shorter than the last key.");
+        if (key.Handles != Inherit && !ValidHandles(key.Handles))
+            throw new InvalidDataException("Invalid timeline easing controls.");
+        _ = key.Pose.Matrix;
+        // Every key on a valid track has the same scale signs. Compare with a
+        // different key, allowing a one-key track to change sign.
+        int other = index == 0 ? 1 : 0;
+        if (other >= Scales.Length) return;
+        var scale = Scales[other];
+        var next = key.Pose.Scale;
+        if ((scale.X < 0) != (next.X < 0) || (scale.Y < 0) != (next.Y < 0) || (scale.Z < 0) != (next.Z < 0))
+            throw new InvalidDataException("Interpolating between these scales would cross zero.");
     }
 
     internal void Apply(double time)
     {
-        if (Times.Length == 0) return;
-        int i = Array.BinarySearch(Times, time);
+        if (_times.Length == 0) return;
+        int i = Array.BinarySearch(_times, time);
         if (i < 0) i = Math.Max(0, ~i - 1);
-        int j = Math.Min(i + 1, Times.Length - 1);
+        int j = Math.Min(i + 1, _times.Length - 1);
         Span<float> weights = stackalloc float[Stride];
         SampleChannels(i, j, time, weights);
         if (AnimatePose)
