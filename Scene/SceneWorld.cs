@@ -504,6 +504,12 @@ public sealed partial class SceneWorld : IDisposable
         if (Find<EngineObject>(value.Id) != value) throw new ArgumentException("Object is outside this scene.");
     }
 
+    internal void CheckPlacement(GameObject? parent, int levels)
+    {
+        if (levels < 1 || CheckParent(parent) > MaxDepth - levels + 1)
+            throw new InvalidOperationException("Hierarchy is too deep.");
+    }
+
     private int CheckParent(GameObject? parent, GameObject? node = null)
     {
         if (parent != null) Require(parent);
