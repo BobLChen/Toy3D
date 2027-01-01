@@ -44,14 +44,58 @@ internal static class RescanCases
         Check(hits == 256 * names.Length && allocated == 0);
         Console.WriteLine($"[Path] {hits} catalog hits, {ms:F2} ms, {allocated} B allocated");
 
-        before = GC.GetAllocatedBytesForCurrentThread();
-        start = Stopwatch.GetTimestamp();
-        var current = builder.Build();
-        ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-        allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        Console.WriteLine($"[Project] {current.Reused} unchanged, {ms:F2} ms, {allocated} B allocated");
-        Check(current.Reused == names.Length && current.Built == 0);
+        Span<double> times = stackalloc double[5];
+        before = GC.GetTotalAllocatedBytes(precise: true);
+        for (int pass = 0; pass < times.Length; pass++)
+        {
+            start = Stopwatch.GetTimestamp();
+            var current = builder.Build();
+            times[pass] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            Check(current.Reused == names.Length && current.Built == 0);
+        }
+        allocated = (GC.GetTotalAllocatedBytes(precise: true) - before) / times.Length;
+        times.Sort();
+        Console.WriteLine($"[Project] {names.Length} unchanged, median {times[2]:F2} ms, {allocated} B per scan across threads");
         Check(previous == File.GetLastWriteTimeUtc(paths.Manifest));
+
+        // Errors from concurrent reads retain path order and never replace the catalog.
+        var snapshot = File.ReadAllBytes(paths.Manifest);
+        string[] metadata = names.Order(StringComparer.Ordinal).Take(2)
+            .Select(name => ProjectPaths.Resolve(paths.Sources, name + ".meta")).ToArray();
+        var contents = metadata.Select(File.ReadAllBytes).ToArray();
+        foreach (var file in metadata) File.WriteAllText(file, "{");
+        string tail = ProjectPaths.Resolve(paths.Sources, "zzz.bin", out bool exists);
+        Check(!exists);
+        File.WriteAllText(tail, "last");
+        try { builder.Build(); throw new Exception("Expected invalid import settings."); }
+        catch (InvalidDataException error) { Check(error.Message.Contains(Path.GetFileName(metadata[0]), StringComparison.Ordinal)); }
+        Check(snapshot.AsSpan().SequenceEqual(File.ReadAllBytes(paths.Manifest)) && !File.Exists(tail + ".meta"));
+        File.WriteAllBytes(metadata[0], contents[0]);
+        File.WriteAllBytes(metadata[1], contents[0]);
+        Reject<InvalidDataException>(() => builder.Build());
+        Check(snapshot.AsSpan().SequenceEqual(File.ReadAllBytes(paths.Manifest)));
+        File.WriteAllBytes(metadata[1], contents[1]);
+        var overflow = builder.Build();
+        Check(overflow.Built == 1 && overflow.Reused == names.Length);
+        Check(overflow.Catalog["zzz.bin"].Id == ProjectPaths.ReadJson<ImportSettings>(tail + ".meta").Id);
+        Check(overflow.Catalog.Entries.Select(e => e.Path).SequenceEqual(names.Append("zzz.bin").Order(StringComparer.Ordinal)));
+        ProjectPaths.Resolve(paths.Sources, "Scenes", out bool directoryIsFile);
+        ProjectPaths.Resolve(paths.Sources, "zzz.bin", out exists);
+        Check(!directoryIsFile && exists);
+        File.Delete(tail);
+
+        // A present blob alone cannot authorize reuse after a metadata change.
+        var store = new ProjectAssetStore(paths);
+        var missing = catalog[names[3]];
+        File.Delete(store.Location(missing));
+        Check(!store.Exists(missing));
+        var rebuilt = builder.Build();
+        Check(rebuilt.Built == 1 && store.Exists(missing));
+        var previousSettings = ProjectPaths.ReadJson<ImportSettings>(metadata[0]);
+        ProjectPaths.WriteAtomic(metadata[0], System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+            previousSettings with { Srgb = !previousSettings.Srgb }, ProjectPaths.Json));
+        var edited = builder.Build();
+        Check(edited.Built == 1 && edited.Catalog[previousSettings.Id].Revision != catalog[previousSettings.Id].Revision);
 
         string changed = ProjectPaths.Resolve(paths.Sources, names[0]);
         var time = File.GetLastWriteTimeUtc(changed);

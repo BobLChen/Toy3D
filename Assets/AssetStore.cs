@@ -8,10 +8,18 @@ public interface IAssetStore
 
 public sealed class ProjectAssetStore(ProjectPaths paths) : IAssetStore
 {
-    public string Location(AssetRecord record)
+    public string Location(AssetRecord record) => Location(record, out _);
+
+    public bool Exists(AssetRecord record)
+    {
+        Location(record, out bool exists);
+        return exists;
+    }
+
+    private string Location(AssetRecord record, out bool exists)
     {
         string root = record.Storage == AssetStorage.Imported ? paths.Imported : paths.Library;
-        return ProjectPaths.Resolve(root, record.Blob + (record.Storage == AssetStorage.Legacy ? ".br" : ".t3a"));
+        return ProjectPaths.Resolve(root, record.Blob + (record.Storage == AssetStorage.Legacy ? ".br" : ".t3a"), out exists);
     }
 
     public Stream OpenRead(AssetRecord record) => new FileStream(Location(record), FileMode.Open,

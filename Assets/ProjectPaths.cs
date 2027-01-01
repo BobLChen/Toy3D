@@ -84,9 +84,13 @@ public sealed class ProjectPaths
         return normalized;
     }
 
-    public static string Resolve(string root, string relative)
+    public static string Resolve(string root, string relative) => Resolve(root, relative, out _);
+
+    /// <summary>Also report whether the last validated segment was an existing file at lookup time.</summary>
+    public static string Resolve(string root, string relative, out bool fileExists)
     {
         string path = Path.GetFullPath(root);
+        fileExists = false;
         ReadOnlySpan<char> text = Normalize(relative);
         foreach (var range in text.Split('/'))
         {
@@ -94,7 +98,9 @@ public sealed class ProjectPaths
             // Attributes covers files and directories in one query. Missing paths
             // return -1, which must not be interpreted as a set of attribute bits.
             var attributes = new FileInfo(path).Attributes;
-            if (attributes != (FileAttributes)(-1) && (attributes & FileAttributes.ReparsePoint) != 0)
+            bool present = attributes != (FileAttributes)(-1);
+            fileExists = present && (attributes & FileAttributes.Directory) == 0;
+            if (present && (attributes & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidDataException("Project paths cannot follow links.");
         }
         return path;
@@ -112,9 +118,12 @@ public sealed class ProjectPaths
 
     public static byte[] ReadBytes(string path, int max = MaxFile)
     {
-        using var input = File.OpenRead(path);
-        if (input.Length > max) throw new InvalidDataException("File exceeds size limit.");
-        var bytes = new byte[checked((int)input.Length)];
+        // ReadExactly already targets a full-size destination. Small metadata files
+        // should not allocate a separate 4 KiB stream buffer on every scan.
+        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1);
+        long length = input.Length;
+        if (length > max) throw new InvalidDataException("File exceeds size limit.");
+        var bytes = new byte[checked((int)length)];
         input.ReadExactly(bytes);
         return bytes;
     }

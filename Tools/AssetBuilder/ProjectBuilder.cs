@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -19,16 +20,53 @@ public sealed record BuildResult(AssetCatalog Catalog, int Built, int Reused);
 /// <summary>Content-addressed outputs. Only a successful build publishes a new catalog.</summary>
 public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImporter[] importers)
 {
-    private sealed record Source(string Path, string File, ImportSettings Settings, AssetKind Kind, string Hash, int Length);
+    private sealed record Source(string Path, string File, ImportSettings Settings, AssetKind Kind, string Hash, int Length)
+    {
+        public bool PriorBlobPresent { get; set; }
+    }
+
+    private readonly ProjectAssetStore _store = new(paths);
     private readonly Dictionary<AssetKind, IAssetImporter> _importers = Defaults(importers);
 
     private static Source Discover(string path, string file, ImportSettings settings, FileStream stream)
     {
         long length = stream.Length;
         if (length > ProjectPaths.MaxFile) throw new InvalidDataException($"Oversized source '{path}'.");
-        string hash = Convert.ToHexString(SHA256.HashData(stream));
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(stream, digest);
+        string hash = Convert.ToHexString(digest);
         if (stream.Position != length) throw new IOException($"Source changed during discovery: {path}.");
         return new(path, file, settings, KindOf(file), hash, (int)length);
+    }
+
+    private readonly record struct Discovery(Source? Source, bool NewMetadata, ExceptionDispatchInfo? Error);
+
+    // Discovery is read-only. Keep writes, ID checks and importer callbacks on the
+    // calling thread in path order, including when multiple files fail in one batch.
+    private Discovery ReadSource(string file, AssetCatalog? previous)
+    {
+        try
+        {
+            string root = paths.Sources;
+            string path = ProjectPaths.Normalize(Path.GetRelativePath(root, file));
+            // Validate the parent chain and both adjacent leaves, without walking
+            // all the same directories twice for a single pair.
+            string input = ProjectPaths.Resolve(root, path);
+            string meta = ProjectPaths.Resolve(Path.GetDirectoryName(input)!, Path.GetFileName(input) + ".meta", out bool exists);
+            var settings = exists ? ProjectPaths.ReadJson<ImportSettings>(meta) : new ImportSettings(Guid.NewGuid());
+            using var stream = File.OpenRead(input);
+            var source = Discover(path, file, settings, stream);
+            // Probe existing raw payloads alongside their source. Importers and revision
+            // checks still run in order. A missing file may be recreated by an earlier asset.
+            source.PriorBlobPresent = previous != null && previous.TryGet(settings.Id, out var old) &&
+                old.Storage == AssetStorage.Legacy && old.Kind == source.Kind && old.Kind != AssetKind.Shader &&
+                old.Blob == source.Hash && _store.Exists(old);
+            return new(source, !exists, null);
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+        {
+            return new(null, false, ExceptionDispatchInfo.Capture(error));
+        }
     }
 
     private static Dictionary<AssetKind, IAssetImporter> Defaults(IAssetImporter[] overrides)
@@ -76,27 +114,53 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
         {
             RecurseSubdirectories = true, IgnoreInaccessible = false, AttributesToSkip = FileAttributes.ReparsePoint,
         };
-        foreach (string file in Directory.EnumerateFiles(sourceRoot, "*", options).Order(StringComparer.Ordinal))
+        var files = Directory.EnumerateFiles(sourceRoot, "*", options)
+            .Where(file =>
+            {
+                token.ThrowIfCancellationRequested();
+                return !Ignored(file);
+            }).Order(StringComparer.Ordinal).ToArray();
+        const int batchSize = 256;
+        var batch = new Discovery[Math.Min(batchSize, files.Length)];
+        var workers = new ParallelOptions
         {
-            token.ThrowIfCancellationRequested();
-            if (Ignored(file)) continue;
-            if (file.EndsWith(IndexSuffix, StringComparison.OrdinalIgnoreCase))
+            MaxDegreeOfParallelism = Math.Min(8, Environment.ProcessorCount),
+            CancellationToken = token,
+        };
+        for (int offset = 0; offset < files.Length; offset += batchSize)
+        {
+            int count = Math.Min(batch.Length, files.Length - offset);
+            void Read(int i)
             {
-                indexes.Add(file);
-                continue;
+                var file = files[offset + i];
+                batch[i] = file.EndsWith(IndexSuffix, StringComparison.OrdinalIgnoreCase)
+                    ? default : ReadSource(file, verifier == null ? previous : null);
             }
-            var path = Relative(file);
-            var meta = ProjectPaths.Resolve(paths.Sources, path + ".meta");
-            if (!File.Exists(meta))
+            if (count >= 16 && workers.MaxDegreeOfParallelism > 1) Parallel.For(0, count, workers, Read);
+            else
             {
-                using var created = new FileStream(meta, FileMode.CreateNew, FileAccess.Write);
-                JsonSerializer.Serialize(created, new ImportSettings(Guid.NewGuid()), ProjectPaths.Json);
+                for (int i = 0; i < count; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    Read(i);
+                }
             }
-            var settings = ProjectPaths.ReadJson<ImportSettings>(meta);
-            using var stream = File.OpenRead(file);
-            var source = Discover(path, file, settings, stream);
-            if (settings.Id == Guid.Empty || !byId.TryAdd(settings.Id, source) || !sources.TryAdd(path, source))
-                throw new InvalidDataException($"Duplicate path or asset id at '{path}'.");
+
+            for (int i = 0; i < count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var (source, createMeta, failure) = batch[i];
+                failure?.Throw();
+                if (source == null) { indexes.Add(files[offset + i]); continue; }
+                var id = source.Settings.Id;
+                if (id == Guid.Empty || !byId.TryAdd(id, source) || !sources.TryAdd(source.Path, source))
+                    throw new InvalidDataException($"Duplicate path or asset id at '{source.Path}'.");
+                if (createMeta)
+                {
+                    string meta = ProjectPaths.Resolve(paths.Sources, source.Path + ".meta");
+                    ProjectPaths.WriteAtomic(meta, JsonSerializer.SerializeToUtf8Bytes(source.Settings, ProjectPaths.Json), overwrite: false);
+                }
+            }
         }
 
         var receipts = CollectImports(sources, indexes, built, request, token, verifier);
@@ -166,7 +230,7 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
             }));
             AssetRecord record;
             if (previous != null && previous.TryGet(id, out var prior) && prior.Revision == revision &&
-                (verifier?.Valid(prior) ?? Exists(prior)))
+                (verifier?.Valid(prior) ?? (source.PriorBlobPresent || Exists(prior))))
             {
                 record = prior.Path == source.Path ? prior : prior with { Path = source.Path };
             }
@@ -305,7 +369,7 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
 
     private bool Exists(AssetRecord asset) => asset.Kind == AssetKind.Shader
         ? Suffixes.All(s => File.Exists(ProjectPaths.Resolve(paths.Library, asset.Blob + "/program" + s)))
-        : File.Exists(new ProjectAssetStore(paths).Location(asset));
+        : _store.Exists(asset);
 
     private int CompileShader(string file, string revision, bool replace)
     {
