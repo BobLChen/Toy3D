@@ -48,6 +48,7 @@ internal static class SurfaceCases
         Vector4[] Draw(string name)
         {
             frame.Build(scene, (float)w / h);
+            gpu.PrewarmAsync(frame, Silk.NET.Vulkan.Format.R32G32B32A32Sfloat).GetAwaiter().GetResult();
             var pixels = target.DrawScene(frame).ToArray();
             Check(pixels.All(c => float.IsFinite(c.LengthSquared())));
             if (output != null) VisibilityCases.Save(output, name, pixels, w, h);

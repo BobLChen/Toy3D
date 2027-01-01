@@ -52,6 +52,7 @@ if (args is ["--map-project", var mapProject])
     project.Configure(project.Settings with { Name = "Texture map smoke test" });
     return;
 }
+if (args is [] or ["--surface"]) Measure("Surface graph validation and embedded shader includes", ShaderGraphCases.Template);
 if (args is ["--surface"])
 {
     Measure("Surface graph compilation, layouts and packaging", ShaderGraphCases.Run);

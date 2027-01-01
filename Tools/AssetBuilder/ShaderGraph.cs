@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace Toy3D.Assets.Build;
 
@@ -145,20 +146,28 @@ public sealed record ShaderGraph(int Version, SurfaceNode[] Nodes)
     private static string BuildTemplate()
     {
         // Use the engine's own pass and includes. A graph has no file references of its own.
-        static string ReadTemplate(string name)
+        // Resolve only embedded engine snippets, independent of include order or the working directory.
+        var active = new HashSet<string>(StringComparer.Ordinal);
+        var include = new Regex("""^[ \t]*#[ \t]*include[ \t]*"(?:coast/)?([a-zA-Z0-9_-]+\.glsl)"[ \t]*$""",
+            RegexOptions.Multiline | RegexOptions.NonBacktracking);
+        long budget = 1024 * 1024;
+        string ReadTemplate(string name)
         {
+            if (active.Count >= 32 || !active.Add(name))
+                throw new InvalidDataException($"Cyclic or excessively nested surface template {name}.");
             using var stream = typeof(ShaderGraph).Assembly.GetManifestResourceStream("Surface." + name)
                 ?? throw new InvalidDataException($"Missing surface template {name}.");
+            if ((budget -= stream.Length) < 0) throw new InvalidDataException("Surface templates exceed 1 MB.");
             using var reader = new StreamReader(stream);
-            return reader.ReadToEnd().ReplaceLineEndings("\n");
+            string text = include.Replace(reader.ReadToEnd().ReplaceLineEndings("\n"), m => ReadTemplate(m.Groups[1].Value));
+            active.Remove(name);
+            return text;
         }
         string scene = ReadTemplate("coastObject.shader");
         int start = scene.IndexOf("Pass \"Deferred\"", StringComparison.Ordinal);
         int end = scene.LastIndexOf('}');
         if (start < 0 || end <= start) throw new InvalidDataException("Missing Coast object pass.");
         scene = scene[start..end].Replace("#pragma multi_compile _ SHADOW FORWARD TRANSPARENT", "");
-        foreach (var file in new[] { "coast/common", "coast/material", "features", "shadow", "ggx" })
-            scene = scene.Replace($"#include \"{file}.glsl\"", ReadTemplate(Path.GetFileName(file) + ".glsl"));
         string simple = ReadTemplate("graphForward.inc");
         if (!simple.Contains(Hook) || !scene.Contains(Hook) || scene.Contains("#include") || scene.Contains("#pragma"))
             throw new InvalidDataException("Unsupported surface template revision.");

@@ -6,15 +6,14 @@ using static Tests;
 
 internal static class ShaderGraphCases
 {
-    public static void Run()
+    public static void Template()
     {
-        using var temp = new TestDirectory();
-        var project = ProjectPaths.Create(temp.Root, "Surface");
         var graph = new ShaderGraph(1, ShaderGraph.Iridescent());
-        var file = ProjectPaths.Resolve(project.Sources, "Metal.shadergraph");
         var source = graph.Save();
         Check(ShaderGraph.Read(source).Nodes.SequenceEqual(graph.Nodes));
-        Check(ShaderGraph.Read(source).Source() == graph.Source());
+        string expanded = graph.Source();
+        Check(!expanded.Contains("#include") && !expanded.Contains("// Evaluate surface graph here."));
+        Check(ShaderGraph.Read(source).Source() == expanded);
         Reject<InvalidDataException>(() => ShaderGraph.Read("{"u8));
         Reject<InvalidDataException>(() => ShaderGraph.Read(new byte[128 * 1024 + 1]));
         Reject<InvalidDataException>(() => (graph with { Version = 2 }).Validate());
@@ -33,7 +32,15 @@ internal static class ShaderGraphCases
         Bad(new SurfaceNode(1, SurfaceOp.BaseColor, 0, 0, 66));
         Bad(Enumerable.Range(1, 65).Select(i => new SurfaceNode(i, SurfaceOp.Time, 0, 0)).ToArray());
         var unused = graph with { Nodes = [.. graph.Nodes, new(64, SurfaceOp.Cosine, 0, 0, 1)] };
-        Check(unused.Source() == graph.Source());
+        Check(unused.Source() == expanded);
+    }
+
+    public static void Run()
+    {
+        using var temp = new TestDirectory();
+        var project = ProjectPaths.Create(temp.Root, "Surface");
+        var file = ProjectPaths.Resolve(project.Sources, "Metal.shadergraph");
+        var source = new ShaderGraph(1, ShaderGraph.Iridescent()).Save();
 
         // Exercise the GLSL compiler on every operation in a single connected graph.
         var nodes = new List<SurfaceNode>();
