@@ -70,10 +70,9 @@ public readonly record struct NavigationCrossing(NavigationLink? Link, int Start
             center += step;
             if (Motion == LinkMotion.Walk)
             {
-                var down = scene.Physics.RaycastAll(center, -Vector3.UnitY,
-                    motor.Height / 2 + motor.StepHeight + 0.02f, motor.Layers, false, own);
-                if (down.IsEmpty || down[0].Normal.Y < slope) return false;
-                center.Y = down[0].Point.Y + motor.Height / 2;
+                if (!scene.Physics.Raycast(center, -Vector3.UnitY, motor.Height / 2 + motor.StepHeight + 0.02f,
+                        out var down, motor.Layers, false, own) || down.Normal.Y < slope) return false;
+                center.Y = down.Point.Y + motor.Height / 2;
                 continue;
             }
             launch -= gravity * dt;
@@ -81,9 +80,9 @@ public readonly record struct NavigationCrossing(NavigationLink? Link, int Start
             if (Blocked(rise, center)) return false;
             center += rise;
         }
-        var ground = scene.Physics.RaycastAll(center, -Vector3.UnitY,
-            motor.Height / 2 + Math.Abs(launch) * dt + gravity * dt * dt + 0.05f, motor.Layers, false, own);
-        return !ground.IsEmpty && ground[0].Normal.Y >= slope && Math.Abs(ground[0].Point.Y - End.Y) < 0.05f;
+        return scene.Physics.Raycast(center, -Vector3.UnitY,
+            motor.Height / 2 + Math.Abs(launch) * dt + gravity * dt * dt + 0.05f, out var ground, motor.Layers, false, own) &&
+            ground.Normal.Y >= slope && Math.Abs(ground.Point.Y - End.Y) < 0.05f;
 
         bool Blocked(Vector3 movement, Vector3 origin)
         {

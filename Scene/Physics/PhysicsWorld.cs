@@ -95,7 +95,12 @@ public sealed partial class PhysicsWorld
         _engine!.Log(LogSeverity.Info, "Physics", "NVIDIA PhysX 5.9.1 · CPU rigid bodies");
     }
 
-    public bool Raycast(Vector3 origin, Vector3 direction, float distance, out RaycastHit hit, int layerMask = -1)
+    public bool Raycast(Vector3 origin, Vector3 direction, float distance, out RaycastHit hit, int layerMask = -1) =>
+        Raycast(origin, direction, distance, out hit, layerMask, true);
+
+    /// <summary>Closest live hit after filtering. Does not invalidate borrowed multi-hit results.</summary>
+    public bool Raycast(Vector3 origin, Vector3 direction, float distance, out RaycastHit hit, int layerMask,
+        bool triggers, Collider? ignore = null)
     {
         hit = default;
         if (!float.IsFinite(origin.LengthSquared())) throw new ArgumentOutOfRangeException(nameof(origin));
@@ -104,10 +109,29 @@ public sealed partial class PhysicsWorld
         if (!float.IsFinite(distance) || distance <= 0) throw new ArgumentOutOfRangeException(nameof(distance));
         if (_native == null || layerMask == 0) return false;
         CheckThread();
-        if (pxRaycast(_native, origin, direction / length, distance, layerMask, out var result) == 0 ||
-            !_byId.TryGetValue(result.Id, out var actor) || !Available(actor.Collider)) return false;
-        hit = new(actor.Collider, result.Distance, result.Point, result.Normal);
-        return true;
+        direction /= length;
+        if (triggers && ignore == null)
+        {
+            if (pxRaycast(_native, origin, direction, distance, layerMask, out var result) == 0) return false;
+            if (Resolve(result.Id, true, null) is { } collider)
+            {
+                hit = new(collider, result.Distance, result.Point, result.Normal);
+                return true;
+            }
+            // A disabled or deleted actor can still block the native ray until the next step.
+        }
+
+        uint best = uint.MaxValue;
+        float nearest = float.PositiveInfinity;
+        foreach (ref readonly var candidate in Gather(null, origin, direction, distance, layerMask))
+        {
+            if (candidate.Distance > nearest || candidate.Distance == nearest && candidate.Id >= best) continue;
+            if (Resolve(candidate.Id, triggers, ignore) is not { } collider) continue;
+            nearest = candidate.Distance;
+            best = candidate.Id;
+            hit = new(collider, nearest, candidate.Point, candidate.Normal);
+        }
+        return hit.Collider != null;
     }
 
     internal void Step(double seconds, Vector3 gravity)

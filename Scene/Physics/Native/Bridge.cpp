@@ -355,20 +355,23 @@ namespace
         Hits(Hit* buffer, uint32_t size) : PxHitCallback<T>(batch, 32), output(buffer), capacity(size) {}
         PxAgain processTouches(const T* hits, PxU32 count) override
         {
-            for (PxU32 i = 0; i < count && used < capacity; i++)
+            for (PxU32 i = 0; i < count && used + i < capacity; i++)
             {
                 const T& h = hits[i];
                 if constexpr (std::is_same_v<T, PxOverlapHit>)
-                    output[used++] = {id(h.actor), 0, PxVec3(0), PxVec3(0)};
+                    output[used + i] = {id(h.actor), 0, PxVec3(0), PxVec3(0)};
                 else
-                    output[used++] = {id(h.actor), h.distance, h.position, h.normal};
+                    output[used + i] = {id(h.actor), h.distance, h.position, h.normal};
             }
-            return used < capacity;
+            // Count touches past the end without writing them. A dense query
+            // can then resize once and replay with space for the entire set.
+            used += count;
+            return true;
         }
     };
 }
 
-// One shape per actor. The caller supplies storage for all active actors, then filters and sorts.
+// One shape per actor. Returns the hit count even when only the first capacity hits fit.
 API int pxQuery(World* world, const Pose& pose, uint32_t shape, const PxVec3& dimensions, const PxVec3& direction,
                 float distance, uint32_t mask, Hit* hits, uint32_t capacity) noexcept
 {

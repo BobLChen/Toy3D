@@ -59,10 +59,9 @@ public sealed class Vehicle : ScriptComponent
             var direction = Vector3.Transform(front, Quaternion.CreateFromAxisAngle(up, steer));
             var origin = world.Translation + right * ((i % 2 - 0.5f) * Track) + front * ((0.5f - i / 2) * Wheelbase);
             float length = RestLength;
-            var hits = Node.Scene.Physics.RaycastAll(origin, -up, RestLength + Radius, GroundLayers, false, own);
-            if (!hits.IsEmpty && Vector3.Dot(hits[0].Normal, up) > 0.25f)
+            if (Node.Scene.Physics.Raycast(origin, -up, RestLength + Radius, out var hit, GroundLayers, false, own) &&
+                Vector3.Dot(hit.Normal, up) > 0.25f)
             {
-                var hit = hits[0];
                 length = Math.Clamp(hit.Distance - Radius, 0, RestLength);
                 var other = hit.Collider.Node.Get<RigidBody>();
                 var velocity = body.VelocityAt(hit.Point) - (other?.VelocityAt(hit.Point) ?? default);

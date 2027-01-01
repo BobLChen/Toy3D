@@ -146,11 +146,10 @@ public sealed partial class ParticleEmitter : ScriptComponent
             p.Velocity += acceleration * dt;
             if (CollisionLayers != 0 && delta.LengthSquared() > 1e-10f)
             {
-                var hits = Node.Scene.Physics.RaycastAll(p.Position, delta, delta.Length(), CollisionLayers, false, own);
-                if (!hits.IsEmpty)
+                if (Node.Scene.Physics.Raycast(p.Position, delta, delta.Length(), out var hit, CollisionLayers, false, own))
                 {
-                    p.Position = hits[0].Point + hits[0].Normal * 0.002f;
-                    p.Velocity = Vector3.Reflect(p.Velocity, hits[0].Normal) * Bounce;
+                    p.Position = hit.Point + hit.Normal * 0.002f;
+                    p.Velocity = Vector3.Reflect(p.Velocity, hit.Normal) * Bounce;
                     continue;
                 }
             }

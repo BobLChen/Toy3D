@@ -246,8 +246,8 @@ public sealed partial class NavigationAgent : ScriptComponent
                 CanSeeTarget = true;
                 if (distance > 1e-5f)
                 {
-                    var hits = Node.Scene.Physics.RaycastAll(position, delta, distance, _grid.ObstacleLayers, false, Node.Get<Collider>());
-                    CanSeeTarget = hits.IsEmpty || hits[0].Collider.Node == Target;
+                    CanSeeTarget = !Node.Scene.Physics.Raycast(position, delta, distance, out var hit,
+                        _grid.ObstacleLayers, false, Node.Get<Collider>()) || hit.Collider.Node == Target;
                 }
                 if (CanSeeTarget)
                 {

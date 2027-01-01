@@ -64,6 +64,8 @@ dotnet run --project Tools/AssetBuilder -c Release -- --msix .\bin\GameV2 .\bin\
 
 在脚本通过 `Node.Scene.Physics` 使用 [RaycastAll、Overlap、Sweep](Scene/Physics/Queries.cs)。射线指定方向和距离，扫掠传位移向量。可排除自身、触发器或指定层。多命中结果按距离排序，借用缓冲区在该场景下次多命中查询前有效。重叠只返回碰撞体。盒子传完整尺寸，胶囊沿 Y 轴，高度含两端球冠。
 
+只需要最近命中时用 [Raycast](Scene/Physics/PhysicsWorld.cs)，例如 `physics.Raycast(origin, direction, range, out var hit, mask, triggers: false, ignore: own)`。单命中查询不覆盖已有的多命中结果。禁用或删除碰撞体后，无需等到下一次物理步就能穿过它选中后方物体。缓冲区按实际命中数量增长，`QueryBufferBytes` 统计两组数组的容量，停止物理世界后归零。用 `dotnet run --project testcase/Physics -c Release -- --queries` 核对过滤、排序和扩容。
+
 在动态刚体节点加 [Joint](Scene/Physics/Joints.cs)，可连接另一碰撞体或固定到世界。锚点在对应刚体的局部坐标系内，以米为单位。Hinge 绕约束坐标系 X 轴转动，限制用度，马达速度用度每秒。Slider 沿 X 轴移动。Distance 使用最小与最大距离，刚度大于零时启用弹簧。Ball 保留旋转自由度，Fixed 锁定相对姿态。断裂阈值为零时无限制。删除连接对象会禁用关节。参考 [PhysX 场景查询](https://nvidia-omniverse.github.io/PhysX/physx/5.8.0/docs/SceneQueries.html) 和 [关节](https://nvidia-omniverse.github.io/PhysX/physx/5.8.0/docs/Joints.html)，桥接编译使用工程锁定的 SDK。运行 `dotnet run --project testcase/Physics -c Release`。
 
 [网格碰撞体](Scene/Physics/MeshColliders.cs) 使用 Collider 的 Mesh，留空时使用同一节点的导入网格。Triangle Mesh 仅支持静态实体，Convex Hull 可运动。两者使用模型完整几何，要求正缩放。每个场景按资源、修订和形状共享原生几何，移除最后一个实例时释放。AddForceAt 和 AddImpulseAt 使用世界坐标和求解器计算出的质心。

@@ -1,0 +1,88 @@
+using System.Diagnostics;
+using System.Numerics;
+using Toy3D.Core;
+using Toy3D.Scenes;
+using static Tests;
+
+internal static class QueryCases
+{
+    internal static void Run()
+    {
+        const int size = 4096;
+        using var world = new SceneWorld();
+        var items = new Collider[size];
+        for (int i = 0; i < size; i++)
+        {
+            var node = world.Create("Block");
+            node.Transform.Position = new(0, 0, -3 * i);
+            var block = items[i] = world.Add<Collider>(node);
+            block.Layer = i % 3;
+            block.IsTrigger = i % 4 == 0;
+        }
+        using var engine = new EngineHost();
+        engine.Add(new SceneSimulation(world));
+        engine.Start();
+        var physics = world.Physics;
+        Check(physics.ActorCount == size);
+        Vector3 origin = new(0, 0, 3), direction = -Vector3.UnitZ;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var one = physics.RaycastAll(origin, direction, 4);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Check(one.Length == 1 && one[0].Collider == items[0]);
+        Check(physics.QueryBufferBytes is > 0 and <= 2048);
+        Console.WriteLine($"[queries] {size} actors, one hit, first query allocated {allocated} B, retained {physics.QueryBufferBytes} B");
+
+        Collider? Closest() =>
+            physics.Raycast(origin, direction, 1536, out var nearest, -1, false, items[1]) ? nearest.Collider : null;
+        for (int i = 0; i < 8; i++) Check(Closest() == items[2]);
+        before = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < 256; i++) Check(Closest() == items[2]);
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[queries] 512 candidates, 256 filtered closest rays {ms:F3} ms, {allocated} B");
+        Check(allocated == 0 && one[0].Collider == items[0]);
+        Check(physics.QueryBufferBytes < 20 * 1024);
+        foreach (int count in new[] { 1, 15, 16, 17, 31, 32, 33, 257, 512, 513, 1025, 2049, 4095, size })
+        {
+            static void Verify(ReadOnlySpan<RaycastHit> hits, Collider[] items, int count)
+            {
+                Check(hits.Length == count);
+                for (int i = 0; i < count; i++) Check(hits[i].Collider == items[i]);
+            }
+            var shape = QueryShape.Box(new(1, 1, 3 * count - 2));
+            Verify(physics.Overlap(shape, new(0, 0, -1.5f * (count - 1))), items, count);
+            Verify(physics.Sweep(QueryShape.Sphere(.2f), origin, direction * (3 * count)), items, count);
+            Verify(physics.RaycastAll(origin, direction, 3 * count), items, count);
+        }
+        Check(physics.QueryBufferBytes <= size * 72L);
+        var rng = new Random(371);
+        for (int i = 0; i < 512; i++)
+        {
+            int mask = rng.Next(8);
+            float distance = rng.NextSingle() * 3000 + 1;
+            var ignored = items[rng.Next(4)];
+            bool triggers = (i & 1) == 0;
+            var all = physics.RaycastAll(origin, direction, distance, mask, triggers, ignored);
+            RaycastHit reference = all.IsEmpty ? default : all[0];
+            bool found = physics.Raycast(origin, direction, distance, out var nearest, mask, triggers, ignored);
+            Check(found == !all.IsEmpty && reference == nearest);
+            if (found) Check(all[0] == reference);
+        }
+
+        items[0].Enabled = false;
+        Check(physics.Raycast(origin, direction, 10, out var hit) && hit.Collider == items[1]);
+        world.Delete(items[1].Node);
+        items[2].Node.Active = false;
+        Check(physics.Raycast(origin, direction, 20, out hit) && hit.Collider == items[3]);
+        Check(!physics.Raycast(origin, direction, 10, out _));
+        Check(!physics.Raycast(origin, direction, 15, out _, -1, false, items[3]));
+        Check(!physics.Raycast(origin, direction, 300, out _, 0, false));
+        Reject<ArgumentOutOfRangeException>(() => physics.Raycast(origin, direction, float.NaN, out _, 1, false));
+        engine.Tick(1.0 / 60);
+        Check(physics.ActorCount == size - 3);
+        Check(physics.Raycast(origin, direction, 20, out hit) && hit.Collider == items[3]);
+        engine.Dispose();
+        Check(physics.QueryBufferBytes == 0 && !physics.Raycast(origin, direction, 20, out _));
+    }
+}

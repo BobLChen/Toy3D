@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using static Toy3D.Scenes.PhysX;
 
 namespace Toy3D.Scenes;
@@ -36,6 +37,9 @@ public sealed partial class PhysicsWorld
     private RaycastHit[] _hits = [];
     private int _hitCount;
 
+    /// <summary>Payload bytes retained for native hits and borrowed managed results.</summary>
+    public long QueryBufferBytes => _scratch.LongLength * Unsafe.SizeOf<Hit>() + _hits.LongLength * Unsafe.SizeOf<RaycastHit>();
+
     /// <summary>Borrowed results, valid until the next multi-hit query on this scene. Sorted near to far.</summary>
     public ReadOnlySpan<RaycastHit> RaycastAll(Vector3 origin, Vector3 direction, float distance, int layerMask = -1,
         bool triggers = true, Collider? ignore = null) =>
@@ -68,26 +72,46 @@ public sealed partial class PhysicsWorld
         }
         if (_native == null || layerMask == 0) return [];
         CheckThread();
-        if (_scratch.Length < ActorCount)
-        {
-            int capacity = Math.Max(ActorCount, Math.Max(16, _scratch.Length * 2));
-            _scratch = new Hit[capacity];
-            _hits = new RaycastHit[capacity];
-        }
-        else Array.Clear(_hits, 0, _hitCount);
-        _hitCount = 0;
-        var pose = new Pose(origin, shape?.Rotation ?? Quaternion.Identity);
-        int count = pxQuery(_native, pose, shape.HasValue ? (int)shape.Value.Kind : 3, shape?.Dimensions ?? default,
-            direction, distance, layerMask, _scratch, _scratch.Length);
-        if ((uint)count > (uint)_scratch.Length) throw new InvalidOperationException("Invalid PhysX query result.");
-        var sorted = _scratch.AsSpan(0, count);
+        var sorted = Gather(shape, origin, direction, distance, layerMask);
         sorted.Sort(static (a, b) => a.Distance != b.Distance ? a.Distance.CompareTo(b.Distance) : a.Id.CompareTo(b.Id));
-        foreach (var hit in sorted)
+        int previous = _hitCount;
+        if (_hits.Length < sorted.Length)
         {
-            if (!_byId.TryGetValue(hit.Id, out var actor) || actor.Collider == ignore ||
-                !triggers && actor.Collider.IsTrigger || !Available(actor.Collider)) continue;
-            _hits[_hitCount++] = new(actor.Collider, hit.Distance, hit.Point, hit.Normal);
+            long capacity = Math.Max(sorted.Length, Math.Max(16L, (long)_hits.Length * 2));
+            _hits = new RaycastHit[(int)Math.Min(ActorCount, capacity)];
+            previous = 0;
         }
+        _hitCount = 0;
+        foreach (ref readonly var hit in sorted)
+            if (Resolve(hit.Id, triggers, ignore) is { } collider)
+                _hits[_hitCount++] = new(collider, hit.Distance, hit.Point, hit.Normal);
+        if (_hitCount < previous) Array.Clear(_hits, _hitCount, previous - _hitCount);
         return _hits.AsSpan(0, _hitCount);
+    }
+
+    private Collider? Resolve(uint id, bool triggers, Collider? ignore)
+    {
+        if (!_byId.TryGetValue(id, out var actor)) return null;
+        var collider = actor.Collider;
+        return collider != ignore && (triggers || !collider.IsTrigger) && Available(collider) ? collider : null;
+    }
+
+    private Span<Hit> Gather(QueryShape? shape, Vector3 origin, Vector3 direction, float distance, int layerMask)
+    {
+        if (ActorCount == 0) return [];
+        if (_scratch.Length == 0) _scratch = new Hit[16];
+        var pose = new Pose(origin, shape?.Rotation ?? Quaternion.Identity);
+        while (true)
+        {
+            int count = pxQuery(_native!, pose, shape.HasValue ? (int)shape.Value.Kind : 3, shape?.Dimensions ?? default,
+                direction, distance, layerMask, _scratch, _scratch.Length);
+            if ((uint)count > (uint)ActorCount) throw new InvalidOperationException("Invalid PhysX query result.");
+            // Older bridges stop counting at capacity. Keep one spare slot so
+            // both versions can prove completeness with one shape per actor.
+            if (count < _scratch.Length || count == _scratch.Length && count == ActorCount)
+                return _scratch.AsSpan(0, count);
+            long capacity = Math.Max((long)_scratch.Length * 2, (long)count + 1);
+            _scratch = new Hit[(int)Math.Min(ActorCount, capacity)];
+        }
     }
 }

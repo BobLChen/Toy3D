@@ -35,6 +35,8 @@ static Collider Floor(SceneWorld world)
     return floor;
 }
 
+if (args is [] or ["--queries"]) Measure("Sparse and filtered PhysX queries", QueryCases.Run);
+if (args is ["--queries"]) return;
 if (args is [] or ["--tearing"] or ["--fabric"]) Measure("Cloth topology, strain limits and independent pieces", FabricTearCases.Run);
 if (args is ["--tearing"]) return;
 if (args is [] or ["--crowd"] or ["--navigation"])
