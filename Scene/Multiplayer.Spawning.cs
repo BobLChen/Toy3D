@@ -10,12 +10,18 @@ public sealed partial class Multiplayer
     public const int MaxSpawned = 128;
     private const int SpawnStride = 6 + Stride, MaxSpawnBytes = MaxSpawned * SpawnStride;
     private readonly record struct Instance(ushort Prefab, NetworkTransform Transform);
-    private readonly record struct Incoming(uint Id, ushort Prefab, State State);
+    private enum SpawnResult { Applied, Invalid, Deferred }
+    private readonly record struct Incoming(uint Id, ushort Prefab, State State, bool First);
     private readonly Dictionary<uint, Instance> _spawned = [];
     private readonly HashSet<uint> _received = [];
     private Guid[] _prefabs = [];
     private uint _sequence;
     public int SpawnedCount => _spawned.Count;
+
+    /// <summary>Full snapshots skipped because local prefab storage was unavailable.</summary>
+    public long DeferredSnapshots { get; private set; }
+    /// <summary>Last local replica I/O error, cleared when a complete snapshot is applied.</summary>
+    public string? ReplicaLoadError { get; private set; }
 
     internal void Start(SceneWorld world)
     {
@@ -109,9 +115,9 @@ public sealed partial class Multiplayer
         }
     }
 
-    private bool ReadSpawns(ReadOnlySpan<byte> data)
+    private SpawnResult ReadSpawns(ReadOnlySpan<byte> data)
     {
-        if (data.IsEmpty && _spawned.Count == 0) return true;
+        if (data.IsEmpty && _spawned.Count == 0) return SpawnResult.Applied;
         // Validate the entire bounded list before making changes. A full list also handles late joins and skipped sends.
         Span<Incoming> incoming = stackalloc Incoming[data.Length / SpawnStride];
         _received.Clear();
@@ -119,37 +125,67 @@ public sealed partial class Multiplayer
         {
             uint id = BinaryPrimitives.ReadUInt32LittleEndian(data);
             ushort type = BinaryPrimitives.ReadUInt16LittleEndian(data[4..]);
+            bool first = !_spawned.TryGetValue(id, out var prior);
             if (id == 0 || type >= _prefabs.Length || !_received.Add(id) ||
-                _spawned.TryGetValue(id, out var prior) && prior.Prefab != type ||
-                !ReadTransform(data[6..], out var state)) return false;
-            incoming[i] = new(id, type, state);
+                !first && prior.Prefab != type || !ReadTransform(data[6..], out var state))
+                return SpawnResult.Invalid;
+            incoming[i] = new(id, type, state, first);
+        }
+
+        // Keep the previous replicas live until every addition is ready. Only the new roots
+        // belong to this attempt. The next snapshot describes the complete set again.
+        Span<uint> added = stackalloc uint[incoming.Length];
+        int count = 0;
+        try
+        {
+            foreach (ref readonly var spawn in incoming)
+            {
+                if (!spawn.First) continue;
+                Create(spawn.Id, spawn.Prefab);
+                added[count++] = spawn.Id;
+            }
+        }
+        catch (Exception failure)
+        {
+            try { RemoveSpawns(added[..count]); }
+            catch (Exception cleanup) { throw new AggregateException(failure, cleanup); }
+            if (failure is not (IOException or UnauthorizedAccessException)) throw;
+            ReplicaLoadError = failure.Message;
+            DeferredSnapshots++;
+            return SpawnResult.Deferred;
         }
 
         RemoveMissingSpawns();
-        foreach (var spawn in incoming)
+        foreach (ref readonly var spawn in incoming)
         {
-            bool first = !_spawned.TryGetValue(spawn.Id, out var existing);
-            var item = first ? Create(spawn.Id, spawn.Prefab) : existing.Transform;
+            var item = _spawned[spawn.Id].Transform;
             (item.Target, item.TargetActive, item.Collector) = spawn.State;
-            Apply(item, first);
+            Apply(item, spawn.First);
         }
-        return true;
+        return SpawnResult.Applied;
     }
 
     private void RemoveMissingSpawns()
     {
         Span<uint> missing = stackalloc uint[_spawned.Count];
         int count = 0;
-        List<GameObject>? removed = null;
-        foreach (var (id, instance) in _spawned)
+        foreach (var id in _spawned.Keys)
+            if (!_received.Contains(id)) missing[count++] = id;
+        RemoveSpawns(missing[..count]);
+    }
+
+    private void RemoveSpawns(ReadOnlySpan<uint> ids)
+    {
+        if (ids.IsEmpty) return;
+        var removed = new List<GameObject>(ids.Length);
+        foreach (var id in ids)
         {
-            if (_received.Contains(id)) continue;
-            missing[count++] = id;
-            if (instance.Transform.Node.IsAlive) (removed ??= []).Add(instance.Transform.Node);
+            var root = _spawned[id].Transform.Node;
+            if (root.IsAlive) removed.Add(root);
         }
-        if (removed is { Count: 1 }) _world.Delete(removed[0]);
-        else if (removed != null) _world.DeleteMany(removed);
-        foreach (var id in missing[..count]) _spawned.Remove(id);
+        if (removed.Count == 1) _world.Delete(removed[0]);
+        else if (removed.Count > 1) _world.DeleteMany(removed);
+        foreach (var id in ids) _spawned.Remove(id);
     }
 
     internal void Stop()

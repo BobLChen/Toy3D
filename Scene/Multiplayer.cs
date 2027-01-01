@@ -406,6 +406,7 @@ public sealed partial class Multiplayer : IDisposable
     }
 
     private readonly record struct State(Transform3 Pose, bool Active, ushort Collector);
+    private State[]? _pendingStates;
 
     private static bool ValidPose(Vector3 position, Quaternion rotation, Vector3 scale) =>
         position.LengthSquared() <= 1e14f && rotation.LengthSquared() is > 0.9f and < 1.1f &&
@@ -443,15 +444,26 @@ public sealed partial class Multiplayer : IDisposable
         float speed = Read(packet[(Header + 10)..]);
         if (ack == 0 || ack < LastAcknowledged || ack > _command || !(Math.Abs(speed) <= 1e6f) ||
             !peer.First && LocalSlot != packet[Header]) { peer.Dead = true; return; }
+        // Invalid or unavailable replica data must not change the targets used by prediction and smoothing.
         var data = packet[SnapshotHeader..];
-        foreach (var item in _items)
+        var states = _pendingStates ??= new State[_items.Length];
+        for (int i = 0; i < states.Length; i++)
         {
-            if (!ReadTransform(data, out var state)) { peer.Dead = true; return; }
-            (item.Target, item.TargetActive, item.Collector) = state;
+            if (!ReadTransform(data, out states[i])) { peer.Dead = true; return; }
             data = data[Stride..];
         }
-        if (!ReadSpawns(data)) { peer.Dead = true; return; }
-        foreach (var item in _items) Apply(item, peer.First);
+        switch (ReadSpawns(data))
+        {
+            case SpawnResult.Invalid: peer.Dead = true; return;
+            case SpawnResult.Deferred: return;
+        }
+        ReplicaLoadError = null;
+        for (int i = 0; i < states.Length; i++)
+        {
+            var item = _items[i];
+            (item.Target, item.TargetActive, item.Collector) = states[i];
+            Apply(item, peer.First);
+        }
         LocalSlot = packet[Header];
         Acknowledge(ack, speed);
         peer.First = false;
@@ -469,6 +481,7 @@ public sealed partial class Multiplayer : IDisposable
         foreach (var motor in _controls.Values) motor.RemoteInput = null;
         foreach (var peer in _peers) peer.Dispose();
         _peers.Clear();
+        _pendingStates = null;
         _listener?.Dispose();
         _room?.Dispose();
         _identity?.Dispose();

@@ -12,6 +12,92 @@ internal static class NetworkCases
     public static void Run() => Run(false);
     public static void Secure() => Run(true);
 
+    private sealed class Unavailable(ProjectPaths project) : IAssetStore
+    {
+        private readonly ProjectAssetStore _source = new(project);
+        public Guid Missing;
+
+        public Stream OpenRead(AssetRecord record) =>
+            record.Id == Missing ? throw new IOException("Prefab temporarily unavailable.") : _source.OpenRead(record);
+    }
+
+    public static void FailedUpdate()
+    {
+        using var temp = new TestDirectory();
+        var project = ProjectPaths.Create(temp.Root, "Replication");
+        using var prefab = new SceneWorld();
+        var body = prefab.CreateMesh(Primitive.Sphere);
+        prefab.Add<NetworkTransform>(body).SmoothingSeconds = 0;
+        prefab.SavePrefab(body, Path.Combine(project.Sources, "One.prefab"));
+        body.Name = "Two";
+        prefab.SavePrefab(body, Path.Combine(project.Sources, "Two.prefab"));
+        var catalog = new ProjectBuilder(project).Build().Catalog;
+        var store = new Unavailable(project);
+        using var assets = new AssetManager(project, 0);
+        using var remote = new AssetManager(catalog, store, 0);
+        var one = catalog["One.prefab"].Id;
+        var two = catalog["Two.prefab"].Id;
+        using var server = new SceneWorld();
+        var player = server.Create("Player");
+        server.Add<CharacterMotor>(player).Enabled = false;
+        var network = server.Add<NetworkTransform>(player);
+        network.SmoothingSeconds = 0;
+        network.PredictMovement = false;
+        network.PlayerSlot = 1;
+        using var client = SceneWorld.Deserialize(server.Serialize());
+        using var host = Multiplayer.Host(server, new(IPAddress.Loopback, 0));
+        using var link = Multiplayer.Connect(client, host.Endpoint);
+        using var sender = new EngineHost();
+        using var receiver = new EngineHost();
+        sender.Add(new SceneSimulation(server, assets, host));
+        receiver.Add(new SceneSimulation(client, remote, link));
+        sender.Start();
+        receiver.Start();
+        const double step = 1d / 60;
+        void PumpUntil(Func<bool> ready)
+        {
+            var now = System.Diagnostics.Stopwatch.StartNew();
+            while (!ready() && now.ElapsedMilliseconds < 4000)
+            {
+                receiver.Tick(step);
+                sender.Tick(step);
+                Thread.Sleep(1);
+            }
+            Check(ready());
+        }
+
+        var old = host.Spawn(one, Transform3.Identity);
+        uint id = old.Get<NetworkTransform>()!.SpawnId;
+        PumpUntil(() => link.FindSpawn(id) != null);
+        var local = link.FindSpawn(id)!;
+        var surface = client.Materials.Single();
+        var start = client.Nodes[0].Transform.Local;
+        host.Despawn(old);
+        // Add one valid replica before the unavailable one.
+        var replacement = host.Spawn(one, Transform3.Identity);
+        var other = host.Spawn(two, Transform3.Identity);
+        player.Transform.Position = new(17, 3, -1);
+        store.Missing = two;
+        PumpUntil(() => link.DeferredSnapshots > 0);
+        long accepted = link.Snapshots;
+        ulong acknowledged = link.LastAcknowledged;
+        PumpUntil(() => link.DeferredSnapshots >= 3);
+        Check(link.ReplicaLoadError == "Prefab temporarily unavailable.");
+        Check(link.Snapshots == accepted && link.LastAcknowledged == acknowledged);
+        Check(local.IsAlive && link.FindSpawn(id) == local && link.SpawnedCount == 1);
+        Check(client.Nodes.Count == 2 && client.Materials.Single() == surface && remote.ResidentCount == 0);
+        receiver.Tick(step);
+        Check(client.Nodes[0].Transform.Local == start);
+        Check(link.Connections == 1);
+        store.Missing = default;
+        PumpUntil(() => link.SpawnedCount == 2);
+        Check(link.ReplicaLoadError == null && link.Snapshots > accepted && link.LastAcknowledged > acknowledged);
+        Check(!local.IsAlive && !surface.IsAlive && client.Nodes.Count == 3 && client.Materials.Count() == 2);
+        Check(link.FindSpawn(replacement.Get<NetworkTransform>()!.SpawnId) != null);
+        Check(link.FindSpawn(other.Get<NetworkTransform>()!.SpawnId)?.Name == "Two");
+        Check(client.Nodes[0].Transform.Local == player.Transform.Local);
+    }
+
     private static void Run(bool secure)
     {
         using var temp = new TestDirectory();

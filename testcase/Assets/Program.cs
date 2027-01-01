@@ -103,6 +103,13 @@ if (args is ["--map"])
 }
 if (args is [] or ["--rollback"]) Measure("Replacing a spawned prefab on world rollback", RollbackSpawnCases.Run);
 if (args is ["--rollback"]) return;
+if (args is [] or ["--replicas"]) Measure("Prefab failure during an authoritative update", NetworkCases.FailedUpdate);
+if (args is ["--replicas"]) return;
+if (args is ["--network"])
+{
+    Measure("Network prefab authority, late join, churn and revision checks", NetworkCases.Run);
+    return;
+}
 if (args is ["--secure"])
 {
     Measure("TLS prefab replication, late join, churn and revision checks", NetworkCases.Secure);
