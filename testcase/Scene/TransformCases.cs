@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
+using Toy3D.Core.Geometry;
 using Toy3D.Scenes;
 using static Tests;
 
@@ -33,6 +34,19 @@ internal static class TransformCases
         }
         var root = child.Parent!;
         var saved = root.Transform.Local;
+        foreach (var invalid in new[]
+        {
+            saved with { Scale = new(1, 0, 1) },
+            saved with { Scale = new(1, 1, float.NegativeInfinity) },
+            saved with { Position = new(float.NaN, 1, 2) },
+            saved with { Rotation = new(0, 0, 0, 1e-8f) },
+            saved with { Rotation = new(float.MaxValue, 0, 0, 1) },
+        })
+        {
+            Reject<ArgumentException>(() => root.Transform.Local = invalid);
+            Reject<ArgumentException>(() => _ = invalid.Matrix);
+            Check(root.Transform.Local == saved);
+        }
         root.Transform.Scale = Vector3.Zero;
         Reject<ArgumentException>(() => _ = leaf.World);
         Reject<ArgumentException>(() => _ = child.World);
@@ -94,6 +108,30 @@ internal static class TransformCases
             nodes[i] = world.Create("Node", i == 0 ? null : nodes[(i - 1) / 2]);
             nodes[i].Transform.Position = new(1, i % 7, .125f);
         }
+        var poses = new Transform3[nodes.Length];
+        for (int i = 0; i < poses.Length; i++)
+            poses[i] = new(new(i, i % 3, -i), Quaternion.CreateFromYawPitchRoll(i * .1f, .5f, .32f) * 2, new(-1, 1, 1));
+        void Animate(int frame)
+        {
+            for (int i = 0; i < nodes.Length; i++) nodes[i].Transform.Local = poses[(i + frame) % poses.Length];
+        }
+        for (int i = 0; i < 64; i++) Animate(i);
+        for (int sample = 0; sample < 3; sample++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            long start = Stopwatch.GetTimestamp();
+            for (int frame = 0; frame < 128; ++frame) Animate(frame);
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Console.WriteLine($"[Local poses] {nodes.Length * 128} writes, {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F3} ms, {bytes} B");
+            Check(bytes == 0);
+        }
+        for (int i = 0; i < nodes.Length; i++)
+        {
+            var pose = poses[(i + 127) % poses.Length];
+            Check(nodes[i].Transform.Local == (pose with { Rotation = Quaternion.Normalize(pose.Rotation) }));
+            nodes[i].Transform.Local = new(new(1, i % 7, .125f), Quaternion.Identity, Vector3.One);
+        }
+
         foreach (string mode in new[] { "static", "root", "leaf" })
         {
             float Step(int frame)

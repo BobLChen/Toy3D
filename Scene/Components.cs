@@ -233,7 +233,7 @@ public sealed class Transform : Component
         get => new(Position, Rotation, Scale);
         set
         {
-            _ = value.Matrix;
+            value.Validate();
             Position = value.Position;
             Rotation = Quaternion.Normalize(value.Rotation);
             Scale = value.Scale;

@@ -356,7 +356,7 @@ public sealed partial class TimelineTrack : Component
             throw new InvalidDataException("Invalid key or duration shorter than the last key.");
         if (key.Handles != Inherit && !ValidHandles(key.Handles))
             throw new InvalidDataException("Invalid timeline easing controls.");
-        _ = key.Pose.Matrix;
+        key.Pose.Validate();
         // Every key on a valid track has the same scale signs. Compare with a
         // different key, allowing a one-key track to change sign.
         int other = index == 0 ? 1 : 0;

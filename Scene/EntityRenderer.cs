@@ -33,7 +33,7 @@ public sealed class EntityRenderer : PresentationScript
 
     public EntityId Spawn(Transform3 pose, Vector4 tint)
     {
-        _ = pose.Matrix;
+        pose.Validate();
         if (!float.IsFinite(tint.LengthSquared())) throw new ArgumentException("Expected a finite tint.");
         var store = Node.Scene.Entities;
         var id = store.Create(store.Query.With<EntityVisual>());

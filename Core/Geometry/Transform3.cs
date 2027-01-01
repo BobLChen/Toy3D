@@ -6,14 +6,21 @@ public readonly record struct Transform3(Vector3 Position, Quaternion Rotation, 
 {
     public static Transform3 Identity => new(Vector3.Zero, Quaternion.Identity, Vector3.One);
 
+    /// <summary>Check the pose before applying it without constructing the matrix.</summary>
+    public void Validate()
+    {
+        float squared = Rotation.LengthSquared();
+        if (!Finite(Position) || !Finite(Scale) ||
+            Scale.X == 0 || Scale.Y == 0 || Scale.Z == 0 ||
+            !float.IsFinite(squared) || squared < 1e-12f)
+            throw new ArgumentException("Expected a finite invertible transform.");
+    }
+
     public Matrix4x4 Matrix
     {
         get
         {
-            if (!Finite(Position) || !Finite(Scale) ||
-                Scale.X == 0 || Scale.Y == 0 || Scale.Z == 0 ||
-                !float.IsFinite(Rotation.LengthSquared()) || Rotation.LengthSquared() < 1e-12f)
-                throw new ArgumentException("Expected a finite invertible transform.");
+            Validate();
             if (Rotation == Quaternion.Identity)
             {
                 var scaled = Matrix4x4.CreateScale(Scale);

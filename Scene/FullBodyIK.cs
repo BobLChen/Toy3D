@@ -151,7 +151,7 @@ public sealed partial class FullBodyIK : PresentationScript
         joint.Parent = parent;
         joint.Mask = 0;
         var local = node.Transform.Local;
-        _ = local.Matrix;
+        local.Validate();
         Uniform(local.Scale);
         var basis = Canonical(local with { Rotation = Quaternion.Identity });
         joint.Basis = basis.Rotation;

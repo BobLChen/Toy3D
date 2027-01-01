@@ -449,7 +449,7 @@ public sealed partial class PhysicsWorld
             var matrix = node.World;
             if (node.Parent != null) return Transform3.FromMatrix(matrix);
         }
-        else _ = value.Matrix;
+        else value.Validate();
         value = value with { Rotation = Quaternion.Normalize(value.Rotation) };
         if (node.Parent == null) return value;
         for (var parent = node.Parent; parent != null; parent = parent.Parent)
@@ -462,7 +462,7 @@ public sealed partial class PhysicsWorld
                 Quaternion.Normalize(Quaternion.Normalize(p.Rotation) * value.Rotation), value.Scale * p.Scale.X);
             depth++;
         }
-        _ = value.Matrix;
+        value.Validate();
         return value;
     }
 

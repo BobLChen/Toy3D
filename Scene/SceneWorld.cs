@@ -539,7 +539,7 @@ public sealed partial class SceneWorld : IDisposable
         {
             Depth(node);
             if (node.Transform == null) throw new InvalidDataException("Missing transform.");
-            _ = node.Transform.Local.Matrix;
+            node.Transform.Local.Validate();
             // Check every attached component, including disabled and inactive ones.
             var parts = node.Components;
             for (int i = 0; i < parts.Count; i++)
