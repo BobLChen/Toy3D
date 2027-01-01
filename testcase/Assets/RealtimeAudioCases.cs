@@ -48,6 +48,91 @@ internal static class RealtimeAudioCases
         }
     }
 
+    public static void PageQueue()
+    {
+        const int frames = 16384, count = 256;
+        var input = new float[frames * 2 * 3 + 2];
+        for (int i = 0; i < input.Length; i++) input[i] = ((i % 101) - 50) / 64f;
+        using var output = new MemoryStream();
+        AudioStream.Save(output, new(AudioMixer.SampleRate, 2, input));
+        byte[] bytes = output.ToArray();
+        var id = Guid.NewGuid();
+        var record = new AssetRecord(id, "Stream.wav", AssetKind.Audio, new string('C', 64), new string('D', 64),
+            bytes.Length, [], AssetStorage.Library);
+        using var store = new TestStore(bytes);
+        using var assets = new AssetManager(new AssetCatalog(new(1, [record])), store);
+        using (var stream = assets.StreamAudio(id))
+        {
+            store.Watch = true;
+            var elapsed = Stopwatch.StartNew();
+            void Read(int page)
+            {
+                int frame = page * frames;
+                while (stream.ReadFrames(frame, true, true).IsEmpty)
+                {
+                    if (elapsed.ElapsedMilliseconds > 15000) throw new TimeoutException("Stream reader stalled.");
+                    Thread.Yield();
+                }
+                Check(stream.Sample(frame * 2) == input[frame * 2]);
+            }
+            for (int i = 0; i < 16; i++) Read(i % 4);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            long start = Stopwatch.GetTimestamp();
+            for (int i = 0; i < count; i++) Read(i % 4);
+            double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Console.WriteLine($"[Audio queue] {count} page transitions, {ms:F2} ms, {allocated} B on mixing thread");
+            Check(stream.PageReads is >= count + 16 and <= count + 17 && store.MainReads == 0);
+            Check(stream.BufferedBytes == 256 * 1024);
+        }
+        Check(SpinWait.SpinUntil(() => Volatile.Read(ref store.Open) == 0, 3000));
+
+        store.Watch = false;
+        using (var stream = assets.StreamAudio(id))
+        {
+            store.Entered.Reset();
+            store.Resume.Reset();
+            store.Watch = true;
+            try
+            {
+                Check(stream.PrepareWindow(0, true) == 0 && store.Entered.Wait(3000));
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 4096; i++) Check(stream.ReadFrames(i, true, true).IsEmpty);
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                Console.WriteLine($"[Audio queue] 4096 delayed requests, {allocated} B on mixing thread");
+                Check(allocated == 0 && stream.PageReads == 0 && store.MainReads == 0);
+            }
+            finally { store.Resume.Set(); }
+            Check(stream.Sample(0) == input[0] && stream.PageReads == 1);
+        }
+        store.Watch = false;
+        for (int i = 0; i < 128; i++)
+        {
+            using var stream = assets.StreamAudio(id);
+            stream.PrepareWindow((i & 3) * frames, true);
+            stream.Dispose();
+            Reject<ObjectDisposedException>(() => stream.ReadFrames(0, true, false));
+        }
+        Check(SpinWait.SpinUntil(() => Volatile.Read(ref store.Open) == 0, 5000));
+
+        // Observe a delayed checksum failure once, then reuse the same worker
+        // for a different page. No damaged samples can become visible.
+        bytes[^1] ^= 1;
+        using (var stream = assets.StreamAudio(id))
+        {
+            store.Watch = true;
+            for (int i = 0; i < 8; i++)
+            {
+                Reject<InvalidDataException>(() => SpinWait.SpinUntil(() =>
+                    !stream.ReadFrames(frames * 3, true, false).IsEmpty, 3000));
+                int first = i % 2 * frames;
+                Check(SpinWait.SpinUntil(() => !stream.ReadFrames(first, true, false).IsEmpty, 3000));
+                Check(stream.Sample(first * 2) == input[first * 2] && store.MainReads == 0);
+            }
+        }
+        Check(SpinWait.SpinUntil(() => Volatile.Read(ref store.Open) == 0, 5000));
+    }
+
     public static void Run()
     {
         foreach (var (codec, channels, rate) in new[] { (AudioCodec.Pcm, 2, 192000), (AudioCodec.Opus, 2, 48000),

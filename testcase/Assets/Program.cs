@@ -7,6 +7,8 @@ using Toy3D.Assets.Build;
 using Toy3D.Scenes;
 using static Tests;
 
+if (args is [] or ["--audio-queue"]) Measure("Audio page dispatch and retirement", RealtimeAudioCases.PageQueue);
+if (args is ["--audio-queue"]) return;
 if (args is [] or ["--moves"]) Measure("Project moves, trash and concurrent builds", MoveCases.Run);
 if (args is ["--moves"]) return;
 if (args is [] or ["--clip-io"]) Measure("Animation storage, cues and legacy reads", ClipStorageCases.Run);

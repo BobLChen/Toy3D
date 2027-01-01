@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Threading.Tasks.Sources;
 
 namespace Toy3D.Assets;
 
@@ -15,10 +16,9 @@ public sealed class AudioStream : IDisposable
     private readonly float[][] _buffers = [[], []];
     private readonly int[] _pages = [-1, -1];
     private int _current;
-    private bool _disposed;
-    private Task? _pending;
-    private CancellationTokenSource? _stop;
-    private int _loadingPage, _loadingSlot;
+    private volatile bool _disposed;
+    private ValueTask? _pending;
+    private readonly PageRead _worker;
     private long _reads;
     public int Frames { get; }
     public int SampleRate { get; }
@@ -66,6 +66,7 @@ public sealed class AudioStream : IDisposable
     internal AudioStream(Stream file, int length)
     {
         _file = file;
+        _worker = new(this);
         if (file.Length - file.Position != length) throw new InvalidDataException("Bad audio file length.");
         _reader = AssetFile.Open(file, AssetKind.Audio, length);
         Codec = _reader.MinorVersion switch
@@ -166,27 +167,60 @@ public sealed class AudioStream : IDisposable
         return _buffers[_current].AsSpan(start, length);
     }
 
+    // Single consumer, at most one page in flight. Reuse the work item and completion
+    // source only after the previous result has been consumed (including errors).
+    private sealed class PageRead(AudioStream stream) : IThreadPoolWorkItem, IValueTaskSource
+    {
+        private ManualResetValueTaskSourceCore<bool> _done = new() { RunContinuationsAsynchronously = true };
+        public int Page { get; private set; }
+        public int Slot { get; private set; }
+
+        public ValueTask Start(int page, int slot)
+        {
+            Page = page;
+            Slot = slot;
+            _done.Reset();
+            if (!ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false))
+                throw new IOException("Unable to schedule audio page.");
+            return new(this, _done.Version);
+        }
+
+        public void Execute()
+        {
+            try
+            {
+                if (!stream._disposed)
+                {
+                    ref var data = ref stream._buffers[Slot];
+                    if (data.Length == 0) data = new float[Math.Min(stream._pageSamples, stream.Frames * stream.Channels)];
+                    stream.ReadPage(Page, data, 0);
+                }
+            }
+            catch (Exception error) { _done.SetException(error); return; }
+            _done.SetResult(true);
+        }
+
+        public void GetResult(short token) => _done.GetResult(token);
+        public ValueTaskSourceStatus GetStatus(short token) => _done.GetStatus(token);
+        public void OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags)
+            => _done.OnCompleted(continuation, state, token, flags);
+    }
+
     private void Schedule(int page)
     {
-        if (_pending != null) return;
+        if (_pending.HasValue) return;
         int slot = _current ^ 1;
         _pages[slot] = -1;
-        _loadingSlot = slot;
-        _loadingPage = page;
-        _stop ??= new();
-        _pending = Task.Run(() =>
-        {
-            if (_buffers[slot].Length == 0) _buffers[slot] = new float[Math.Min(_pageSamples, Frames * Channels)];
-            ReadPage(page, _buffers[slot], 0);
-        }, _stop.Token);
+        _pending = _worker.Start(page, slot);
     }
 
     private void CompleteRead()
     {
-        var read = _pending!;
+        var read = _pending!.Value;
         _pending = null;
-        read.GetAwaiter().GetResult();
-        _pages[_loadingSlot] = _loadingPage;
+        if (read.IsCompleted) read.GetAwaiter().GetResult();
+        else read.AsTask().GetAwaiter().GetResult(); // Only offline readers can wait.
+        _pages[_worker.Slot] = _worker.Page;
     }
 
     public float Sample(int index)
@@ -218,15 +252,15 @@ public sealed class AudioStream : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        if (_pending == null) Release();
-        else
+        if (_pending is { } read)
         {
-            _stop!.Cancel();
-            _ = ReleaseAfterRead(_pending);
+            _pending = null;
+            _ = ReleaseAfterRead(read);
         }
+        else Release();
     }
 
-    private async Task ReleaseAfterRead(Task read)
+    private async Task ReleaseAfterRead(ValueTask read)
     {
         try { await read.ConfigureAwait(false); }
         catch (Exception) { /* The consumer stopped before collecting the result. */ }
@@ -235,7 +269,6 @@ public sealed class AudioStream : IDisposable
 
     private void Release()
     {
-        _stop?.Dispose();
         _buffers[0] = _buffers[1] = [];
         _decoder?.Dispose();
         _decoder = null;
