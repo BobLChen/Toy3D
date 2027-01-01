@@ -13,7 +13,17 @@ public sealed class GameObject : EngineObject
     public IReadOnlyList<Component> Components => _components;
     public SceneWorld Scene { get; internal set; } = null!;
     public Transform Transform { get; private set; } = null!;
-    [EngineProperty(Hidden = true, ReadOnly = true)] public GameObject? Parent { get; internal set; }
+    [EngineProperty(Hidden = true, ReadOnly = true)]
+    public GameObject? Parent
+    {
+        get;
+        internal set
+        {
+            if (field == value) return;
+            field = value;
+            InvalidateWorld();
+        }
+    }
     [EngineProperty] public bool Active { get; set; } = true;
     public T? Get<T>() where T : Component
     {
@@ -32,14 +42,41 @@ public sealed class GameObject : EngineObject
         }
     }
 
+    // A scene edit invalidates the fast path, not every matrix. During the
+    // next read each ancestor is checked at most once for that revision.
+    private Matrix4x4 _world;
+    private long _checkedAt, _changedAt;
     public Matrix4x4 World
     {
         get
         {
-            var world = Transform.Local.Matrix;
-            for (var parent = Parent; parent != null; parent = parent.Parent) world *= parent.Transform.Local.Matrix;
-            return world;
+            long revision = Scene.TransformRevision;
+            if (Volatile.Read(ref _checkedAt) != revision) UpdateWorld(revision, SceneWorld.MaxDepth);
+            return _world;
         }
+    }
+
+    internal void InvalidateWorld()
+    {
+        // Unbound and already dirty nodes cannot have clean descendants.
+        if (_checkedAt == 0) return;
+        _checkedAt = 0;
+        Scene.TransformRevision++;
+    }
+
+    private void UpdateWorld(long revision, int remaining)
+    {
+        if (remaining == 0) throw new InvalidDataException("Cyclic or excessively deep scene hierarchy.");
+        var parent = Parent;
+        if (parent != null && Volatile.Read(ref parent._checkedAt) != revision)
+            parent.UpdateWorld(revision, remaining - 1);
+        if (_checkedAt == 0 || (parent != null && parent._changedAt > _checkedAt))
+        {
+            var local = Transform.Local.Matrix;
+            _world = parent == null ? local : local * parent._world;
+            _changedAt = revision;
+        }
+        Volatile.Write(ref _checkedAt, revision);
     }
 
     internal void Bind(Component part)
@@ -62,9 +99,26 @@ public abstract class Component : EngineObject
 [EngineType("Transform")]
 public sealed class Transform : Component
 {
-    [EngineProperty(Order = 0)] public Vector3 Position { get; set; }
-    [EngineProperty(Order = 1)] public Quaternion Rotation { get; set; } = Quaternion.Identity;
-    [EngineProperty(Order = 2)] public Vector3 Scale { get; set; } = Vector3.One;
+    [EngineProperty(Order = 0)]
+    public Vector3 Position
+    {
+        get;
+        set { if (field != value) { field = value; Node?.InvalidateWorld(); } }
+    }
+
+    [EngineProperty(Order = 1)]
+    public Quaternion Rotation
+    {
+        get;
+        set { if (field != value) { field = value; Node?.InvalidateWorld(); } }
+    } = Quaternion.Identity;
+
+    [EngineProperty(Order = 2)]
+    public Vector3 Scale
+    {
+        get;
+        set { if (field != value) { field = value; Node?.InvalidateWorld(); } }
+    } = Vector3.One;
     [EngineProperty(Hidden = true)] public int ModelElement { get; set; } = -1;
     public Transform3 Local
     {

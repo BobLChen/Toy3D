@@ -14,8 +14,13 @@ public readonly record struct Transform3(Vector3 Position, Quaternion Rotation, 
                 Scale.X == 0 || Scale.Y == 0 || Scale.Z == 0 ||
                 !float.IsFinite(Rotation.LengthSquared()) || Rotation.LengthSquared() < 1e-12f)
                 throw new ArgumentException("Expected a finite invertible transform.");
-            return Matrix4x4.CreateScale(Scale) * Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(Rotation)) *
-                Matrix4x4.CreateTranslation(Position);
+            // Row-vector S * R * T scales each basis row independently.
+            var result = Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(Rotation));
+            result.M11 *= Scale.X; result.M12 *= Scale.X; result.M13 *= Scale.X;
+            result.M21 *= Scale.Y; result.M22 *= Scale.Y; result.M23 *= Scale.Y;
+            result.M31 *= Scale.Z; result.M32 *= Scale.Z; result.M33 *= Scale.Z;
+            result.Translation = Position;
+            return result;
         }
     }
 

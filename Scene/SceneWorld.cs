@@ -76,7 +76,8 @@ public sealed class SceneSettings : EngineObject
 
 public sealed class SceneWorld : IDisposable
 {
-    private const int MaxDepth = 128;
+    internal const int MaxDepth = 128;
+    internal long TransformRevision = 1;
     private readonly ObjectStore _store;
     private readonly HashSet<Material> _prefabMaterials = [];
     private readonly List<GameObject> _nodes = [];

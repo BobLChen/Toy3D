@@ -8,6 +8,8 @@ using static Tests;
 
 using var temp = new TestDirectory();
 
+if (args is [] or ["--transforms"]) Measure("World matrix propagation and hierarchy edits", TransformCases.Run);
+if (args is ["--transforms"]) return;
 if (args is [] or ["--curves"]) Measure("Bezier easing, retiming, channels and round trip", TimelineCases.Curves);
 if (args is [] or ["--curves"]) Measure("Independent scalar keys, quaternion timing and sparse overrides", TimelineCases.Channels);
 if (args is [] or ["--particles"]) Measure("Particle graphs, deterministic simulation, limits and storage", ParticleGraphCases.Run);

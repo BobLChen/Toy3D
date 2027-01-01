@@ -6,6 +6,16 @@ internal static class GeometryCases
 {
     public static void Run()
     {
+        var random = new Random(311);
+        for (int i = 0; i < 1024; i++)
+        {
+            float Sample() => random.NextSingle() * 2 - 1;
+            var local = new Transform3(new(Sample(), Sample(), Sample()), new(Sample(), Sample(), Sample(), Sample()),
+                new(Sample(), Sample(), Sample()));
+            var expected = Matrix4x4.CreateScale(local.Scale) *
+                Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(local.Rotation)) * Matrix4x4.CreateTranslation(local.Position);
+            Check(expected == local.Matrix);
+        }
         var box = new Bounds(-Vector3.One, Vector3.One);
         var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2);
         var pose = new Transform3(new(1, 2, 3), rotation, new(-2, 1, 3));
