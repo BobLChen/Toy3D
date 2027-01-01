@@ -9,14 +9,19 @@ public sealed partial class ObjectSerializer
     public IReadOnlyDictionary<Guid, EngineObject> CopyTo(IEnumerable<EngineObject> source, ObjectStore destination)
     {
         destination.CheckWritable();
-        var input = source.ToArray();
-        if (input.Length > _maxObjects - destination.Count) throw new InvalidDataException("Too many objects.");
-        var copies = new Dictionary<Guid, EngineObject>();
+        int available = _maxObjects - destination.Count;
+        bool known = source.TryGetNonEnumeratedCount(out int count);
+        if (available < 0 || known && count > available)
+            throw new InvalidDataException("Too many objects.");
+        var input = known || available == int.MaxValue ? source.ToArray() : source.Take(available + 1).ToArray();
+        if (input.Length > available) throw new InvalidDataException("Too many objects.");
+        var copies = new Dictionary<Guid, EngineObject>(input.Length);
+        int remaining = _maxElements;
         try
         {
             foreach (var item in input)
             {
-                if (!item.IsAlive || item.Owner != input[0].Owner || copies.ContainsKey(item.Id))
+                if (item == null || !item.IsAlive || item.Owner != input[0].Owner || copies.ContainsKey(item.Id))
                     throw new ArgumentException("Expected distinct live objects from one store.", nameof(source));
                 var copy = _registry.Get(item.GetType()).Factory();
                 copy.Name = item.Name;
@@ -26,17 +31,16 @@ public sealed partial class ObjectSerializer
             foreach (var item in input)
             {
                 var copy = copies[item.Id];
-                foreach (var field in _registry.Get(item.GetType()).Properties)
+                foreach (var field in _registry.Get(item.GetType()).StoredProperties)
                 {
-                    if (field.Transient) continue;
                     var value = field.GetValue(item);
                     if (field.ElementType != null && value is IList list)
                     {
-                        var cloned = field.ValueType.IsArray ? Array.CreateInstance(field.ElementType, list.Count) :
-                            (IList)Activator.CreateInstance(field.ValueType)!;
-                        for (int i = 0; i < list.Count; i++)
-                            if (cloned.IsFixedSize) cloned[i] = Map(list[i]);
-                            else cloned.Add(Map(list[i]));
+                        if (list.Count > remaining) throw new InvalidDataException("Collection element limit exceeded.");
+                        remaining -= list.Count;
+                        var cloned = field.CloneCollection(list);
+                        if (field.ElementType.IsAssignableTo(typeof(EngineObject)))
+                            for (int i = 0; i < cloned.Count; i++) cloned[i] = Map(cloned[i]);
                         field.Restore(copy, cloned);
                     }
                     else field.Restore(copy, Map(value));

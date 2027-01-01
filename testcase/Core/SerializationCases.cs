@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
@@ -55,6 +56,15 @@ internal static class SerializationCases
         protected override void OnCreated() => InitialNextHealth = Next?.Health;
     }
 
+    [EngineType("curve")]
+    private sealed class Curve : EngineObject
+    {
+        [EngineProperty] public double[] Times = [];
+        [EngineProperty] public Vector3[] Positions = [];
+        [EngineProperty] public Quaternion[] Rotations = [];
+        [EngineProperty] public List<float> Weights = [];
+    }
+
     private static TypeRegistry Types()
     {
         var registry = new TypeRegistry();
@@ -67,11 +77,83 @@ internal static class SerializationCases
     {
         ScalarValues();
         RoundTrip();
+        CopyGraph();
         Migrations();
         DamagedInput();
         Limits();
         SegmentedOutput();
         Files();
+    }
+
+    private static void CopyGraph()
+    {
+        var types = Types();
+        types.Register<Curve>();
+        var codec = new ObjectSerializer(types);
+        using var source = new ObjectStore();
+        using var target = new ObjectStore();
+        var curve = source.Create<Curve>("Motion");
+        const int count = 32768;
+        curve.Times = Enumerable.Range(0, count).Select(i => i * 0.125).ToArray();
+        curve.Positions = Enumerable.Range(0, count).Select(i => new Vector3(i, -i, i / 8f)).ToArray();
+        curve.Rotations = Enumerable.Repeat(Quaternion.Identity, count).ToArray();
+        curve.Weights = Enumerable.Repeat(0.75f, count).ToList();
+        target.Destroy(codec.CopyTo([curve], target)[curve.Id]);
+        long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        var clone = (Curve)codec.CopyTo([curve], target)[curve.Id];
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Copy] {count} keys in {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F2} ms, {bytes} B");
+        Check(bytes <= count * 40 + 65536); // Four tightly sized buffers plus object and reflection overhead.
+        Check(clone.Name == curve.Name && clone.Id != curve.Id);
+        Check(curve.Times.AsSpan().SequenceEqual(clone.Times) && clone.Times != curve.Times);
+        Check(curve.Positions.AsSpan().SequenceEqual(clone.Positions) && clone.Positions != curve.Positions);
+        Check(curve.Rotations.AsSpan().SequenceEqual(clone.Rotations) && clone.Rotations != curve.Rotations);
+        Check(curve.Weights.SequenceEqual(clone.Weights) && clone.Weights != curve.Weights);
+
+        var a = source.Create<Unit>();
+        var b = source.Create<Unit>();
+        a.Children = [b, a];
+        b.Party = [null, a, b];
+        b.Next = a;
+        b.Asset = curve;
+        Throws<InvalidDataException>(() => new ObjectSerializer(types, maxElements: 4).CopyTo([a, b], target));
+        Throws<InvalidDataException>(() => new ObjectSerializer(types, maxObjects: 2).CopyTo([a, b], target));
+        Throws<InvalidDataException>(() => new ObjectSerializer(types, maxObjects: 2).CopyTo(TooMany(), target));
+        IEnumerable<EngineObject> TooMany()
+        {
+            yield return a;
+            yield return b;
+            throw new InvalidOperationException("Read past the object limit.");
+        }
+        Throws<ArgumentException>(() => codec.CopyTo([a, a], target));
+        Throws<ArgumentException>(() => codec.CopyTo([a, null!], target));
+        Check(target.Count == 1);
+        var batch = new ObjectSerializer(types, maxElements: 5).CopyTo([a, b], target);
+        var x = (Unit)batch[a.Id];
+        var y = (Unit)batch[b.Id];
+        Check(x.Children.SequenceEqual([y, x]) && y.Party.SequenceEqual([null, x, y]));
+        Check(y.Next == x && y.InitialNextHealth == a.Health && y.Asset == null);
+        var local = (Unit)codec.CopyTo([b], source)[b.Id];
+        Check(local.Asset == curve && local.Next == a && local.Party.SequenceEqual([null, a, local]));
+        curve.Weights[^1] = float.NaN;
+        Throws<ArgumentOutOfRangeException>(() => codec.CopyTo([b, curve], target));
+        curve.Weights[^1] = 1;
+        curve.Rotations[^1].W = float.PositiveInfinity;
+        Throws<ArgumentOutOfRangeException>(() => codec.CopyTo([curve], target));
+        a.Next = y;
+        Throws<InvalidDataException>(() => codec.CopyTo([a, b], target));
+        a.Next = null;
+        a.Children[0] = null!;
+        Throws<ArgumentException>(() => codec.CopyTo([a, b], target));
+        Check(target.Count == 3 && clone.IsAlive && x.IsAlive && y.IsAlive);
+
+        var values = source.Create<Values>();
+        values.RuntimeOnly = 9;
+        var copy = (Values)codec.CopyTo([values], target)[values.Id];
+        Check(copy.RuntimeOnly == 3 && copy.Optional.SequenceEqual(values.Optional) && copy.Optional != values.Optional);
+        values.Labels[1] = null!;
+        Throws<ArgumentException>(() => codec.CopyTo([values], target));
+        Check(target.Count == 4);
     }
 
     private static void ScalarValues()

@@ -53,6 +53,8 @@ public sealed class TypeRegistry
 public sealed class EngineTypeInfo
 {
     private readonly Dictionary<string, EnginePropertyInfo> _properties = new(StringComparer.Ordinal);
+    private readonly EnginePropertyInfo[] _stored;
+    internal ReadOnlySpan<EnginePropertyInfo> StoredProperties => _stored;
     internal Func<EngineObject> Factory { get; }
     public Type Type { get; }
     public string Name { get; }
@@ -86,6 +88,7 @@ public sealed class EngineTypeInfo
             }
         }
         var ordered = _properties.Values.OrderBy(p => p.Order).ThenBy(p => p.Name, StringComparer.Ordinal).ToArray();
+        _stored = ordered.Any(p => p.Transient) ? ordered.Where(p => !p.Transient).ToArray() : ordered;
         Properties = Array.AsReadOnly(ordered);
         InspectorProperties = Array.AsReadOnly(ordered.Where(p => !p.Hidden).ToArray());
     }

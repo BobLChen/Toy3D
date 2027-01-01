@@ -1,7 +1,9 @@
+using System.Collections;
 using System.Globalization;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Toy3D.Core.Objects;
 
 namespace Toy3D.Core.Reflection;
@@ -10,6 +12,8 @@ public sealed class EnginePropertyInfo
 {
     private readonly MemberInfo _member;
     private readonly EnginePropertyAttribute _settings;
+    private readonly ConstructorInvoker? _listCopy;
+    private readonly bool _unrestrictedElements;
     public string Name { get; }
     public string MemberName => _member.Name;
     public string Label => _settings.Label ?? MemberName;
@@ -56,7 +60,10 @@ public sealed class EnginePropertyInfo
             throw Invalid("Invalid name, label or persistence");
         if (ValueType.IsSZArray) ElementType = ValueType.GetElementType();
         else if (ValueType.IsGenericType && ValueType.GetGenericTypeDefinition() == typeof(List<>))
+        {
             ElementType = ValueType.GenericTypeArguments[0];
+            _listCopy = ConstructorInvoker.Create(ValueType.GetConstructor([typeof(IEnumerable<>).MakeGenericType(ElementType)])!);
+        }
 
         AllowsNull = CanBeNull(ValueType, nullability);
         if (ElementType != null)
@@ -64,6 +71,10 @@ public sealed class EnginePropertyInfo
         var type = ElementType ?? ValueType;
         type = Nullable.GetUnderlyingType(type) ?? type;
         bool numeric = IsNumber(type);
+        // Numeric ranges are only supported for scalars. Integral, decimal, bool and Guid
+        // collection elements need no per-value checks, even when nullable.
+        _unrestrictedElements = numeric && type != typeof(float) && type != typeof(double) ||
+            type == typeof(bool) || type == typeof(Guid) || type == typeof(string) && AllowsNullElements;
         if (!numeric && !type.IsEnum && !typeof(EngineObject).IsAssignableFrom(type) &&
             type != typeof(bool) && type != typeof(string) && type != typeof(Guid) &&
             type != typeof(Vector2) && type != typeof(Vector3) && type != typeof(Vector4) && type != typeof(Quaternion))
@@ -122,6 +133,17 @@ public sealed class EnginePropertyInfo
             throw new ArgumentException($"Expected a live {_member.DeclaringType.Name}.", nameof(instance));
     }
 
+    internal IList CloneCollection(IList value)
+    {
+        CheckCollection(value);
+        return value is Array array ? (IList)array.Clone() : (IList)_listCopy!.Invoke(value);
+    }
+
+    private void CheckCollection(object value)
+    {
+        if (value.GetType() != ValueType) throw new ArgumentException($"Expected exact collection type for {Name}.");
+    }
+
     internal void Validate(EngineObject instance, object? value)
     {
         if (value == null)
@@ -132,14 +154,34 @@ public sealed class EnginePropertyInfo
         if (!ValueType.IsInstanceOfType(value)) throw new ArgumentException($"Expected {ValueType} for {Name}.");
         if (ElementType != null)
         {
-            if (value.GetType() != ValueType) throw new ArgumentException($"Expected exact collection type for {Name}.");
-            foreach (var item in (System.Collections.IList)value)
+            CheckCollection(value);
+            if (_unrestrictedElements || ((IList)value).Count == 0) return;
+            switch (value)
+            {
+                case float[] a: CheckFinite(a); return;
+                case Vector2[] a: CheckFinite(MemoryMarshal.Cast<Vector2, float>(a)); return;
+                case Vector3[] a: CheckFinite(MemoryMarshal.Cast<Vector3, float>(a)); return;
+                case Vector4[] a: CheckFinite(MemoryMarshal.Cast<Vector4, float>(a)); return;
+                case Quaternion[] a: CheckFinite(MemoryMarshal.Cast<Quaternion, float>(a)); return;
+                case List<float> a: CheckFinite(CollectionsMarshal.AsSpan(a)); return;
+                case double[] a:
+                    foreach (double d in a)
+                        if (!double.IsFinite(d)) throw new ArgumentOutOfRangeException(Name);
+                    return;
+            }
+            foreach (var item in (IList)value)
             {
                 if (item == null && !AllowsNullElements) throw new ArgumentException($"Null element in {Name}.");
                 if (item != null) ValidateScalar(instance, item);
             }
         }
         else ValidateScalar(instance, value);
+    }
+
+    private void CheckFinite(ReadOnlySpan<float> values)
+    {
+        foreach (float value in values)
+            if (!float.IsFinite(value)) throw new ArgumentOutOfRangeException(Name);
     }
 
     private void ValidateScalar(EngineObject instance, object value)

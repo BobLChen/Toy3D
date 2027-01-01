@@ -72,9 +72,8 @@ public sealed partial class ObjectSerializer
             writer.WriteNumber("version", type.Version);
             writer.WriteString("name", item.Name ?? throw new InvalidDataException("Missing object name."));
             writer.WriteStartObject("data");
-            foreach (var property in type.Properties)
+            foreach (var property in type.StoredProperties)
             {
-                if (property.Transient) continue;
                 var value = property.GetValue(item);
                 if (omit != null)
                 {
@@ -137,11 +136,11 @@ public sealed partial class ObjectSerializer
                     var value = PropertyJson.Read(field.Value, property, store, ref remaining);
                     property.Restore(item, value);
                 }
-                foreach (var property in type.Properties)
+                foreach (var property in type.StoredProperties)
                 {
                     if (property.Required && !data.TryGetProperty(property.Name, out _))
                         throw new InvalidDataException($"Missing required property {type.Name}.{property.Name}.");
-                    if (!property.Transient) property.Validate(item, property.GetValue(item));
+                    property.Validate(item, property.GetValue(item));
                 }
             }
             store.ActivateAll();
