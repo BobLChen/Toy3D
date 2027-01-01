@@ -6,7 +6,9 @@ namespace Toy3D.Scenes;
 
 public sealed partial class SceneWorld
 {
-    private readonly Dictionary<Type, EnginePropertyInfo[]> _referenceFields = [];
+    private readonly record struct ReferenceFields(EnginePropertyInfo[] Scene, EnginePropertyInfo[] Materials);
+    private readonly Dictionary<Type, ReferenceFields> _referenceFields = [];
+    private readonly Dictionary<Component, EnginePropertyInfo[]> _materialOwners = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<Component, EnginePropertyInfo[]> _referenceOwners = new(ReferenceEqualityComparer.Instance);
 
     private void IndexReferences(Component part)
@@ -16,12 +18,41 @@ public sealed partial class SceneWorld
         var type = part.GetType();
         if (!_referenceFields.TryGetValue(type, out var fields))
         {
-            fields = Schema.Types.Get(type).Properties.Where(static property =>
+            var links = Schema.Types.Get(type).Properties.Where(static property =>
                 property.MemberName != nameof(Component.Node) && !(property.ReadOnly && property.Transient) &&
                 typeof(EngineObject).IsAssignableFrom(property.ElementType ?? property.ValueType)).ToArray();
+            fields = new(
+                Array.FindAll(links, static p => (p.ElementType ?? p.ValueType) != typeof(Material)),
+                Array.FindAll(links, static p => (p.ElementType ?? p.ValueType).IsAssignableFrom(typeof(Material))));
             _referenceFields.Add(type, fields);
         }
-        if (fields.Length != 0) _referenceOwners.Add(part, fields);
+        if (fields.Scene.Length != 0) _referenceOwners.Add(part, fields.Scene);
+        if (fields.Materials.Length != 0) _materialOwners.Add(part, fields.Materials);
+    }
+
+    // Consume under the source store's membership guard. Persistent references travel
+    // with a prefab. Live transient references also retain materials until released.
+    private IEnumerable<Material> ReferencedMaterials(List<GameObject> nodes, bool storedOnly = false)
+    {
+        foreach (var node in nodes)
+        {
+            if (node.Get<MeshRenderer>()?.Material is { } surface) yield return surface;
+            if (_materialOwners.Count == 0) continue;
+            for (int i = 0; i < node.Components.Count; i++)
+            {
+                var part = node.Components[i];
+                if (!_materialOwners.TryGetValue(part, out var fields)) continue;
+                foreach (var property in fields)
+                {
+                    if (storedOnly && property.Transient) continue;
+                    var value = property.GetValue(part);
+                    if (value is Material direct) yield return direct;
+                    if (value is IList list)
+                        for (int j = 0; j < list.Count; j++)
+                            if (list[j] is Material material) yield return material;
+                }
+            }
+        }
     }
 
     private readonly record struct EditReference(Component Owner, EnginePropertyInfo Property, object Before, object? After);

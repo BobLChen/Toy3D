@@ -216,6 +216,7 @@ public sealed partial class SceneWorld : IDisposable
         if (component is ScriptComponent) ScriptRevision++;
         if (_indices.TryGetValue(component.GetType(), out var index)) index.Remove(component);
         _referenceOwners.Remove(component);
+        _materialOwners.Remove(component);
         _store.Destroy(component);
     }
 
@@ -232,9 +233,16 @@ public sealed partial class SceneWorld : IDisposable
         if (component is Blackboard)
             foreach (var agent in Components<NavigationAgent>())
                 if (agent.BlackboardNode == component.Node) agent.BlackboardNode = null;
+        bool release = _prefabMaterials.Count != 0 && (component is MeshRenderer || _materialOwners.ContainsKey(component));
         component.Node.Unbind(component);
-        Destroy(component);
-        if (component is MeshRenderer) ReleaseUnusedPrefabMaterials();
+        try { Destroy(component); }
+        catch (Exception failure) when (release && !component.IsAlive)
+        {
+            try { ReleaseUnusedPrefabMaterials(); }
+            catch (Exception cleanup) { throw new AggregateException(failure, cleanup); }
+            throw;
+        }
+        if (release) ReleaseUnusedPrefabMaterials();
     }
 
     private void ForgetCameras(HashSet<Camera> cameras)
@@ -311,9 +319,8 @@ public sealed partial class SceneWorld : IDisposable
     private void ReleaseUnusedPrefabMaterials()
     {
         if (_prefabMaterials.Count == 0) return;
-        var used = new HashSet<Material>();
-        foreach (var node in _nodes)
-            if (node.Get<MeshRenderer>()?.Material is { } material) used.Add(material);
+        HashSet<Material> used;
+        using (_store.GuardMembership()) used = ReferencedMaterials(_nodes).ToHashSet();
         _prefabMaterials.RemoveWhere(material =>
         {
             if (used.Contains(material)) return false;
@@ -326,8 +333,9 @@ public sealed partial class SceneWorld : IDisposable
     {
         _store.CheckWritable();
         Require(material);
-        if (_nodes.Exists(n => n.Get<MeshRenderer>()?.Material == material))
-            throw new InvalidOperationException("Material still in use.");
+        using (_store.GuardMembership())
+            if (ReferencedMaterials(_nodes).Contains(material))
+                throw new InvalidOperationException("Material still in use.");
         _prefabMaterials.Remove(material);
         _store.Destroy(material);
     }
@@ -453,7 +461,10 @@ public sealed partial class SceneWorld : IDisposable
             group.AddRange(node.Components);
         }
         if (includeMaterials)
-            group.AddRange(nodes.Select(n => n.Get<MeshRenderer>()?.Material).OfType<Material>().Distinct());
+        {
+            using var guard = root.Scene._store.GuardMembership();
+            group.AddRange(root.Scene.ReferencedMaterials(nodes, storedOnly: true).Distinct());
+        }
         var copies = Schema.Serializer.CopyTo(group, _store);
         Bind(copies.Values);
         if (transientMaterials) _prefabMaterials.UnionWith(copies.Values.OfType<Material>());
@@ -642,6 +653,8 @@ public sealed partial class SceneWorld : IDisposable
             _referenceFields.Clear();
             _referenceOwners.Clear();
             _referenceOwners.TrimExcess();
+            _materialOwners.Clear();
+            _materialOwners.TrimExcess();
             _prefabMaterials.Clear();
             _prefabMaterials.TrimExcess();
             _nodes.Clear();

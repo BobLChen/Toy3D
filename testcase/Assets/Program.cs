@@ -746,6 +746,7 @@ static void Cook()
             Check(!firstMaterial.IsAlive && scene.Materials.Count() == before + 1);
             Check(gameAssets.ResidentCount == 0 && gameAssets.ResidentBytes == 0);
         }
+        MaterialReferenceCases.Run(scene, cube, temp.Root);
         scene.DeleteMaterial(tint);
         Check(scene.Materials.Count() == before);
     }
