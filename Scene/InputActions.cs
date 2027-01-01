@@ -9,11 +9,19 @@ public sealed record InputBinding(string Action, string Control, float Scale = 1
 /// <summary>Per-scene action map. Edges are observed once by Update and once by FixedUpdate, even on zero-step frames.</summary>
 public sealed class InputActions
 {
+    private sealed class Control
+    {
+        public readonly List<State> Targets = [];
+        public float Value;
+        public bool Impulse;
+    }
+
     private sealed class State
     {
-        public readonly List<InputBinding> Bindings = [];
+        public readonly List<(InputBinding Binding, Control Source)> Bindings = [];
         public float Value;
         public int Down, Up;
+        public bool PendingReset;
     }
 
     public const string FileName = "Input.json";
@@ -21,8 +29,9 @@ public sealed class InputActions
     private readonly Dictionary<string, State>[] _players = Enumerable.Range(0, MaxPlayers)
         .Select(_ => new Dictionary<string, State>(StringComparer.OrdinalIgnoreCase)).ToArray();
     private readonly List<State> _states = [];
-    private readonly Dictionary<string, float> _values = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<string> _impulses = [];
+    private readonly Dictionary<string, Control> _controls = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<Control> _impulses = [];
+    private readonly List<State> _edges = [], _resets = [];
     private int _phase = 1;
     public int Revision { get; private set; }
     public Vector2 Pointer { get; set; }
@@ -36,7 +45,7 @@ public sealed class InputActions
     public string KeyName(string action, float sign = 1, int player = 1)
     {
         if (Actions(player).TryGetValue(action, out var state))
-            foreach (var b in state.Bindings)
+            foreach (var (b, _) in state.Bindings)
                 if (b.Scale * sign > 0)
                 {
                     if (b.Control.StartsWith("Key.", StringComparison.OrdinalIgnoreCase))
@@ -81,11 +90,11 @@ public sealed class InputActions
         Configure(bindings.ToArray());
     }
 
-    public InputBinding[] Bindings => _states.SelectMany(s => s.Bindings).ToArray();
+    public InputBinding[] Bindings => _states.SelectMany(s => s.Bindings).Select(b => b.Binding).ToArray();
 
     public void Configure(InputBinding[] bindings)
     {
-        if (bindings.Length is 0 or > 1024) throw new InvalidDataException("Invalid binding count.");
+        if (bindings == null || bindings.Length is 0 or > 1024) throw new InvalidDataException("Invalid binding count.");
         foreach (var b in bindings)
             if (b == null || b.Player is < 1 or > MaxPlayers || !Name(b.Action) || !Name(b.Control) || !(b.DeadZone is >= 0 and < 1) ||
                 !float.IsFinite(b.Scale) || MathF.Abs(b.Scale) > 1000)
@@ -94,7 +103,7 @@ public sealed class InputActions
         Revision++;
         _states.Clear();
         foreach (var actions in _players) actions.Clear();
-        _values.Clear();
+        _controls.Clear();
         foreach (var b in bindings)
         {
             var actions = Actions(b.Player);
@@ -103,9 +112,13 @@ public sealed class InputActions
                 actions[b.Action] = state = new();
                 _states.Add(state);
             }
-            state.Bindings.Add(b);
-            _values.TryAdd(b.Control, 0);
+            if (!_controls.TryGetValue(b.Control, out var source)) _controls.Add(b.Control, source = new());
+            state.Bindings.Add((b, source));
+            if (!source.Targets.Contains(state)) source.Targets.Add(state);
         }
+        _edges.EnsureCapacity(_states.Count);
+        _resets.EnsureCapacity(_states.Count);
+        _impulses.EnsureCapacity(_controls.Count);
         static bool Name(string? name) => name is { Length: > 0 and <= 96 } && !name.Any(char.IsControl);
     }
 
@@ -128,59 +141,116 @@ public sealed class InputActions
     public void Set(string control, float value)
     {
         if (!float.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));
-        if (!_values.TryGetValue(control, out float old) || old == value) return;
-        _values[control] = Math.Clamp(value, -10000, 10000);
-        foreach (var state in _states)
+        if (_controls.TryGetValue(control, out var source)) Apply(source, value);
+    }
+
+    private void Apply(Control source, float value)
+    {
+        value = Math.Clamp(value, -10000, 10000);
+        if (source.Value == value) return;
+        source.Value = value;
+        foreach (var state in source.Targets) Refresh(state);
+    }
+
+    private void Refresh(State state)
+    {
+        // Preserve binding order and sum before clamping, including duplicate
+        // controls and opposite contributions to the same action.
+        float total = 0;
+        foreach (var (binding, source) in state.Bindings)
         {
-            float total = 0;
-            foreach (var binding in state.Bindings)
-            {
-                float raw = _values[binding.Control];
-                total += MathF.CopySign(Math.Max(0, MathF.Abs(raw) - binding.DeadZone) / (1 - binding.DeadZone), raw) * binding.Scale;
-            }
-            bool held = Math.Abs(state.Value) >= 0.5f;
-            state.Value = Math.Clamp(total, -1, 1);
-            if (held == (Math.Abs(state.Value) >= 0.5f)) continue;
-            if (held) state.Up = 3;
-            else state.Down = 3;
+            float raw = source.Value;
+            total += MathF.CopySign(Math.Max(0, MathF.Abs(raw) - binding.DeadZone) / (1 - binding.DeadZone), raw) * binding.Scale;
         }
+        bool held = Math.Abs(state.Value) >= 0.5f;
+        state.Value = Math.Clamp(total, -1, 1);
+        if (held == (Math.Abs(state.Value) >= 0.5f)) return;
+        if ((state.Down | state.Up) == 0) _edges.Add(state);
+        if (held) state.Up = 3;
+        else state.Down = 3;
     }
 
     public void Delta(string control, float change)
     {
-        if (!_values.TryGetValue(control, out float old)) return;
-        Set(control, old + change);
-        if (!_impulses.Contains(control, StringComparer.OrdinalIgnoreCase)) _impulses.Add(control);
+        if (!_controls.TryGetValue(control, out var source)) return;
+        if (!float.IsFinite(change)) throw new ArgumentOutOfRangeException(nameof(change));
+        Apply(source, source.Value + change);
+        if (source.Impulse) return;
+        source.Impulse = true;
+        _impulses.Add(source);
     }
 
     public void DisconnectPad(int player)
     {
         if (player is < 1 or > MaxPlayers) throw new ArgumentOutOfRangeException(nameof(player));
         var prefix = player == 1 ? "Pad." : $"Pad{player}.";
-        foreach (var key in _values.Keys)
-            if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) Set(key, 0);
+        foreach (var (name, source) in _controls)
+        {
+            if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            if (source.Impulse)
+            {
+                source.Impulse = false;
+                _impulses.Remove(source);
+            }
+            Release(source);
+        }
+        FlushResets();
+    }
+
+    // A disconnect or an end-of-frame delta reset is one event. Releasing
+    // opposite controls one at a time would invent an intermediate press.
+    private void Release(Control source)
+    {
+        if (source.Value == 0) return;
+        source.Value = 0;
+        foreach (var state in source.Targets)
+        {
+            if (state.PendingReset) continue;
+            state.PendingReset = true;
+            _resets.Add(state);
+        }
+    }
+
+    private void FlushResets()
+    {
+        foreach (var state in _resets)
+        {
+            state.PendingReset = false;
+            Refresh(state);
+        }
+        _resets.Clear();
     }
 
     public void Reset()
     {
-        foreach (var key in _values.Keys) _values[key] = 0;
+        foreach (var source in _controls.Values) { source.Value = 0; source.Impulse = false; }
         foreach (var state in _states) { state.Value = 0; state.Down = state.Up = 0; }
         _impulses.Clear();
+        _edges.Clear();
         _phase = 1;
     }
 
     internal void BeginFixed() => _phase = 2;
     internal void Finish()
     {
-        foreach (var state in _states)
+        int retained = 0;
+        for (int i = 0; i < _edges.Count; i++)
         {
+            var state = _edges[i];
             state.Down &= ~_phase;
             state.Up &= ~_phase;
+            if ((state.Down | state.Up) != 0) _edges[retained++] = state;
         }
-        if (_phase == 1)
+        _edges.RemoveRange(retained, _edges.Count - retained);
+        if (_phase == 1 && _impulses.Count > 0)
         {
-            foreach (var control in _impulses) Set(control, 0);
+            foreach (var source in _impulses)
+            {
+                source.Impulse = false;
+                Release(source);
+            }
             _impulses.Clear();
+            FlushResets();
         }
         _phase = 1;
     }

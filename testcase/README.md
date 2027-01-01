@@ -24,6 +24,8 @@
 
 [实体破碎](Assets/SolidCases.cs) 用 `dotnet run --project testcase/Assets -c Release -- --prism` 检查多材质 glTF 切割、封口、质量、PhysX 碰撞、存档与预计算。用 `dotnet run --project testcase/Rendering -c Debug -- --prism` 检查拾取、撞击、读档重建与复原，可追加空目录导出四张实机图。Editor 运行 `--scene (Resolve-Path Examples/Physics/Assets/Prism.toy3d).Path --smoke-test` 验证暂停时的破碎和复原。
 
+[输入映射](Physics/InputCases.cs) 用 `dotnet run --project testcase/Physics -c Release -- --input` 对照四名玩家的动作值、按下与松开事件，检查连续固定步、鼠标增量清零、重复绑定、手柄断开和重新绑定，并报告 64 条和 1,024 条绑定下的分发时间与分配量。
+
 [Physics](Physics/Program.cs) 用 `dotnet run --project testcase/Physics -c Release` 在 CPU 上运行真实 PhysX。检查刚体与碰撞体、运动学目标、连续碰撞、过滤与触发器、射线、脚本和层级、多个场景的生命周期，以及 128 个刚体连续模拟 600 步。用 `dotnet run --project testcase/Rendering -c Debug -- --physics` 验证撞击、重播、变换同步和 Vulkan 像素，末尾可追加新的空目录保存三张实机图。用 `dotnet run --project Editor -c Release -- --project (Resolve-Path Examples/Physics).Path --smoke-test` 检查 Inspector 添加组件、撤销、暂停、单步和还原。
 
 [RenderDoc 回放](Rendering/RenderDoc.ps1) 需要 Windows、已安装的 RenderDoc Vulkan 层和 Release 构建。执行 `./testcase/Rendering/RenderDoc.ps1 新目录` 验证分屏、相机和通道分组、绘制与计算命令、缩略图及一次回放。可加 `-Player 已打包的SignalRun程序路径`。Editor 用例在环境变量 `TOY3D_TEST_RENDERDOC` 指向新 .rdc 文件时运行 `dotnet run --project Editor -c Release -- --project (Resolve-Path Examples/Relay).Path --smoke-test --renderdoc`，核对未保存分屏、同名保护和继续播放。
