@@ -149,7 +149,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         Skins.Clear();
         ParticleBatches.Clear();
         _prototypes.Clear();
-        _entityMaterial = default;
+        _entityMaterials.Clear();
         SurfacePrograms.Clear();
         _transparent.Clear();
         _transparentBatches.Clear();
@@ -415,37 +415,23 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
     private bool InShadowRange(Bounds bounds) =>
         Vector3.DistanceSquared(_eye, Vector3.Clamp(_eye, bounds.Min, bounds.Max)) <= 1210 * 1210;
 
+    private bool IsVisible(Bounds bounds) => Coast == null ? Camera.Frustum.Intersects(bounds) :
+        !Coast.On(RenderFeature.FrustumCulling) || _relativeFrustum.Intersects(new(bounds.Min - _eye, bounds.Max - _eye));
+
     private void Add(Guid node, MeshRenderer renderer, Matrix4x4 model, MeshData mesh, int index,
         Vector4? instanceTint = null, Matrix4x4? previousPose = null, string? shaderKeywords = null,
-        ParticleStream? particles = null, EntityId entity = default)
+        ParticleStream? particles = null, EntityId entity = default, bool reusable = false)
     {
         var bounds = mesh.Bounds[index].Transform(model);
-        bool visible = Coast == null ? Camera.Frustum.Intersects(bounds) :
-            !Coast.On(RenderFeature.FrustumCulling) || _relativeFrustum.Intersects(new(bounds.Min - _eye, bounds.Max - _eye));
         // A single emitter marker stands in for the whole indirect draw. Its bounds do not enclose the particles.
-        if (particles != null) visible = true;
+        bool visible = particles != null || IsVisible(bounds);
         bool caster = !visible && Coast != null && InShadowRange(bounds);
         if (!visible) Culled++;
         if (!visible && !caster && Trace == null && Coast?.Rays != true) return;
-        var part = mesh.Parts[index];
+        ref readonly var part = ref mesh.Parts[index];
         var material = renderer.Material;
         bool transparent = Coast != null && material?.Transparent == true;
         if (transparent && !visible) return;
-        bool reusable = entity != default && Trace == null && Coast?.Rays != true &&
-            Coast?.World.DebugFeature is not (RenderFeature.WorldStreaming or RenderFeature.WorldPartition);
-        if (reusable && _entityMaterial.Node == node && _entityMaterial.Part == index)
-        {
-            var basis = _entityMaterial.Material;
-            var instance = basis with
-            {
-                Model = model,
-                Previous = Coast == null ? default : previousPose ?? model,
-                Tint = basis.Tint * instanceTint.GetValueOrDefault(Vector4.One),
-            };
-            (transparent ? _transparent : visible ? _visible : _casters).Add(new(_entityMaterial.Group, node, instance, bounds, null, entity));
-            if (visible) Triangles += part.IndexCount / 3;
-            return;
-        }
         var shaderId = material?.Shader ?? default;
         bool graph = shaderId != Guid.Empty && assets.Catalog[shaderId].Path.EndsWith(".shadergraph", StringComparison.OrdinalIgnoreCase);
         string names = shaderKeywords ?? KeywordNames(material);
@@ -500,7 +486,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         }
         if (reusable)
         {
-            _entityMaterial = (node, index, group, data);
+            _entityMaterials.Add((node, index), new(group, data.Tint, data.Tiling, data.Surface, data.Emission, data.Dissolve, transparent));
             data = data with { Tint = data.Tint * instanceTint.GetValueOrDefault(Vector4.One) };
         }
         (transparent ? _transparent : visible ? _visible : _casters).Add(new(group, node, data, bounds, particles, entity));
@@ -563,7 +549,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         Skins.Clear();
         ParticleBatches.Clear();
         _prototypes.Clear();
-        _entityMaterial = default;
+        _entityMaterials.Clear();
         SurfacePrograms.Clear();
         _transparent.Clear();
         _transparentBatches.Clear();

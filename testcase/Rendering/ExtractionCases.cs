@@ -31,6 +31,7 @@ internal static class ExtractionCases
         Check(frame.OpaqueCount == count && frame.LocalLightCount == 1 && bytes == 0);
         Edits(frame);
         FollowPlayers(frame);
+        EntityRenderingCases.Extraction();
     }
 
     private static void FollowPlayers(SceneFrame frame)

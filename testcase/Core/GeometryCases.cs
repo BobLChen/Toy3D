@@ -16,6 +16,10 @@ internal static class GeometryCases
                 Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(local.Rotation)) * Matrix4x4.CreateTranslation(local.Position);
             Check(expected == local.Matrix);
         }
+        var axisAligned = new Transform3(new(2, -3, 4), Quaternion.Identity, new(-2, 0.5f, 7));
+        Check(axisAligned.Matrix == Matrix4x4.CreateScale(axisAligned.Scale) * Matrix4x4.CreateTranslation(axisAligned.Position));
+        Throws<ArgumentException>(() => _ = (axisAligned with { Scale = Vector3.Zero }).Matrix);
+        Throws<ArgumentException>(() => _ = (axisAligned with { Position = new(float.NaN, 0, 0) }).Matrix);
         var box = new Bounds(-Vector3.One, Vector3.One);
         var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2);
         var pose = new Transform3(new(1, 2, 3), rotation, new(-2, 1, 3));
