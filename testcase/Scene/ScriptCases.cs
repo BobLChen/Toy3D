@@ -433,22 +433,32 @@ internal static class ScriptCases
         for (int i = 0; i < leaves.Length; ++i) leaves[i] = scene.Create("Leaf", parent);
         foreach (bool toggle in new[] { false, true })
         {
-            int active = 0;
-            const int frames = 64;
+            const int warmup = 64, frames = 256;
             foreach (var leaf in leaves) Check(leaf.ActiveInHierarchy);
+            // Warm the exact loop first. An on-stack JIT transition on the test
+            // thread can otherwise appear in the per-thread allocation counter.
+            Check(CountActive(root, leaves, toggle, warmup) == leaves.Length * (toggle ? warmup / 2 : warmup));
             long before = GC.GetAllocatedBytesForCurrentThread();
             long start = Stopwatch.GetTimestamp();
-            for (int i = 0; i < frames; ++i)
-            {
-                if (toggle) root.Active = (i & 1) != 0;
-                foreach (var leaf in leaves) if (leaf.ActiveInHierarchy) active++;
-            }
+            int active = CountActive(root, leaves, toggle, frames);
             var elapsed = Stopwatch.GetElapsedTime(start);
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             Console.WriteLine($"[Activation] {frames} frames, {leaves.Length} leaves, depth {depth}, toggle {toggle}, {elapsed.TotalMilliseconds:F3} ms, {allocated} B");
             Check(active == leaves.Length * (toggle ? frames / 2 : frames));
             Check(allocated == 0);
         }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int CountActive(GameObject root, GameObject[] leaves, bool toggle, int frames)
+    {
+        int active = 0;
+        for (int i = 0; i < frames; ++i)
+        {
+            if (toggle) root.Active = (i & 1) != 0;
+            foreach (var leaf in leaves) if (leaf.ActiveInHierarchy) active++;
+        }
+        return active;
     }
 
     private static void Mutations()
