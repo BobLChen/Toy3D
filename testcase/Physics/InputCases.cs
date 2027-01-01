@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Toy3D.Scenes;
 using static Tests;
 
@@ -22,23 +23,11 @@ internal static class InputCases
                 new InputBinding($"Axis{i}", $"Pad.Axis{i}", .8f, .1f, i % 4 + 1)).ToArray();
             map.Configure(bindings);
             const int frames = 16384;
-            float Step(int frame)
-            {
-                map.Set("pad.axis0", frame % 2 == 0 ? .9f : -.9f);
-                map.Delta("Pad.Axis1", .35f);
-                map.Delta("PAD.AXIS1", .35f);
-                map.Set("Pad.Axis2", frame % 2);
-                float value = map.Axis("Axis1", 2);
-                map.BeginFixed();
-                map.Finish();
-                map.Finish();
-                return value;
-            }
-            for (int i = 0; i < 2048; i++) Step(i);
+            // Warm the same call sites and the same loop as the measured sample.
+            RunFrames(map, frames);
             long before = GC.GetAllocatedBytesForCurrentThread();
             long start = Stopwatch.GetTimestamp();
-            float total = 0;
-            for (int i = 0; i < frames; i++) total += Step(i);
+            float total = RunFrames(map, frames);
             double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
             Console.WriteLine($"[input] {size} bindings, {frames} frames, {ms:F3} ms, {bytes} B, sum {total:F5}, reset {map.Axis("Axis1", 2)}");
@@ -46,6 +35,25 @@ internal static class InputCases
             Check(map.Axis("Axis1", 2) == 0);
             Check(bytes == 0);
         }
+    }
+
+    // Keep tier transitions in the harness out of the per-thread allocation count.
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+    private static float RunFrames(InputActions map, int frames)
+    {
+        float total = 0;
+        for (int frame = 0; frame < frames; frame++)
+        {
+            map.Set("pad.axis0", frame % 2 == 0 ? .9f : -.9f);
+            map.Delta("Pad.Axis1", .35f);
+            map.Delta("PAD.AXIS1", .35f);
+            map.Set("Pad.Axis2", frame % 2);
+            total += map.Axis("Axis1", 2);
+            map.BeginFixed();
+            map.Finish();
+            map.Finish();
+        }
+        return total;
     }
 
     private static void Phases()
