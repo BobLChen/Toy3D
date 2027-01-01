@@ -384,15 +384,21 @@ public sealed partial class SceneWorld : IDisposable
         return Instantiate(prefab, parent, true);
     }
 
-    internal GameObject InstantiateCell(byte[] content, GameObject parent)
+    internal SceneWorld ReadCell(byte[] content)
     {
-        using var prefab = Deserialize(content, Schema);
-        foreach (var node in prefab.Nodes)
-            foreach (var part in node.Components)
-                if (part is not (Transform or MeshFilter or MeshRenderer or LocalLight or Collider or Spin))
-                    throw new InvalidDataException($"Unsupported streaming cell component: {part.Name}.");
-        return Instantiate(prefab, parent, true);
+        var prefab = Deserialize(content, Schema);
+        try
+        {
+            foreach (var node in prefab.Nodes)
+                foreach (var part in node.Components)
+                    if (part is not (Transform or MeshFilter or MeshRenderer or LocalLight or Collider or Spin))
+                        throw new InvalidDataException($"Unsupported streaming cell component: {part.Name}.");
+            return prefab;
+        }
+        catch { prefab.Dispose(); throw; }
     }
+
+    internal GameObject InstantiateCell(SceneWorld prefab, GameObject parent) => Instantiate(prefab, parent, true);
 
     private GameObject Instantiate(SceneWorld prefab, GameObject? parent, bool transientMaterials)
     {

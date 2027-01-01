@@ -107,6 +107,21 @@ public sealed class SceneStreaming
         public readonly string? Revision = cell.Revision;
         public readonly Task<AssetLease<byte[]>> Read = assets.AcquireAsync(cell.Prefab);
         public bool Cancelled;
+        public SceneWorld? Template;
+
+        internal void PassTemplate(List<Request> pending, byte[] bytes)
+        {
+            // Only a ready request already holding the same asset may inherit the
+            // validated scene. No extra asset lease or idle template cache.
+            foreach (var next in pending)
+            {
+                if (next.Cancelled || next.Template != null || next.Prefab != Prefab || next.Revision != Revision ||
+                    !next.Read.IsCompletedSuccessfully || !ReferenceEquals(next.Read.Result.Value, bytes)) continue;
+                next.Template = Template;
+                Template = null;
+                break;
+            }
+        }
     }
 
     private void Unload(StreamingCell cell)
@@ -193,7 +208,9 @@ public sealed class SceneStreaming
                 using var lease = request.Read.GetAwaiter().GetResult();
                 if (cancelled) continue;
                 activated = true;
-                cell.Instance = world.InstantiateCell(lease.Value, cell.Node);
+                request.Template ??= world.ReadCell(lease.Value);
+                cell.Instance = world.InstantiateCell(request.Template, cell.Node);
+                request.PassTemplate(_pending, lease.Value);
                 _roots.Add(cell.Instance);
                 cell.State = CellState.Loaded;
             }
@@ -205,6 +222,7 @@ public sealed class SceneStreaming
                 cell.Error = error.Message;
                 cell.State = CellState.Failed;
             }
+            finally { request.Template?.Dispose(); }
         }
         if (_queue.Count == 0 || Pending == MaxPending) return;
         foreach (var cell in _queue)
@@ -240,7 +258,11 @@ public sealed class SceneStreaming
 
     internal void Stop()
     {
-        foreach (var request in _pending) _ = Discard(request);
+        foreach (var request in _pending)
+        {
+            request.Template?.Dispose();
+            _ = Discard(request);
+        }
         _pending.Clear();
         _queue.Clear();
         foreach (var cell in _cells)
