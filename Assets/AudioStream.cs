@@ -125,7 +125,9 @@ public sealed class AudioStream : IDisposable
     /// On the mixing thread, request the current and following page without waiting. Returns the exclusive
     /// upper frame bound safe for linear interpolation, or zero if data has not arrived. Recheck on loop wrap.
     /// </summary>
-    public int PrepareWindow(int frame, bool loop)
+    public int PrepareWindow(int frame, bool loop) => PrepareWindow(frame, loop, interpolate: true);
+
+    private int PrepareWindow(int frame, bool loop, bool interpolate)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if ((uint)frame >= Frames) throw new ArgumentOutOfRangeException(nameof(frame));
@@ -141,7 +143,27 @@ public sealed class AudioStream : IDisposable
         int next = end == Frames ? 0 : page + 1;
         if (_pages[_current ^ 1] == next) return end;
         Schedule(next);
-        return end - 1;
+        return interpolate ? end - 1 : end;
+    }
+
+    /// <summary>
+    /// Borrow interleaved frames from the given frame through the end of its page. Consume the
+    /// span before the next stream access. Real-time requests prefetch the next page and return
+    /// an empty span on a miss. No adjacent sample is needed for unit-rate integer playback.
+    /// </summary>
+    public ReadOnlySpan<float> ReadFrames(int frame, bool realtime, bool loop)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if ((uint)frame >= Frames) throw new ArgumentOutOfRangeException(nameof(frame));
+        int index = frame * Channels;
+        if (realtime)
+        {
+            if (PrepareWindow(frame, loop, interpolate: false) == 0) return [];
+        }
+        else SelectPage(index / _pageSamples);
+        int start = index % _pageSamples;
+        int length = Math.Min(_pageSamples - start, Frames * Channels - index);
+        return _buffers[_current].AsSpan(start, length);
     }
 
     private void Schedule(int page)
@@ -171,7 +193,12 @@ public sealed class AudioStream : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if ((uint)index >= Frames * Channels) throw new ArgumentOutOfRangeException(nameof(index));
-        int page = index / _pageSamples;
+        SelectPage(index / _pageSamples);
+        return _buffers[_current][index % _pageSamples];
+    }
+
+    private void SelectPage(int page)
+    {
         // Offline readers can wait for a cache miss. Real-time readers stay inside PrepareWindow.
         if (_pages[_current] != page && _pages[_current ^ 1] != page && _pending != null) CompleteRead();
         if (_pages[_current] != page)
@@ -185,7 +212,6 @@ public sealed class AudioStream : IDisposable
                 _pages[_current] = page;
             }
         }
-        return _buffers[_current][index % _pageSamples];
     }
 
     public void Dispose()

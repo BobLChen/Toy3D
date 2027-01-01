@@ -410,14 +410,20 @@ public sealed partial class AudioMixer
             if (!parameters.Active || voice.Completed) continue;
             active = true;
             var clip = voice.Lease?.Value;
-            if (stride == 2 && clip is { Channels: 1 or 2 } && parameters.Step == 1 &&
-                voice.Cursor == Math.Truncate(voice.Cursor) && parameters.ReverbSend == 0 && voice.Binaural == null)
-            {
-                MixResidentStereo(voice, clip, samples);
-                continue;
-            }
             var stream = voice.Stream;
             int channels = stream?.Channels ?? clip!.Channels;
+            if (stride == 2 && channels is 1 or 2 && parameters.Step == 1 &&
+                voice.Cursor == Math.Truncate(voice.Cursor) && parameters.ReverbSend == 0 && voice.Binaural == null)
+            {
+                try { MixContiguousStereo(voice, clip, stream, channels, samples, realtime); }
+                catch (Exception error) when (realtime && stream != null &&
+                    error is IOException or InvalidDataException or UnauthorizedAccessException)
+                {
+                    voice.PlaybackError = error.Message;
+                    voice.Completed = true;
+                }
+                continue;
+            }
             uint mask = stream?.ChannelMask ?? clip!.ChannelMask;
             int frames = voice.SectionEnd;
             float leftGain = parameters.Left, rightGain = parameters.Right;

@@ -52,6 +52,7 @@ internal static class RealtimeAudioCases
     {
         foreach (var (codec, channels, rate) in new[] { (AudioCodec.Pcm, 2, 192000), (AudioCodec.Opus, 2, 48000),
             (AudioCodec.Pcm, 1, 44100), (AudioCodec.Opus, 1, 48000),
+            (AudioCodec.Pcm, 1, 48000), (AudioCodec.Pcm, 2, 48000),
             (AudioCodec.Pcm, 6, 48000), (AudioCodec.Opus, 8, 48000),
             (AudioCodec.Pcm, 12, 48000), (AudioCodec.Opus, 12, 48000) })
         {
@@ -68,6 +69,19 @@ internal static class RealtimeAudioCases
             using var assets = new AssetManager(new AssetCatalog(new(1, [asset])), store);
             using var reference = assets.AcquireAudio(id);
             var clip = reference.Value;
+            int pageFrames = (codec == AudioCodec.Opus ? 30720 : 32768) / channels;
+            using (var stream = assets.StreamAudio(id))
+            {
+                Reject<ArgumentOutOfRangeException>(() => stream.ReadFrames(-1, false, false));
+                Reject<ArgumentOutOfRangeException>(() => stream.ReadFrames(clip.Frames, true, false));
+                foreach (int frame in new[] { 0, pageFrames - 1, pageFrames, pageFrames * 2 - 7, clip.Frames - 1, 0 })
+                {
+                    int available = Math.Min(pageFrames - frame % pageFrames, clip.Frames - frame);
+                    var expected = clip.Samples.AsSpan(frame * channels, available * channels);
+                    Check(stream.ReadFrames(frame, false, false).SequenceEqual(expected));
+                    Check(stream.BufferedBytes <= 256 * 1024 && stream.Sample(frame * channels) == expected[0]);
+                }
+            }
             using var scene = new SceneWorld();
             var music = scene.Add<AudioSource>(scene.Create("Music"));
             var fx = scene.Add<AudioSource>(scene.Create("FX"));
@@ -80,6 +94,15 @@ internal static class RealtimeAudioCases
             int stride = Math.Max(2, channels);
             var layout = (SpeakerLayout)stride;
             var block = new float[256 * stride];
+            if (rate == AudioMixer.SampleRate && channels <= 2)
+            {
+                fx.Paused = true;
+                ReadyTail(scene.Audio, music, clip, pageFrames, store);
+                music.Stop();
+                music.Play();
+                fx.Paused = false;
+                store.Entered.Reset();
+            }
             store.Resume.Reset();
             store.Watch = true;
             try
@@ -150,6 +173,42 @@ internal static class RealtimeAudioCases
             music.Seek((clip.Frames - 0.5) / rate);
             for (int i = 0; i < 3000 && music.Playing; i++) { scene.Audio.MixRealtime(block, layout); Thread.Sleep(1); }
             Check(!music.Playing && scene.Audio.Voices == 0);
+        }
+    }
+
+    private static void ReadyTail(AudioMixer mixer, AudioSource source, AudioClip clip, int pageFrames, TestStore store)
+    {
+        const int tail = 257;
+        var output = new float[512 * 2];
+        mixer.Mix(new float[2 * (pageFrames - tail)]);
+        store.Resume.Reset();
+        store.Watch = true;
+        try
+        {
+            mixer.MixRealtime(output);
+            Check(store.Entered.Wait(3000) && store.MainReads == 0);
+            Check(source.StarvedFrames == 512 - tail && source.Time == (double)pageFrames / clip.SampleRate);
+            CheckSamples(pageFrames - tail, tail);
+            Check(output.AsSpan(2 * tail).IndexOfAnyExcept(0f) == -1);
+        }
+        finally { store.Resume.Set(); }
+        Check(SpinWait.SpinUntil(() =>
+        {
+            mixer.MixRealtime(output);
+            return source.Time > (double)pageFrames / clip.SampleRate;
+        }, 5000));
+        Check(source.Time == (double)(pageFrames + 512) / clip.SampleRate && store.MainReads == 0);
+        CheckSamples(pageFrames, 512);
+        store.Watch = false;
+
+        void CheckSamples(int start, int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                int frame = (start + i) * clip.Channels;
+                Check(output[2 * i] == clip.Samples[frame]);
+                Check(output[2 * i + 1] == clip.Samples[frame + clip.Channels - 1]);
+            }
         }
     }
 }

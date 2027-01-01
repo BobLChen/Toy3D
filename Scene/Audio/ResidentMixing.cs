@@ -9,7 +9,8 @@ public sealed partial class AudioMixer
 {
     // Integer phase and unit step let us consume contiguous runs without
     // interpolation, stream checks or a loop-boundary test per sample.
-    private static void MixResidentStereo(AudioSource voice, AudioClip clip, Span<float> output)
+    private static void MixContiguousStereo(AudioSource voice, AudioClip? clip, AudioStream? stream,
+        int channels, Span<float> output, bool realtime)
     {
         var state = voice.Parameters;
         int position = (int)voice.Cursor;
@@ -17,7 +18,19 @@ public sealed partial class AudioMixer
         while (!output.IsEmpty && position < voice.SectionEnd)
         {
             int frames = Math.Min(output.Length / 2, voice.SectionEnd - position);
-            var input = clip.Samples.AsSpan(position * clip.Channels, frames * clip.Channels);
+            ReadOnlySpan<float> input;
+            if (stream == null) input = clip!.Samples.AsSpan(position * channels, frames * channels);
+            else
+            {
+                var available = stream.ReadFrames(position, realtime, state.Loop);
+                if (available.IsEmpty)
+                {
+                    Interlocked.Add(ref voice.Starved, output.Length / 2);
+                    break;
+                }
+                frames = Math.Min(frames, available.Length / channels);
+                input = available[..(frames * channels)];
+            }
             var block = output[..(2 * frames)];
             if (state.Spatial)
             {
@@ -26,13 +39,13 @@ public sealed partial class AudioMixer
                 float filter = voice.LowPass, coefficient = state.Occluded ? .12f : 1;
                 for (int i = 0; i < frames; i++)
                 {
-                    float mono = clip.Channels == 1 ? input[i] : (input[i * 2] + input[i * 2 + 1]) * .5f;
+                    float mono = channels == 1 ? input[i] : (input[i * 2] + input[i * 2 + 1]) * .5f;
                     filter += (mono - filter) * coefficient;
                     stereo[i] += filter * gains;
                 }
                 voice.LowPass = filter;
             }
-            else if (clip.Channels == 1) MixMono(input, block, state.Left);
+            else if (channels == 1) MixMono(input, block, state.Left);
             else MixStereo(input, block, state.Left);
 
             output = output[block.Length..];

@@ -9,12 +9,14 @@ internal static class MixerCases
     internal static void Run()
     {
         Occlusion();
+        foreach (bool streaming in new[] { false, true })
         foreach (int channels in new[] { 1, 2 })
         foreach (bool spatial in new[] { false, true })
-            Bench(channels, spatial);
+            Bench(channels, spatial, streaming);
+        foreach (bool streaming in new[] { false, true })
         foreach (int channels in new[] { 1, 2 })
         foreach (int frames in new[] { 1, 3, 7, 31, 512, 1024, 1031 })
-            Compare(channels, frames);
+            Compare(channels, frames, streaming);
     }
 
     private static void Occlusion()
@@ -85,7 +87,7 @@ internal static class MixerCases
         return OpusCases.Memory(id, bytes.ToArray());
     }
 
-    private static void Compare(int channels, int frames)
+    private static void Compare(int channels, int frames, bool streaming)
     {
         var id = Guid.NewGuid();
         using var assets = Sound(id, frames, channels);
@@ -95,6 +97,7 @@ internal static class MixerCases
         var music = world.Add<AudioSource>(world.Create("Music"));
         var effect = world.Add<AudioSource>(world.Create("Effect"));
         music.Sound = effect.Sound = id;
+        music.Streaming = effect.Streaming = streaming;
         music.Bus = AudioBus.Music;
         music.Spatial = false;
         effect.Spatial = true;
@@ -114,7 +117,7 @@ internal static class MixerCases
         {
             var result = new float[size * 2];
             Array.Fill(result, float.NaN);
-            if (size % 2 == 0) mixer.Mix(result);
+            if (size % 2 == 0 || streaming && size == 1) mixer.Mix(result);
             else mixer.MixRealtime(result);
             for (int i = 0; i < size; i++)
             {
@@ -158,7 +161,7 @@ internal static class MixerCases
         Check(!music.Playing && mixer.Voices == 0);
     }
 
-    private static void Bench(int channels, bool spatial)
+    private static void Bench(int channels, bool spatial, bool streaming)
     {
         const int voices = 128, blocks = 96, frames = 512;
         var id = Guid.NewGuid();
@@ -169,6 +172,7 @@ internal static class MixerCases
         {
             var voice = sources[i] = world.Add<AudioSource>(world.Create("Source"));
             voice.Sound = id;
+            voice.Streaming = streaming;
             voice.Loop = true;
             voice.Volume = (i + 1) * .00008f;
             voice.Spatial = spatial;
@@ -179,7 +183,8 @@ internal static class MixerCases
         var mixer = world.Audio;
         Check(mixer.Voices == voices && !mixer.OutputEnabled);
         var samples = new float[frames * 2];
-        for (int i = 0; i < 8; i++) mixer.MixRealtime(samples);
+        mixer.Mix(samples); // Load a full page before measuring the steady-state mix.
+        for (int i = 1; i < 8; i++) mixer.MixRealtime(samples);
         long before = GC.GetAllocatedBytesForCurrentThread();
         long start = Stopwatch.GetTimestamp();
         double sum = 0;
@@ -192,6 +197,6 @@ internal static class MixerCases
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Check(sum != 0 && double.IsFinite(sum) && allocated == 0);
         Check(sources.All(v => v.Time == (double)((blocks + 8) * frames % 16381) / AudioMixer.SampleRate));
-        Console.WriteLine($"[mixer] {voices} voices, {channels} ch, spatial {spatial}, {frames} frames, {ms / blocks:F4} ms/block, {allocated} B, sum {sum:F6}");
+        Console.WriteLine($"[mixer] {voices} voices, streaming {streaming}, {channels} ch, spatial {spatial}, {frames} frames, {ms / blocks:F4} ms/block, {allocated} B, sum {sum:F6}");
     }
 }

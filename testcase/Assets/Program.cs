@@ -126,7 +126,7 @@ if (args is ["--blend"])
 }
 if (args is ["--mixer"])
 {
-    Measure("Resident voice mixing, loop boundaries and release", MixerCases.Run);
+    Measure("Resident and streamed voice mixing, loop boundaries and release", MixerCases.Run);
     return;
 }
 if (args is ["--realtime-audio"])
@@ -208,7 +208,7 @@ Measure("Concurrent live scene and prefab exchange", LiveCases.Run);
 Measure("Shared scene and prefab revisions, conflicts and stale saves", MergeCases.Run);
 Measure("Packaged startup selection and profiles", SaveCases.Launch);
 Measure("Spatial audio, resampling, buses and release", Sound);
-Measure("Resident voice mixing, loop boundaries and release", MixerCases.Run);
+Measure("Resident and streamed voice mixing, loop boundaries and release", MixerCases.Run);
 Measure("Headphone response, rotation, streaming and timing", HeadphoneCases.Run);
 Measure("Surround panning, bass sends and format changes", SurroundCases.Run);
 Measure("Multichannel WAV, Opus, page boundaries and downmix", SurroundImportCases.Run);
