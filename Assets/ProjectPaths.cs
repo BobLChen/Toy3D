@@ -67,21 +67,35 @@ public sealed class ProjectPaths
         if (settings.StartupScene != null) Normalize(settings.StartupScene);
     }
 
-    private static readonly SearchValues<char> Invalid = SearchValues.Create(":*?\"<>|");
+    private static readonly SearchValues<char> Invalid = InvalidCharacters();
+
+    private static SearchValues<char> InvalidCharacters()
+    {
+        // Cover C0 and C1 controls plus reserved filename characters in one scan.
+        Span<char> chars = stackalloc char[160];
+        int count = 0;
+        for (char c = '\0'; c < chars.Length; c++)
+            if (char.IsControl(c) || ":*?\"<>|".Contains(c)) chars[count++] = c;
+        return SearchValues.Create(chars[..count]);
+    }
 
     public static string Normalize(string path)
     {
-        if (string.IsNullOrWhiteSpace(path) || Path.IsPathRooted(path)) throw new InvalidDataException("Expected a relative path.");
-        string normalized = path.Replace('\\', '/');
-        ReadOnlySpan<char> text = normalized;
-        if (text.ContainsAny(Invalid) || text.ContainsAnyInRange('\0', '\u001f') || text.ContainsAnyInRange('\u007f', '\u009f'))
+        string normalized = path?.Replace('\\', '/') ?? throw new InvalidDataException("Expected a relative path.");
+        ValidateNormalized(normalized);
+        return normalized;
+    }
+
+    internal static void ValidateNormalized(ReadOnlySpan<char> text)
+    {
+        if (text.IsWhiteSpace() || Path.IsPathRooted(text)) throw new InvalidDataException("Expected a relative path.");
+        if (text.ContainsAny(Invalid))
             throw new InvalidDataException("Invalid project path.");
         foreach (var range in text.Split('/'))
         {
             var part = text[range];
             if (part.IsEmpty || part[^1] is '.' or ' ') throw new InvalidDataException("Invalid project path.");
         }
-        return normalized;
     }
 
     public static string Resolve(string root, string relative) => Resolve(root, relative, out _);

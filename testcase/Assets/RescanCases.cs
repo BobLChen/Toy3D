@@ -10,9 +10,13 @@ internal static class RescanCases
         using var temp = new TestDirectory();
         var paths = ProjectPaths.Create(temp.Root, "Scan");
         var builder = new ProjectBuilder(paths);
-        foreach (var bad in new[] { "./item", "a//b", @"a\..\b", "/top", @"\top", "x/", "x /y", "x.", "a:b",
+        var empty = new AssetCatalog(new(1, []));
+        foreach (var bad in new[] { "", " ", "./item", "a//b", @"a\..\b", "/top", @"\top", "x/", "x /y", "x.", "a:b",
                      "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b", "\t", "x\0y", "x\u001fy", "x\u007fy", "x\u009fy" })
+        {
             Reject<InvalidDataException>(() => ProjectPaths.Normalize(bad));
+            Reject<InvalidDataException>(() => empty.TryGet(bad.AsSpan(), out _));
+        }
         for (int i = 0; i <= 255; i++)
         {
             char ch = (char)i;
@@ -33,6 +37,10 @@ internal static class RescanCases
         var previous = File.GetLastWriteTimeUtc(paths.Manifest);
         var catalog = baseline.Catalog;
         Check(catalog[names[0]].Id == catalog[names[0].ToUpperInvariant().Replace('/', '\\')].Id);
+        var mixed = names[0].ToUpperInvariant().Replace('/', '\\');
+        Check(catalog.TryGet(mixed.AsSpan(), out var found) && found.Id == catalog[names[0]].Id);
+        Check(catalog.TryGet(names[0].ToUpperInvariant().AsSpan(), out found) && found.Id == catalog[names[0]].Id);
+        Check(!catalog.TryGet("not/in/catalog".AsSpan(), out _));
         long before = GC.GetAllocatedBytesForCurrentThread();
         long start = Stopwatch.GetTimestamp();
         int hits = 0;
@@ -43,6 +51,13 @@ internal static class RescanCases
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Check(hits == 256 * names.Length && allocated == 0);
         Console.WriteLine($"[Path] {hits} catalog hits, {ms:F2} ms, {allocated} B allocated");
+
+        before = GC.GetAllocatedBytesForCurrentThread();
+        hits = 0;
+        for (int i = 0; i < 256; i++)
+        foreach (var name in names)
+            if (catalog.TryGet(name.AsSpan(), out _)) hits++;
+        Check(hits == 256 * names.Length && GC.GetAllocatedBytesForCurrentThread() == before);
 
         Span<double> times = stackalloc double[5];
         before = GC.GetTotalAllocatedBytes(precise: true);

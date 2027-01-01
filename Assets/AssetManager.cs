@@ -55,6 +55,14 @@ public sealed class AssetCatalog
     public bool TryGet(string path, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out AssetRecord? asset) =>
         _byPath.TryGetValue(ProjectPaths.Normalize(path), out asset);
 
+    /// <summary>Look up a formatted path without materializing a string for forward-slash paths.</summary>
+    public bool TryGet(ReadOnlySpan<char> path, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out AssetRecord? asset)
+    {
+        if (path.Contains('\\')) return TryGet(path.ToString(), out asset);
+        ProjectPaths.ValidateNormalized(path);
+        return _byPath.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(path, out asset);
+    }
+
     public AssetCatalog(AssetManifest manifest)
     {
         if (manifest is not { Version: 1, Entries: not null }) throw new InvalidDataException("Unsupported asset catalog.");
