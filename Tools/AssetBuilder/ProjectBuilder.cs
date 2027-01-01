@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Toy3D.Shaders.Compiler;
 
@@ -303,30 +304,23 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
     {
         var destination = ProjectPaths.Resolve(paths.Library, revision);
         Directory.CreateDirectory(destination);
-        if (!Suffixes.All(s => File.Exists(ProjectPaths.Resolve(destination, "program" + s))))
+        // Resolve every target even when a missing first file requires compilation.
+        var files = Suffixes.Select(s => ProjectPaths.Resolve(destination, "program" + s)).ToArray();
+        if (!files.All(File.Exists))
         {
-            var scratch = ProjectPaths.Resolve(paths.Library, ".shader-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(scratch);
-            string stem = Path.Combine(scratch, Path.GetFileNameWithoutExtension(file));
+            string? generated = null;
+            if (ShaderGraph.IsSource(file))
+            {
+                var graph = ShaderGraph.Read(ProjectPaths.ReadBytes(file, 128 * 1024));
+                generated = ProjectPaths.Resolve(destination, ".graph-" + Guid.NewGuid().ToString("N") + ".shader");
+                ProjectPaths.WriteAtomic(generated, Encoding.UTF8.GetBytes(graph.Source()), overwrite: false);
+            }
             try
             {
-                if (ShaderGraph.IsSource(file))
-                {
-                    var graph = ShaderGraph.Read(ProjectPaths.ReadBytes(file, 128 * 1024));
-                    file = stem + ".shader";
-                    File.WriteAllText(file, graph.Source());
-                }
-                new ShaderCompiler().CompileVariants(file, scratch);
-                foreach (string suffix in Suffixes)
-                    File.Move(stem + suffix, ProjectPaths.Resolve(destination, "program" + suffix), overwrite: true);
+                new ShaderCompiler().CompileVariantsTo(generated ?? file, Path.Combine(destination, "program"));
             }
-            finally
-            {
-                File.Delete(stem + ".shader");
-                foreach (string suffix in Suffixes) File.Delete(stem + suffix);
-                Directory.Delete(scratch);
-            }
+            finally { if (generated != null) File.Delete(generated); }
         }
-        return checked((int)Suffixes.Sum(s => new FileInfo(Path.Combine(destination, "program" + s)).Length));
+        return checked((int)files.Sum(path => new FileInfo(path).Length));
     }
 }

@@ -46,12 +46,19 @@ public sealed class ShaderCompiler(string glslc = "glslc")
         IReadOnlyCollection<string>? defaults = null) =>
         CompileExpanded(path, ShaderSource.Read(path), outputDirectory, defaults);
 
+    /// <summary>Publish all three files at the final stem under the same lock and rollback scope.</summary>
+    public ShaderVariantStats CompileVariantsTo(string path, string outputStem,
+        IReadOnlyCollection<string>? defaults = null) =>
+        CompileTo(path, ShaderSource.Read(path), outputStem, defaults);
+
     internal ShaderVariantStats CompileExpanded(string path, string source, string outputDirectory,
-        IReadOnlyCollection<string>? defaults = null)
+        IReadOnlyCollection<string>? defaults = null) =>
+        CompileTo(path, source, Path.Combine(outputDirectory, Path.GetFileNameWithoutExtension(path)), defaults);
+
+    private ShaderVariantStats CompileTo(string path, string source, string stem, IReadOnlyCollection<string>? defaults)
     {
         var compile = Prepare(path, source, defaults, out var definition);
-        Directory.CreateDirectory(outputDirectory);
-        var stem = Path.Combine(outputDirectory, Path.GetFileNameWithoutExtension(path));
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(stem))!);
         return ShaderVariant.Pack(stem, definition, selected =>
         {
             var program = compile(selected);

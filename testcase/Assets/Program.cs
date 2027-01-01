@@ -78,6 +78,11 @@ if (args is ["--map-project", var mapProject])
     project.Configure(project.Settings with { Name = "Texture map smoke test" });
     return;
 }
+if (args is ["--shader-build"])
+{
+    Measure("shader imports", Shader);
+    return;
+}
 if (args is [] or ["--surface"]) Measure("Surface graph validation and embedded shader includes", ShaderGraphCases.Template);
 if (args is ["--surface"])
 {
@@ -775,6 +780,41 @@ static void Shader()
     var id = catalog["sample.shader"].Id;
     Check(catalog.Dependents(catalog["color.inc"].Id).Single().Id == id);
     Check(builder.Build().Reused == 2);
+    string folder = ProjectPaths.Resolve(project.Library, catalog[id].Blob);
+    string stem = Path.Combine(folder, "program");
+    var originalVertex = File.ReadAllBytes(stem + ".vert.spv");
+    var originalArchive = File.ReadAllBytes(stem + ".variants");
+    var previousManifest = File.ReadAllBytes(project.Manifest);
+    byte[] marker = [7, 8, 9];
+    File.WriteAllBytes(stem + ".vert.spv", marker);
+    File.Delete(stem + ".frag.spv");
+    if (OperatingSystem.IsWindows())
+    {
+        using var held = File.OpenRead(stem + ".variants");
+        Blocked();
+    }
+    using (var guard = new FileStream(stem + ".variants.publish.tmp", FileMode.CreateNew, FileAccess.Write,
+        FileShare.None, 1, FileOptions.DeleteOnClose))
+    {
+        Blocked();
+    }
+    Check(builder.Build().Built == 1 && File.ReadAllBytes(stem + ".vert.spv").SequenceEqual(originalVertex) &&
+        File.Exists(stem + ".frag.spv") && Directory.EnumerateFiles(folder).Count() == 3);
+
+    void Blocked()
+    {
+        try
+        {
+            builder.Build();
+            throw new InvalidOperationException("A competing shader publication should fail.");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        Check(File.ReadAllBytes(stem + ".vert.spv").SequenceEqual(marker));
+        Check(!File.Exists(stem + ".frag.spv"));
+        Check(File.ReadAllBytes(stem + ".variants").SequenceEqual(originalArchive));
+        Check(File.ReadAllBytes(project.Manifest).SequenceEqual(previousManifest));
+    }
+
     using var assets = new AssetManager(project);
     using var first = assets.Shader(id, ["GRAYSCALE", "UNCLAMPED"]);
     using var same = assets.Shader(id, ["UNCLAMPED", "GRAYSCALE"]);
