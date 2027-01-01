@@ -16,6 +16,7 @@ internal sealed partial class SkinInstance
     internal ReadOnlySpan<int> Offsets => _deformer.Offsets;
     internal ReadOnlySpan<SkinDeformer.Weight> Weights => _deformer.Weights;
     internal ReadOnlySpan<Matrix4x4> Palette => _palette;
+    internal ReadOnlyMemory<Matrix4x4> PaletteMemory => _palette;
     internal bool HasCpuMesh => _cpu != null;
 
     // Shared by all raster passes. Keep a stable identity per animated instance, even when
@@ -52,10 +53,10 @@ internal sealed partial class SkinInstance
 
         // Every skinned point is a convex combination of transformed points in these boxes.
         // Unweighted vertices keep their input position, including morph offsets.
+        PrepareNormals();
         Bounds? merged = boxes[^1];
         for (int i = 0; i < _bones.Length; i++)
         {
-            _palette[i + _bones.Length] = Matrix4x4.Transpose(Transform3.Inverse(_palette[i]));
             if (boxes[i] is not { } box) continue;
             var next = box.Transform(_palette[i]);
             merged = merged?.Include(next.Min).Include(next.Max) ?? next;

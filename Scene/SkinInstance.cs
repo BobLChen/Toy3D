@@ -125,9 +125,11 @@ public sealed class SkinDeformer
         }
     }
 
-    private void Apply(ReadOnlySpan<Vertex> source, ReadOnlySpan<Matrix4x4> matrices,
+    internal void Apply(ReadOnlySpan<Vertex> source, ReadOnlySpan<Matrix4x4> matrices,
         ReadOnlySpan<Matrix4x4> normals, Span<Vertex> output)
     {
+        if (matrices.Length != _boneCount || normals.Length < _boneCount || source.Length != VertexCount ||
+            output.Length != VertexCount || source.Overlaps(output)) throw new ArgumentException("Invalid skinning buffers.");
         for (int v = 0; v < source.Length; v++)
         {
             var rest = source[v];
@@ -151,6 +153,7 @@ internal sealed partial class SkinInstance : IDisposable
     private readonly AssetLease<MeshData> _mesh;
     private readonly GameObject[] _bones;
     private readonly Matrix4x4[] _inverse, _palette;
+    private readonly ulong[] _dirtyNormals;
     private readonly SkinDeformer _deformer;
     private readonly Vertex[] _morphed;
     private Vertex[]? _vertices;
@@ -170,6 +173,7 @@ internal sealed partial class SkinInstance : IDisposable
             _inverse[i] = clusters[i].InverseBind;
         }
         _palette = new Matrix4x4[2 * _bones.Length];
+        _dirtyNormals = new ulong[(_bones.Length + 63) / 64];
         _morphs = new MorphBinding[curves.Length];
         _morphed = _morphs.Length > 0 ? new Vertex[deformer.VertexCount] : [];
         for (int i = 0; i < curves.Length; i++) _morphs[i] = new(channels[curves[i].Element], curves[i]);
@@ -198,7 +202,9 @@ internal sealed partial class SkinInstance : IDisposable
                 if (!all && !bone.WorldChangedSince(previous)) continue;
                 local ??= Transform3.Inverse(_filter.Node.World);
                 var m = _inverse[i] * bone.World * local.Value;
-                changed |= _palette[i] != m;
+                if (previous != 0 && _palette[i] == m) continue;
+                _dirtyNormals[i / 64] |= 1UL << (i & 63);
+                changed = true;
                 _palette[i] = m;
             }
             _paletteRevision = revision;
@@ -219,6 +225,24 @@ internal sealed partial class SkinInstance : IDisposable
         _filter.Skin = this;
     }
 
+    // CPU picking and raster uploads consume the same inverse transpose.
+    // A morph-only change never dirties a bone. Retry the group if inversion fails.
+    private void PrepareNormals()
+    {
+        for (int i = 0; i < _dirtyNormals.Length; i++)
+        {
+            ulong bits = _dirtyNormals[i];
+            if (bits == 0) continue;
+            do
+            {
+                int bone = i * 64 + BitOperations.TrailingZeroCount(bits);
+                _palette[_bones.Length + bone] = Matrix4x4.Transpose(Transform3.Inverse(_palette[bone]));
+                bits &= bits - 1;
+            } while (bits != 0);
+            _dirtyNormals[i] = 0;
+        }
+    }
+
     internal MeshData CpuMesh
     {
         get
@@ -226,7 +250,8 @@ internal sealed partial class SkinInstance : IDisposable
             if (_cpu != null) return _cpu;
             var source = _mesh.Value;
             _vertices ??= new Vertex[_deformer.VertexCount];
-            _deformer.Apply(Input, _palette.AsSpan(0, _bones.Length), _vertices);
+            PrepareNormals();
+            _deformer.Apply(Input, _palette.AsSpan(0, _bones.Length), _palette.AsSpan(_bones.Length), _vertices);
             return _cpu = new(_vertices, source.Indices, source.Parts, source.Images);
         }
     }

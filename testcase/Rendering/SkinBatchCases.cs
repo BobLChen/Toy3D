@@ -20,8 +20,42 @@ internal static class SkinBatchCases
         }
     }
 
+    private static void LargePalette()
+    {
+        const int count = 129;
+        using var temp = new TestDirectory();
+        var project = ProjectPaths.Create(Path.Combine(temp.Root, "project"), "Bones");
+        var path = SkinningCases.Rig(Path.Combine(temp.Root, "source"), count);
+        var model = new ProjectBuilder(project).Import(path);
+        using var assets = new AssetManager(project, 0);
+        using var scene = new SceneWorld();
+        var player = scene.InstantiateModel(assets, model.Id).Get<AnimationPlayer>()!;
+        player.PlayOnStart = false;
+        using var host = new EngineHost();
+        host.Add(new SceneSimulation(scene, assets));
+        host.Start();
+        var bones = scene.Nodes.Where(n => n.Name == "Upper" || n.Name.StartsWith("Extra", StringComparison.Ordinal)).ToArray();
+        var filter = scene.Nodes.Select(n => n.Get<MeshFilter>()).First(f => f?.Skin != null)!;
+        var skin = filter.Skin!;
+        Check(bones.Length == count && skin.Palette.Length == count * 2);
+        for (int i = 0; i < count; i++)
+        {
+            bones[i].Transform.Scale = new(2, 3, 1);
+            bones[i].Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, i / 41f);
+            player.ApplySkin();
+            if (i % 2 == 0) _ = filter.Deformed;
+            else Check(skin.RasterStream() != null);
+            for (int j = 0; j < count; j++)
+            {
+                Check(Matrix4x4.Invert(skin.Palette[j], out var inverse));
+                Check(skin.Palette[count + j] == Matrix4x4.Transpose(inverse));
+            }
+        }
+    }
+
     public static void Run()
     {
+        LargePalette();
         using var temp = new TestDirectory();
         var project = ProjectPaths.Create(Path.Combine(temp.Root, "project"), "Actors");
         string folder = Path.Combine(temp.Root, "source");

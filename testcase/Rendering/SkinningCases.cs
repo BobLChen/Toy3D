@@ -26,15 +26,13 @@ internal static class SkinningCases
         public override RenderPipeline CreatePipeline() => new Settings();
     }
 
-    public static void Run(string? output)
+    // Weighted top edge, unweighted bottom edge with two morph keys.
+    internal static string Rig(string folder, int count)
     {
-        using var temp = new TestDirectory();
-        string folder = Path.Combine(temp.Root, "source");
         ModelFixture.Create(folder);
         var path = ModelFixture.Rig(folder);
         var file = File.ReadAllText(path);
-        // Eight influences on the top edge, unweighted bottom edge with two morph keys.
-        for (int i = 1; i <= 7; i++)
+        for (int i = 1; i < count; i++)
         {
             int id = 700 + 3 * i;
             file = file.Replace("Objects: {", $$"""
@@ -44,7 +42,7 @@ internal static class SkinningCases
                     Deformer: {{id + 2}}, "SubDeformer::Extra{{i}}", "Cluster" {
                         Version: 100
                         Indexes: *2 { a: 2,3 }
-                        Weights: *2 { a: {{i}},{{8 - i}} }
+                        Weights: *2 { a: {{i}},{{count - i}} }
                         Transform: *16 { a: 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 }
                         TransformLink: *16 { a: 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 }
                     }
@@ -58,6 +56,13 @@ internal static class SkinningCases
                     """);
         }
         File.WriteAllText(path, file);
+        return path;
+    }
+
+    public static void Run(string? output)
+    {
+        using var temp = new TestDirectory();
+        var path = Rig(Path.Combine(temp.Root, "source"), 8);
         var project = ProjectPaths.Create(Path.Combine(temp.Root, "project"), "Skinning");
         var builder = new ProjectBuilder(project);
         var rig = builder.Import(path);
@@ -110,7 +115,7 @@ internal static class SkinningCases
             Check(frame.Skins.Count == 2 && !skin.HasCpuMesh && skin.RasterStream() == mesh);
             var image = target.DrawScene(frame, capture: cmd => readback.Copy(cmd, device.Geometry(mesh))).ToArray();
             var cost = device.LastSkinning;
-            Check(cost.Dispatches == 2 && cost.Vertices == mesh.Vertices.Length * 2 && cost.PaletteBytes == 2 * 8 * 128);
+            Check(cost.Dispatches == 2 && cost.Vertices == mesh.Vertices.Length * 2 && cost.PaletteBytes == 8 * 128);
             long expectedBytes = (i % 8 == 0 ? 2 * inputBytes : 0) + (i % 32 == 0 ? influenceBytes : 0);
             Check(cost.SourceBytes == expectedBytes && !skin.HasCpuMesh && device.ResidentInfluenceBuffers == 1);
             var gpu = readback.Read<Vertex>();
@@ -157,7 +162,26 @@ internal static class SkinningCases
         filter.Enabled = true;
         frame.Build(model, 1);
         var restored = target.DrawScene(frame);
-        Check(restored.SequenceEqual(beforeHide) && device.LastSkinning.SourceBytes == inputBytes);
+        Check(restored.SequenceEqual(beforeHide) && device.LastSkinning.SourceBytes == inputBytes &&
+            device.LastSkinning.PaletteBytes == 8 * 128);
+
+        // Change both poses but offset only one submesh. It must get a distinct upload.
+        var local = filter.Node.Transform.Local;
+        var joint = bones[0].Transform.Local;
+        filter.Node.Transform.Position += Vector3.UnitX * 0.1f;
+        bones[0].Transform.Position += Vector3.UnitY * 0.1f;
+        animation.ApplySkin();
+        var expected = filter.Deformed!.Vertices; // CPU first, then raster.
+        frame.Build(model, 1);
+        target.DrawScene(frame, capture: cmd => readback.Copy(cmd, device.Geometry(mesh)));
+        Check(device.LastSkinning.Dispatches == 2 && device.LastSkinning.PaletteBytes == 2 * 8 * 128);
+        var moved = readback.Read<Vertex>();
+        for (int i = 0; i < moved.Length; i++)
+            Check(Vector3.Distance(expected[i].Position, moved[i].Position) < 1e-5f &&
+                Vector3.Distance(expected[i].Normal, moved[i].Normal) < 1e-5f);
+        filter.Node.Transform.Local = local;
+        bones[0].Transform.Local = joint;
+        animation.ApplySkin();
         frame.GpuSkinning = false;
         frame.Build(model, 1);
         target.DrawScene(frame);

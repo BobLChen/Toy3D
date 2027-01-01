@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 using Silk.NET.Vulkan;
 using Toy3D.Scenes;
@@ -19,13 +20,14 @@ public sealed unsafe partial class SceneRenderer
         public readonly BufferSlice Slice = slice;
         public int Owners;
         public ulong LastUse;
+        public int LastJob;
     }
 
     private readonly Dictionary<SkinDeformer, InfluenceBuffer> _influences = new(ReferenceEqualityComparer.Instance);
     internal int ResidentInfluenceBuffers => _influences.Count;
 
     private readonly record struct SkinJob(BufferSlice Input, BufferSlice Pose, BufferSlice Output, BufferSlice Weights,
-        uint Vertices, uint Bones);
+        uint Vertices, uint Bones, ReadOnlyMemory<Matrix4x4> Palette);
     private readonly List<SkinJob> _skins = [];
     private Pipeline _skinPipeline;
     private PipelineLayout _meshComputeLayout;
@@ -69,8 +71,6 @@ public sealed unsafe partial class SceneRenderer
         ulong alignment = Math.Max(16, _styleAlignment);
         long sourceBytes = 0;
         var influences = mesh.Influences ??= AcquireInfluences(skin, alignment, ref sourceBytes);
-        // Other actors may stop drawing before this one, or in the opposite order.
-        influences.LastUse = _serial;
         if (mesh.SourceRevision != skin.SourceRevision)
         {
             var input = MemoryMarshal.AsBytes(skin.Input);
@@ -79,12 +79,26 @@ public sealed unsafe partial class SceneRenderer
             mesh.SourceRevision = skin.SourceRevision;
             sourceBytes += input.Length;
         }
+        // Frame preparation sees immutable palettes. Shared weights alone do not
+        // imply equal transforms, and an upload slice cannot cross submissions.
         var pose = MemoryMarshal.AsBytes(skin.Palette);
-        _skins.Add(new(mesh.SkinSource, StageUpload(pose, alignment), mesh.Slice, influences.Slice, (uint)skin.Input.Length,
-            (uint)skin.Palette.Length / 2));
+        BufferSlice upload;
+        long poseBytes = 0;
+        if (influences.LastUse == _serial &&
+            MemoryMarshal.AsBytes(_skins[influences.LastJob].Palette.Span).SequenceEqual(pose))
+            upload = _skins[influences.LastJob].Pose;
+        else
+        {
+            upload = StageUpload(pose, alignment);
+            poseBytes = pose.Length;
+        }
+        influences.LastUse = _serial;
+        influences.LastJob = _skins.Count;
+        _skins.Add(new(mesh.SkinSource, upload, mesh.Slice, influences.Slice, (uint)skin.Input.Length,
+            (uint)skin.Palette.Length / 2, skin.PaletteMemory));
         mesh.PoseRevision = skin.PoseRevision;
         LastSkinning = new(_skins.Count, checked(LastSkinning.Vertices + skin.Input.Length),
-            LastSkinning.PaletteBytes + pose.Length, LastSkinning.SourceBytes + sourceBytes);
+            LastSkinning.PaletteBytes + poseBytes, LastSkinning.SourceBytes + sourceBytes);
     }
 
     private void CreateMeshLayout()
