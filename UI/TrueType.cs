@@ -128,12 +128,10 @@ internal sealed class TrueType
     public float Advance(int glyph) => (float)U16(_metrics.Span, Math.Min(glyph, _longMetrics - 1) * 4) / Units;
     private int Location(int i) => _wideOffsets ? Offset(_loca.Span, i * 4) : 2 * U16(_loca.Span, i * 2);
 
-    public List<Point> Outline(int glyph)
+    public void Outline(int glyph, List<Point> points)
     {
-        var points = new List<Point>();
         int budget = 128;
         Decode(glyph, points, 0, ref budget);
-        return points;
     }
 
     private void Decode(int glyph, List<Point> points, int depth, ref int budget)
@@ -181,7 +179,7 @@ internal sealed class TrueType
     private static void Simple(ref Reader reader, int count, List<Point> points)
     {
         if (count > 2048) throw new InvalidDataException("Too many contours.");
-        var ends = new int[count];
+        Span<int> ends = count <= 64 ? stackalloc int[count] : new int[count];
         for (int i = 0; i < ends.Length; i++)
         {
             ends[i] = reader.Word();

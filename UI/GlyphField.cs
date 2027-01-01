@@ -5,11 +5,32 @@ using static Toy3D.UI.FontAtlas;
 namespace Toy3D.UI;
 
 /// <summary>Corner-colored pseudo-distances in RGB, true signed Euclidean distance in alpha.</summary>
-internal static class GlyphField
+internal sealed class GlyphField
 {
     private readonly record struct Edge(Vector2 A, Vector2 B, Vector2 Unit, float Length, int Channels);
 
-    internal static byte[] Build(List<TrueType.Point> points, float scale, out Box plane)
+    private readonly List<TrueType.Point> _points = [];
+    private readonly List<Edge> _edges = [];
+
+    internal byte[]? Build(TrueType font, int glyph, out Box plane)
+    {
+        try
+        {
+            font.Outline(glyph, _points);
+            if (_points.Count == 0) { plane = default; return null; }
+            return Rasterize(_points, _edges, (float)Em / font.Units, out plane);
+        }
+        finally
+        {
+            // Do not retain exceptional outlines for the lifetime of the atlas.
+            _points.Clear();
+            _edges.Clear();
+            if (_points.Capacity > 512) _points.TrimExcess();
+            if (_edges.Capacity > 1024) _edges.TrimExcess();
+        }
+    }
+
+    private static byte[] Rasterize(List<TrueType.Point> points, List<Edge> edges, float scale, out Box plane)
     {
         Vector2 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
         var axes = new Vector2(scale, -scale);
@@ -27,7 +48,6 @@ internal static class GlyphField
         int h = (int)MathF.Ceiling(max.Y - origin.Y) + Spread + 1;
         if (w > 256 || h > 256) throw new InvalidDataException("Oversized glyph.");
         plane = new(origin.X, origin.Y, w, h);
-        var edges = new List<Edge>(points.Count * 2);
         var span = CollectionsMarshal.AsSpan(points);
         for (int start = 0, i = 0; i < span.Length; i++)
         {
@@ -40,8 +60,19 @@ internal static class GlyphField
         byte[] field = new byte[w * h * 4];
         if (segments.Length == 0) return field;
         for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++)
-            Sample(segments, origin + new Vector2(x + 0.5f, y + 0.5f), field.AsSpan(4 * (y * w + x), 4));
+        {
+            var row = field.AsSpan(4 * y * w, 4 * w);
+            if (Vector.IsHardwareAccelerated)
+            {
+                for (int x = 0; x < w; x += Vector<float>.Count)
+                    SampleGroup(segments, origin + new Vector2(x + 0.5f, y + 0.5f), row[(4 * x)..]);
+            }
+            else
+            {
+                for (int x = 0; x < w; x++)
+                    Sample(segments, origin + new Vector2(x + 0.5f, y + 0.5f), row.Slice(4 * x, 4));
+            }
+        }
         return field;
     }
 
@@ -144,14 +175,65 @@ internal static class GlyphField
             if ((edge.Channels & 2) != 0) g.Include(distance, side);
             if ((edge.Channels & 4) != 0) b.Include(distance, side);
         }
-        float sdf = MathF.Sqrt(Math.Min(r.Squared, Math.Min(g.Squared, b.Squared))) * (winding == 0 ? -1 : 1);
-        float median = Math.Max(Math.Min(r.Signed, g.Signed), Math.Min(Math.Max(r.Signed, g.Signed), b.Signed));
+        Write(pixel, r.Signed, g.Signed, b.Signed, Math.Min(r.Squared, Math.Min(g.Squared, b.Squared)), winding);
+    }
+
+    private struct NearestGroup()
+    {
+        public Vector<float> Squared = new(float.PositiveInfinity);
+        public Vector<float> Signed;
+
+        public void Include(Vector<float> distance, Vector<float> side)
+        {
+            var epsilon = new Vector<float>(0.0001f);
+            var keep = Vector.GreaterThan(distance, Squared + epsilon) |
+                (Vector.LessThanOrEqual(Vector.Abs(distance - Squared), epsilon) &
+                 Vector.LessThanOrEqual(Vector.Abs(side), Vector.Abs(Signed)));
+            Squared = Vector.ConditionalSelect(keep, Squared, distance);
+            Signed = Vector.ConditionalSelect(keep, Signed, side);
+        }
+    }
+
+    // Sample adjacent texels together. Each lane visits contours in the scalar
+    // order, including the signed-distance tie break at a shared corner.
+    private static void SampleGroup(ReadOnlySpan<Edge> edges, Vector2 p, Span<byte> pixels)
+    {
+        var r = new NearestGroup();
+        var g = new NearestGroup();
+        var b = new NearestGroup();
+        var winding = Vector<int>.Zero;
+        var x = new Vector<float>(p.X) + Vector<float>.Indices;
+        foreach (ref readonly var edge in edges)
+        {
+            var dx = x - new Vector<float>(edge.A.X);
+            float dy = p.Y - edge.A.Y;
+            var side = new Vector<float>(edge.Unit.X * dy) - dx * edge.Unit.Y;
+            // True comparison lanes contain -1.
+            if (p.Y >= edge.A.Y && p.Y < edge.B.Y) winding -= Vector.GreaterThan(side, Vector<float>.Zero);
+            if (p.Y >= edge.B.Y && p.Y < edge.A.Y) winding += Vector.LessThan(side, Vector<float>.Zero);
+            var along = dx * edge.Unit.X + new Vector<float>(dy * edge.Unit.Y);
+            var outside = along - Vector.Clamp(along, Vector<float>.Zero, new Vector<float>(edge.Length));
+            var distance = outside * outside + side * side;
+            if ((edge.Channels & 1) != 0) r.Include(distance, side);
+            if ((edge.Channels & 2) != 0) g.Include(distance, side);
+            if ((edge.Channels & 4) != 0) b.Include(distance, side);
+        }
+        var squared = Vector.Min(r.Squared, Vector.Min(g.Squared, b.Squared));
+        int count = Math.Min(pixels.Length / 4, Vector<float>.Count);
+        for (int i = 0; i < count; i++)
+            Write(pixels.Slice(i * 4, 4), r.Signed[i], g.Signed[i], b.Signed[i], squared[i], winding[i]);
+    }
+
+    private static void Write(Span<byte> pixel, float r, float g, float b, float squared, int winding)
+    {
+        float sdf = MathF.Sqrt(squared) * (winding == 0 ? -1 : 1);
+        float median = Math.Max(Math.Min(r, g), Math.Min(Math.Max(r, g), b));
         // Overlaps, degenerate corners and distant extensions must agree with the winding test.
         if (median * sdf < 0 || Math.Abs(median - sdf) > 1 || Math.Abs(sdf) >= Spread)
-            r.Signed = g.Signed = b.Signed = sdf;
-        pixel[0] = Encode(r.Signed);
-        pixel[1] = Encode(g.Signed);
-        pixel[2] = Encode(b.Signed);
+            r = g = b = sdf;
+        pixel[0] = Encode(r);
+        pixel[1] = Encode(g);
+        pixel[2] = Encode(b);
         pixel[3] = Encode(sdf);
 
         static byte Encode(float distance) =>

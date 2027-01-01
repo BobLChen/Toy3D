@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Numerics;
+using System.Security.Cryptography;
 using RuntimeProfiling;
 using Toy3D;
 using Toy3D.Assets;
@@ -15,6 +17,47 @@ internal static class UiGpuCases
     private static readonly UiColor Red = new(255, 0, 0);
     private static readonly UiColor Blue = new(0, 0, 255);
     private static readonly CanvasTexture Ramp = new(2, 1, [255, 255, 255, 0, 255, 255, 255, 255]);
+
+    public static void Glyphs()
+    {
+        var text = new string(Enumerable.Range(32, 96).Select(i => (char)i).ToArray()) +
+            "ÁÉÇðñüôçÅÆŁœßĐëÐÞžΓαβθΩφДЖЙЮЯжл→↙≥∑≡☺♫✦中文编辑器渲染测试场景纹理贴图着色器";
+        var faces = Enum.GetValues<Face>();
+        var font = new FontAtlas();
+        using var ui = new UiCanvas(fonts: font);
+        foreach (var face in faces) Check(ui.Measure(text, 24, face) < 8192);
+        Check(font.PageCount == 0);
+        CanvasMesh Draw() => ui.Render(new(8192, 180), 1, c =>
+        {
+            foreach (var face in faces) c.Label(new(0, 60 * (int)face, 8192, 60), text, 24, face: face);
+        });
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        var mesh = Draw();
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        var pages = new HashSet<CanvasTexture>();
+        long total = 0;
+        using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (var batch in mesh.Batches)
+        {
+            if (!pages.Add(batch.Texture)) continue;
+            foreach (var patch in batch.Texture.Patches)
+            {
+                Check(patch.Width * patch.Height * 4 == patch.Pixels.Length);
+                digest.AppendData(patch.Pixels.Span);
+                total += patch.Pixels.Length;
+            }
+        }
+        Check(total == font.TexelBytes && pages.Count == font.PageCount && font.GlyphCount >= 90);
+        Console.WriteLine($"[Glyphs] {font.GlyphCount} glyphs, {pages.Count} pages, {total} bytes, " +
+            $"{ms:F2} ms, {bytes} B allocated, SIMD {Vector.IsHardwareAccelerated} x{Vector<float>.Count}");
+        Console.WriteLine($"[Font texels] {Convert.ToHexString(digest.GetHashAndReset())}");
+        var vertices = mesh.Vertices.ToArray();
+        ui.Invalidate();
+        Check(Draw().Vertices.SequenceEqual(vertices) && font.TexelBytes == total && font.PageCount == pages.Count);
+    }
 
     public static void Geometry()
     {

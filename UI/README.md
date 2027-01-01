@@ -64,6 +64,8 @@ frame.Overlays.Add(place.Layer(canvas.Render(size, 1, Draw)));
 
 测量文字只读取字形度量。首次绘制字形时，CPU 根据轮廓生成[距离场](GlyphField.cs)，写入 [640×640 图集页](FontAtlas.cs)。RGB 保存多通道距离场（MSDF），Alpha 保存单通道距离场（SDF）。着色器按屏幕像素覆盖范围混合两种结果。不同字号共用字形，每个帧槽只上传新增的矩形区域。单个图集最多 32 页，释放所有持有者后可回收。
 
+同一个图集会复用轮廓点和边线数组，超过 512 个点或 1,024 条边的临时容量在字形生成后释放。硬件支持时按行对相邻像素执行 SIMD 计算。用 `dotnet run --project testcase/Rendering -c Release -- --ui-fonts` 测量首次生成开销。可在相同系统字体下对比默认和 `DOTNET_EnableHWIntrinsic=0` 两次运行的 `Font texels` 校验值。
+
 ## 实测开销
 
 在仓库根目录运行 `dotnet run --project testcase/Rendering -c Release -- --ui`。上图和数据来自 NVIDIA GeForce RTX 4080、Vulkan 1.4 上的[实机读回测试](../testcase/Rendering/UiCases.cs)。1600×900 下，默认灯塔面板有 1,996 个顶点、2,994 个索引和 1 个绘制批次。

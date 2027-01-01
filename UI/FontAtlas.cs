@@ -12,6 +12,7 @@ public sealed class FontAtlas
     private readonly Dictionary<(Face, int), (TrueType Font, int Id)> _map = [];
     private readonly Dictionary<(TrueType, int), Entry> _glyphs = [];
     private CanvasTexture? _page;
+    private GlyphField? _field;
     private int _x, _y, _rowHeight;
     public int PageCount { get; private set; }
     public int GlyphCount => _glyphs.Count;
@@ -88,9 +89,8 @@ public sealed class FontAtlas
         float advance = key.Font.Advance(key.Id);
         var blank = new Entry(advance, null, default, default);
         if (!bake) return blank;
-        var points = key.Font.Outline(key.Id);
-        if (points.Count == 0) return _glyphs[key] = blank;
-        var pixels = GlyphField.Build(points, (float)Em / key.Font.Units, out Box plane);
+        var pixels = (_field ??= new()).Build(key.Font, key.Id, out Box plane);
+        if (pixels == null) return _glyphs[key] = blank;
         int w = (int)plane.Width, h = (int)plane.Height;
         if (_x + w > Side) { _x = 0; _y += _rowHeight; _rowHeight = 0; }
         if (_page == null || _y + h > Side)

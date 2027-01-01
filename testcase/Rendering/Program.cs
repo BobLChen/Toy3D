@@ -72,6 +72,12 @@ if (args is ["--physics"] or ["--physics", _])
     return;
 }
 
+if (args is ["--ui-fonts"])
+{
+    Measure("Glyph coverage, atlas pages and reuse", UiGpuCases.Glyphs);
+    return;
+}
+
 if (args is ["--ui-input"])
 {
     Measure("UI widgets and input", UiCases.Widgets);
