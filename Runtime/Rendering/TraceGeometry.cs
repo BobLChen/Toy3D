@@ -24,15 +24,10 @@ internal sealed class TraceGeometry
         for (int m = 0; m < objects.Count; ++m)
         {
             var obj = objects[m];
-            var instance = obj.Instance;
-            var emission = Vector3.Max(obj.Emission, Vector3.Zero);
-            float power = Vector3.Dot(emission, new(0.2126f, 0.7152f, 0.0722f));
-            Materials[m] = new(instance.Tint, new(emission, (int)obj.Surface),
-                new(obj.Roughness, obj.Ior, obj.BumpScale, MapIndex(obj.Color, obj.Sampler)),
-                new(MapIndex(obj.Height), MapIndex(obj.Opacity), power, MapIndex(obj.Normal) + (obj.Normal?.Format == TextureFormat.BC5 ? MapLimit : 0)));
+            var surface = Materials[m] = Describe(obj, Maps);
             int faces = obj.Mesh.Parts[obj.Part].IndexCount / 3;
             Triangles = checked(Triangles + faces);
-            if (power > 0) lightCount += faces;
+            if (surface.Maps.Z > 0) lightCount += faces;
         }
         // 4-word header, packed triangle indices, one material index per face, then light CDF entries.
         int lights = checked(4 + 4 * Triangles);
@@ -148,14 +143,24 @@ internal sealed class TraceGeometry
         }
     }
 
-    private int MapIndex(TextureData? texture, Sampling sampling = default)
+    internal static Surface Describe(in TraceObject obj, List<Map> maps)
     {
-        if (texture == null) return -1;
-        var map = new Map(texture, sampling);
-        int index = Maps.IndexOf(map);
-        if (index >= 0) return index;
-        if (Maps.Count >= MapLimit) throw new NotSupportedException($"At most {MapLimit} sampled maps per traced scene.");
-        Maps.Add(map);
-        return Maps.Count - 1;
+        var emission = Vector3.Max(obj.Emission, Vector3.Zero);
+        float power = Vector3.Dot(emission, new(0.2126f, 0.7152f, 0.0722f));
+        return new(obj.Instance.Tint, new(emission, (int)obj.Surface),
+            new(obj.Roughness, obj.Ior, obj.BumpScale, MapIndex(obj.Color, obj.Sampler)),
+            new(MapIndex(obj.Height), MapIndex(obj.Opacity), power,
+                MapIndex(obj.Normal) + (obj.Normal?.Format == TextureFormat.BC5 ? MapLimit : 0)));
+
+        int MapIndex(TextureData? texture, Sampling sampling = default)
+        {
+            if (texture == null) return -1;
+            var map = new Map(texture, sampling);
+            int index = maps.IndexOf(map);
+            if (index >= 0) return index;
+            if (maps.Count >= MapLimit) throw new NotSupportedException($"At most {MapLimit} sampled maps per traced scene.");
+            maps.Add(map);
+            return maps.Count - 1;
+        }
     }
 }

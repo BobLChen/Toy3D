@@ -91,6 +91,15 @@ internal sealed unsafe class PathTracer : IDisposable
 
     public bool Matches(List<TraceObject> objects) => _scene?.Matches(objects) == true;
 
+    public bool TryUpdateMaterials(List<TraceObject> objects, TraceScene.Upload upload,
+        Func<TraceGeometry.Map, DescriptorImageInfo> image)
+    {
+        if (_scene == null || !_scene.TryUpdateMaterials(objects, upload)) return false;
+        WriteMaps(_scene, image);
+        _samples = 0;
+        return true;
+    }
+
     public void SetScene(TraceScene scene, Func<TraceGeometry.Map, DescriptorImageInfo> image)
     {
         _scene?.Dispose();
@@ -111,14 +120,20 @@ internal sealed unsafe class PathTracer : IDisposable
         WriteBuffer(_traceSet, 1, scene.Vertices);
         WriteBuffer(_traceSet, 2, scene.Indices);
         WriteBuffer(_traceSet, 3, scene.Materials);
+        WriteMaps(scene, image);
+    }
+
+    private void WriteMaps(TraceScene scene, Func<TraceGeometry.Map, DescriptorImageInfo> image)
+    {
         var maps = stackalloc DescriptorImageInfo[TraceGeometry.MapLimit];
         for (int i = 0; i < TraceGeometry.MapLimit; i++)
             maps[i] = i < scene.Maps.Count ? image(scene.Maps[i]) : maps[0];
-        write.PNext = null;
-        write.DstBinding = 5;
-        write.DescriptorType = DescriptorType.CombinedImageSampler;
-        write.DescriptorCount = TraceGeometry.MapLimit;
-        write.PImageInfo = maps;
+        var write = new WriteDescriptorSet
+        {
+            SType = StructureType.WriteDescriptorSet, DstSet = _traceSet, DstBinding = 5,
+            DescriptorType = DescriptorType.CombinedImageSampler,
+            DescriptorCount = TraceGeometry.MapLimit, PImageInfo = maps,
+        };
         _vk.UpdateDescriptorSets(_device, 1, &write, 0, null);
     }
 

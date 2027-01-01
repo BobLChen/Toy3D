@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using BufferRanges;
@@ -27,7 +28,7 @@ internal sealed unsafe class TraceScene : IDisposable
     private readonly uint _scratchAlignment;
     private readonly BufferSlice _instance;
     private AccelerationStructureKHR _blas, _tlas;
-    private bool _built;
+    private bool _built, _materialUpload;
     private int _updates;
     private bool CanUpdate => _geometry.Length != 0;
 
@@ -35,7 +36,8 @@ internal sealed unsafe class TraceScene : IDisposable
     public BufferSlice Indices { get; }
     public BufferSlice Materials { get; }
     public AccelerationStructureKHR TopLevel => _tlas;
-    public IReadOnlyList<TraceGeometry.Map> Maps { get; }
+    private readonly List<TraceGeometry.Map> _maps;
+    public IReadOnlyList<TraceGeometry.Map> Maps => _maps;
     public ulong Bytes => _pool.CapacityBytes;
     public int Triangles { get; }
 
@@ -48,7 +50,7 @@ internal sealed unsafe class TraceScene : IDisposable
         _objects = generatedTriangles == 0 ? objects.ToArray() : [];
         _geometry = generatedTriangles == 0 ? [] : objects.Select(o => (o.Mesh, o.Part, o.Instance.Model)).ToArray();
         var mesh = generatedTriangles == 0 ? new TraceGeometry(objects) : null;
-        Maps = mesh?.Maps ?? [];
+        _maps = mesh?.Maps ?? [];
         Triangles = mesh?.Triangles ?? generatedTriangles;
         if (!_vk.TryGetDeviceExtension(context.Instance, _device, out _api))
             throw new NotSupportedException("Cannot load VK_KHR_acceleration_structure.");
@@ -107,6 +109,33 @@ internal sealed unsafe class TraceScene : IDisposable
     private readonly record struct InstanceData(Vector4 Row0, Vector4 Row1, Vector4 Row2, uint Mask, uint Flags, ulong Address);
 
     public bool Matches(List<TraceObject> objects) => CollectionsMarshal.AsSpan(objects).SequenceEqual(_objects);
+
+    // The caller has drained previous submissions. Geometry and emitter sampling
+    // stay valid if only the surface records and their sampled images changed.
+    public bool TryUpdateMaterials(List<TraceObject> objects, Upload upload)
+    {
+        if (!_built || Generated || _objects.Length != objects.Count) return false;
+        var input = CollectionsMarshal.AsSpan(objects);
+        for (int i = 0; i < input.Length; i++)
+        {
+            ref readonly var a = ref _objects[i];
+            ref readonly var b = ref input[i];
+            if (a.Mesh != b.Mesh || a.Part != b.Part || a.Instance.Model != b.Instance.Model ||
+                a.Instance.Tiling != b.Instance.Tiling || a.Emission != b.Emission) return false;
+        }
+
+        var scratch = ArrayPool<TraceGeometry.Surface>.Shared.Rent(input.Length);
+        try
+        {
+            _maps.Clear();
+            for (int i = 0; i < input.Length; i++) scratch[i] = TraceGeometry.Describe(input[i], _maps);
+            upload(Materials, MemoryMarshal.AsBytes(scratch.AsSpan(0, input.Length)));
+            input.CopyTo(_objects);
+            _materialUpload = true;
+            return true;
+        }
+        finally { ArrayPool<TraceGeometry.Surface>.Shared.Return(scratch); }
+    }
 
     public bool MatchesCoastTopology(List<TraceObject> objects, out bool moved)
     {
@@ -212,6 +241,12 @@ internal sealed unsafe class TraceScene : IDisposable
 
     public void Build(CommandBuffer command, ulong submission)
     {
+        if (_materialUpload)
+        {
+            Barrier(_vk, command, Stage.CopyBit, Access.TransferWriteBit,
+                Stage.FragmentShaderBit, Access.ShaderStorageReadBit);
+            _materialUpload = false;
+        }
         if (_built) return;
         Record(command, false);
         _built = true;

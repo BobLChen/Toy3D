@@ -88,6 +88,81 @@ internal static class PathTracingCases
         }
     }
 
+    public static void Edits(SceneWorld source, string? output)
+    {
+        using var world = source;
+        using var assets = new AssetManager();
+        using var frame = new SceneFrame(assets);
+        using var device = SceneRenderer.CreateHeadless(new FrameProfiler(default), BufferAlgorithms.Tlsf);
+        if (!device.SupportsPathTracing)
+        {
+            Console.WriteLine("SKIP · VK_KHR_ray_query unavailable.");
+            return;
+        }
+        const int size = 128, frames = 24;
+        using var target = new FloatRenderTarget(device, size, size);
+        world.Settings.PathTracing = true;
+        world.Settings.TraceView = TraceView.Albedo;
+        var edited = world.CreateMaterial("Edited");
+        var fixedColor = world.CreateMaterial("Fixed");
+        fixedColor.Tint = new(0.1f, 0.6f, 0.8f, 1);
+        var center = world.CreateMesh(Primitive.Sphere, edited);
+        center.Transform.Scale = new(0.34f);
+        for (int y = -2; y <= 2; ++y)
+            for (int x = -2; x <= 2; ++x)
+            {
+                if (x == 0 && y == 0) continue;
+                var sphere = world.CreateMesh(Primitive.Sphere, fixedColor);
+                sphere.Transform.Scale = center.Transform.Scale;
+                sphere.Transform.Position = new(0.4f * x, 0.4f * y, 0);
+            }
+
+        Vector4 Draw()
+        {
+            frame.Build(world, 1);
+            return target.DrawScene(frame)[size / 2 * size + size / 2];
+        }
+
+        Draw();
+        Draw();
+        Check(device.TraceSceneBuilds == 1 && device.TraceSamples == 2);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < frames; i++)
+        {
+            edited.Tint = new((i + 1f) / frames, 0.25f, 0.12f, 1);
+            edited.Roughness = i / (float)frames;
+            Check(Vector4.Distance(Draw(), edited.Tint) < 0.001f && device.TraceSamples == 1);
+        }
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Trace edits] {device.Statistics.Triangles} triangles, {frames} frames, {device.TraceSceneBuilds} builds, {ms:F2} ms, {bytes} B");
+        Check(device.TraceSceneBuilds == 1);
+        var unchanged = target.DrawScene(frame).ToArray();
+        Check(device.TraceSamples == 2);
+        if (output != null) VisibilityCases.Save(output, "edited", unchanged, size, size);
+
+        int at = frame.TraceObjects.FindIndex(item => item.Instance.Model.Translation == Vector3.Zero);
+        var green = new TextureData(1, 1, 1, false, [0, 255, 0, 255]);
+        frame.TraceObjects[at] = frame.TraceObjects[at] with { Color = green };
+        var pixel = target.DrawScene(frame)[size / 2 * size + size / 2];
+        Check(Vector4.Distance(pixel, new(0, 0.25f, 0, 1)) < 0.001f && device.TraceSamples == 1);
+        Check(Vector4.Distance(Draw(), edited.Tint) < 0.001f && device.TraceSceneBuilds == 1);
+        edited.Surface = SurfaceModel.Coated;
+        edited.Roughness = 0.2f;
+        world.Settings.TraceView = TraceView.Roughness;
+        Check(Math.Abs(Draw().X - 0.2f) < 0.001f && device.TraceSceneBuilds == 1);
+        edited.Tiling = new(2, 2);
+        Draw();
+        Check(device.TraceSceneBuilds == 2 && device.TraceSamples == 1);
+        edited.Emission = Vector3.One;
+        Draw();
+        Check(device.TraceSceneBuilds == 3 && device.TraceSamples == 1);
+        center.Transform.Position += new Vector3(0.1f, 0, 0);
+        Draw();
+        Check(device.TraceSceneBuilds == 4 && device.TraceSamples == 1);
+    }
+
     public static void Run(SceneWorld source, string? output = null)
     {
         using var world = source;

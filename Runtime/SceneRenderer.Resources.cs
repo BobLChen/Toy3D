@@ -44,8 +44,8 @@ public sealed unsafe partial class SceneRenderer
             var film = PathTracer.Film(extent, frame.Trace!.Value.Aspect);
             bool replace = _tracer?.Matches(format, Strategy) != true;
             bool resize = replace || !_tracer!.Matches(film);
-            bool rebuild = replace || !_tracer!.Matches(frame.TraceObjects);
-            if (resize || rebuild)
+            bool changed = replace || !_tracer!.Matches(frame.TraceObjects);
+            if (resize || changed)
             {
                 // Descriptors and scene buffers can still be in use by another frame slot.
                 foreach (var other in _slots) Wait(other);
@@ -57,12 +57,17 @@ public sealed unsafe partial class SceneRenderer
                 _tracer = new(_context, Strategy, format);
             }
             if (resize) _tracer!.Resize(film);
-            if (rebuild)
+            if (changed)
             {
-                var scene = new TraceScene(_context, frame.TraceObjects, Strategy,
-                    (target, bytes) => _copies.Add((StageUpload(bytes), target, 0)));
-                _tracer!.SetScene(scene, map => new(GetSampler(map.Sampler), PrepareTexture(map.Image).View,
-                    ImageLayout.ShaderReadOnlyOptimal));
+                void Queue(BufferSlice target, ReadOnlySpan<byte> bytes) => _copies.Add((StageUpload(bytes), target, 0));
+                DescriptorImageInfo Bind(TraceGeometry.Map map) => new(GetSampler(map.Sampler),
+                    PrepareTexture(map.Image).View, ImageLayout.ShaderReadOnlyOptimal);
+                if (!_tracer!.TryUpdateMaterials(frame.TraceObjects, Queue, Bind))
+                {
+                    var scene = new TraceScene(_context, frame.TraceObjects, Strategy, Queue);
+                    _tracer.SetScene(scene, Bind);
+                    TraceSceneBuilds++;
+                }
             }
             else
             {

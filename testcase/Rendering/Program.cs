@@ -10,6 +10,12 @@ using Toy3D.Scenes;
 using VulkanMemory;
 using static Tests;
 
+if (args is ["--trace-edits"] or ["--trace-edits", _])
+{
+    Measure("Path tracing material edits", () => PathTracingCases.Edits(World(), args.Length == 2 ? args[1] : null));
+    return;
+}
+
 if (args is ["--path"] or ["--path", _])
 {
     Measure("Path tracing", () => PathTracingCases.Run(World(), args.Length == 2 ? args[1] : null));

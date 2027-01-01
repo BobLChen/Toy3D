@@ -44,6 +44,8 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
     public int ResidentPages => _coast?.Pages ?? 0;
     private PathTracer? _tracer;
     private bool _warned;
+    /// <summary>Path tracing acceleration structures rebuilt over this renderer's lifetime.</summary>
+    public ulong TraceSceneBuilds { get; private set; }
     public int TraceSamples => _tracer?.Samples ?? 0;
     public bool SupportsPathTracing => _context.SupportsPathTracing;
     public bool Accumulating => _coast?.Accumulating == true || TraceSamples is > 0 and < PathTracer.SampleLimit ||
