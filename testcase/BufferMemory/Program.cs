@@ -142,7 +142,12 @@ static void CheckPool()
     Require(a.Buffer.Handle == b.Buffer.Handle && b.Offset == 32);
     Reject<ArgumentException>(() => other.Retire(a, 0));
     Reject<ArgumentOutOfRangeException>(() => pool.Write(a, new byte[18]));
+    pool.Write(a, a.Size, []);
+    Reject<ArgumentOutOfRangeException>(() => pool.Write(a, ulong.MaxValue, []));
+    Reject<ArgumentOutOfRangeException>(() => pool.Write(a, 16, new byte[2]));
+    Reject<ArgumentException>(() => other.Write(a, 1, []));
     pool.Retire(a, 3);
+    Reject<ArgumentException>(() => pool.Write(a, 1, []));
     pool.Retire(b, 1);
     pool.Collect(1);
     Require(pool.PendingCount == 1);

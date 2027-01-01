@@ -127,13 +127,14 @@ internal static class UiGpuCases
         var b = new CanvasTexture(1, 1, [0, 255, 0, 128]);
         var place = CanvasPlacement.Screen(size, size, Vector2.Zero);
         var text = "MW 42";
+        var circle = White;
         void Content(UiCanvas c)
         {
             c.Gradient(new(16, 16, 128, 64), Red, Blue, Vector2.UnitX, 18);
             c.Panel(new(166, 16, 128, 64), White, 16, 4);
             c.Shadow(new(324, 24, 100, 48), White, 9, 5, new(4, 2));
             c.Panel(new(324, 24, 100, 48), Blue, 9);
-            c.Circle(500, 48, 32, White);
+            c.Circle(500, 48, 32, circle);
             c.Line(570, 74, 710, 22, White, 6);
             c.Clip(new(16, 100, 130, 80), () => c.Clip(new(40, 110, 100, 100), () =>
                 c.Panel(new(0, 85, 150, 115), Blue, 0)));
@@ -184,6 +185,11 @@ internal static class UiGpuCases
         Check(mesh.Batches[0].Texture == a && mesh.Batches[0].Mask == Ramp);
         Check(mesh.Batches[1].Texture == b && mesh.Batches[2].Texture == a);
         Check(first.TextureUploadBytes == font.TexelBytes + 16);
+        Check(first.GeometryCacheBytes >= first.GeometryUploadBytes && first.GeometryCacheBytes <= 256 * 1024);
+        ui.Invalidate();
+        Submit();
+        Check(target.DrawScene(frame).SequenceEqual(pixels));
+        Check(gpu.LastCanvas is { GeometryUploadBytes: 0, TextureUploadBytes: 0 });
         long before = font.TexelBytes;
         ui.Invalidate();
         text = "MW 427";
@@ -201,7 +207,45 @@ internal static class UiGpuCases
             gpu.SwitchStrategy(strategy);
             var next = target.DrawScene(frame);
             Check(next[48 * w + 500].X == 1 && gpu.LastCanvas is { Draws: 4, GeometryUploadBytes: > 0, TextureUploadBytes: 0 });
+            var reference = next.ToArray();
+            circle = Blue;
+            ui.Invalidate();
+            Submit();
+            var changed = target.DrawScene(frame)[48 * w + 500];
+            Check(changed.Z == 1 && changed.X == 0);
+            Check(gpu.LastCanvas is { GeometryUploadBytes: > 0 and <= 8, TextureUploadBytes: 0 });
+            Console.WriteLine($"[UI partial] {gpu.LastCanvas.GeometryUploadBytes} bytes, cache {gpu.LastCanvas.GeometryCacheBytes} B");
+            circle = White;
+            ui.Invalidate();
+            Submit();
+            Check(target.DrawScene(frame).SequenceEqual(reference));
         }
+
+        // Larger streams bypass the comparison cache. A shorter prefix can
+        // still draw correctly, including after an intervening empty layer.
+        void Grid(int count)
+        {
+            ui.Invalidate();
+            var panel = ui.Render(size, 1, c =>
+            {
+                for (int i = 0; i < count; i++)
+                    c.Panel(new(4 * (i % 64), 4 * (i / 64), 4, 4), Red, 0);
+            });
+            frame.Build(scene, (float)w / h);
+            frame.Overlays.Add(place.Layer(panel));
+        }
+        Grid(4096);
+        var grid = target.DrawScene(frame).ToArray();
+        Console.WriteLine($"[UI grid] edge {grid[200 * w + 200]}, center {grid[201 * w + 201]}, {gpu.LastCanvas}");
+        if (directory != null) VisibilityCases.Save(directory, "ui-grid", grid, w, h);
+        Check(grid[201 * w + 201].X == 1 && gpu.LastCanvas.GeometryCacheBytes <= 256 * 1024);
+        Grid(0);
+        Check(target.DrawScene(frame)[0].X == 0 && gpu.LastCanvas.Draws == 0);
+        Grid(64);
+        var row = target.DrawScene(frame);
+        Check(row[w + 1].X == 1 && row[200 * w + 200].X == 0);
+        Grid(4096);
+        Check(target.DrawScene(frame).SequenceEqual(grid) && gpu.LastCanvas.GeometryCacheBytes <= 256 * 1024);
         frame.Build(scene, (float)w / h);
         target.RenderScene(frame);
         Check(gpu.LastCanvas == default && !gpu.LastGraph.Any(pass => pass.Name == "UI"));

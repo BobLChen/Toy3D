@@ -190,16 +190,20 @@ public sealed class BufferPool : IDisposable
         return true;
     }
 
-    public void Write(BufferSlice slice, ReadOnlySpan<byte> data)
+    public void Write(BufferSlice slice, ReadOnlySpan<byte> data) => Write(slice, 0, data);
+
+    /// <summary>Write a subrange relative to a live slice. The caller owns synchronization with GPU reads.</summary>
+    public void Write(BufferSlice slice, ulong offset, ReadOnlySpan<byte> data)
     {
         var page = GetLivePage(slice);
-        if ((ulong)data.Length > slice.Size)
+        if (offset > slice.Size) throw new ArgumentOutOfRangeException(nameof(offset));
+        if ((ulong)data.Length > slice.Size - offset)
         {
             throw new ArgumentOutOfRangeException(nameof(data));
         }
         if (!data.IsEmpty)
         {
-            page.Block.Write(slice.Offset, data);
+            page.Block.Write(slice.Offset + offset, data);
         }
     }
 

@@ -119,6 +119,11 @@ internal static unsafe class GpuCopy
                     transfers.Add((source, target, data));
                     random.NextBytes(data);
                     upload.Write(source, data);
+                    // Exercise unaligned partial writes without touching either guard region.
+                    int offset = size / 4, length = Math.Max(1, size / 2);
+                    var middle = data.AsSpan(offset, length);
+                    random.NextBytes(middle);
+                    upload.Write(source, (ulong)offset, middle);
                     var region = new BufferCopy { SrcOffset = source.Offset, DstOffset = target.Offset, Size = source.Size };
                     vk.CmdCopyBuffer(command, source.Buffer, target.Buffer, 1, &region);
                 }

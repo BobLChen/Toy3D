@@ -12,7 +12,11 @@ using Stage = Silk.NET.Vulkan.PipelineStageFlags2;
 namespace Toy3D;
 
 public readonly record struct CanvasStatistics(int Vertices, int Indices, int Draws, int Textures,
-    long GeometryUploadBytes, long TextureUploadBytes);
+    long GeometryUploadBytes, long TextureUploadBytes)
+{
+    /// <summary>Bytes retained on the host to compare geometry for this frame slot.</summary>
+    public int GeometryCacheBytes { get; init; }
+}
 
 public sealed unsafe partial class SceneRenderer
 {
@@ -163,7 +167,8 @@ public sealed unsafe partial class SceneRenderer
             }
         }
         slot.CollectCanvasTextures(_serial);
-        LastCanvas = new(vertices, indices, draws, slot.CanvasTextures, geometryBytes, textureBytes);
+        LastCanvas = new(vertices, indices, draws, slot.CanvasTextures, geometryBytes, textureBytes)
+            { GeometryCacheBytes = slot.CanvasCacheBytes };
         CanvasUploadBytes += geometryBytes + textureBytes;
         if (draws == 0) return;
         _canvasDepth = layers.Exists(l => l.DepthTest) ? _coast?.SceneDepth ?? forwardDepth : null;
