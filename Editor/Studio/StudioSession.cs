@@ -257,7 +257,8 @@ internal sealed partial class StudioSession : IAsyncDisposable
         }
         else
         {
-            Document.Stop();
+            try { if (Document.Playing) Document.Stop(); }
+            catch (Exception error) when (!Document.Playing) { Error(error); }
             _clock.Reset();
             _game = _beforePlay;
         }
@@ -274,8 +275,23 @@ internal sealed partial class StudioSession : IAsyncDisposable
 
     public void Step()
     {
-        Document.Step();
-        Refresh();
+        Advance(null);
+        if (Document.Playing) Refresh();
+    }
+
+    private void Advance(double? seconds)
+    {
+        try
+        {
+            if (seconds is { } delta) Document.Tick(delta);
+            else Document.Step();
+        }
+        catch (Exception error) when (!Document.Playing)
+        {
+            // The host already stopped. Reset the toolbar, clock and camera before drawing the edit world.
+            Error(error);
+            _host.Playing = false;
+        }
     }
 
     public void Build(float aspect)
@@ -284,7 +300,7 @@ internal sealed partial class StudioSession : IAsyncDisposable
         {
             double seconds = _clock.Elapsed.TotalSeconds;
             _clock.Restart();
-            Document.Tick(Math.Min(0.25, seconds));
+            Advance(Math.Min(0.25, seconds));
         }
         if (Profile.Recording) Profile.AfterTick();
         Frame.TransparentBackground = !Game;

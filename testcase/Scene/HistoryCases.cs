@@ -190,6 +190,32 @@ internal static class HistoryCases
         Check(failure?.InnerExceptions is [IOException, IOException]);
         Check(!doc.Playing && !running.IsAlive && doc.Selected.Single() == node && doc.CanUndo);
         doc.Play();
+        Reject<InvalidOperationException>(doc.Step);
+        Reject<ArgumentOutOfRangeException>(() => doc.Tick(double.NaN));
+        Task.Run(() => Reject<InvalidOperationException>(() => doc.Tick(0))).GetAwaiter().GetResult();
+        Check(doc.Playing && !doc.Paused);
+        running = doc.World.Find<ScriptProbe>(probe.Id)!;
+        running.Updating = () => throw new IOException("Update failed");
+        doc.Select([]);
+        Reject<IOException>(() => doc.Tick(0));
+        Check(!doc.Playing && !running.IsAlive && doc.Selected.Single() == node && doc.CanUndo);
+
+        doc.Play();
+        doc.Paused = true;
+        running = doc.World.Find<ScriptProbe>(probe.Id)!;
+        running.Updating = () => throw new InvalidDataException("Step failed");
+        running.Stopping = () => throw new IOException("Stop failed");
+        running.Destroying = () => throw new FormatException("Destroy failed");
+        failure = null;
+        try { doc.Step(); }
+        catch (AggregateException error) { failure = error.Flatten(); }
+        Check(failure?.InnerExceptions.Count == 3);
+        Check(failure!.InnerExceptions.Select(e => e.Message).Order().SequenceEqual(
+            ["Destroy failed", "Step failed", "Stop failed"]));
+        Check(!doc.Playing && !doc.Paused && !running.IsAlive && doc.Selected.Single() == node && doc.CanUndo);
+
+        doc.Play();
+        doc.Tick(0);
         Check(doc.Playing);
         doc.Stop();
         doc.Undo();

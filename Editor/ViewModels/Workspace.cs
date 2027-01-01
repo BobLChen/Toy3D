@@ -167,12 +167,16 @@ public sealed partial class Workspace : ObservableObject
     {
         if (Studio is { } session)
         {
+            if (value && session.Document.Playing) return;
             try { session.Play(value); }
             catch (Exception error)
             {
                 session.Error(error);
-                if (value) Playing = false;
-                return;
+                if (value != session.Document.Playing)
+                {
+                    Playing = !value;
+                    return;
+                }
             }
         }
         _steps = 0;

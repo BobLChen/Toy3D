@@ -299,6 +299,7 @@ internal sealed partial class SceneSmokeTest(MainWindow window, Workspace host)
         await Task.Delay(200);
         host.TogglePreview();
         Check(!studio.Game && !studio.Document.Playing && studio.World.Serialize().SequenceEqual(state), "Restore scene");
+        if (saveCopy) await VerifyPreviewRecovery(studio, state);
         studio.Navigate(14, -18, false);
         studio.Zoom(1);
         await Frame(host.Frames);
@@ -343,6 +344,49 @@ internal sealed partial class SceneSmokeTest(MainWindow window, Workspace host)
         Check(host.Error == null && host.Messages.All(m => m.Level != LogLevel.Error), "Editor error log");
         host.Log($"3D smoke passed  ·  {host.Frames} frames  ·  {host.Metrics}", LogLevel.Ready);
         window.Close();
+    }
+
+    [Toy3D.Core.Reflection.EngineType("PreviewFault")]
+    private sealed class PreviewFault : ScriptComponent
+    {
+        internal bool OnExit;
+        public override void Update(in Toy3D.Core.FrameTime time)
+        {
+            if (!OnExit) throw new IOException("Test preview update failed");
+        }
+        protected override void OnDestroyed()
+        {
+            if (OnExit) throw new IOException("Test preview exit failed");
+        }
+    }
+
+    private async Task VerifyPreviewRecovery(StudioSession studio, byte[] original)
+    {
+        var selection = studio.Document.Selection.ToArray();
+        studio.World.Schema.Types.Register<PreviewFault>();
+        foreach (var mode in new[] { "update", "step", "exit" })
+        {
+            host.TogglePreview();
+            var fault = studio.World.Add<PreviewFault>(studio.World.Create("Temporary script"));
+            fault.OnExit = mode == "exit";
+            long frame = host.Frames;
+            if (mode == "step") host.Step();
+            if (mode == "exit") { host.TogglePause(); host.TogglePreview(); }
+            await Frame(frame);
+            Check(!fault.IsAlive && !host.Playing && !host.Paused && !host.Animating &&
+                !studio.Game && !studio.Document.Playing && host.PreviewLabel == "Play", $"Recover from {mode}");
+            Check(studio.Document.Selection.SequenceEqual(selection) && studio.World.Serialize().SequenceEqual(original),
+                $"Restore selection and contents after {mode}");
+            var expected = fault.OnExit ? "Test preview exit failed" : "Test preview update failed";
+            var error = host.Messages.Single(entry => entry.Level == LogLevel.Error);
+            Check(error.Message == expected && host.Error == null, $"Report {mode} failure once");
+            host.Messages.Remove(error);
+        }
+        host.TogglePreview();
+        await Frame(host.Frames + 2);
+        Check(host.Animating && studio.Game && studio.Document.Playing, "Restart after preview failure");
+        host.TogglePreview();
+        Console.WriteLine("[Editor] Restored preview after update, step and disposal failures.");
     }
 
     private async Task VerifyMerge(StudioSession studio, StudioInspector inspector, string folder)

@@ -285,8 +285,26 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
         }
     }
 
-    public void Tick(double seconds) => _engine?.Tick(seconds);
-    public void Step() => _engine?.Step();
+    public void Tick(double seconds) => Advance(seconds);
+    public void Step() => Advance(null);
+
+    private void Advance(double? seconds)
+    {
+        if (_engine is not { } engine) return;
+        using var transition = Enter();
+        try
+        {
+            if (seconds is { } delta) engine.Tick(delta);
+            else engine.Step();
+        }
+        catch (Exception failure) when (engine.State == EngineState.Stopped)
+        {
+            // Callback failures shut down the host. Rejected arguments leave it running.
+            try { StopPlay(); }
+            catch (Exception cleanup) { throw new AggregateException(failure, cleanup); }
+            throw;
+        }
+    }
 
     public void Stop()
     {
