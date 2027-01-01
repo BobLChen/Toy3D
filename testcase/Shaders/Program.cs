@@ -6,7 +6,7 @@ using Toy3D.Shaders;
 using Toy3D.Shaders.Compiler;
 using static ShaderChecks;
 
-if (args is not ([] or ["--gpu"])) throw new ArgumentException("Usage: Toy3D.ShaderTests [--gpu]");
+if (args is not ([] or ["--gpu"] or ["--publish"])) throw new ArgumentException("Usage: Toy3D.ShaderTests [--gpu | --publish]");
 
 const string manifest = """
     Shader "Test/Interface"
@@ -75,6 +75,12 @@ var archive = stem + ".variants";
 var scratch = Path.Combine(root, "stage.spv");
 try
 {
+    PackCases.Publish(stem);
+    if (args is ["--publish"])
+    {
+        Console.WriteLine($"PASS · {Count} shader publication checks");
+        return;
+    }
     var inline = manifest.Replace("#include \"shared.glsl\"", common).Replace("#include \"shade.inc\"", "void main() {}");
     var definition = ShaderParser.ParseShader("/* GLSL */ " + inline);
     Check(definition.Properties is [{ Label: "颜色" }, _, { Minimum: -2, Maximum: 2 }, _, _], "property types and labels");

@@ -56,6 +56,7 @@ public sealed partial class ShaderVariant
         long total = 0, unique = 0;
         var path = stem + ".variants";
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        byte[]? vertexFile = null, fragmentFile = null;
         try
         {
             using (var writer = new BinaryWriter(new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None)))
@@ -66,7 +67,6 @@ public sealed partial class ShaderVariant
                 writer.Write(digest);
                 long table = writer.BaseStream.Position;
                 writer.BaseStream.Position += count * RowBytes;
-                byte[]? vertexFile = null, fragmentFile = null;
                 // Store the standalone default modules first, even when a build selected a nonzero row.
                 for (int n = 0; n < count; n++)
                 {
@@ -109,9 +109,6 @@ public sealed partial class ShaderVariant
                     }
                 }
 
-                File.WriteAllBytes(stem + ".vert.spv", vertexFile!);
-                File.WriteAllBytes(stem + ".frag.spv", fragmentFile!);
-
                 Stored Store<T>(T value)
                 {
                     var metadata = Serialize(value);
@@ -153,10 +150,70 @@ public sealed partial class ShaderVariant
                     return item;
                 }
             }
-            File.Move(temporary, path, overwrite: true);
+            Publish(stem, temporary, vertexFile!, fragmentFile!);
             return new(count, stages.Count, properties, layouts, total, unique);
         }
         finally { File.Delete(temporary); }
+    }
+
+    // Serialize cooperating publishers. Each rename is atomic, and the variant table commits last.
+    // Keep the old modules available for rollback if a shader reader still holds any target open.
+    private static void Publish(string stem, string archive, byte[] vertex, byte[] fragment)
+    {
+        using var guard = new FileStream(stem + ".variants.publish.tmp", FileMode.CreateNew, FileAccess.Write,
+            FileShare.None, 1, FileOptions.DeleteOnClose);
+        (string Target, string Staged, byte[] Code)[] modules =
+        [
+            (stem + ".vert.spv", archive + ".vert", vertex),
+            (stem + ".frag.spv", archive + ".frag", fragment),
+        ];
+        var backups = new string?[modules.Length];
+        int staged = 0, installed = 0;
+        try
+        {
+            foreach (var module in modules)
+            {
+                using var output = new FileStream(module.Staged, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                staged++;
+                output.Write(module.Code);
+            }
+            foreach (var module in modules)
+            {
+                if (File.Exists(module.Target))
+                {
+                    backups[installed] = module.Staged + ".bak";
+                    File.Replace(module.Staged, module.Target, backups[installed]);
+                }
+                else File.Move(module.Staged, module.Target);
+                installed++;
+            }
+            File.Move(archive, stem + ".variants", overwrite: true);
+        }
+        catch (Exception error)
+        {
+            List<Exception>? failures = null;
+            while (installed > 0)
+            {
+                var target = modules[--installed].Target;
+                try
+                {
+                    if (backups[installed] is { } backup) File.Move(backup, target, overwrite: true);
+                    else File.Delete(target);
+                }
+                catch (Exception rollback)
+                {
+                    (failures ??= [error]).Add(rollback);
+                }
+            }
+            if (failures != null) throw new AggregateException("Shader rollback failed. Retained backups for recovery.", failures);
+            throw;
+        }
+        finally
+        {
+            for (int i = 0; i < staged; i++) File.Delete(modules[i].Staged);
+        }
+        foreach (var backup in backups)
+            if (backup != null) File.Delete(backup);
     }
 
     private static byte[] Serialize<T>(T value)
