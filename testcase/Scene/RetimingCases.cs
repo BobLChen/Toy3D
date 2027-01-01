@@ -97,15 +97,62 @@ internal static class RetimingCases
         Reject<InvalidDataException>(() => track.Capture(count + 1));
         Reject<InvalidDataException>(() => scene.Serialize());
         EdgeCases();
+        Recording();
 
         static void Report(string label, long before, long start)
         {
             double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-            if (label != "capture") Check(bytes == 0);
+            Check(label == "capture" ? bytes < 512 * 1024 : bytes == 0);
             Console.WriteLine($"[Retiming] {count} keys, {label}, {ms:F2} ms, {bytes} B allocated");
         }
     }
+    private static void Recording()
+    {
+        using var world = new SceneWorld();
+        var director = world.Add<Timeline>(world.Create("Director"));
+        var target = world.Create("Node");
+        var track = world.Add<TimelineTrack>(target);
+        const int capacity = TimelineTrack.MaxKeys;
+        director.Duration = capacity + 1;
+        track.Director = director.Node;
+        track.Curve = TimelineCurve.Linear;
+        for (int i = 0; i < capacity; i++)
+        {
+            target.Transform.Position = new(i, i, 0);
+            track.Capture(i);
+            if (i == 1) track.SetEasing(0, Vector4.One);
+        }
+        Check(track.KeyCount == capacity);
+        Reject<InvalidDataException>(() => track.Capture(capacity));
+        track.Capture(capacity - 1);
+        for (int i = 0; i < 901; i++) track.RemoveAt(track.KeyCount - 1);
+        int live = capacity - 901;
+        Check(track.KeyCount == live && track.EasingAt(0) == Vector4.One);
+        Reject<ArgumentOutOfRangeException>(() => track.RemoveAt(live));
+        Reject<ArgumentOutOfRangeException>(() => track.SetValue(live, TimelineChannel.ScaleZ, 4));
+        Reject<ArgumentOutOfRangeException>(() => track.SetEasing(live - 1, Vector4.One));
+        director.Rebind();
+        director.Seek(live - 1.5);
+        Check(target.Transform.Position.X == live - 1.5f);
+        director.Seek(capacity);
+        Check(target.Transform.Position.X == live - 1);
+        var bytes = world.Serialize();
+        using var restored = SceneWorld.Deserialize(bytes);
+        var copy = restored.Find<TimelineTrack>(track.Id)!;
+        Check(copy.KeyCount == live && copy.Times.Length == live && copy.Times[^1] == live - 1);
+        Check(copy.EasingAt(live - 2) == null && copy.EasingAt(0) == Vector4.One);
+        var snapshot = copy.Times;
+        copy.Capture(2.5);
+        copy.RemoveAt(0);
+        Check(snapshot[0] == 0 && snapshot[3] == 3);
+        Check(copy.KeyCount == live && copy.Times[0] == 1 && copy.Times[2] == 2.5);
+        while (copy.KeyCount > 1) copy.RemoveAt(copy.KeyCount - 1);
+        copy.Capture(3);
+        Check(copy.Times.SequenceEqual([1.0, 3.0]) && copy.EasingAt(0) == null);
+        restored.Validate();
+    }
+
     private static void EdgeCases()
     {
         using var scene = new SceneWorld();

@@ -1,14 +1,12 @@
 using System.Numerics;
-using Toy3D.Core.Reflection;
 
 namespace Toy3D.Scenes;
 
 public sealed partial class TimelineTrack
 {
     private static readonly Vector4 Inherit = new(-1);
-    [EngineProperty(Hidden = true)] private Vector4[] Easing { get; set; } = [];
 
-    private Vector4 Handles(int index) => Easing.Length == 0 || index < 0 ? Inherit : Easing[index];
+    private Vector4 Handles(int index) => _easing.Length == 0 || index < 0 ? Inherit : _easing[index];
 
     private static bool ValidHandles(Vector4 p) => p.X is >= 0 and <= 1 && p.Y is >= 0 and <= 1 &&
         p.Z is >= 0 and <= 1 && p.W is >= 0 and <= 1;
@@ -16,7 +14,7 @@ public sealed partial class TimelineTrack
     /// <summary>Normalized outgoing control pair (x1, y1, x2, y2). Null inherits Curve.</summary>
     public Vector4? EasingAt(int segment)
     {
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)segment, (uint)Math.Max(0, _times.Length - 1));
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)segment, (uint)Math.Max(0, KeyCount - 1));
         var handles = Handles(segment);
         return handles == Inherit ? null : handles;
     }
@@ -26,13 +24,13 @@ public sealed partial class TimelineTrack
     {
         if (EasingAt(segment) == handles) return;
         if (handles is { } p && !ValidHandles(p)) throw new ArgumentOutOfRangeException(nameof(handles));
-        if (Easing.Length == 0)
+        if (_easing.Length == 0)
         {
-            Easing = new Vector4[_times.Length];
-            Array.Fill(Easing, Inherit);
+            _easing = new Vector4[_times.Length];
+            Array.Fill(_easing, Inherit);
         }
-        Easing[segment] = handles ?? Inherit;
-        if (handles == null && Array.TrueForAll(Easing, h => h == Inherit)) Easing = [];
+        _easing[segment] = handles ?? Inherit;
+        if (handles == null && !_easing.AsSpan(0, KeyCount).ContainsAnyExcept(Inherit)) _easing = [];
     }
 
     public float Progress(int segment, double fraction)

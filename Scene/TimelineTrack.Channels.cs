@@ -20,13 +20,13 @@ public sealed partial class TimelineTrack
 
     private void ValidateChannels()
     {
-        if (ChannelKeys.Length != ChannelCurves.Length || ChannelKeys.Length > _times.Length * (int)TimelineChannel.Blue)
+        if (ChannelKeys.Length != ChannelCurves.Length || ChannelKeys.Length > KeyCount * (int)TimelineChannel.Blue)
             throw new InvalidDataException("Mismatched timeline channel controls.");
         int last = -1;
         for (int i = 0; i < ChannelKeys.Length; ++i)
         {
             int code = ChannelKeys[i];
-            if (code <= last || code / Stride >= _times.Length || code % Stride is < 1 or > (int)TimelineChannel.Blue ||
+            if (code <= last || code / Stride >= KeyCount || code % Stride is < 1 or > (int)TimelineChannel.Blue ||
                 !ValidHandles(ChannelCurves[i]))
                 throw new InvalidDataException("Invalid timeline channel or control point.");
             last = code;
@@ -83,7 +83,7 @@ public sealed partial class TimelineTrack
     public Vector4? EasingAt(int segment, TimelineChannel channel)
     {
         if (channel == TimelineChannel.All) return EasingAt(segment);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)segment, (uint)Math.Max(0, _times.Length - 1));
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)segment, (uint)Math.Max(0, KeyCount - 1));
         if (channel is < TimelineChannel.PositionX or > TimelineChannel.Blue)
             throw new ArgumentOutOfRangeException(nameof(channel));
         int i = Array.BinarySearch(ChannelKeys, segment * Stride + (int)channel);
@@ -130,13 +130,13 @@ public sealed partial class TimelineTrack
 
     public float ValueAt(int key, TimelineChannel channel)
     {
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)key, (uint)_times.Length);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)key, (uint)KeyCount);
         return channel switch
         {
-            >= TimelineChannel.PositionX and <= TimelineChannel.PositionZ => Positions[key][channel - TimelineChannel.PositionX],
-            >= TimelineChannel.ScaleX and <= TimelineChannel.ScaleZ => Scales[key][channel - TimelineChannel.ScaleX],
-            >= TimelineChannel.FieldOfView and <= TimelineChannel.Intensity => LensAndPower[key][channel - TimelineChannel.FieldOfView],
-            >= TimelineChannel.Red and <= TimelineChannel.Blue => Colors[key][channel - TimelineChannel.Red],
+            >= TimelineChannel.PositionX and <= TimelineChannel.PositionZ => _positions[key][channel - TimelineChannel.PositionX],
+            >= TimelineChannel.ScaleX and <= TimelineChannel.ScaleZ => _scales[key][channel - TimelineChannel.ScaleX],
+            >= TimelineChannel.FieldOfView and <= TimelineChannel.Intensity => _lensAndPower[key][channel - TimelineChannel.FieldOfView],
+            >= TimelineChannel.Red and <= TimelineChannel.Blue => _colors[key][channel - TimelineChannel.Red],
             _ => throw new ArgumentOutOfRangeException(nameof(channel), "Select a scalar channel."),
         };
     }
@@ -158,9 +158,9 @@ public sealed partial class TimelineTrack
         else color[channel - TimelineChannel.Red] = value;
         var edited = current with { Pose = new(position, pose.Rotation, scale), LensAndPower = lens, Color = color };
         ValidateKey(edited, key, CheckTimes());
-        Positions[key] = position;
-        Scales[key] = scale;
-        LensAndPower[key] = lens;
-        Colors[key] = color;
+        _positions[key] = position;
+        _scales[key] = scale;
+        _lensAndPower[key] = lens;
+        _colors[key] = color;
     }
 }

@@ -240,7 +240,7 @@ internal sealed class StudioTimeline : StudioPanel
             bool camera = track.Node.Get<Camera>() != null;
             bool light = track.Node.Get<LocalLight>() != null || track.Node.Get<DirectionalLight>() != null;
             var tint = !track.Enabled ? Muted : camera ? Green : light ? Amber : Highlight;
-            if (track.Times.Length != 0 || track.ClipCount == 0)
+            if (track.KeyCount != 0 || track.ClipCount == 0)
                 AddRow(null, camera ? "Camera" : light ? "Bolt" : "Move", tint);
             if (track.ClipCount == 0) continue;
             foreach (var kind in new[] { AssetKind.Animation, AssetKind.Audio })
@@ -270,7 +270,7 @@ internal sealed class StudioTimeline : StudioPanel
                     Classes = { "flat" }, Padding = new(10, 0), HorizontalAlignment = HorizontalAlignment.Stretch,
                     HorizontalContentAlignment = HorizontalAlignment.Left, MinHeight = 0, Height = 22, Background = chosen ? Selected : Header,
                     Content = Row(7, SmallIcon(icon, color), title),
-                    [ToolTip.TipProperty] = clips == null ? $"{track.Node.Name}   ·   {track.Curve}   ·   {track.Times.Length} keys" :
+                    [ToolTip.TipProperty] = clips == null ? $"{track.Node.Name}   ·   {track.Curve}   ·   {track.KeyCount} keys" :
                         $"{track.Node.Name}   ·   {clips[0].Clip.Kind}   ·   {clips.Length} clips",
                 };
                 button.Click += (_, _) => studio.Select(track.Node.Id);
