@@ -146,21 +146,11 @@ public sealed partial class AssetManager : IDisposable
     {
         if (_paths == null) throw new InvalidOperationException("No project loaded.");
         var next = AssetCatalog.Open(_paths);
-        var old = Interlocked.Exchange(ref _catalog, next);
-        HashSet<string>? changed = null;
-        int length = 0;
-        foreach (var record in old.Entries)
-        {
-            if (next.TryGet(record.Id, out var current) && current.Revision == record.Revision) continue;
-            // The GUID and revision digest have fixed lengths. Invalidate
-            // all decoded types, mip ranges and shader variants in one pass.
-            string prefix = Prefix(record);
-            length = prefix.Length;
-            (changed ??= new(StringComparer.Ordinal)).Add(prefix);
-        }
-        if (changed == null) return;
-        var prefixes = changed.GetAlternateLookup<ReadOnlySpan<char>>();
-        _cache.InvalidateWhere(key => key.Length >= length && prefixes.Contains(key.AsSpan(0, length)));
+        Interlocked.Exchange(ref _catalog, next);
+        // Inspect only resident revisions, including every decoded type and mip range.
+        // If another reload wins, leave its entries to the newer pass.
+        _cache.InvalidateWhere(key => key.Asset is { } previous && ReferenceEquals(_catalog, next) &&
+            (!next.TryGet(previous.Id, out var current) || !ResourceKey.SameContent(previous, current)));
     }
 
     public AssetLease<byte[]> Acquire(Guid id) => Acquire(id, static bytes => (bytes, bytes.Length));
@@ -170,14 +160,16 @@ public sealed partial class AssetManager : IDisposable
     public AssetLease<T> Acquire<T>(Guid id, Func<byte[], (T Resource, long Bytes)> decode) where T : class
     {
         var record = Catalog[id];
-        return _cache.Acquire(Prefix(record), () => decode(Read(record)));
+        ArgumentNullException.ThrowIfNull(decode);
+        return _cache.Acquire(new(record), (manager: this, record, decode), static s => s.decode(s.manager.Read(s.record)));
     }
 
     public Task<AssetLease<T>> AcquireAsync<T>(Guid id, Func<byte[], (T Resource, long Bytes)> decode,
         CancellationToken token = default) where T : class
     {
         var record = Catalog[id];
-        return _cache.AcquireAsync(Prefix(record), () => decode(Read(record)), token);
+        ArgumentNullException.ThrowIfNull(decode);
+        return _cache.AcquireAsync(new ResourceKey(record), () => decode(Read(record)), token);
     }
 
     public AssetLease<ShaderVariant> Shader(Guid id, IReadOnlyCollection<string>? keywords = null)
@@ -186,27 +178,27 @@ public sealed partial class AssetManager : IDisposable
         if (record.Kind != AssetKind.Shader) throw new InvalidDataException("Expected a shader.");
         if (_paths == null) throw new NotSupportedException("Shader variants require a project shader location.");
         string stem = ProjectPaths.Resolve(_paths.Library, record.Blob + "/program");
-        return LoadShader(Prefix(record), stem, keywords);
+        return LoadShader(record, stem, keywords);
     }
 
     public AssetLease<ShaderVariant> BuiltInShader(string name, IReadOnlyCollection<string>? keywords = null)
     {
         string stem = ProjectPaths.Resolve(Path.Combine(AppContext.BaseDirectory, "resources"), name);
-        return LoadShader("builtin:" + name, stem, keywords);
+        return LoadShader(null, stem, keywords);
     }
 
-    private AssetLease<ShaderVariant> LoadShader(string key, string stem, IReadOnlyCollection<string>? keywords)
+    private AssetLease<ShaderVariant> LoadShader(AssetRecord? record, string stem, IReadOnlyCollection<string>? keywords)
     {
         var names = keywords?.Order(StringComparer.Ordinal).ToArray();
-        return _cache.Acquire(key + ":" + JsonSerializer.Serialize(names), () =>
+        string option = JsonSerializer.Serialize(names);
+        var key = new ResourceKey(record, record == null ? stem + ":" + option : option);
+        return _cache.Acquire(key, (stem, names), static s =>
         {
-            var variant = ShaderVariant.Load(stem, names);
+            var variant = ShaderVariant.Load(s.stem, s.names);
             // Conservative cache weight. No SPIR-V is read until the caller creates the pipeline.
             return (variant, (long)variant.VertexBytes + variant.FragmentBytes);
         });
     }
-
-    private static string Prefix(AssetRecord record) => $"{record.Id:N}:{record.Revision}:";
 
     private byte[] Read(AssetRecord record)
     {

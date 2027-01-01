@@ -100,9 +100,9 @@ public sealed partial class AssetManager
     {
         var record = Require(id, AssetKind.Audio);
         if (record.Storage != AssetStorage.Legacy)
-            return _cache.Acquire(Prefix(record), () =>
+            return _cache.Acquire(new(record), (manager: this, record), static s =>
             {
-                using var file = OpenAudio(record);
+                using var file = s.manager.OpenAudio(s.record);
                 var decoded = file.Decode();
                 return (decoded, decoded.Samples.LongLength * sizeof(float));
             });

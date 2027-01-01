@@ -11,12 +11,32 @@ public sealed class AssetLease<T> : IDisposable where T : class
     public void Dispose() => Interlocked.Exchange(ref _entry, null)?.Release();
 }
 
+// Project records are immutable. A path-only rename can keep a decoded object,
+// while a repaired blob must replace it even if the source revision is unchanged.
+internal readonly record struct ResourceKey(AssetRecord? Asset, string? Name = null)
+{
+    public bool Equals(ResourceKey other) => Name == other.Name && (ReferenceEquals(Asset, other.Asset) ||
+        Asset is not null && other.Asset is not null && SameContent(Asset, other.Asset));
+
+    internal static bool SameContent(AssetRecord a, AssetRecord b) => a.Id == b.Id && a.Revision == b.Revision &&
+        a.Blob == b.Blob && a.Kind == b.Kind && a.Length == b.Length && a.Storage == b.Storage;
+
+    public override int GetHashCode() => Asset is null ? Name?.GetHashCode() ?? 0 :
+        Name == null ? Asset.Id.GetHashCode() : HashCode.Combine(Asset.Id, Name);
+}
+
 /// <summary>One loader per key, including concurrent callers. Active leases may temporarily exceed the budget.</summary>
 public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
 {
-    internal sealed class Entry(ResourceCache owner, (Type, string) key)
+    internal readonly record struct Identity(Type Type, ResourceKey Key)
     {
-        internal readonly (Type Type, string Key) Id = key;
+        public bool Equals(Identity other) => Type == other.Type && Key.Equals(other.Key);
+        public override int GetHashCode() => HashCode.Combine(Type, Key.GetHashCode());
+    }
+
+    internal sealed class Entry(ResourceCache owner, Identity key)
+    {
+        internal readonly Identity Id = key;
         internal TaskCompletionSource<ExceptionDispatchInfo?>? Waiters;
         internal Loader? Active;
         internal int Users;
@@ -70,7 +90,7 @@ public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
 
     private readonly AsyncLocal<Loader?> _caller = new();
     private readonly Lock _gate = new();
-    private readonly Dictionary<(Type, string), Entry> _cache = [];
+    private readonly Dictionary<Identity, Entry> _cache = [];
     // Only idle entries are linked. A cache hit unlinks its node in O(1)
     // and the final lease reuses it at the most recently used end.
     private readonly LinkedList<Entry> _idle = new();
@@ -82,10 +102,17 @@ public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
 
     public AssetLease<T> Acquire<T>(string key, Func<(T Value, long Bytes)> loader) where T : class
     {
-        var entry = Reserve(key, loader, false, out bool start, out var pending, out var caller);
+        ArgumentNullException.ThrowIfNull(loader);
+        return Acquire(new ResourceKey(null, key), loader, static callback => callback());
+    }
+
+    internal AssetLease<T> Acquire<T, TState>(ResourceKey key, TState state, Func<TState, (T Value, long Bytes)> loader)
+        where T : class
+    {
+        var entry = Reserve<T>(key, false, out bool start, out var pending, out var caller);
         try
         {
-            if (start) Load(entry, loader)?.Throw();
+            if (start) Load(entry, state, loader)?.Throw();
             pending?.GetAwaiter().GetResult()?.Throw();
             return new(entry);
         }
@@ -101,11 +128,16 @@ public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
     }
 
     /// <summary>Cancellation releases only this caller's reservation. Other callers share the in-flight decode.</summary>
-    public async Task<AssetLease<T>> AcquireAsync<T>(string key, Func<(T Value, long Bytes)> loader,
-        CancellationToken cancellation = default) where T : class
+    public Task<AssetLease<T>> AcquireAsync<T>(string key, Func<(T Value, long Bytes)> loader,
+        CancellationToken cancellation = default) where T : class =>
+        AcquireAsync(new ResourceKey(null, key), loader, cancellation);
+
+    internal async Task<AssetLease<T>> AcquireAsync<T>(ResourceKey key, Func<(T Value, long Bytes)> loader,
+        CancellationToken cancellation) where T : class
     {
         cancellation.ThrowIfCancellationRequested();
-        var entry = Reserve(key, loader, true, out bool start, out var pending, out var caller);
+        ArgumentNullException.ThrowIfNull(loader);
+        var entry = Reserve<T>(key, true, out bool start, out var pending, out var caller);
         try
         {
             if (start) QueueLoad(entry, loader);
@@ -124,12 +156,11 @@ public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
         }
     }
 
-    private Entry Reserve<T>(string key, Func<(T Value, long Bytes)> loader, bool queue, out bool start,
+    private Entry Reserve<T>(ResourceKey key, bool queue, out bool start,
         out Task<ExceptionDispatchInfo?>? pending, out Loader? caller) where T : class
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        ArgumentNullException.ThrowIfNull(loader);
-        var id = (typeof(T), key);
+        if (key.Asset is null) ArgumentException.ThrowIfNullOrWhiteSpace(key.Name, nameof(key));
+        var id = new Identity(typeof(T), key);
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_closed, this);
@@ -139,23 +170,30 @@ public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
                 entry = new(this, id);
                 _cache.Add(id, entry);
             }
+            else if (entry.Value != null)
+            {
+                if (entry.Idle?.List != null) _idle.Remove(entry.Idle);
+                entry.Users++;
+                pending = null;
+                caller = null;
+                return entry;
+            }
             else if (entry.Active?.Thread == Environment.CurrentManagedThreadId)
                 throw new InvalidOperationException("An asset loader cannot acquire its own key.");
-            caller = entry.Value == null && _caller.Value is { Thread: not 0 } scope ? scope : null;
+            caller = _caller.Value is { Thread: not 0 } scope ? scope : null;
             caller?.Link(entry);
             // An uncontended synchronous decode has no waiters and needs no completion source.
-            pending = entry.Value == null && (!start || queue)
+            pending = !start || queue
                 ? (entry.Waiters ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task : null;
-            if (entry.Idle?.List != null) _idle.Remove(entry.Idle);
             entry.Users++;
             return entry;
         }
     }
 
     private void QueueLoad<T>(Entry entry, Func<(T Value, long Bytes)> loader) where T : class =>
-        _ = Task.Run(() => { Load(entry, loader); });
+        _ = Task.Run(() => { Load(entry, loader, static callback => callback()); });
 
-    private ExceptionDispatchInfo? Load<T>(Entry entry, Func<(T Value, long Bytes)> loader) where T : class
+    private ExceptionDispatchInfo? Load<T, TState>(Entry entry, TState state, Func<TState, (T Value, long Bytes)> loader) where T : class
     {
         TaskCompletionSource<ExceptionDispatchInfo?>? ready = null;
         List<IDisposable>? retired = null;
@@ -176,7 +214,7 @@ public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
             var previous = _caller.Value;
             long size;
             _caller.Value = entry.Active;
-            try { (value, size) = loader(); }
+            try { (value, size) = loader(state); }
             finally { _caller.Value = previous; }
             if (size < 0 || value == null) throw new InvalidDataException("Invalid asset or byte count.");
             lock (_gate)
@@ -244,10 +282,10 @@ public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
     public void Invalidate(string prefix)
     {
         ArgumentNullException.ThrowIfNull(prefix);
-        InvalidateWhere(key => key.StartsWith(prefix, StringComparison.Ordinal));
+        InvalidateWhere(key => key.Asset is null && key.Name!.StartsWith(prefix, StringComparison.Ordinal));
     }
 
-    internal void InvalidateWhere(Predicate<string> match)
+    internal void InvalidateWhere(Predicate<ResourceKey> match)
     {
         List<IDisposable>? retired = null;
         lock (_gate)

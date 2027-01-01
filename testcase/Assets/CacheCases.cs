@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Toy3D.Assets;
+using Toy3D.Assets.Build;
 using static Tests;
 
 internal static class CacheCases
@@ -7,11 +8,64 @@ internal static class CacheCases
     public static void Run()
     {
         Measure("Asset LRU and batch eviction", Budget);
+        Measure("Resident resource identity across catalog reloads", Resident);
         Measure("Isolated cancellation and revision replacement", () => Concurrent().GetAwaiter().GetResult());
         Measure("Resource disposal outside the cache lock", Disposal);
         Measure("Dependency cycles across loaders and workers", Dependencies);
         Measure("Async waiters on a synchronous asset load", Joined);
         Measure("Abandoned loads, failed generations and accounting", () => Recovery().GetAwaiter().GetResult());
+    }
+
+    private static void Resident()
+    {
+        using var temp = new TestDirectory();
+        var project = ProjectPaths.Create(temp.Root, "Resident");
+        File.WriteAllText(Path.Combine(project.Sources, "a.bin"), "original");
+        File.WriteAllText(Path.Combine(project.Sources, "b.bin"), "original");
+        File.WriteAllText(Path.Combine(project.Sources, "c.bin"), "modified");
+        var catalog = new ProjectBuilder(project).Build().Catalog;
+        var a = catalog["a.bin"];
+        var b = catalog["b.bin"];
+        var c = catalog["c.bin"];
+        Check(a.Id != b.Id && a.Blob == b.Blob && a.Blob != c.Blob);
+        using var assets = new AssetManager(project);
+        using var first = assets.Acquire(a.Id);
+        using var alias = assets.Acquire(b.Id);
+        Check(first.Value != alias.Value && first.Value.SequenceEqual(alias.Value));
+        using var alternate = assets.Acquire(a.Id, static bytes => (new Item(), 4L));
+        Check(assets.ResidentCount == 3 && assets.ResidentBytes == 20);
+        Read(1024);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        Read(100000);
+        long end = Stopwatch.GetTimestamp();
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Resident] 100000 leases in {Stopwatch.GetElapsedTime(start, end).TotalMilliseconds:F2} ms, {allocated} B");
+        Check(allocated <= 100000 * 32); // One lease per hit, no formatted revision or loader closure.
+        assets.Reload();
+        using (var same = assets.AcquireAsync(a.Id).GetAwaiter().GetResult()) Check(same.Value == first.Value);
+        // An updated catalog may retain the source revision but point at a repaired blob.
+        var changed = new AssetManifest(1, [a with { Blob = c.Blob }, b with { Path = "renamed.bin" }]);
+        ProjectPaths.WriteAtomic(project.Manifest, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(changed, ProjectPaths.Json));
+        assets.Reload();
+        using var current = assets.Acquire(a.Id);
+        using var unchanged = assets.Acquire(b.Id);
+        Check(current.Value.AsSpan().SequenceEqual("modified"u8) && first.Value.AsSpan().SequenceEqual("original"u8));
+        Check(unchanged.Value == alias.Value && assets.ResidentCount == 2 && assets.ResidentBytes == 28);
+        var retired = alternate.Value;
+        Check(!retired.Disposed);
+        alternate.Dispose();
+        first.Dispose();
+        Check(retired.Disposed && assets.ResidentBytes == 16);
+
+        void Read(int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                using var lease = assets.Acquire(a.Id);
+                if (lease.Value != first.Value) throw new InvalidOperationException("Resident cache miss.");
+            }
+        }
     }
 
     private static void Budget()

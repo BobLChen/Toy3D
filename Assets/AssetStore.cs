@@ -57,7 +57,8 @@ public sealed partial class AssetManager
         Func<AssetReader, (T Value, long Bytes)> decode) where T : class
     {
         var record = Require(id, kind);
-        return _cache.Acquire(Prefix(record), () => ReadFields(record, decode));
+        ArgumentNullException.ThrowIfNull(decode);
+        return _cache.Acquire(new(record), (manager: this, record, decode), static s => s.manager.ReadFields(s.record, s.decode));
     }
 
     private (MeshData, long) Mesh(AssetRecord record)
@@ -70,13 +71,13 @@ public sealed partial class AssetManager
     public AssetLease<MeshData> AcquireMesh(Guid id)
     {
         var record = Require(id, AssetKind.Model);
-        return _cache.Acquire(Prefix(record), () => Mesh(record));
+        return _cache.Acquire(new(record), (manager: this, record), static s => s.manager.Mesh(s.record));
     }
 
     public Task<AssetLease<MeshData>> AcquireMeshAsync(Guid id, CancellationToken token = default)
     {
         var record = Require(id, AssetKind.Model);
-        return _cache.AcquireAsync(Prefix(record), () => Mesh(record), token);
+        return _cache.AcquireAsync(new ResourceKey(record), () => Mesh(record), token);
     }
 
     private (TextureData, long) Texture(AssetRecord record, int firstMip, int? levels)
@@ -107,14 +108,14 @@ public sealed partial class AssetManager
     public AssetLease<TextureData> AcquireTexture(Guid id, int firstMip = 0, int? levels = null)
     {
         var record = Require(id, AssetKind.Texture);
-        string key = Prefix(record);
-        if (firstMip != 0 || levels.HasValue) key += $"mip:{firstMip}:{levels}";
-        return _cache.Acquire(key, () => Texture(record, firstMip, levels));
+        string? range = firstMip == 0 && !levels.HasValue ? null : $"mip:{firstMip}:{levels}";
+        return _cache.Acquire(new(record, range), (manager: this, record, firstMip, levels),
+            static s => s.manager.Texture(s.record, s.firstMip, s.levels));
     }
 
     public Task<AssetLease<TextureData>> AcquireTextureAsync(Guid id, CancellationToken token = default)
     {
         var record = Require(id, AssetKind.Texture);
-        return _cache.AcquireAsync(Prefix(record), () => Texture(record, 0, null), token);
+        return _cache.AcquireAsync(new ResourceKey(record), () => Texture(record, 0, null), token);
     }
 }
