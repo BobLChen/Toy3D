@@ -9,6 +9,8 @@ internal static class ScriptCases
     internal static void Run()
     {
         Mutations();
+        BranchChanges();
+        foreach (int depth in new[] { 2, 16, 128 }) MeasureActivation(depth);
         var schema = new SceneSchema();
         schema.Types.Register<Counter>();
         using var world = new SceneWorld(schema);
@@ -48,6 +50,71 @@ internal static class ScriptCases
         parent.Active = true;
         engine.Tick(0);
         Check(agents.All(a => a.Starts == a.Stops + 1));
+    }
+
+    private static void BranchChanges()
+    {
+        using var scene = new SceneWorld();
+        var nodes = new GameObject[129];
+        for (int i = 0; i < nodes.Length; ++i) nodes[i] = scene.Create($"Actor {i}", i == 0 ? null : nodes[(i - 1) / 2]);
+        var alternate = scene.Create("Alternate");
+        var random = new Random(222);
+        for (int i = 0; i < 512; i++)
+        {
+            var node = nodes[random.Next(1, nodes.Length)];
+            var parent = i % 7 == 0 ? alternate : nodes[random.Next(nodes.Length)];
+            if (i % 3 == 0) node.Active = !node.Active;
+            else if (!SceneWorld.IsDescendant(parent, node)) scene.Reparent(node, parent, false);
+            if (i % 23 == 0) alternate.Active = !alternate.Active;
+            if (i % 13 == 0) nodes[0].Active = !nodes[0].Active;
+            foreach (var current in nodes) Check(current.ActiveInHierarchy == Expected(current));
+        }
+        using var restored = SceneWorld.Deserialize(scene.Serialize());
+        foreach (var node in restored.Nodes)
+            Check(node.ActiveInHierarchy == Expected(scene.Find<GameObject>(node.Id)!));
+        foreach (var node in restored.Nodes) node.Active = true;
+        var retired = restored.Nodes.ToArray();
+        Parallel.For(0, 16, _ =>
+        {
+            foreach (var node in retired)
+                if (!node.ActiveInHierarchy) throw new Exception("Inconsistent shared branch activation.");
+        });
+        restored.DeleteMany(retired);
+        Check(retired.All(n => !n.ActiveInHierarchy));
+
+        static bool Expected(GameObject item)
+        {
+            for (var node = item; node != null; node = node.Parent)
+                if (!node.Active || !node.IsAlive) return false;
+            return true;
+        }
+    }
+
+    private static void MeasureActivation(int depth)
+    {
+        using var scene = new SceneWorld();
+        var root = scene.Create("Root");
+        var parent = root;
+        for (int i = 2; i < depth; ++i) parent = scene.Create("Branch", parent);
+        var leaves = new GameObject[4096];
+        for (int i = 0; i < leaves.Length; ++i) leaves[i] = scene.Create("Leaf", parent);
+        foreach (bool toggle in new[] { false, true })
+        {
+            int active = 0;
+            const int frames = 64;
+            foreach (var leaf in leaves) Check(leaf.ActiveInHierarchy);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            long start = Stopwatch.GetTimestamp();
+            for (int i = 0; i < frames; ++i)
+            {
+                if (toggle) root.Active = (i & 1) != 0;
+                foreach (var leaf in leaves) if (leaf.ActiveInHierarchy) active++;
+            }
+            var elapsed = Stopwatch.GetElapsedTime(start);
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Check(active == leaves.Length * (toggle ? frames / 2 : frames) && allocated == 0);
+            Console.WriteLine($"[Activation] {frames} frames, {leaves.Length} leaves, depth {depth}, toggle {toggle}, {elapsed.TotalMilliseconds:F3} ms, {allocated} B");
+        }
     }
 
     private static void Mutations()

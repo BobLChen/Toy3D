@@ -64,7 +64,9 @@ public sealed class GameObject : EngineObject
 
     protected override void OnDestroyed()
     {
-        if (Scene != null) Parent?.RemoveChild(this);
+        if (Scene == null) return;
+        Parent?.RemoveChild(this);
+        if (_children is { Count: > 0 }) Scene.ActivationRevision++;
     }
 
     [EngineProperty]
@@ -86,14 +88,37 @@ public sealed class GameObject : EngineObject
         return null;
     }
 
+    private long _activeAt = -1;
+    private bool _branchActive;
+
     public bool ActiveInHierarchy
     {
         get
         {
-            for (var current = this; current != null; current = current.Parent)
-                if (!current.IsAlive || !current.Active) return false;
-            return true;
+            if (!IsAlive || !Active) return false;
+            var parent = Parent;
+            if (parent == null) return true;
+            if (parent.Parent == null) return parent.IsAlive && parent.Active;
+            // Cache the shared ancestor chain, avoiding writes to every leaf of a wide hierarchy.
+            if (Scene == null) return parent.CheckBranch(-1, SceneWorld.MaxDepth - 1);
+            long revision = Scene.ActivationRevision;
+            return Volatile.Read(ref parent._activeAt) == revision
+                ? parent._branchActive : parent.CheckBranch(revision, SceneWorld.MaxDepth - 1);
         }
+    }
+
+    private bool CheckBranch(long revision, int remaining)
+    {
+        if (remaining == 0) throw new InvalidDataException("Cyclic or excessively deep scene hierarchy.");
+        bool active = Active && IsAlive;
+        if (active && Parent is { } parent)
+            active = revision != -1 && Volatile.Read(ref parent._activeAt) == revision
+                ? parent._branchActive : parent.CheckBranch(revision, remaining - 1);
+        // During object creation callbacks, ancestors can still be awaiting scene binding.
+        if (revision == -1) return active;
+        _branchActive = active;
+        Volatile.Write(ref _activeAt, revision);
+        return active;
     }
 
     // A scene edit invalidates the fast path, not every matrix. During the
