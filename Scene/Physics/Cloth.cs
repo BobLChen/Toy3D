@@ -209,12 +209,7 @@ public sealed partial class Cloth : ScriptComponent
                     max = Vector3.Max(max, Vector3.Max(a, b));
                 }
                 if (!moving) continue;
-                // Both endpoints plus the sphere radius bound the entire sweep. Round outwards
-                // at large world coordinates, including a small margin for grazing contacts.
-                var center = (min + max) * 0.5f;
-                var extent = Vector3.Max(center - min, max - center) + new Vector3(radius + 0.0005f) +
-                    Vector3.Abs(center) * 1e-6f;
-                if (!physics.MayOverlapBox(center, extent, layers, ignore)) continue;
+                if (!physics.MayOverlapMotion(min, max, radius, layers, ignore)) continue;
             }
             int hits = 0;
             for (int i = start; i < end; i++)

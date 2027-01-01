@@ -37,6 +37,8 @@ static Collider Floor(SceneWorld world)
 
 if (args is [] or ["--input"]) Measure("Control routing, impulses and input edges", InputCases.Run);
 if (args is ["--input"]) return;
+if (args is [] or ["--sparks"]) Measure("Particle collisions, filtering and rebound", SparkCases.Run);
+if (args is ["--sparks"]) return;
 if (args is [] or ["--queries"]) Measure("Sparse and filtered PhysX queries", QueryCases.Run);
 if (args is ["--queries"]) return;
 if (args is [] or ["--fabric"] or ["--sweeps"]) Measure("Cloth particle sweeps and collision filtering", FabricSweepCases.Run);

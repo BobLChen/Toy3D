@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Toy3D.Core;
 using Toy3D.Core.Reflection;
 
@@ -116,7 +117,7 @@ public sealed partial class ParticleEmitter : ScriptComponent
             if (dt > 0 || births > 0) Record(dt, births);
             return;
         }
-        var own = Node.Get<Collider>();
+        bool collide = CollisionLayers != 0;
         var origin = _samples.Length != 0 ? Node.World.Translation : default;
         for (int i = _count - 1; i >= 0; i--)
         {
@@ -128,34 +129,86 @@ public sealed partial class ParticleEmitter : ScriptComponent
                 if (_samples.Length != 0) _samples[i] = _samples[_count];
                 continue;
             }
-            var acceleration = Acceleration;
-            float spin = p.Spin;
-            if (_samples.Length != 0)
+            if (!collide)
             {
-                ref var sample = ref _samples[i];
-                var state = _kernel!.Evaluate(false, p, origin, sample.Seed);
-                spin += state.Spin;
-                acceleration += state.Force;
-                if (state.Drag > 0) p.Velocity *= MathF.Exp(-state.Drag * dt);
-                sample.Tint = state.Tint;
-                sample.Size = state.Size;
+                var delta = Integrate(ref p, i, origin, dt);
+                p.Position += delta;
             }
-            p.Angle += spin * dt;
-            p.Previous = p.Position;
-            Vector3 delta = (p.Velocity + acceleration * (dt * 0.5f)) * dt;
-            p.Velocity += acceleration * dt;
-            if (CollisionLayers != 0 && delta.LengthSquared() > 1e-10f)
+        }
+        if (collide && _count > 0) MoveWithCollisions(origin, dt);
+        Emit(Births(time.DeltaSeconds));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private Vector3 Integrate(ref Particle p, int i, Vector3 origin, float dt)
+    {
+        var acceleration = Acceleration;
+        float spin = p.Spin;
+        if (_samples.Length != 0)
+        {
+            ref var sample = ref _samples[i];
+            var state = _kernel!.Evaluate(false, p, origin, sample.Seed);
+            spin += state.Spin;
+            acceleration += state.Force;
+            if (state.Drag > 0) p.Velocity *= MathF.Exp(-state.Drag * dt);
+            sample.Tint = state.Tint;
+            sample.Size = state.Size;
+        }
+        p.Angle += spin * dt;
+        p.Previous = p.Position;
+        Vector3 delta = (p.Velocity + acceleration * (dt * 0.5f)) * dt;
+        p.Velocity += acceleration * dt;
+        return delta;
+    }
+
+    // Compact expired slots first, then each batch has stable indices for its exact
+    // displacements. Keep the displacement itself to avoid losing precision far from zero.
+    private void MoveWithCollisions(Vector3 origin, float dt)
+    {
+        const int batch = 32;
+        Span<Vector3> motions = stackalloc Vector3[batch];
+        var physics = Node.Scene.Physics;
+        var own = Node.Get<Collider>();
+        bool dense = false;
+        for (int start = 0; start < _count; start += batch)
+        {
+            int count = Math.Min(batch, _count - start);
+            var particles = _particles.AsSpan(start, count);
+            bool cull = !dense && count >= 8;
+            bool trace = true;
+            if (cull)
             {
-                if (Node.Scene.Physics.Raycast(p.Position, delta, delta.Length(), out var hit, CollisionLayers, false, own))
+                var min = new Vector3(float.PositiveInfinity);
+                var max = new Vector3(float.NegativeInfinity);
+                bool moving = false;
+                for (int i = 0; i < count; i++)
+                {
+                    ref var p = ref particles[i];
+                    var delta = motions[i] = Integrate(ref p, start + i, origin, dt);
+                    if (delta.LengthSquared() <= 1e-10f) continue;
+                    moving = true;
+                    var end = p.Position + delta;
+                    min = Vector3.Min(min, Vector3.Min(p.Position, end));
+                    max = Vector3.Max(max, Vector3.Max(p.Position, end));
+                }
+                trace = moving && physics.MayOverlapMotion(min, max, 0, CollisionLayers, own);
+            }
+            int hits = 0;
+            for (int i = 0; i < count; i++)
+            {
+                ref var p = ref particles[i];
+                var delta = cull ? motions[i] : Integrate(ref p, start + i, origin, dt);
+                if (trace && delta.LengthSquared() > 1e-10f &&
+                    physics.Raycast(p.Position, delta, delta.Length(), out var hit, CollisionLayers, false, own))
                 {
                     p.Position = hit.Point + hit.Normal * 0.002f;
                     p.Velocity = Vector3.Reflect(p.Velocity, hit.Normal) * Bounce;
-                    continue;
+                    hits++;
                 }
+                else p.Position += delta;
             }
-            p.Position += delta;
+            dense = hits * 2 >= count;
         }
-        Emit(Births(time.DeltaSeconds));
     }
 
     private int Births(double dt)

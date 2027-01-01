@@ -114,10 +114,19 @@ public sealed partial class PhysicsWorld
         return distance < float.PositiveInfinity;
     }
 
+    // Round outwards at large coordinates and allow a small margin at grazing contacts.
+    internal bool MayOverlapMotion(Vector3 min, Vector3 max, float radius, int layerMask, Collider? ignore)
+    {
+        var center = (min + max) * 0.5f;
+        var extent = Vector3.Max(center - min, max - center) + new Vector3(radius + 0.0005f) +
+            Vector3.Abs(center) * 1e-6f;
+        return MayOverlapBox(center, extent, layerMask, ignore);
+    }
+
     // Conservative rejection for batches of particle sweeps. A saturated overlap
     // is a candidate, even when all returned hits are filtered out. Never sort or
     // grow the shared hit arrays just to reject a batch.
-    internal bool MayOverlapBox(Vector3 center, Vector3 halfExtents, int layerMask, Collider? ignore)
+    private bool MayOverlapBox(Vector3 center, Vector3 halfExtents, int layerMask, Collider? ignore)
     {
         if (_native == null || layerMask == 0 || ActorCount == 0) return false;
         CheckThread();
