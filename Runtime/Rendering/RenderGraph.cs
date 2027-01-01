@@ -77,13 +77,84 @@ public sealed class RenderGraph
         return Build(outputs);
     }
 
+    // All mutable compilation state is local to a build. Concurrent readers
+    // of the same layout form a group. A layout change or an in-place blend
+    // must wait for the whole group before the image can be used again.
+    private sealed class Lifetime(Resource resource)
+    {
+        public readonly string? Type = resource.Type;
+        public ResourceState State = resource.Initial;
+        public int Producer = -1, Slot = -1, Last;
+        public Lifetime? NextEnding;
+        private int _firstReader = -1, _transition = -1;
+        private List<int>? _others;
+
+        public void Read(int pass, ResourceState state, HashSet<int> dependencies)
+        {
+            if (_firstReader >= 0 && (State != state || state == ResourceState.ColorLoad))
+            {
+                WaitForUsers(dependencies);
+                _others?.Clear();
+                _transition = _firstReader = pass;
+                return;
+            }
+            if (_transition >= 0) dependencies.Add(_transition);
+            if (_firstReader < 0) _firstReader = pass;
+            else (_others ??= []).Add(pass);
+        }
+
+        public void WaitForUsers(HashSet<int> dependencies)
+        {
+            dependencies.Add(_firstReader < 0 ? Last : _firstReader);
+            if (_others != null) dependencies.UnionWith(_others);
+        }
+    }
+
+    // Bucket releases by last use. Recycle the lowest free slot of the
+    // requested type, keeping the same deterministic numbering as first-fit.
+    private sealed class TransientSlots(int passCount)
+    {
+        private readonly Lifetime?[] _ending = new Lifetime?[passCount];
+        private readonly Dictionary<string, PriorityQueue<Lifetime, int>> _free = new(StringComparer.Ordinal);
+        private int _count;
+
+        public void BeginPass(int pass)
+        {
+            if (pass == 0) return;
+            for (var item = _ending[pass - 1]; item != null; item = item.NextEnding)
+            {
+                if (!_free.TryGetValue(item.Type!, out var slots)) _free.Add(item.Type!, slots = new());
+                slots.Enqueue(item, item.Slot);
+            }
+        }
+
+        public void Assign(Lifetime item, HashSet<int> dependencies)
+        {
+            if (_free.TryGetValue(item.Type!, out var slots) && slots.TryDequeue(out var previous, out int index))
+            {
+                previous.WaitForUsers(dependencies);
+                item.State = previous.State;
+                item.Slot = index;
+            }
+            else item.Slot = _count++;
+            if (item.Last >= _ending.Length) return;
+            item.NextEnding = _ending[item.Last];
+            _ending[item.Last] = item;
+        }
+    }
+
     private IReadOnlyList<RenderPassPlan> Build(string[] outputs)
     {
-        Dictionary<string, int> producers = [];
+        var resources = _resources.ToDictionary(p => p.Key, p => new Lifetime(p.Value), StringComparer.Ordinal);
         for (int i = 0; i < _passes.Count; i++)
         foreach (var use in _passes[i].Uses)
-            if (Writes(use.State) && !producers.TryAdd(use.Name, i))
+        {
+            if (!Writes(use.State)) continue;
+            var item = resources[use.Name];
+            if (item.Producer >= 0)
                 throw new InvalidOperationException($"Multiple writers for {use.Name}. Use distinct versions.");
+            item.Producer = i;
+        }
 
         // Iterative DFS keeps declaration order for independent work and allows arbitrarily deep graphs.
         var status = new byte[_passes.Count];
@@ -97,70 +168,49 @@ public sealed class RenderGraph
         {
             foreach (var output in outputs)
             {
-                if (string.IsNullOrWhiteSpace(output) || !_resources.ContainsKey(output))
+                if (string.IsNullOrWhiteSpace(output) || !resources.TryGetValue(output, out var resource))
                     throw new ArgumentException($"Unknown output '{output}'.", nameof(outputs));
-                if (producers.TryGetValue(output, out int producer)) Visit(producer);
-                else if (_resources[output].Initial == ResourceState.Undefined)
+                if (resource.Producer >= 0) Visit(resource.Producer);
+                else if (resource.State == ResourceState.Undefined)
                     throw new InvalidOperationException($"Uninitialized output '{output}'.");
             }
         }
 
-        var last = new Dictionary<string, int>();
         var indices = new int[_passes.Count];
         for (int i = 0; i < order.Count; i++)
         {
             indices[order[i]] = i;
-            foreach (var use in _passes[order[i]].Uses) last[use.Name] = i;
+            foreach (var use in _passes[order[i]].Uses) resources[use.Name].Last = i;
         }
         // Exported versions outlive all commands in the compiled graph.
-        foreach (var output in outputs) last[output] = order.Count;
-        Dictionary<string, List<int>> readers = [];
-        List<(string Type, int End, string Name)> slots = [];
-        Dictionary<string, int> assigned = [];
-        var states = _resources.ToDictionary(p => p.Key, p => p.Value.Initial);
-        List<RenderPassPlan> plans = [];
+        foreach (var output in outputs) resources[output].Last = order.Count;
+        var slots = new TransientSlots(order.Count);
+        var plans = new List<RenderPassPlan>(order.Count);
         for (int i = 0; i < order.Count; i++)
         {
+            slots.BeginPass(i);
             var pass = _passes[order[i]];
             List<Transition> barriers = [];
             HashSet<int> dependencies = [];
             foreach (var use in pass.Uses)
             {
-                var name = use.Name;
-                if (!Writes(use.State) && producers.TryGetValue(name, out int producer))
-                    dependencies.Add(indices[producer]);
-                if (_resources[name].Type != null && !Writes(use.State))
+                var item = resources[use.Name];
+                bool write = Writes(use.State);
+                if (!write)
                 {
-                    if (!readers.TryGetValue(name, out var uses)) readers.Add(name, uses = []);
-                    uses.Add(i);
+                    if (item.Producer >= 0) dependencies.Add(indices[item.Producer]);
+                    item.Read(i, use.State, dependencies);
                 }
-                int slot = -1;
-                if (_resources[name].Type is { } type && !assigned.TryGetValue(name, out slot))
-                {
-                    slot = slots.FindIndex(s => s.Type == type && s.End < i);
-                    if (slot < 0)
-                    {
-                        slot = slots.Count;
-                        slots.Add((type, last[name], name));
-                    }
-                    else
-                    {
-                        var previous = slots[slot];
-                        // Independent readers can still overlap on the GPU. Reuse waits on all of them.
-                        if (readers.TryGetValue(previous.Name, out var readersOfSlot)) dependencies.UnionWith(readersOfSlot);
-                        else dependencies.Add(previous.End);
-                        states[name] = states[previous.Name];
-                        slots[slot] = (type, last[name], name);
-                    }
-                    assigned.Add(name, slot);
-                }
-                if (states[name] != use.State || Writes(use.State))
-                    barriers.Add(new(name, states[name], use.State, slot));
-                states[name] = use.State;
+                if (item.Type != null && item.Slot < 0) slots.Assign(item, dependencies);
+                if (item.State != use.State || write || use.State == ResourceState.ColorLoad)
+                    barriers.Add(new(use.Name, item.State, use.State, item.Slot));
+                item.State = use.State;
             }
+            var sorted = dependencies.ToArray();
+            Array.Sort(sorted);
             plans.Add(new(pass.Name, barriers.AsReadOnly())
             {
-                Uses = Array.AsReadOnly(pass.Uses), Dependencies = Array.AsReadOnly(dependencies.Order().ToArray()),
+                Uses = Array.AsReadOnly(pass.Uses), Dependencies = Array.AsReadOnly(sorted),
             });
         }
         return plans.AsReadOnly();
@@ -178,9 +228,11 @@ public sealed class RenderGraph
                 {
                     var read = pass.Uses[j];
                     if (Writes(read.State)) continue;
-                    if (!producers.TryGetValue(read.Name, out int writer))
+                    var resource = resources[read.Name];
+                    int writer = resource.Producer;
+                    if (writer < 0)
                     {
-                        if (_resources[read.Name].Initial == ResourceState.Undefined)
+                        if (resource.State == ResourceState.Undefined)
                             throw new InvalidOperationException($"Uninitialized read of '{read.Name}' in '{pass.Name}'.");
                         continue;
                     }

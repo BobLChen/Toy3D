@@ -36,6 +36,8 @@
 
 [SceneRenderingCases](Rendering/SceneRenderingCases.cs) 用 `dotnet run --project testcase/Rendering -c Debug -- --scene` 在没有示例资源的空场景中增加、切换和移除渲染内容。核对 84 组保存与重开、旧组件迁移、空加速结构、透明与不透明切换、地形池回收和原渲染器恢复。另以 4,098 个实例对照 CPU 和 GPU 绘制、帧内遮挡、两种相机、缓冲收缩与扩容，并在最低 Vulkan 配置重复。正交相机额外核对不同距离下的 TAA 与 TAAU 运动误差、平面深度和高度雾。Debug 构建收到校验层报告的规范错误时，用例直接失败。另用 `dotnet run --project Editor -c Release -- --demo --smoke-test` 验证实际设置入口及撤销。
 
+[渲染图编译](Rendering/GraphCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --graph` 检查多个读取阶段切换资源状态、连续加载并混合颜色附件，以及导入资源的执行依赖。随机生成的图使用线性首次适配算法核对槽位编号和复用依赖。额外两组宽度分别为 16 和 2,048 个槽位的压力用例报告 CPU 编译时间和托管分配量。
+
 [PipelineCases](Rendering/PipelineCases.cs) 用 `dotnet run --project testcase/Rendering -c Debug -- --srp` 检查自定义管线、全部 84 个覆盖值、通道剔除、临时资源复用、历史回放、显式失效重录与 GPU 读回。[FeatureProfileCases](Rendering/FeatureProfileCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --profile-features "$env:USERPROFILE\Documents\Codex\Toy3D-Profiles" --steady` 逐项测量正常成像的开关对照，输出逐帧、逐通道和汇总 CSV。每次使用新目录。省略 `--steady` 可快速检查覆盖。时间戳、回退和统计方法见 [性能报告](../Runtime/Rendering/PROFILES.md)。
 
 [LoadCases](Rendering/LoadCases.cs) 用 `dotnet run --project testcase/Rendering -c Release -- --load` 在一个设备上连续切换 84 项功能和诊断视图，然后分别测量 720p TAA、1080p TAAU 与 1080p TAA 的 GPU 中位数、P95、调用线程分配量、缓冲池与图像容量。追加新的空目录可导出全部 84 张诊断图和三张移动镜头截图。用 `--compare-frames 参照目录 候选目录` 比较两套导出图。Render Graph 示意图随调度变化单独检查，其余按像素误差和异常像素比例判定。真实 NGX 可用时检查硬件路径，在其他设备上允许对应回退。使用 Debug 构建检查同步和生命周期，测量性能请使用 Release 构建。加 `-- --travel` 单独执行 640×360 的跨区测试。相机按模拟时间每帧前进 1 米，连续两次往返 512 米的路段，核对 2,048 帧的地形更新、加速结构、返回时的容量和帧耗时。
