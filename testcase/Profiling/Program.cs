@@ -4,7 +4,10 @@ using System.Text.Json;
 using Toy3D.Diagnostics;
 using static Tests;
 
-if (args is not ([] or ["--stacks"])) throw new ArgumentException("Expected no arguments or --stacks.");
+if (args is not ([] or ["--stacks"] or ["--runtime"]))
+    throw new ArgumentException("Expected no arguments, --stacks or --runtime.");
+if (args is [] or ["--runtime"]) Measure("Local probes and runtime event protocol", RuntimeCases.Run);
+if (args is ["--runtime"]) return;
 Measure("Managed stack aggregation and export", StackCases.Run);
 if (args is ["--stacks"]) return;
 

@@ -41,22 +41,23 @@ internal sealed class ProfileEvents : EventSource
         }
     }
 
-    [System.Runtime.CompilerServices.InlineArray(3)]
-    private struct StageFields
-    {
-        private EventData _first;
-    }
+    // Avoid the params-array overload for mixed payloads. The descriptors are
+    // consumed synchronously while the values and pinned UTF-16 strings are live.
+    [NonEvent]
+    private static unsafe EventData Field<T>(T* value) where T : unmanaged =>
+        new() { DataPointer = (nint)value, Size = sizeof(T) };
+
+    [NonEvent]
+    private static unsafe EventData Text(char* value, int length) =>
+        new() { DataPointer = (nint)value, Size = checked((length + 1) * sizeof(char)) };
 
     [Event(ProfileProtocol.StageStart, Task = (EventTask)1, Opcode = EventOpcode.Start, ActivityOptions = EventActivityOptions.Disable)]
     public unsafe void StageStart(Guid relatedActivityId, string Name, long FrameId, string ScopeLabelField)
     {
         fixed (char* name = Name, label = ScopeLabelField)
         {
-            var data = new StageFields();
-            data[0] = new() { DataPointer = (nint)name, Size = (Name.Length + 1) * sizeof(char) };
-            data[1] = new() { DataPointer = (nint)(&FrameId), Size = sizeof(long) };
-            data[2] = new() { DataPointer = (nint)label, Size = (ScopeLabelField.Length + 1) * sizeof(char) };
-            WriteEventWithRelatedActivityIdCore(ProfileProtocol.StageStart, &relatedActivityId, 3, (EventData*)&data);
+            EventData* data = stackalloc EventData[3] { Text(name, Name.Length), Field(&FrameId), Text(label, ScopeLabelField.Length) };
+            WriteEventWithRelatedActivityIdCore(ProfileProtocol.StageStart, &relatedActivityId, 3, data);
         }
     }
 
@@ -73,14 +74,30 @@ internal sealed class ProfileEvents : EventSource
         WriteEvent(ProfileProtocol.Pump, Polls, DoEventsQpc, DoUpdateQpc);
 
     [Event(ProfileProtocol.HeapAfterGc)]
-    public void HeapAfterGc(long Index, int Generation, long HeapBytes, long FragmentedBytes,
-        long CommittedBytes, long Pause100ns) =>
-        WriteEvent(ProfileProtocol.HeapAfterGc, Index, Generation, HeapBytes, FragmentedBytes, CommittedBytes, Pause100ns);
+    public unsafe void HeapAfterGc(long Index, int Generation, long HeapBytes, long FragmentedBytes,
+        long CommittedBytes, long Pause100ns)
+    {
+        EventData* data = stackalloc EventData[6]
+        {
+            Field(&Index), Field(&Generation), Field(&HeapBytes), Field(&FragmentedBytes), Field(&CommittedBytes), Field(&Pause100ns),
+        };
+        WriteEventCore(ProfileProtocol.HeapAfterGc, 6, data);
+    }
 
     [Event(ProfileProtocol.DeviceMemory)]
-    public void DeviceMemory(string Operation, ulong MemoryObjectId, ulong Bytes, int Heap,
-        int ObjectType, ulong Handle, long FrameId) =>
-        WriteEvent(ProfileProtocol.DeviceMemory, Operation, MemoryObjectId, Bytes, Heap, ObjectType, Handle, FrameId);
+    public unsafe void DeviceMemory(string Operation, ulong MemoryObjectId, ulong Bytes, int Heap,
+        int ObjectType, ulong Handle, long FrameId)
+    {
+        fixed (char* operation = Operation)
+        {
+            EventData* data = stackalloc EventData[7]
+            {
+                Text(operation, Operation.Length), Field(&MemoryObjectId), Field(&Bytes), Field(&Heap),
+                Field(&ObjectType), Field(&Handle), Field(&FrameId),
+            };
+            WriteEventCore(ProfileProtocol.DeviceMemory, 7, data);
+        }
+    }
 
     [Event(ProfileProtocol.HeapBudget)]
     public void HeapBudget(long Heap, long UsageBytes, long BudgetBytes) =>
@@ -94,12 +111,27 @@ internal sealed class ProfileEvents : EventSource
     public void Presented(long FrameId, long Image, long Result) => WriteEvent(ProfileProtocol.Presented, FrameId, Image, Result);
 
     [Event(ProfileProtocol.AllocationSample)]
-    public void AllocationSample(long UtcTicks, long ThreadId, long SampledBytes, string TypeName) =>
-        WriteEvent(ProfileProtocol.AllocationSample, UtcTicks, ThreadId, SampledBytes, TypeName);
+    public unsafe void AllocationSample(long UtcTicks, long ThreadId, long SampledBytes, string TypeName)
+    {
+        fixed (char* type = TypeName)
+        {
+            EventData* data = stackalloc EventData[4]
+            {
+                Field(&UtcTicks), Field(&ThreadId), Field(&SampledBytes), Text(type, TypeName.Length),
+            };
+            WriteEventCore(ProfileProtocol.AllocationSample, 4, data);
+        }
+    }
 
     [Event(ProfileProtocol.RuntimeGc)]
-    public void RuntimeGc(long UtcTicks, long ThreadId, string Phase) =>
-        WriteEvent(ProfileProtocol.RuntimeGc, UtcTicks, ThreadId, Phase);
+    public unsafe void RuntimeGc(long UtcTicks, long ThreadId, string Phase)
+    {
+        fixed (char* phase = Phase)
+        {
+            EventData* data = stackalloc EventData[3] { Field(&UtcTicks), Field(&ThreadId), Text(phase, Phase.Length) };
+            WriteEventCore(ProfileProtocol.RuntimeGc, 3, data);
+        }
+    }
 
     [Event(ProfileProtocol.Session)]
     public void Session(long QpcFrequency) => WriteEvent(ProfileProtocol.Session, QpcFrequency);

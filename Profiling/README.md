@@ -33,4 +33,7 @@ static void Sort(int[] values, Profiler profiler = default)
 
 - `new FrameProfiler(session.Profiler)` 供单个渲染循环使用。用 `BeginFrame()` 划定帧范围，`MeasureEvents()` 和 `MeasureUpdate()` 按帧汇总轮询时间，`ReportPresentation` 记录呈现结果。无帧程序可以直接使用 `Profiler.Begin`。
 - `new DeviceMemoryTracker(session.Profiler)` 以设备内存 ID 配对分配和释放。调用方将驱动回调转换为 `MemoryOperation` 和数值，`Record` 返回该分配的大小和堆索引。设备预算使用 `ReportBudget` 上报。当前录制协议每条流支持一个设备。
-- 本地回调只接收已结束的作用域。逐对象分配、线程调度、硬件计数器和设备事件等详细数据需要相应的外部采集工具。
+- 本地回调只接收已结束的作用域。只启用本地回调时，`BeginFrame()` 仍递增帧号并报告帧耗时，设备跟踪器仍配对内存 ID，但会跳过录制专用的轮询计时、GC 快照和事件打包。
+- 事件发送端使用同步写入。度量埋点开销时，应分别统计发送线程、托管监听器与解码器的分配。进程内 `EventListener` 可在发送线程创建和保存事件参数。EventPipe 录制时，发送线程的托管分配不包含原生缓冲和其他线程的解码开销。
+
+在仓库根目录运行 `dotnet run --project testcase/Profiling -c Release -- --runtime` 可核对本地回调、并发作用域、设备事件字段和真实 EventPipe 录制。`--stacks` 检查调用树汇总、深度限制与流式 JSON 导出。省略参数还会运行真实的函数与分配采样。

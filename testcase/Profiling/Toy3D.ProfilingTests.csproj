@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <Compile Include="../TestSupport.cs" Link="TestSupport.cs" />
+    <ProjectReference Include="../../Profiling/RuntimeProfiling.csproj" />
     <ProjectReference Include="../../Tools/StackSampler/Toy3D.StackSampler.csproj" />
   </ItemGroup>
 

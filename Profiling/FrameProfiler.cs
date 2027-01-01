@@ -14,8 +14,8 @@ public sealed class FrameProfiler(Profiler profiler)
     public long FrameId => Profiler.Session?.FrameId ?? 0;
 
     // Polling can be far more frequent than rendering. Only publish the per-frame totals.
-    public Timer MeasureEvents() => Profiler.IsEnabled ? new Timer(this, update: false) : default;
-    public Timer MeasureUpdate() => Profiler.IsEnabled ? new Timer(this, update: true) : default;
+    public Timer MeasureEvents() => Profiler.Recording != null ? new Timer(this, update: false) : default;
+    public Timer MeasureUpdate() => Profiler.Recording != null ? new Timer(this, update: true) : default;
 
     public readonly ref struct Timer
     {
@@ -58,6 +58,7 @@ public sealed class FrameProfiler(Profiler profiler)
 
         var session = Profiler.Session!;
         long frame = Interlocked.Increment(ref session.FrameId);
+        if (!session.IsRecording) return Profiler.Begin("Frame");
         session.Events.Pump(_polls, _eventsTicks, _updateTicks);
         _polls = _eventsTicks = _updateTicks = 0;
         int collections = GC.CollectionCount(0);
@@ -75,9 +76,8 @@ public sealed class FrameProfiler(Profiler profiler)
     /// <summary>Nonnegative result codes indicate a successful presentation.</summary>
     public void ReportPresentation(long image, long result)
     {
-        if (Profiler.IsEnabled)
+        if (Profiler.Recording is { } session)
         {
-            var session = Profiler.Session!;
             if (result >= 0)
             {
                 session.Presented++;

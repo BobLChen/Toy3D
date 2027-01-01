@@ -43,10 +43,9 @@ public sealed class DeviceMemoryTracker(Profiler profiler)
                     throw new ArgumentOutOfRangeException(nameof(operation));
             }
 
-            if (profiler.IsEnabled)
+            if (profiler.Recording is { } session)
             {
-                var session = profiler.Session!;
-                session.Events.DeviceMemory(operation.ToString(), id, bytes, heap, objectType, handle,
+                session.Events.DeviceMemory(Enum.GetName(operation)!, id, bytes, heap, objectType, handle,
                     Volatile.Read(ref session.FrameId));
             }
             return (bytes, heap);
@@ -55,9 +54,6 @@ public sealed class DeviceMemoryTracker(Profiler profiler)
 
     public void ReportBudget(int heap, long usageBytes, long budgetBytes)
     {
-        if (profiler.IsEnabled)
-        {
-            profiler.Session!.Events.HeapBudget(heap, usageBytes, budgetBytes);
-        }
+        profiler.Recording?.Events.HeapBudget(heap, usageBytes, budgetBytes);
     }
 }

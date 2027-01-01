@@ -53,7 +53,8 @@ public sealed class ProfileSession : IDisposable
         }
     }
 
-    internal bool IsEnabled => Volatile.Read(ref _disposed) == 0 && (OnStage != null || Events.IsEnabled());
+    internal bool IsEnabled => Volatile.Read(ref _disposed) == 0 && (OnStage != null || Tracing && Events.IsEnabled());
+    internal bool IsRecording => Tracing && Volatile.Read(ref _disposed) == 0 && Events.IsEnabled();
 
     public void Dispose()
     {

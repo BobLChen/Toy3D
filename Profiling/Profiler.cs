@@ -12,6 +12,7 @@ public readonly struct Profiler
     internal Profiler(ProfileSession session) => Session = session;
 
     public bool IsEnabled => Session?.IsEnabled == true;
+    internal ProfileSession? Recording => Session is { IsRecording: true } session ? session : null;
 
     /// <summary>Measure elapsed time and managed bytes on the current thread. Close in LIFO order.</summary>
     public Scope Begin(string name)
@@ -40,6 +41,7 @@ public readonly struct Profiler
         private readonly ProfileSession? _session;
         private readonly string? _name;
         private readonly Guid _parent;
+        private readonly bool _recording;
         private readonly long _allocated;
         private readonly long _start;
 
@@ -47,7 +49,8 @@ public readonly struct Profiler
         {
             _session = session;
             _name = name;
-            _parent = session.Tracing ? session.Events.BeginStage(name, Volatile.Read(ref session.FrameId)) : default;
+            _recording = session.IsRecording;
+            _parent = _recording ? session.Events.BeginStage(name, Volatile.Read(ref session.FrameId)) : default;
             _allocated = GC.GetAllocatedBytesForCurrentThread();
             _start = Stopwatch.GetTimestamp();
         }
@@ -60,7 +63,7 @@ public readonly struct Profiler
             }
             long end = Stopwatch.GetTimestamp();
             long allocated = GC.GetAllocatedBytesForCurrentThread() - _allocated;
-            if (_session.Tracing)
+            if (_recording)
             {
                 _session.Events.EndStage(_parent, _start, end - _start, allocated);
             }
