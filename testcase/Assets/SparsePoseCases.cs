@@ -49,7 +49,10 @@ internal static class SparsePoseCases
         }
         using var engine = new EngineHost();
         engine.Add(new SceneSimulation(world, assets));
+        long setup = GC.GetAllocatedBytesForCurrentThread();
         engine.Start();
+        setup = GC.GetAllocatedBytesForCurrentThread() - setup;
+        Console.WriteLine($"[Pose] start {count} bindings, {setup} B");
         var step = new FrameTime(0, 1.0 / 128, 0, 0, 0);
         void MeasurePose(Guid clip, int bound)
         {
@@ -64,6 +67,34 @@ internal static class SparsePoseCases
             for (int i = 0; i < count; i++)
                 Check(nodes[i].Transform.Position == (i < bound ? new Vector3(4.5f, 0, 0) : Vector3.UnitZ));
         }
+        void Switch(int iterations)
+        {
+            for (int i = 0; i < iterations; i++)
+            {
+                player.Play(i % 2 == 0 ? left : right, 0.25f);
+                player.Update(new(0, 0.125, 0, 0, 0));
+                player.Play(empty);
+            }
+        }
+        Switch(32);
+        long beforeSwitch = GC.GetAllocatedBytesForCurrentThread();
+        long switchStart = Stopwatch.GetTimestamp();
+        Switch(2048);
+        long switchEnd = Stopwatch.GetTimestamp();
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - beforeSwitch;
+        Console.WriteLine($"[Pose] 4096 sparse clip changes, {Stopwatch.GetElapsedTime(switchStart, switchEnd).TotalMilliseconds:F2} ms, {allocated} B");
+        Check(allocated <= 4096 * 32);
+        Check(nodes.All(n => n.Transform.Position == Vector3.UnitZ));
+
+        nodes[8].Transform.Position = new(0, 2, -1);
+        nodes[8].Transform.Scale = new(3);
+        player.Play(right, 0.5f);
+        Check(nodes[8].Transform.Position == new Vector3(0, 2, -1));
+        player.Update(new(0, 0.25, 0, 0, 0));
+        Check(nodes[8].Transform.Position == new Vector3(2.5f, 1, -0.5f) && nodes[8].Transform.Scale == new Vector3(3));
+        player.Play(empty);
+        Check(nodes[8].Transform.Position == Vector3.UnitZ && nodes[8].Transform.Scale == new Vector3(3));
+
         MeasurePose(empty, 0);
         MeasurePose(left, 8);
         MeasurePose(all, count);
@@ -85,6 +116,14 @@ internal static class SparsePoseCases
         Check(nodes[8].Transform.Position == Vector3.UnitX && nodes[0].Transform.Position == new Vector3(6, 0, 0));
         player.BlendClips = [left, right, empty];
         player.Thresholds = [0, 1, 2];
+        // A blend may first reach an incoming joint halfway through a fade.
+        // Preserve its pose at transition start, even if gameplay moves it meanwhile.
+        player.PlayBlend(0.5f);
+        player.Update(new(0, 0.25, 0, 0, 0));
+        nodes[8].Transform.Position = new(15);
+        player.SetParameter(1);
+        Check(nodes[8].Transform.Position == new Vector3(3, 0, 0));
+        player.Parameter = 0;
         player.PlayBlend();
         player.SetParameter(0.5f);
         Check(nodes[0].Transform.Position == new Vector3(2, 0, 0.5f));

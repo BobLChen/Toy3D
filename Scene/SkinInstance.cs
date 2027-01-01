@@ -141,13 +141,13 @@ internal sealed partial class SkinInstance : IDisposable
     private readonly MorphBinding[] _morphs;
     private long _paletteRevision;
 
-    private SkinInstance(AssetManager assets, MeshFilter filter, SkinCluster[] clusters, Dictionary<int, GameObject> nodes,
+    private SkinInstance(AssetManager assets, MeshFilter filter, SkinCluster[] clusters, Func<int, GameObject?> bone,
         ModelSceneData data, List<int>? elements, Dictionary<int, ModelMorphChannel> definitions,
         Dictionary<int, MorphChannel> channels, ref int budget)
     {
         _filter = filter;
         var points = assets.ReadFields(filter.Mesh, AssetKind.Model, MeshData.LoadControlPoints);
-        _bones = clusters.Select(c => nodes[c.BoneElement]).ToArray();
+        _bones = clusters.Select(c => bone(c.BoneElement)!).ToArray();
         _inverse = clusters.Select(c => c.InverseBind).ToArray();
         _palette = new Matrix4x4[2 * _bones.Length];
         _morphs = new MorphBinding[elements?.Count ?? 0];
@@ -165,7 +165,7 @@ internal sealed partial class SkinInstance : IDisposable
         _mesh = assets.AcquireMesh(filter.Mesh);
     }
 
-    public static void Bind(AssetManager assets, Guid model, Dictionary<int, GameObject> nodes, List<MeshFilter> filters,
+    public static void Bind(AssetManager assets, Guid model, Func<int, GameObject?> bone, List<MeshFilter> filters,
         List<SkinInstance> result, Dictionary<int, MorphChannel> channels)
     {
         var data = assets.ReadFields(model, AssetKind.ModelScene, f => ModelSceneData.Load(f));
@@ -177,7 +177,7 @@ internal sealed partial class SkinInstance : IDisposable
                 data.Elements[mesh.To].Type != ModelElementType.Mesh) continue;
             var weights = sources[mesh.From].Select(i => data.Elements[i]).Where(e => e.Type == ModelElementType.SkinCluster)
                 .Select(e => assets.ReadFields(e.Asset, AssetKind.Skin, SkinCluster.Load))
-                .Where(c => nodes.ContainsKey(c.BoneElement)).ToArray();
+                .Where(c => bone(c.BoneElement) != null).ToArray();
             if (weights.Length != 0) clusters[data.Elements[mesh.To].Asset] = weights;
         }
         var definitions = data.Morphs.ToDictionary(c => c.Element);
@@ -203,7 +203,7 @@ internal sealed partial class SkinInstance : IDisposable
             if (weights == null && elements == null) continue;
             if (filter.Node.Get<Cloth>() is { Enabled: true })
                 throw new InvalidDataException("Cloth and skin or morph animation require separate mesh filters.");
-            result.Add(new(assets, filter, weights ?? [], nodes, data, elements, definitions, channels, ref budget));
+            result.Add(new(assets, filter, weights ?? [], bone, data, elements, definitions, channels, ref budget));
         }
     }
 

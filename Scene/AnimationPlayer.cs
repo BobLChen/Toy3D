@@ -52,19 +52,16 @@ public sealed partial class AnimationPlayer : ScriptComponent
         else
         {
             var assets = Node.Scene.Assets ?? throw new InvalidOperationException("Animation requires a project.");
-            var transforms = new Dictionary<int, GameObject>();
+            var nodes = ModelNodes(out int elements);
+            _nodes.EnsureCapacity(elements);
             var visible = new List<MeshFilter>();
-            foreach (var item in ModelNodes())
+            foreach (var item in nodes)
             {
                 int element = item.Transform.ModelElement;
-                if (element >= 0)
-                {
-                    transforms.Add(element, item);
-                    _nodes.Add(element, new(item.Transform));
-                }
+                if (element >= 0) _nodes.Add(element, new(item.Transform));
                 if (item.Get<MeshFilter>() is { Shape: Primitive.Imported } mesh) visible.Add(mesh);
             }
-            SkinInstance.Bind(assets, Model, transforms, visible, _skins, _morphs);
+            SkinInstance.Bind(assets, Model, id => _nodes.GetValueOrDefault(id)?.Transform.Node, visible, _skins, _morphs);
         }
         ValidateBlend();
         if (PlayOnStart && Node.Get<TimelineTrack>()?.Controls(AssetKind.Animation) != true)
@@ -75,15 +72,17 @@ public sealed partial class AnimationPlayer : ScriptComponent
         ApplySkin();
     }
 
-    private List<GameObject> ModelNodes()
+    private List<GameObject> ModelNodes(out int elements)
     {
         // A nested model owns its entire branch even when that player is disabled.
-        var nodes = new List<GameObject> { Node };
+        var nodes = new List<GameObject>(Node.Children.Length + 1) { Node };
+        elements = Node.Transform.ModelElement >= 0 ? 1 : 0;
         bool ordered = true;
         for (int i = 0; i < nodes.Count; i++)
             foreach (var child in nodes[i].Children)
             {
                 if (child.Get<AnimationPlayer>() is { Model: var model } && model != Guid.Empty) continue;
+                if (child.Transform.ModelElement >= 0) elements++;
                 ordered &= GameObject.SceneOrder.Compare(nodes[^1], child) < 0;
                 nodes.Add(child);
             }
@@ -98,7 +97,7 @@ public sealed partial class AnimationPlayer : ScriptComponent
         var assets = Node.Scene.Assets ?? throw new InvalidOperationException("Animation requires a playing project.");
         var next = assets.AcquireAnimation(clip);
         TimelineOwner = null;
-        CapturePose(_current == null ? 0 : blendSeconds);
+        CapturePose(_current == null ? 0 : blendSeconds, singleClip: true);
         ClearBlend();
         _current?.Dispose();
         _current = next;
@@ -108,16 +107,23 @@ public sealed partial class AnimationPlayer : ScriptComponent
         Pose();
     }
 
-    private void CapturePose(float blendSeconds)
+    private void CapturePose(float blendSeconds, bool singleClip = false)
     {
         _remaining = _fade = blendSeconds;
-        foreach (var binding in _nodes.Values)
+        // A fixed clip reveals every incoming track in the first Sample. A blend
+        // tree can introduce more joints later, so it needs a full snapshot.
+        if (singleClip)
+            foreach (var binding in _animated) Capture(binding);
+        else
+            foreach (var binding in _nodes.Values) Capture(binding);
+        foreach (var channel in _morphs.Values) channel.Previous = channel.Animated;
+
+        static void Capture(Binding binding)
         {
             binding.Previous = binding.Transform.Local;
             binding.Fading |= binding.Current;
             binding.Current = default;
         }
-        foreach (var channel in _morphs.Values) channel.Previous = channel.Animated;
     }
 
     public void Pause(bool paused) => Playing = !paused && _current != null;
@@ -187,6 +193,7 @@ public sealed partial class AnimationPlayer : ScriptComponent
             if (!binding.Listed)
             {
                 if (!binding.Transform.IsAlive) continue;
+                if (!Blending) binding.Previous = binding.Transform.Local;
                 _animated.Add(binding);
                 binding.Listed = true;
                 ResetSample(binding);
