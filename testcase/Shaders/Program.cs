@@ -6,8 +6,15 @@ using Toy3D.Shaders;
 using Toy3D.Shaders.Compiler;
 using static ShaderChecks;
 
-if (args is not ([] or ["--gpu"] or ["--publish"] or ["--incremental"]))
-    throw new ArgumentException("Usage: Toy3D.ShaderTests [--gpu | --publish | --incremental]");
+if (args is not ([] or ["--gpu"] or ["--publish"] or ["--incremental"] or ["--load"]))
+    throw new ArgumentException("Usage: Toy3D.ShaderTests [--gpu | --publish | --incremental | --load]");
+
+if (args is [] or ["--gpu"] or ["--load"]) PackCases.ReadVariants();
+if (args is ["--load"])
+{
+    Console.WriteLine($"PASS · {Count} shader metadata checks");
+    return;
+}
 
 const string manifest = """
     Shader "Test/Interface"
@@ -248,6 +255,7 @@ try
     File.Delete(shade);
 
     var initial = ShaderVariant.Load(stem);
+    PackCases.Truncated(stem, original, initial.Index);
     Check(initial.IsDefault && initial.Index != 0 && initial.Interface.Definition.EnabledKeywords.SequenceEqual(["USE_MAPS", "QUALITY_LOW"]) &&
         ShaderProgram.Load(vs, fs).Interface.Definition.SelectedVariant == initial.Index, "custom default selection and standalone stages");
     Reject(() => ShaderVariant.Load(stem, ["QUALITY_LOW", "QUALITY_HIGH"]), "conflicting runtime keywords");

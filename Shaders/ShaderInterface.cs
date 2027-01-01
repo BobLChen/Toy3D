@@ -110,6 +110,7 @@ public sealed record ShaderDefinition(string Name, ShaderProperty[] Properties, 
         if ((uint)SelectedVariant >= VariantCount)
             throw new InvalidDataException("Invalid shader variant index.");
 
+        if (KeywordSets.Length == 0 && Properties.Length == 0) return;
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var set in KeywordSets)
         {
@@ -157,30 +158,14 @@ public sealed class ShaderInterface
         CheckStage(vertex, ShaderStageFlags.VertexBit);
         CheckStage(fragment, ShaderStageFlags.FragmentBit);
         foreach (var input in fragment.Inputs)
-            if (!vertex.Outputs.Any(output => output.Location == input.Location && output.Format == input.Format))
+            if (!HasOutput(vertex.Outputs, input))
                 throw new InvalidDataException($"Stage interface mismatch at fragment input {input.Location}.");
 
         Definition = definition;
         Vertex = vertex;
         Fragment = fragment;
-        var bindings = new Dictionary<(uint, uint), ShaderBinding>();
-        foreach (var binding in vertex.Bindings.Concat(fragment.Bindings))
-        {
-            var key = (binding.Set, binding.Binding);
-            if (!bindings.TryGetValue(key, out var previous))
-                bindings.Add(key, binding);
-            else if (previous.Type != binding.Type || previous.Count != binding.Count ||
-                     previous.BlockSize != binding.BlockSize || !previous.Fields.SequenceEqual(binding.Fields) ||
-                     (previous.Stages & binding.Stages) != 0)
-                throw new InvalidDataException($"Incompatible descriptors at set {key.Set}, binding {key.Binding}.");
-            else
-                bindings[key] = previous with { Stages = previous.Stages | binding.Stages };
-        }
-        Bindings = bindings.Values.OrderBy(b => b.Set).ThenBy(b => b.Binding).ToArray();
-        PushConstants = vertex.PushConstants.Concat(fragment.PushConstants)
-            .GroupBy(p => (p.Offset, p.Size))
-            .Select(g => g.First() with { Stages = g.Aggregate((ShaderStageFlags)0, (flags, p) => flags | p.Stages) })
-            .ToArray();
+        Bindings = MergeBindings(vertex.Bindings, fragment.Bindings);
+        PushConstants = MergePushConstants(vertex.PushConstants, fragment.PushConstants);
 
         if (definition.Properties.Length == 0) return;
         var materials = Bindings.Where(b => b.Name == "material").ToArray();
@@ -221,20 +206,88 @@ public sealed class ShaderInterface
         return data;
     }
 
+    private static bool HasOutput(ShaderVariable[] outputs, ShaderVariable input)
+    {
+        foreach (var output in outputs)
+            if (output.Location == input.Location && output.Format == input.Format) return true;
+        return false;
+    }
+
+    private static ShaderBinding[] MergeBindings(ShaderBinding[] vertex, ShaderBinding[] fragment)
+    {
+        if (vertex.Length + fragment.Length == 0) return [];
+        ShaderBinding[] bindings = [.. vertex, .. fragment];
+        Array.Sort(bindings, static (a, b) =>
+        {
+            int set = a.Set.CompareTo(b.Set);
+            if (set != 0) return set;
+            int slot = a.Binding.CompareTo(b.Binding);
+            // Keep the vertex name for a shared binding, regardless of input order.
+            return slot != 0 ? slot : ((uint)a.Stages).CompareTo((uint)b.Stages);
+        });
+        int count = 0;
+        foreach (var item in bindings)
+        {
+            if (count == 0 || bindings[count - 1].Set != item.Set || bindings[count - 1].Binding != item.Binding)
+            {
+                bindings[count++] = item;
+                continue;
+            }
+            var prior = bindings[count - 1];
+            if (prior.Type != item.Type || prior.Count != item.Count || prior.BlockSize != item.BlockSize ||
+                (prior.Stages & item.Stages) != 0 || !prior.Fields.AsSpan().SequenceEqual(item.Fields))
+                throw new InvalidDataException($"Incompatible descriptors at set {item.Set}, binding {item.Binding}.");
+            bindings[count - 1] = prior with { Stages = prior.Stages | item.Stages };
+        }
+        if (count != bindings.Length) Array.Resize(ref bindings, count);
+        return bindings;
+    }
+
+    private static ShaderPushRange[] MergePushConstants(ShaderPushRange[] vertex, ShaderPushRange[] fragment)
+    {
+        // Each validated stage contributes at most one range. Preserve stage order for distinct ranges.
+        if (vertex.Length == 0) return fragment.Length == 0 ? [] : [fragment[0]];
+        if (fragment.Length == 0) return [vertex[0]];
+        var a = vertex[0];
+        var b = fragment[0];
+        return a.Offset == b.Offset && a.Size == b.Size ? [a with { Stages = a.Stages | b.Stages }] : [a, b];
+    }
+
     private static void CheckStage(ShaderStageInfo stage, ShaderStageFlags expected)
     {
-        if (stage.Stage != expected || stage.PushConstants.Length > 1 ||
-            stage.Bindings.Any(b => b == null || b.Stages != expected || b.Set >= 32 || b.Count == 0 ||
-                !Enum.IsDefined(b.Type) || b.Fields.Any(f => f == null)) ||
-            stage.PushConstants.Any(p => p == null || p.Stages != expected || p.Size == 0 ||
-                (p.Size | p.Offset) % 4 != 0 || (ulong)p.Offset + p.Size > uint.MaxValue || p.Fields.Any(f => f == null)))
+        if (stage.Stage != expected || stage.PushConstants.Length > 1)
             throw new InvalidDataException($"Invalid {expected} layout.");
-        foreach (var variables in new[] { stage.Inputs, stage.Outputs })
+        foreach (var b in stage.Bindings)
+            if (b == null || b.Stages != expected || b.Set >= 32 || b.Count == 0 ||
+                !Enum.IsDefined(b.Type) || b.Fields.Any(f => f == null))
+                throw new InvalidDataException($"Invalid {expected} descriptor.");
+        foreach (var p in stage.PushConstants)
+            if (p == null || p.Stages != expected || p.Size == 0 ||
+                (p.Size | p.Offset) % 4 != 0 || (ulong)p.Offset + p.Size > uint.MaxValue || p.Fields.Any(f => f == null))
+                throw new InvalidDataException($"Invalid {expected} push constant range.");
+        CheckLocations(stage.Inputs, expected);
+        CheckLocations(stage.Outputs, expected);
+    }
+
+    private static void CheckLocations(ShaderVariable[] variables, ShaderStageFlags expected)
+    {
+        ulong used = 0;
+        HashSet<uint>? high = null;
+        foreach (var v in variables)
         {
-            var locations = new HashSet<uint>();
-            if (variables.Any(v => v == null || !locations.Add(v.Location) ||
-                v.Format == Format.Undefined || !Enum.IsDefined(v.Format)))
+            if (v == null || v.Format == Format.Undefined || !Enum.IsDefined(v.Format))
                 throw new InvalidDataException($"Invalid {expected} input or output.");
+            if (v.Location < 64)
+            {
+                ulong bit = 1ul << (int)v.Location;
+                if ((used & bit) == 0)
+                {
+                    used |= bit;
+                    continue;
+                }
+            }
+            else if ((high ??= []).Add(v.Location)) continue;
+            throw new InvalidDataException($"Duplicate {expected} location {v.Location}.");
         }
     }
 }

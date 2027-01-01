@@ -1,10 +1,84 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using Silk.NET.Vulkan;
 using Toy3D.Shaders;
 using static ShaderChecks;
 
 internal static class PackCases
 {
+    internal static void ReadVariants()
+    {
+        Layouts();
+        const int trials = 2048;
+        foreach (string shader in new[] { "mesh", "coastObject", "ui" })
+        {
+            string stem = Path.Combine(AppContext.BaseDirectory, "resources", shader);
+            var source = ShaderVariant.Load(stem);
+            var definition = source.Interface.Definition;
+            var keys = Enumerable.Range(0, definition.VariantCount).Select(i => definition.Variant(i).EnabledKeywords).ToArray();
+            for (int i = 0; i < keys.Length; i++)
+            {
+                var selected = ShaderVariant.Load(stem, keys[i]);
+                Check(selected.Index == i && selected.IsDefault == (i == source.Index), $"resolve {shader} variant {i}");
+            }
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            long start = Stopwatch.GetTimestamp();
+            int hits = 0;
+            for (int i = 0; i < trials; ++i)
+            {
+                int index = i % keys.Length;
+                if (ShaderVariant.Load(stem, keys[index]).Index == index) hits++;
+            }
+            double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Console.WriteLine($"[Shader load] {shader} {hits} selections, {ms:F2} ms, {bytes / trials} B/load");
+            Check(hits == trials, $"all {shader} selections");
+        }
+    }
+
+    private static void Layouts()
+    {
+        const ShaderStageFlags vs = ShaderStageFlags.VertexBit, fs = ShaderStageFlags.FragmentBit;
+        var definition = new ShaderDefinition("Layout", [], [], "Pass", "main", "main");
+        var position = new ShaderVariable("p", 0, Format.R32Sfloat);
+        var high = position with { Location = 64 };
+        var shared = new ShaderBinding("vertex", 1, 4, DescriptorType.UniformBuffer, 1, vs, 16, []);
+        var range = new ShaderPushRange("push", 0, 16, vs, []);
+        var vertex = new ShaderStageInfo(vs, [], [high, position], [shared, shared with { Binding = 8 }], [range], "");
+        var other = shared with { Name = "fragment", Stages = fs };
+        var fragment = new ShaderStageInfo(fs, [position, high], [], [other, other with { Set = 0 }],
+            [range with { Offset = 16, Stages = fs }], "");
+        var layout = new ShaderInterface(definition, vertex, fragment);
+        Check(layout.Bindings is [{ Set: 0 }, { Set: 1, Binding: 4, Name: "vertex", Stages: vs | fs }, { Binding: 8 }] &&
+            vertex.Bindings[0] == shared && fragment.Bindings[0] == other, "sorted merging preserves source layouts");
+        Check(layout.PushConstants is [{ Offset: 0, Stages: vs }, { Offset: 16, Stages: fs }], "separate push ranges");
+        Reject(() => new ShaderInterface(definition, vertex with { Bindings = [shared, shared] }, fragment),
+            "repeated vertex binding");
+        Reject(() => new ShaderInterface(definition, vertex, fragment with { Bindings = [other, other] }),
+            "repeated fragment binding after merge");
+        foreach (var item in new[] { position, high, high with { Location = uint.MaxValue } })
+            Reject(() => new ShaderInterface(definition, vertex with { Inputs = [item, item] }, fragment),
+                "duplicate input location");
+    }
+
+    internal static void Truncated(string stem, byte[] archive, int index)
+    {
+        const int prefix = 12, row = 6 * sizeof(long) + SHA256.HashSizeInBytes;
+        int header = BinaryPrimitives.ReadInt32LittleEndian(archive.AsSpan(8));
+        int selected = prefix + header + SHA256.HashSizeInBytes + index * row;
+        int pass = checked((int)BinaryPrimitives.ReadInt64LittleEndian(archive.AsSpan(selected)));
+        foreach (int length in new[] { 0, prefix - 1, prefix + header - 1, selected + row - 1, pass + 3, pass + 4 })
+        {
+            File.WriteAllBytes(stem + ".variants", archive.AsSpan(0, length));
+            Reject(() => ShaderVariant.Load(stem), $"truncated archive at {length}");
+        }
+        File.WriteAllBytes(stem + ".variants", archive);
+        Check(ShaderVariant.Load(stem).Index == index, "load succeeds after truncated records");
+    }
+
     internal static void Publish(string stem)
     {
         var source = ShaderVariant.Load(Path.Combine(AppContext.BaseDirectory, "resources", "triangle"));

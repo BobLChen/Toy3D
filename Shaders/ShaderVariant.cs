@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -36,14 +38,19 @@ public sealed partial class ShaderVariant
         stem = Path.GetFullPath(stem);
         var path = stem + ".variants";
         using var stream = Open(path);
-        using var reader = new BinaryReader(stream);
+        byte[]? scratch = null;
         try
         {
-            if (!reader.ReadBytes(Magic.Length).AsSpan().SequenceEqual(Magic))
+            Span<byte> prefix = stackalloc byte[Magic.Length + sizeof(int)];
+            stream.ReadExactly(prefix);
+            if (!prefix[..Magic.Length].SequenceEqual(Magic))
                 throw new InvalidDataException("Unknown shader variant format.");
-            var header = ReadMetadata(reader);
-            var digest = SHA256.HashData(header);
-            if (!reader.ReadBytes(digest.Length).AsSpan().SequenceEqual(digest))
+            Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+            int size = BinaryPrimitives.ReadInt32LittleEndian(prefix[Magic.Length..]);
+            var block = ReadMetadata(stream, ref scratch, size, digest.Length);
+            var header = block[..size];
+            SHA256.HashData(header, digest);
+            if (!block[size..].SequenceEqual(digest))
                 throw new InvalidDataException("Damaged shader definition.");
             var definition = Deserialize<ShaderDefinition>(header);
             definition.Validate();
@@ -52,9 +59,11 @@ public sealed partial class ShaderVariant
             // Direct lookup. Never read other rows, reflection records or bytecode to resolve a variant.
             long start = stream.Position + definition.VariantCount * RowBytes;
             stream.Position += index * RowBytes;
+            Span<byte> row = stackalloc byte[RowBytes];
+            stream.ReadExactly(row);
             var offsets = new long[References];
-            for (int i = 0; i < offsets.Length; i++) offsets[i] = reader.ReadInt64();
-            var expected = reader.ReadBytes(SHA256.HashSizeInBytes);
+            for (int i = 0; i < offsets.Length; i++)
+                offsets[i] = BinaryPrimitives.ReadInt64LittleEndian(row[(i * sizeof(long))..]);
             using var hash = BeginRowHash(digest, index, offsets);
             var selected = definition.Variant(index) with
             {
@@ -65,7 +74,8 @@ public sealed partial class ShaderVariant
             var fs = Read<ShaderStageInfo>(3);
             var vertex = ReadCodeLocation(4, ".vert.spv");
             var fragment = ReadCodeLocation(5, ".frag.spv");
-            if (!expected.AsSpan().SequenceEqual(hash.GetHashAndReset()))
+            hash.GetHashAndReset(digest);
+            if (!row[(References * sizeof(long))..].SequenceEqual(digest))
                 throw new InvalidDataException($"Damaged shader variant {index}.");
             var metadata = new ShaderInterface(selected, vs with { CodeHash = vertex.Record.Hash },
                 fs with { CodeHash = fragment.Record.Hash });
@@ -77,7 +87,9 @@ public sealed partial class ShaderVariant
                 if (offset < start || offset > stream.Length - sizeof(int))
                     throw new InvalidDataException("Invalid shader record offset.");
                 stream.Position = offset;
-                var json = ReadMetadata(reader);
+                Span<byte> length = stackalloc byte[sizeof(int)];
+                stream.ReadExactly(length);
+                var json = ReadMetadata(stream, ref scratch, BinaryPrimitives.ReadInt32LittleEndian(length));
                 hash.AppendData(json);
                 return Deserialize<T>(json);
             }
@@ -97,6 +109,10 @@ public sealed partial class ShaderVariant
         catch (Exception ex) when (ex is JsonException or EndOfStreamException)
         {
             throw new InvalidDataException("Malformed shader variant data.", ex);
+        }
+        finally
+        {
+            if (scratch != null) ArrayPool<byte>.Shared.Return(scratch);
         }
     }
 
@@ -130,24 +146,34 @@ public sealed partial class ShaderVariant
     private static FileStream Open(string path) =>
         new(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1, FileOptions.RandomAccess);
 
-    private static byte[] ReadMetadata(BinaryReader reader)
+    // Reuse one bounded buffer for the header and selected metadata. Deserialize each
+    // record before overwriting it, without prefetching any adjacent SPIR-V payload.
+    private static ReadOnlySpan<byte> ReadMetadata(Stream stream, ref byte[]? scratch, int size, int trailer = 0)
     {
-        int size = reader.ReadInt32();
         if (size is <= 0 or > MaxMetadata) throw new InvalidDataException("Invalid shader metadata size.");
-        var bytes = new byte[size];
-        reader.BaseStream.ReadExactly(bytes);
-        return bytes;
+        int length = size + trailer;
+        if (scratch == null || scratch.Length < length)
+        {
+            var next = ArrayPool<byte>.Shared.Rent(length);
+            if (scratch != null) ArrayPool<byte>.Shared.Return(scratch);
+            scratch = next;
+        }
+        stream.ReadExactly(scratch.AsSpan(0, length));
+        return scratch.AsSpan(0, length);
     }
 
-    private static T Deserialize<T>(byte[] json) where T : class =>
+    private static T Deserialize<T>(ReadOnlySpan<byte> json) where T : class =>
         JsonSerializer.Deserialize<T>(json, SpirvShader.Options) ?? throw new InvalidDataException("Missing shader metadata.");
 
-    private static IncrementalHash BeginRowHash(byte[] digest, int index, long[] offsets)
+    private static IncrementalHash BeginRowHash(ReadOnlySpan<byte> digest, int index, ReadOnlySpan<long> offsets)
     {
         var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(digest);
-        hash.AppendData(BitConverter.GetBytes(index));
-        foreach (long offset in offsets) hash.AppendData(BitConverter.GetBytes(offset));
+        Span<byte> table = stackalloc byte[sizeof(int) + References * sizeof(long)];
+        BinaryPrimitives.WriteInt32LittleEndian(table, index);
+        for (int i = 0; i < References; i++)
+            BinaryPrimitives.WriteInt64LittleEndian(table[(sizeof(int) + i * sizeof(long))..], offsets[i]);
+        hash.AppendData(table);
         return hash;
     }
 }
