@@ -32,12 +32,12 @@ public sealed partial class Multiplayer : IDisposable
     {
         private readonly SecureLink? _secure = match != null ? new(match) : identity == null ? null : new(socket, identity);
         public bool Authenticated => _secure?.Active != false;
-        private readonly byte[] _receive = new byte[input == CommandSize ? input : input + MaxSpawnBytes];
-        private readonly byte[] _send = new byte[output];
-        private readonly int _minimum = input;
-        private int _read, _sent, _length, _expected = input;
+        private byte[] _receive = new byte[input];
+        private byte[] _send = output == CommandSize ? new byte[CommandSize] : [];
+        private readonly int _minimum = input, _capacity = output;
+        private int _read, _expected = input;
         private long _last = Stopwatch.GetTimestamp();
-        private bool _pending;
+        private ReadOnlyMemory<byte> _pending;
         public int Slot;
         public ulong Command;
         public long Origin;
@@ -46,32 +46,46 @@ public sealed partial class Multiplayer : IDisposable
         public bool Ready;
         public bool First = true;
         public bool Dead;
-        public Span<byte> Packet => _send;
+        public Span<byte> CommandPacket => _send;
+        public int BufferBytes => _receive.Length + _send.Length;
 
         public bool CanWrite
         {
-            get { Flush(); return !_pending && !Dead; }
+            get { Flush(); return _pending.IsEmpty && !Dead; }
         }
 
-        public void Send(int length = CommandSize)
+        public void SendCommand()
         {
-            _length = length;
-            _sent = 0;
-            _pending = true;
+            _pending = _send;
             Flush();
+        }
+
+        public void SendSnapshot(ReadOnlyMemory<byte> packet)
+        {
+            // A socket borrows the broadcast only during Send. TLS may retain the
+            // original memory asynchronously, so give it a private copy up front.
+            _pending = _secure == null ? packet : Preserve(packet);
+            Flush();
+            if (_secure == null && !_pending.IsEmpty)
+                _pending = Dead ? default : Preserve(_pending);
+        }
+
+        private ReadOnlyMemory<byte> Preserve(ReadOnlyMemory<byte> data)
+        {
+            if (_send.Length == 0) _send = new byte[_capacity];
+            data.Span.CopyTo(_send);
+            return _send.AsMemory(0, data.Length);
         }
 
         private void Flush()
         {
-            if (!_pending || Dead) return;
+            if (_pending.IsEmpty || Dead) return;
             try
             {
-                int n = _secure == null ? socket.Send(_send.AsSpan(_sent, _length - _sent), SocketFlags.None) :
-                    _secure.Write(_send.AsMemory(_sent, _length - _sent));
+                int n = _secure == null ? socket.Send(_pending.Span, SocketFlags.None) : _secure.Write(_pending);
                 if (n < 0) return;
                 if (n == 0) Dead = true;
-                _sent += n;
-                _pending = _sent != _length;
+                _pending = n == _pending.Length ? default : _pending[n..];
             }
             catch (SocketException e) when (e.SocketErrorCode == SocketError.WouldBlock) { }
             catch (Exception e) when (e is SocketException or IOException) { Dead = true; }
@@ -97,6 +111,7 @@ public sealed partial class Multiplayer : IDisposable
                         int count = _receive[Header + 1];
                         if (count > MaxSpawned) { Dead = true; break; }
                         _expected += count * SpawnStride;
+                        if (_expected > _receive.Length) Array.Resize(ref _receive, _minimum + MaxSpawnBytes);
                         if (_read < _expected) continue;
                     }
                     _last = Stopwatch.GetTimestamp();
@@ -126,6 +141,7 @@ public sealed partial class Multiplayer : IDisposable
     private readonly Dictionary<int, CharacterMotor> _controls = [];
     private readonly Action<Peer, ReadOnlySpan<byte>> _process;
     private readonly int _snapshotSize;
+    private byte[] _broadcast = [];
     private readonly Socket? _listener;
     private readonly SessionIdentity? _identity;
     public bool Secure => _identity != null || PartnerName != null;
@@ -139,6 +155,17 @@ public sealed partial class Multiplayer : IDisposable
     public long Snapshots { get; private set; }
     /// <summary>World payloads encoded on the server, once per update with writable recipients.</summary>
     public long EncodedSnapshots { get; private set; }
+
+    /// <summary>Managed packet capacity in bytes, excluding sockets, TLS and simulation state.</summary>
+    public long PacketBufferBytes
+    {
+        get
+        {
+            long bytes = _broadcast.Length;
+            foreach (var peer in _peers) bytes += peer.BufferBytes;
+            return bytes;
+        }
+    }
 
     public static Multiplayer Host(SceneWorld world, IPEndPoint endpoint) => Host(world, endpoint, null);
     public static Multiplayer Connect(SceneWorld world, IPEndPoint endpoint) => Connect(world, endpoint, null);
@@ -268,15 +295,16 @@ public sealed partial class Multiplayer : IDisposable
                 var input = _world.Input;
                 peer.Jump |= input.Pressed("Jump");
                 if (!peer.CanWrite) continue;
-                _schema.CopyTo(peer.Packet);
-                Write(peer.Packet[Header..], input.Movement.X);
-                Write(peer.Packet[(Header + 4)..], input.Movement.Y);
+                var packet = peer.CommandPacket;
+                _schema.CopyTo(packet);
+                Write(packet[Header..], input.Movement.X);
+                Write(packet[(Header + 4)..], input.Movement.Y);
                 bool sprint = input.Held("Sprint");
-                BinaryPrimitives.WriteUInt64LittleEndian(peer.Packet[(Header + 8)..], ++_command);
-                peer.Packet[^1] = (byte)((peer.Jump ? 1 : 0) | (sprint ? 2 : 0));
+                BinaryPrimitives.WriteUInt64LittleEndian(packet[(Header + 8)..], ++_command);
+                packet[^1] = (byte)((peer.Jump ? 1 : 0) | (sprint ? 2 : 0));
                 Remember(new(_command, input.Movement, peer.Jump, sprint));
                 peer.Jump = false;
-                peer.Send();
+                peer.SendCommand();
             }
         }
     }
@@ -311,26 +339,24 @@ public sealed partial class Multiplayer : IDisposable
             source ??= this;
             source.Prune();
             int length = _snapshotSize + source._spawned.Count * SpawnStride;
-            ReadOnlySpan<byte> payload = [];
+            bool encoded = false;
             foreach (var peer in _peers)
             {
                 if (!peer.Ready || !peer.CanWrite) continue;
-                _schema.CopyTo(peer.Packet);
-                peer.Packet[Header] = (byte)peer.Slot;
-                peer.Packet[Header + 1] = (byte)source._spawned.Count;
-                BinaryPrimitives.WriteUInt64LittleEndian(peer.Packet[(Header + 2)..], peer.Command);
-                Write(peer.Packet[(Header + 10)..], source._controls[peer.Slot].VerticalSpeed);
-                // Headers are peer-specific. Borrow the first writer's immutable body
-                // for this broadcast only. Each pending send owns a separate buffer.
-                var body = peer.Packet[SnapshotHeader..length];
-                if (payload.IsEmpty)
+                if (!encoded)
                 {
-                    source.WriteSnapshot(body);
-                    payload = body;
+                    if (_broadcast.Length < length)
+                        _broadcast = new byte[length == _snapshotSize ? length : _snapshotSize + MaxSpawnBytes];
+                    _schema.CopyTo(_broadcast.AsSpan());
+                    _broadcast[Header + 1] = (byte)source._spawned.Count;
+                    source.WriteSnapshot(_broadcast.AsSpan(SnapshotHeader, length - SnapshotHeader));
                     EncodedSnapshots++;
+                    encoded = true;
                 }
-                else payload.CopyTo(body);
-                peer.Send(length);
+                _broadcast[Header] = (byte)peer.Slot;
+                BinaryPrimitives.WriteUInt64LittleEndian(_broadcast.AsSpan(Header + 2), peer.Command);
+                Write(_broadcast.AsSpan(Header + 10), source._controls[peer.Slot].VerticalSpeed);
+                peer.SendSnapshot(_broadcast.AsMemory(0, length));
                 Snapshots++;
             }
         }
@@ -483,6 +509,7 @@ public sealed partial class Multiplayer : IDisposable
         foreach (var peer in _peers) peer.Dispose();
         _peers.Clear();
         _pendingStates = null;
+        _broadcast = [];
         _listener?.Dispose();
         _room?.Dispose();
         _identity?.Dispose();

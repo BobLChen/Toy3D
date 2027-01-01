@@ -29,7 +29,7 @@ internal static class SnapshotCases
         host.Add(new SceneSimulation(world, network: link));
         host.Start();
         for (int i = 0; i < 6; i++) host.Tick(Step);
-        Check(link.Snapshots == 0 && link.EncodedSnapshots == 0);
+        Check(link.Snapshots == 0 && link.EncodedSnapshots == 0 && link.PacketBufferBytes == 0);
 
         var clients = new List<(SceneWorld World, Multiplayer Link, EngineHost Engine)>();
         try
@@ -50,6 +50,9 @@ internal static class SnapshotCases
                 Thread.Sleep(1);
             }
             Check(link.Connections == peers && clients.Select(c => c.Link.LocalSlot).Distinct().Count() == peers);
+            long hostBuffers = link.PacketBufferBytes, clientBuffers = clients.Sum(c => c.Link.PacketBufferBytes);
+            Console.WriteLine($"[Packet buffers] {peers} clients, server {hostBuffers} B, clients {clientBuffers} B");
+            Check(hostBuffers > 0 && hostBuffers < clientBuffers / 2);
             for (int sample = 0; sample < 3; sample++)
             {
                 long elapsed = 0, allocated = 0, clientTime = 0, clientBytes = 0;
@@ -133,24 +136,36 @@ internal static class SnapshotCases
             var paused = clients[0];
             ulong prior = paused.Link.LastAcknowledged;
             var marker = world.Nodes[^1].Transform;
+            // Stamp both ends of the sorted body so a partial write cannot be
+            // completed with data borrowed from a newer broadcast.
+            var ordered = world.Nodes.OrderBy(n => n.Get<NetworkTransform>()!.Id).ToArray();
+            var first = ordered[0].Transform;
+            var last = ordered[^1].Transform;
+            var pausedFirst = paused.World.Find<GameObject>(ordered[0].Id)!.Transform;
+            var pausedLast = paused.World.Find<GameObject>(ordered[^1].Id)!.Transform;
             for (int i = 0; i < 120; i++)
             {
-                marker.Position = new(i, 5, -7);
+                first.Position = last.Position = marker.Position = new(i, 5, -7);
                 for (int j = 1; j < clients.Count; j++) clients[j].Engine.Tick(Step);
                 host.Tick(Step);
             }
+            Console.WriteLine($"[Packet buffers] after suspending a reader, server {link.PacketBufferBytes} B");
             Check(paused.Link.LastAcknowledged == prior);
             for (int j = 1; j < clients.Count; j++)
                 Check(clients[j].Link.LastAcknowledged > prior + 60 && clients[j].World.Nodes[^1].Transform.Position.Y == 5);
-            marker.Position = new(-10, 20, 15);
+            first.Position = last.Position = marker.Position = new(-10, 20, 15);
             for (int i = 0; i < 180; i++)
             {
                 foreach (var c in clients) c.Engine.Tick(Step);
                 host.Tick(Step);
+                if (pausedFirst.Position is { Y: 5, Z: -7 } || pausedLast.Position is { Y: 5, Z: -7 } ||
+                    pausedFirst.Position == marker.Position || pausedLast.Position == marker.Position)
+                    Check(pausedFirst.Position == pausedLast.Position);
                 if (paused.World.Nodes[^1].Transform.Position == marker.Position) break;
                 Thread.Sleep(1);
             }
             Check(paused.World.Nodes[^1].Transform.Position == marker.Position);
+            Check(pausedFirst.Position == marker.Position && pausedLast.Position == marker.Position);
             Check(paused.Link.LastAcknowledged + 60 < clients[1].Link.LastAcknowledged);
 
             // Drain pending traffic, then measure only client simulation between broadcasts.
