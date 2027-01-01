@@ -87,7 +87,7 @@ internal static class SkinningCases
         using var target = new FloatRenderTarget(device, 192, 192);
         using var frame = new SceneFrame(assets);
         frame.Build(model, 1);
-        Check(frame.Skins.Count == 2);
+        Check(frame.Skins.Count == 1 && frame.Instances.Length == 2);
         var filter = model.Nodes.Select(n => n.Get<MeshFilter>()).First(f => f?.Skin != null)!;
         var skin = filter.Skin!;
         var mesh = skin.RasterStream()!;
@@ -112,10 +112,10 @@ internal static class SkinningCases
             }
             animation.ApplySkin();
             frame.Build(model, 1);
-            Check(frame.Skins.Count == 2 && !skin.HasCpuMesh && skin.RasterStream() == mesh);
+            Check(frame.Skins.Count == 1 && frame.Instances.Length == 2 && !skin.HasCpuMesh && skin.RasterStream() == mesh);
             var image = target.DrawScene(frame, capture: cmd => readback.Copy(cmd, device.Geometry(mesh))).ToArray();
             var cost = device.LastSkinning;
-            Check(cost.Dispatches == 2 && cost.Vertices == mesh.Vertices.Length * 2 && cost.PaletteBytes == 8 * 128);
+            Check(cost.Dispatches == 1 && cost.Vertices == mesh.Vertices.Length && cost.PaletteBytes == 8 * 128);
             long expectedBytes = (i % 8 == 0 ? inputBytes : 0) + (i % 32 == 0 ? influenceBytes : 0);
             Check(cost.SourceBytes == expectedBytes && !skin.HasCpuMesh && device.ResidentInfluenceBuffers == 1 &&
                 device.ResidentSkinInputs == 1);
@@ -175,7 +175,7 @@ internal static class SkinningCases
         var expected = filter.Deformed!.Vertices; // CPU first, then raster.
         frame.Build(model, 1);
         target.DrawScene(frame, capture: cmd => readback.Copy(cmd, device.Geometry(mesh)));
-        Check(device.LastSkinning.Dispatches == 2 && device.LastSkinning.PaletteBytes == 2 * 8 * 128);
+        Check(frame.Skins.Count == 2 && device.LastSkinning.Dispatches == 2 && device.LastSkinning.PaletteBytes == 2 * 8 * 128);
         var moved = readback.Read<Vertex>();
         for (int i = 0; i < moved.Length; i++)
             Check(Vector3.Distance(expected[i].Position, moved[i].Position) < 1e-5f &&
@@ -194,7 +194,7 @@ internal static class SkinningCases
         device.ProfilePasses = true;
         realtime.Build(model, 1);
         target.DrawScene(realtime);
-        Check(device.LastSkinning.Dispatches == 2 && device.ActiveCoast != null);
+        Check(device.LastSkinning.Dispatches == 1 && device.ActiveCoast != null);
         var pass = device.LastPassTimings.ToArray().Single(p => p.Name == "Skinning");
         Check(pass.CpuMilliseconds >= 0 && (pass.GpuMilliseconds == null || pass.GpuMilliseconds >= 0));
         Check(device.LastGraph.Single(p => p.Name == "Skinning").Dependencies.Any(i => device.LastGraph[i].Name == "Upload"));
@@ -204,7 +204,7 @@ internal static class SkinningCases
         engine.Tick(0.01);
         realtime.Build(model, 1);
         target.DrawScene(realtime);
-        Check(device.LastSkinning.Dispatches == 2 && device.LastParticles.Slots == 100);
+        Check(device.LastSkinning.Dispatches == 1 && device.LastParticles.Slots == 100);
         Check(device.LastGraph.Single(p => p.Name == "Particle simulation").Dependencies.Any(i => device.LastGraph[i].Name == "Skinning"));
         sparks.Enabled = false;
         engine.Tick(0);
@@ -237,7 +237,7 @@ internal static class SkinningCases
         Check(body.ActiveGoals == bones.Length && body.RotationError < 0.001f);
         frame.Build(model, 1);
         var posed = target.DrawScene(frame).ToArray();
-        Check(device.LastSkinning.Dispatches == 2 && !skin.HasCpuMesh);
+        Check(device.LastSkinning.Dispatches == 1 && !skin.HasCpuMesh);
         frame.GpuSkinning = false;
         frame.Build(model, 1);
         var posedCpu = target.DrawScene(frame);
@@ -294,7 +294,9 @@ internal static class SkinningCases
         {
             frame.Build(scene, 1);
             var skin = filters[index].Skin!;
-            target.DrawScene(frame, capture: cmd => readback.Copy(cmd, device.Geometry(skin.RasterStream()!)));
+            Check(frame.Skins.Count == streams);
+            var geometry = frame.Skins.Single(pair => pair.Value.InputMemory.Equals(skin.InputMemory)).Key;
+            target.DrawScene(frame, capture: cmd => readback.Copy(cmd, device.Geometry(geometry)));
             var gpu = readback.Read<Vertex>();
             var cpu = filters[index].Deformed!.Vertices;
             Check(device.LastSkinning.Dispatches == dispatches && device.LastSkinning.SourceBytes == bytes);
@@ -305,8 +307,9 @@ internal static class SkinningCases
                     Vector3.Distance(cpu[i].Normal, gpu[i].Normal) < 1e-5f);
         }
 
-        Verify(0, 1, filters.Length, inputBytes + influenceBytes);
-        Console.WriteLine($"[Skin inputs] {filters.Length} submeshes, {device.LastSkinning.SourceBytes} B for shared vertices and weights");
+        Verify(0, 1, 1, inputBytes + influenceBytes);
+        Check(frame.Instances.Length == filters.Length);
+        Console.WriteLine($"[Skin inputs] {filters.Length} submeshes, {device.LastSkinning.Dispatches} dispatch, {device.LastSkinning.SourceBytes} B for shared vertices and weights");
         players[0].Morphs.Values.Single().Override(0.75f);
         players[0].ApplySkin();
         Verify(0, 2, 2, inputBytes);
@@ -327,7 +330,27 @@ internal static class SkinningCases
         Verify(4, 2, 0, 0);
         players[0].Node.Active = false;
         Verify(4, 1, 0, 0);
-        for (int i = 2; i < players.Length; i++) players[i].Node.Active = false;
+        // A shared pose does not merge the world transforms, picks or material overrides.
+        for (int i = 4; i < players.Length; i++) players[i].Node.Active = false;
+        players[2].Node.Transform.Position = -Vector3.UnitX;
+        players[3].Node.Transform.Position = Vector3.UnitX;
+        camera.Height = 4;
+        players[2].ApplySkin();
+        players[3].ApplySkin();
+        filters[6].Node.Get<MeshRenderer>()!.Material!.Tint = new(0.1f, 0.7f, 0.25f, 1);
+        frame.Build(scene, 1);
+        Check(frame.Instances.Length == 4 && frame.Skins.Count == 1);
+        Vector2 left = new(0.25f, 0.55f), right = new(0.75f, 0.55f);
+        var a = frame.Pick(left);
+        var b = frame.Pick(right);
+        Check((a == filters[4].Node.Id || a == filters[5].Node.Id) && (b == filters[6].Node.Id || b == filters[7].Node.Id));
+        var shared = target.DrawScene(frame).ToArray();
+        frame.GpuSkinning = false;
+        frame.Build(scene, 1);
+        Check(frame.Pick(left) == a && frame.Pick(right) == b);
+        Check(target.DrawScene(frame).SequenceEqual(shared));
+        frame.GpuSkinning = true;
+        players[2].Node.Active = players[3].Node.Active = false;
         frame.Build(scene, 1);
         target.DrawScene(frame);
         Check(device.ResidentSkinInputs == 0 && device.ResidentInfluenceBuffers == 0);

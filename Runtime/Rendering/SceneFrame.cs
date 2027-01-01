@@ -101,6 +101,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
     /// <summary>Use compute for eligible raster meshes. Disable for a reference CPU render.</summary>
     public bool GpuSkinning { get; set; } = true;
     internal Dictionary<MeshData, SkinInstance> Skins { get; } = [];
+    private readonly Dictionary<ReadOnlyMemory<Vertex>, (SkinInstance Skin, MeshData Mesh)> _rasterPoses = [];
     public bool TransparentBackground { get; set; }
     public IReadOnlyList<DrawBatch> Batches => _batches;
     public ReadOnlySpan<InstanceData> Instances => UploadInstances[.._visible.Count];
@@ -147,6 +148,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         _visible.Clear();
         _casters.Clear();
         Skins.Clear();
+        _rasterPoses.Clear();
         ParticleBatches.Clear();
         _prototypes.Clear();
         _entityMaterials.Clear();
@@ -235,11 +237,8 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
                 !_stream.Include(node.Id, transform.Translation, filter, renderer, Coast.Rays)) continue;
             MeshData mesh;
             if (GpuSkinning && Trace == null && Coast?.Rays != true && filter.Skin is { } skin &&
-                skin.RasterStream() is { } stream)
-            {
+                RasterMesh(skin) is { } stream)
                 mesh = stream;
-                Skins.Add(mesh, skin);
-            }
             else mesh = filter.Deformed ?? (filter.Shape == Primitive.Imported
                 ? _models.Get(filter.Mesh, _generation, assets, static (a, id) => a.AcquireMesh(id))
                 : Primitives.Get(filter.Shape));
@@ -302,6 +301,24 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         _models.Trim(_generation);
         _textures.Trim(_generation);
         _shaders.Trim(_generation);
+    }
+
+    private MeshData? RasterMesh(SkinInstance skin)
+    {
+        // Only the most recent pose per source. A crowd with different animations never
+        // degenerates into a pairwise search. Submeshes keep their own materials and IDs.
+        var input = skin.InputMemory;
+        if (_rasterPoses.TryGetValue(input, out var last) && ReferenceEquals(last.Skin.Influences, skin.Influences))
+        {
+            // Normal matrices are derived lazily from these transforms. Ignore their cache state.
+            var a = skin.Palette[..(skin.Palette.Length / 2)];
+            var b = last.Skin.Palette[..(last.Skin.Palette.Length / 2)];
+            if (MemoryMarshal.AsBytes(a).SequenceEqual(MemoryMarshal.AsBytes(b))) return last.Mesh;
+        }
+        if (skin.RasterStream() is not { } mesh) return null;
+        Skins.Add(mesh, skin);
+        _rasterPoses[input] = (skin, mesh);
+        return mesh;
     }
 
     // Collect before mesh extraction so off-camera casters are included even when a lamp follows its geometry.
@@ -547,6 +564,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         _lastTransforms.Clear();
         _casters.Clear();
         Skins.Clear();
+        _rasterPoses.Clear();
         ParticleBatches.Clear();
         _prototypes.Clear();
         _entityMaterials.Clear();

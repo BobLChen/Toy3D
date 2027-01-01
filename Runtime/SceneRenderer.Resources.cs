@@ -89,7 +89,15 @@ public sealed unsafe partial class SceneRenderer
                 _tracer.Dispose();
                 _tracer = null;
             }
-            if (drawScene) PrepareMeshes(slot, frame);
+            if (drawScene)
+            {
+                try { PrepareMeshes(slot, frame); }
+                finally
+                {
+                    foreach (var input in _replacedInputs) ReleaseInput(input);
+                    _replacedInputs.Clear();
+                }
+            }
         }
         TrimParticles(all: false);
         foreach (var (key, mesh) in _meshes)

@@ -26,6 +26,7 @@ public sealed unsafe partial class SceneRenderer
     // ReadOnlyMemory compares the backing array and range, never the mutable vertex contents.
     private readonly Dictionary<ReadOnlyMemory<Vertex>, SkinInput> _skinInputs = [];
     internal int ResidentSkinInputs => _skinInputs.Count;
+    private readonly List<SkinInput> _replacedInputs = [];
 
     private sealed class InfluenceBuffer(SkinDeformer key, BufferSlice slice)
     {
@@ -80,7 +81,8 @@ public sealed unsafe partial class SceneRenderer
                 next = new(vertices, _geometry.Allocate(size, alignment));
                 _skinInputs.Add(vertices, next);
             }
-            if (input != null) ReleaseInput(input);
+            // A later batch can still acquire the original pose during the same submission.
+            if (input != null) _replacedInputs.Add(input);
             mesh.SkinSource = input = next;
             input.Owners++;
         }
