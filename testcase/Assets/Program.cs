@@ -1,11 +1,17 @@
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using Toy3D.Assets;
 using Toy3D.Assets.Build;
 using Toy3D.Scenes;
 using static Tests;
 
+if (args is ["--watch"])
+{
+    Measure("live reload", () => Watch().GetAwaiter().GetResult());
+    return;
+}
 if (args is [] or ["--raw-import"]) Measure("Streaming raw imports and source consistency", RawImportCases.Run);
 if (args is ["--raw-import"]) return;
 if (args is [] or ["--atomic"]) Measure("Atomic span and stream writes", AtomicWrites);
@@ -740,15 +746,69 @@ static async Task Watch()
 {
     using var temp = new TestDirectory();
     var project = ProjectPaths.Create(temp.Root, "Watch");
-    var source = Path.Combine(project.Sources, "change.bin");
+    var source = Path.Combine(project.Sources, "change.inc");
     File.WriteAllText(source, "before");
-    var builder = new ProjectBuilder(project);
-    var first = builder.Build().Catalog["change.bin"];
-    var changed = new TaskCompletionSource<BuildResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-    await using var watcher = new ProjectWatcher(builder, value => changed.TrySetResult(value), e => changed.TrySetException(e));
+    var importer = new WatchImporter();
+    var builder = new ProjectBuilder(project, importer);
+    var first = builder.Build().Catalog["change.inc"];
+    var changes = Channel.CreateUnbounded<object>();
+    await using var watcher = new ProjectWatcher(builder, value => changes.Writer.TryWrite(value),
+        error => changes.Writer.TryWrite(error));
     File.WriteAllText(source, "after");
-    var result = await changed.Task.WaitAsync(TimeSpan.FromSeconds(8));
+    var result = (BuildResult)await Next();
     Check(result.Catalog[first.Id].Revision != first.Revision);
+    File.Move(source, source + ".tmp");
+    var removed = (BuildResult)await Next();
+    Check(!removed.Catalog.TryGet(first.Id, out _));
+    File.Move(source + ".tmp", source);
+    var restored = (BuildResult)await Next();
+    Check(restored.Catalog[first.Id].Revision == result.Catalog[first.Id].Revision);
+
+    // No further file notifications after the failed import.
+    importer.Failures = 2;
+    ProjectPaths.WriteAtomic(source, "retry"u8);
+    var retried = (BuildResult)await Next();
+    Check(retried.Built == 1 && importer.Failures == 0);
+    importer.Failures = 20;
+    ProjectPaths.WriteAtomic(source, "busy"u8);
+    Check(await Next() is IOException && importer.Failures == 16);
+    Check(AssetCatalog.Open(project)[first.Id].Revision == retried.Catalog[first.Id].Revision);
+    importer.Failures = 0;
+    for (int i = 0; i < 32; i++) ProjectPaths.WriteAtomic(source, new byte[i + 1]);
+    var latest = (BuildResult)await Next();
+    Check(latest.Catalog[first.Id].Length == 32);
+    // Edits during the import must survive the current batch.
+    importer.DuringImport = () => ProjectPaths.WriteAtomic(source, "next"u8);
+    ProjectPaths.WriteAtomic(source, "current"u8);
+    Check(((BuildResult)await Next()).Catalog[first.Id].Length == 7);
+    Check(((BuildResult)await Next()).Catalog[first.Id].Length == 4);
+
+    var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    importer.Failures = 20;
+    importer.DuringImport = started.SetResult;
+    ProjectPaths.WriteAtomic(source, "shutdown"u8);
+    await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    await watcher.DisposeAsync();
+    Check(!changes.Reader.TryRead(out _));
+
+    Task<object> Next() => changes.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+}
+
+internal sealed class WatchImporter : IAssetImporter
+{
+    public AssetKind Kind => AssetKind.Include;
+    public string Version => "watch";
+    public volatile int Failures;
+    public Action? DuringImport;
+    public IEnumerable<string> Dependencies(string file) => [];
+    public byte[] Import(string file, ImportSettings settings, Func<string, Guid> resolve)
+    {
+        var data = File.ReadAllBytes(file);
+        Interlocked.Exchange(ref DuringImport, null)?.Invoke();
+        if (Failures <= 0) return data;
+        Failures--;
+        throw new IOException("File is still open.");
+    }
 }
 
 internal sealed class Item : IDisposable

@@ -1,3 +1,5 @@
+using System.Threading.Channels;
+
 namespace Toy3D.Assets.Build;
 
 /// <summary>Coalesce file events and serialize rebuilds. Publication is dispatched by the caller.</summary>
@@ -6,10 +8,18 @@ public sealed class ProjectWatcher : IAsyncDisposable
     private readonly FileSystemWatcher _watcher;
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _worker;
-    private long _revision;
+    private readonly Channel<bool> _changes = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
+    {
+        SingleReader = true,
+        FullMode = BoundedChannelFullMode.DropWrite,
+    });
+    private readonly Lazy<Task> _shutdown;
 
     public ProjectWatcher(ProjectBuilder builder, Action<BuildResult> publish, Action<Exception> report)
     {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(publish);
+        ArgumentNullException.ThrowIfNull(report);
         _watcher = new FileSystemWatcher(builder.Paths.Sources)
         {
             IncludeSubdirectories = true,
@@ -19,37 +29,58 @@ public sealed class ProjectWatcher : IAsyncDisposable
         _watcher.Created += Changed;
         _watcher.Deleted += Changed;
         _watcher.Renamed += Changed;
-        _watcher.Error += (_, _) => Interlocked.Increment(ref _revision);
-        _watcher.EnableRaisingEvents = true;
+        _watcher.Error += (_, _) => _changes.Writer.TryWrite(true);
+        try { _watcher.EnableRaisingEvents = true; }
+        catch
+        {
+            _watcher.Dispose();
+            _stop.Dispose();
+            throw;
+        }
+        _shutdown = new(ShutdownAsync);
         var token = _stop.Token;
         _worker = Task.Run(async () =>
         {
-            long processed = 0;
-            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(125));
-            while (await timer.WaitForNextTickAsync(token))
+            var reader = _changes.Reader;
+            while (!token.IsCancellationRequested)
             {
-                long current = Interlocked.Read(ref _revision);
-                if (processed == current) continue;
-                await Task.Delay(100, token);
-                if (current != Interlocked.Read(ref _revision)) continue;
-                processed = current;
+                // A single pending signal covers any burst, including edits during a build.
+                await reader.ReadAsync(token);
+                do { await Task.Delay(100, token); } while (reader.TryRead(out _));
                 try
                 {
-                    var result = builder.Build(token);
+                    BuildResult result;
+                    for (int retry = 0; ; retry++)
+                    {
+                        try { result = builder.Build(token); break; }
+                        catch (IOException) when (retry < 3)
+                        {
+                            // Saving applications can hold an exclusive handle beyond the
+                            // last notification. Closing it need not produce another event.
+                            await Task.Delay(100 << retry, token);
+                        }
+                    }
                     if (!token.IsCancellationRequested) publish(result);
                 }
-                catch (Exception error) when (!token.IsCancellationRequested) { report(error); }
+                catch (Exception error)
+                {
+                    if (!token.IsCancellationRequested) report(error);
+                }
             }
         });
     }
 
     private void Changed(object sender, FileSystemEventArgs args)
     {
-        if (!args.FullPath.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
-            Interlocked.Increment(ref _revision);
+        if (!Temporary(args.FullPath) || args is RenamedEventArgs renamed && !Temporary(renamed.OldFullPath))
+            _changes.Writer.TryWrite(true);
+
+        static bool Temporary(string path) => path.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase);
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync() => new(_shutdown.Value);
+
+    private async Task ShutdownAsync()
     {
         _watcher.Dispose();
         _stop.Cancel();
