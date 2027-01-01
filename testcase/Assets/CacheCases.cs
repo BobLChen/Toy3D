@@ -9,6 +9,8 @@ internal static class CacheCases
         Measure("Asset LRU and batch eviction", Budget);
         Measure("Isolated cancellation and revision replacement", () => Concurrent().GetAwaiter().GetResult());
         Measure("Resource disposal outside the cache lock", Disposal);
+        Measure("Dependency cycles across loaders and workers", Dependencies);
+        Measure("Async waiters on a synchronous asset load", Joined);
         Measure("Abandoned loads, failed generations and accounting", () => Recovery().GetAwaiter().GetResult());
     }
 
@@ -163,6 +165,91 @@ internal static class CacheCases
     private sealed class Callback(Action dispose) : IDisposable
     {
         public void Dispose() => dispose();
+    }
+
+    private static void Joined()
+    {
+        using var cache = new ResourceCache();
+        foreach (bool fail in new[] { false, true })
+        {
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var expected = new IOException("Synchronous decode failed.");
+            var owner = Task.Run(() => cache.Acquire("join", () =>
+            {
+                entered.Set();
+                if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+                if (fail) throw expected;
+                return (new Item(), 23L);
+            }));
+            Check(entered.Wait(TimeSpan.FromSeconds(5)));
+            var peers = new Task<AssetLease<Item>>[64];
+            try
+            {
+                for (int i = 0; i < peers.Length; i++)
+                    peers[i] = cache.AcquireAsync<Item>("join", () => throw new InvalidOperationException());
+                Check(peers.All(task => !task.IsCompleted));
+            }
+            finally { release.Set(); }
+            Item? item = null;
+            foreach (var pending in peers.Append(owner))
+            {
+                try
+                {
+                    using var lease = pending.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+                    item ??= lease.Value;
+                    Check(!fail && lease.Value == item && cache.ResidentBytes == 23);
+                }
+                catch (IOException error) { Check(fail && error == expected); }
+            }
+            Check((fail || item!.Disposed) && cache.Count == 0 && cache.ResidentBytes == 0);
+        }
+    }
+
+    private static void Dependencies()
+    {
+        using var cache = new ResourceCache();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        static (Item, long) Create() => (new(), 3);
+        int calls = 0;
+        (Item, long) Nested(int depth)
+        {
+            Interlocked.Increment(ref calls);
+            using var next = cache.AcquireAsync("load" + ((depth + 1) % 3),
+                () => Nested(depth + 1), timeout.Token).GetAwaiter().GetResult();
+            return Create();
+        }
+        Reject<InvalidOperationException>(() => cache.Acquire("load0", () => Nested(0)));
+        Check(calls == 3 && cache.Count == 0 && cache.ResidentBytes == 0);
+
+        // The roots start independently, so walking only the async caller chain misses the cycle.
+        using var rendezvous = new Barrier(2);
+        Task<AssetLease<Item>> Root(string key, string other) => cache.AcquireAsync(key, () =>
+        {
+            rendezvous.SignalAndWait(timeout.Token);
+            using var nested = cache.AcquireAsync(other, Create, timeout.Token).GetAwaiter().GetResult();
+            return Create();
+        });
+        var a = Root("a", "b");
+        var b = Root("b", "a");
+        foreach (var pending in new[] { a, b })
+            Reject<InvalidOperationException>(() => pending.WaitAsync(timeout.Token).GetAwaiter().GetResult());
+        Check(cache.Count == 0 && cache.ResidentBytes == 0);
+
+        Reject<InvalidOperationException>(() => cache.Acquire("hop", () =>
+        {
+            using var nested = Task.Run(() => cache.Acquire("hop", Create)).WaitAsync(timeout.Token).GetAwaiter().GetResult();
+            return Create();
+        }));
+
+        using var retry = cache.Acquire("a", () =>
+        {
+            using var first = cache.AcquireAsync("b", Create).GetAwaiter().GetResult();
+            using var second = cache.Acquire("b", Create);
+            Check(first.Value == second.Value);
+            return Create();
+        });
+        Check(cache.Count == 1 && cache.ResidentBytes == 3 && !retry.Value.Disposed);
     }
 
     private static void Disposal()

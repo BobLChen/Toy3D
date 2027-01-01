@@ -17,8 +17,8 @@ public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
     internal sealed class Entry(ResourceCache owner, (Type, string) key)
     {
         internal readonly (Type Type, string Key) Id = key;
-        internal TaskCompletionSource<ExceptionDispatchInfo?>? Loading = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal int LoaderThread;
+        internal TaskCompletionSource<ExceptionDispatchInfo?>? Waiters;
+        internal Loader? Active;
         internal int Users;
         internal bool Removed;
         internal object? Value;
@@ -27,6 +27,48 @@ public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
         internal void Release() => owner.Release(this);
     }
 
+    // A synchronous decoder can request another asset on a different worker. The
+    // current scope flows with ExecutionContext, and links also connect unrelated
+    // roots that started concurrently. Only unfinished requests need tracking.
+    internal sealed class Loader
+    {
+        internal int Thread = Environment.CurrentManagedThreadId;
+        internal List<Entry>? Requests;
+
+        internal void Link(Entry target)
+        {
+            if (target.Active == this || ReachesCaller(target.Active))
+                throw new InvalidOperationException("Cyclic asset load dependency.");
+            (Requests ??= []).Add(target);
+        }
+
+        private bool ReachesCaller(Loader? start)
+        {
+            if (start?.Requests is not { Count: > 0 }) return false;
+            HashSet<Loader> visited = [start];
+            Stack<Loader> pending = new();
+            pending.Push(start);
+            while (pending.TryPop(out var loader))
+            {
+                if (loader.Requests == null) continue;
+                foreach (var request in loader.Requests)
+                {
+                    if (request.Active is not { } next) continue;
+                    if (next == this) return true;
+                    if (visited.Add(next)) pending.Push(next);
+                }
+            }
+            return false;
+        }
+
+        internal void Close()
+        {
+            Thread = 0;
+            Requests = null; // A captured execution context must not keep resources alive.
+        }
+    }
+
+    private readonly AsyncLocal<Loader?> _caller = new();
     private readonly Lock _gate = new();
     private readonly Dictionary<(Type, string), Entry> _cache = [];
     // Only idle entries are linked. A cache hit unlinks its node in O(1)
@@ -40,10 +82,10 @@ public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
 
     public AssetLease<T> Acquire<T>(string key, Func<(T Value, long Bytes)> loader) where T : class
     {
-        var entry = Reserve(key, loader, out bool start, out var pending);
+        var entry = Reserve(key, loader, false, out bool start, out var pending, out var caller);
         try
         {
-            if (start) Load(entry, loader);
+            if (start) Load(entry, loader)?.Throw();
             pending?.GetAwaiter().GetResult()?.Throw();
             return new(entry);
         }
@@ -52,6 +94,10 @@ public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
             Release(entry);
             throw;
         }
+        finally
+        {
+            if (caller != null) lock (_gate) caller.Requests?.Remove(entry);
+        }
     }
 
     /// <summary>Cancellation releases only this caller's reservation. Other callers share the in-flight decode.</summary>
@@ -59,7 +105,7 @@ public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
         CancellationToken cancellation = default) where T : class
     {
         cancellation.ThrowIfCancellationRequested();
-        var entry = Reserve(key, loader, out bool start, out var pending);
+        var entry = Reserve(key, loader, true, out bool start, out var pending, out var caller);
         try
         {
             if (start) QueueLoad(entry, loader);
@@ -72,10 +118,14 @@ public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
             Release(entry);
             throw;
         }
+        finally
+        {
+            if (caller != null) lock (_gate) caller.Requests?.Remove(entry);
+        }
     }
 
-    private Entry Reserve<T>(string key, Func<(T Value, long Bytes)> loader, out bool start,
-        out Task<ExceptionDispatchInfo?>? pending) where T : class
+    private Entry Reserve<T>(string key, Func<(T Value, long Bytes)> loader, bool queue, out bool start,
+        out Task<ExceptionDispatchInfo?>? pending, out Loader? caller) where T : class
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         ArgumentNullException.ThrowIfNull(loader);
@@ -89,21 +139,25 @@ public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
                 entry = new(this, id);
                 _cache.Add(id, entry);
             }
-            else if (entry.LoaderThread == Environment.CurrentManagedThreadId)
+            else if (entry.Active?.Thread == Environment.CurrentManagedThreadId)
                 throw new InvalidOperationException("An asset loader cannot acquire its own key.");
+            caller = entry.Value == null && _caller.Value is { Thread: not 0 } scope ? scope : null;
+            caller?.Link(entry);
+            // An uncontended synchronous decode has no waiters and needs no completion source.
+            pending = entry.Value == null && (!start || queue)
+                ? (entry.Waiters ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task : null;
             if (entry.Idle?.List != null) _idle.Remove(entry.Idle);
             entry.Users++;
-            pending = entry.Loading?.Task;
             return entry;
         }
     }
 
     private void QueueLoad<T>(Entry entry, Func<(T Value, long Bytes)> loader) where T : class =>
-        _ = Task.Run(() => Load(entry, loader));
+        _ = Task.Run(() => { Load(entry, loader); });
 
-    private void Load<T>(Entry entry, Func<(T Value, long Bytes)> loader) where T : class
+    private ExceptionDispatchInfo? Load<T>(Entry entry, Func<(T Value, long Bytes)> loader) where T : class
     {
-        var ready = entry.Loading!;
+        TaskCompletionSource<ExceptionDispatchInfo?>? ready = null;
         List<IDisposable>? retired = null;
         T? value = null;
         try
@@ -113,13 +167,17 @@ public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
                 if (entry.Users == 0)
                 {
                     Detach(entry);
-                    ready.SetResult(null);
-                    return;
+                    entry.Waiters?.SetResult(null);
+                    return null;
                 }
-                entry.LoaderThread = Environment.CurrentManagedThreadId;
+                entry.Active = new();
             }
 
-            (value, long size) = loader();
+            var previous = _caller.Value;
+            long size;
+            _caller.Value = entry.Active;
+            try { (value, size) = loader(); }
+            finally { _caller.Value = previous; }
             if (size < 0 || value == null) throw new InvalidDataException("Invalid asset or byte count.");
             lock (_gate)
             {
@@ -133,8 +191,10 @@ public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
                     while (_bytes > BudgetBytes && _idle.First is { } oldest)
                         Remove(oldest.Value, ref retired);
                 }
-                entry.LoaderThread = 0;
-                entry.Loading = null;
+                entry.Active.Close();
+                entry.Active = null;
+                ready = entry.Waiters;
+                entry.Waiters = null;
             }
             // No callback into engine, plug-in or GPU code while the cache is locked.
             if (value is IDisposable abandoned)
@@ -143,18 +203,25 @@ public sealed class ResourceCache(long budgetBytes = 0) : IDisposable
                 abandoned.Dispose();
             }
             DisposeAll(retired);
-            ready.SetResult(null);
+            ready?.SetResult(null);
+            return null;
         }
         catch (Exception error)
         {
             lock (_gate)
             {
+                entry.Active?.Close();
+                entry.Active = null;
+                ready ??= entry.Waiters;
+                entry.Waiters = null;
                 if (entry.Value == null) Detach(entry);
             }
             try { (value as IDisposable)?.Dispose(); }
             catch (Exception cleanup) { error = new AggregateException(error, cleanup); }
             // A canceled final waiter may never observe this result.
-            ready.SetResult(ExceptionDispatchInfo.Capture(error));
+            var failure = ExceptionDispatchInfo.Capture(error);
+            ready?.SetResult(failure);
+            return failure;
         }
     }
 
