@@ -35,9 +35,11 @@ public sealed partial class AnimationPlayer : ScriptComponent
         public readonly Transform3 Rest = transform.Local;
         public Transform3 Pose, Upper, Third, Previous;
         public Channels Current, Fading, Sampled;
+        public bool Listed;
     }
 
     private readonly Dictionary<int, Binding> _nodes = [];
+    private readonly List<Binding> _animated = [];
     private readonly List<SkinInstance> _skins = [];
     private readonly Dictionary<int, MorphChannel> _morphs = [];
     public IReadOnlyDictionary<int, MorphChannel> Morphs => _morphs;
@@ -182,6 +184,13 @@ public sealed partial class AnimationPlayer : ScriptComponent
                 continue;
             }
             if (!_nodes.TryGetValue(track.Element, out var binding)) continue;
+            if (!binding.Listed)
+            {
+                if (!binding.Transform.IsAlive) continue;
+                _animated.Add(binding);
+                binding.Listed = true;
+                ResetSample(binding);
+            }
             var v = ModelAnimation.Sample(track, t);
             binding.Sampled |= track.Type switch
             {
@@ -197,14 +206,18 @@ public sealed partial class AnimationPlayer : ScriptComponent
         }
     }
 
+    private void ResetSample(Binding binding)
+    {
+        binding.Pose = binding.Rest;
+        if (_upper != null) binding.Upper = binding.Rest;
+        if (_third != null) binding.Third = binding.Rest;
+        binding.Sampled = default;
+    }
+
     private void Pose()
     {
         if (_current == null) return;
-        foreach (var binding in _nodes.Values)
-        {
-            binding.Pose = binding.Upper = binding.Third = binding.Rest;
-            binding.Sampled = default;
-        }
+        foreach (var binding in _animated) ResetSample(binding);
         foreach (var channel in _morphs.Values) channel.Target = channel.Upper = channel.Third = channel.Default;
         double phase = Duration > 0 ? Time / Duration : 0;
         var first = _current.Value;
@@ -215,11 +228,19 @@ public sealed partial class AnimationPlayer : ScriptComponent
         float blend = _remaining > 0 ? (float)(1 - _remaining / _fade) : 1;
         foreach (var channel in _morphs.Values)
             channel.Animated = float.Lerp(channel.Previous, float.Lerp(float.Lerp(channel.Target, channel.Upper, pair), channel.Third, ThirdWeight), blend);
-        foreach (var b in _nodes.Values)
+        // A disappearing track must restore its channels once, even if no clip
+        // samples it this frame. Retire only after that write or the end of a fade.
+        bool retired = false;
+        foreach (var b in _animated)
         {
             var mask = b.Current | b.Fading | b.Sampled;
             b.Current = b.Sampled;
-            if (mask == 0 || !b.Transform.IsAlive) continue;
+            if (mask == 0 || !b.Transform.IsAlive)
+            {
+                b.Current = b.Fading = default;
+                retired = true;
+                continue;
+            }
             var target = _upper == null ? b.Pose : Interpolate(b.Pose, b.Upper, pair);
             if (_third != null) target = Interpolate(target, b.Third, ThirdWeight);
             // Leave channels controlled by gameplay untouched. Restore a departing track only once.
@@ -231,7 +252,14 @@ public sealed partial class AnimationPlayer : ScriptComponent
                 (mask & Channels.Rotation) == 0 ? now.Rotation : Quaternion.Slerp(b.Previous.Rotation, target.Rotation, blend),
                 (mask & Channels.Scale) == 0 ? now.Scale : Vector3.Lerp(b.Previous.Scale, target.Scale, blend));
             if (blend >= 1) b.Fading = default;
+            if ((b.Current | b.Fading) == 0) retired = true;
         }
+        if (retired) _animated.RemoveAll(static b =>
+        {
+            if ((b.Current | b.Fading) != 0) return false;
+            b.Listed = false;
+            return true;
+        });
     }
 
     private static Transform3 Interpolate(Transform3 a, Transform3 b, float weight) =>
@@ -245,8 +273,9 @@ public sealed partial class AnimationPlayer : ScriptComponent
 
     internal void ReleaseTimelinePose()
     {
-        foreach (var b in _nodes.Values)
+        foreach (var b in _animated)
         {
+            b.Listed = false;
             if (!b.Transform.IsAlive) continue;
             var mask = b.Current | b.Fading;
             if ((mask & Channels.Position) != 0) b.Transform.Position = b.Rest.Position;
@@ -254,6 +283,7 @@ public sealed partial class AnimationPlayer : ScriptComponent
             if ((mask & Channels.Scale) != 0) b.Transform.Scale = b.Rest.Scale;
             b.Current = b.Fading = default;
         }
+        _animated.Clear();
         foreach (var channel in _morphs.Values) channel.Animated = channel.Default;
         ReleaseClip();
         ApplySkin();
@@ -274,6 +304,7 @@ public sealed partial class AnimationPlayer : ScriptComponent
         ReleaseClip();
         foreach (var skin in _skins) skin.Dispose();
         _skins.Clear();
+        _animated.Clear();
         _nodes.Clear();
         _morphs.Clear();
     }
