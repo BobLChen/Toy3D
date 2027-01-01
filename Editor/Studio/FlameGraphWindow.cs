@@ -21,7 +21,7 @@ internal sealed class FlameGraphWindow : Window
     private readonly TextBlock _location = Caption("", Secondary), _share = Caption("", Highlight);
     private readonly TextBlock _function = Caption("", Text), _info = Caption("", Secondary);
     private readonly TextBlock _status = Caption("", Muted);
-    private readonly Button _up;
+    private readonly Button _up, _export;
     private readonly TextBox _search;
     private int _thread;
     private StackMetric _metric;
@@ -59,7 +59,8 @@ internal sealed class FlameGraphWindow : Window
         _search.Tag = "Stack search";
         _search.TextChanged += (_, _) => Refresh();
         _up = ActionButton("Up", () => { if (FocusNode.Parent != null) Zoom(FocusNode.Parent); });
-        var right = Row(6, _up, ActionButton("Reset", () => Zoom(ThreadRoot)), ActionButton("Export", Export));
+        _export = ActionButton("Export", Export);
+        var right = Row(6, _up, ActionButton("Reset", () => Zoom(ThreadRoot)), _export);
         right.VerticalAlignment = VerticalAlignment.Center;
         DockPanel.SetDock(right, Avalonia.Controls.Dock.Right);
         var selectors = Row(8, Caption($"{profile.Duration.TotalSeconds:F2} s", Green), metric, threads, _search);
@@ -233,6 +234,8 @@ internal sealed class FlameGraphWindow : Window
 
     private async void Export()
     {
+        if (!_export.IsEnabled) return;
+        _export.IsEnabled = false;
         try
         {
             using var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
@@ -242,11 +245,19 @@ internal sealed class FlameGraphWindow : Window
                 FileTypeChoices = [new FilePickerFileType("JSON") { Patterns = ["*.json"] }],
             });
             if (file?.TryGetLocalPath() is not { } path) return;
-            if (!path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Select a .json file.");
-            ProjectPaths.WriteAtomic(path, Profile.Export());
+            _status.Text = "Saving call stacks…";
+            await ExportAsync(path, overwrite: true);
             _status.Text = "Saved all thread stacks.";
         }
         catch (Exception error) { _status.Text = error.Message; }
+        finally { _export.IsEnabled = true; }
+    }
+
+    internal Task ExportAsync(string path, bool overwrite)
+    {
+        if (!path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Select a .json file.");
+        var profile = Profile;
+        return Task.Run(() => ProjectPaths.WriteAtomic(path, profile.Export, overwrite));
     }
 
     private sealed class FlameView : Control

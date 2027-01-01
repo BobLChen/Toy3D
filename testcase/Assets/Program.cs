@@ -6,6 +6,9 @@ using Toy3D.Assets.Build;
 using Toy3D.Scenes;
 using static Tests;
 
+if (args is [] or ["--atomic"]) Measure("Atomic span and stream writes", AtomicWrites);
+if (args is ["--atomic"]) return;
+
 if (args is ["--merge-project", var mergeDirectory])
 {
     MergeCases.Create(mergeDirectory);
@@ -199,6 +202,37 @@ Measure("Solid cutting, impacts, fragment hulls and saved geometry", SolidCases.
 Measure("Cooked mesh cloth, seams and tears", ClothMeshCases.Run);
 Measure("shader imports", Shader);
 Measure("live reload", () => Watch().GetAwaiter().GetResult());
+
+static void AtomicWrites()
+{
+    using var temp = new TestDirectory();
+    string path = Path.Combine(temp.Root, "调用栈 export.json");
+    ProjectPaths.WriteAtomic(path, "initial"u8, overwrite: false);
+    Reject<IOException>(() => ProjectPaths.WriteAtomic(path, stream => stream.Write("ignored"u8), overwrite: false));
+    Check(File.ReadAllText(path) == "initial");
+    Stream? incomplete = null;
+    Reject<InvalidDataException>(() => ProjectPaths.WriteAtomic(path, stream =>
+    {
+        incomplete = stream;
+        stream.Write("partial"u8);
+        stream.Flush();
+        Check(File.ReadAllText(path) == "initial");
+        throw new InvalidDataException("Interrupted export.");
+    }));
+    Check(incomplete is { CanWrite: false } && File.ReadAllText(path) == "initial");
+    Check(Directory.GetFiles(temp.Root).Length == 1);
+    ProjectPaths.WriteAtomic(path, stream =>
+    {
+        for (int i = 0; i < 5000; i++) stream.Write("export"u8);
+    });
+    Check(File.ReadAllBytes(path).Length == 30000);
+    Reject<IOException>(() => ProjectPaths.WriteAtomic(path, "old"u8, overwrite: false));
+    ProjectPaths.WriteAtomic(path, "done"u8);
+    Check(File.ReadAllText(path) == "done");
+    File.Delete(path);
+    Reject<OperationCanceledException>(() => ProjectPaths.WriteAtomic(path, _ => throw new OperationCanceledException()));
+    Check(Directory.GetFiles(temp.Root).Length == 0);
+}
 
 static void Cache()
 {

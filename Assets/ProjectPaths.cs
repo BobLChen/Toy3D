@@ -107,15 +107,30 @@ public sealed class ProjectPaths
 
     public static void WriteAtomic(string path, ReadOnlySpan<byte> bytes) => WriteAtomic(path, bytes, overwrite: true);
 
-    public static void WriteAtomic(string path, ReadOnlySpan<byte> bytes, bool overwrite)
+    public static void WriteAtomic(string path, ReadOnlySpan<byte> bytes, bool overwrite) =>
+        WriteAtomic(path, bytes, static (stream, data) => stream.Write(data), overwrite);
+
+    /// <summary>Publish only after the synchronous writer and the file close have both succeeded.</summary>
+    public static void WriteAtomic(string path, Action<Stream> write, bool overwrite = true)
+    {
+        ArgumentNullException.ThrowIfNull(write);
+        WriteAtomic(path, write, static (stream, writer) => writer(stream), overwrite);
+    }
+
+    private static void WriteAtomic<T>(string path, T state, Action<Stream, T> write, bool overwrite)
+        where T : allows ref struct
     {
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         try
         {
-            using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                output.Write(bytes);
+            using (output) write(output, state);
             File.Move(temporary, path, overwrite);
         }
-        finally { File.Delete(temporary); }
+        catch
+        {
+            File.Delete(temporary);
+            throw;
+        }
     }
 }

@@ -1284,7 +1284,10 @@ internal sealed partial class SceneSmokeTest(MainWindow window, Workspace host)
             const Diagnostics.StackMetric allocation = Diagnostics.StackMetric.AllocatedBytes;
             Check(host.Frames > before + 2 && root.Total(cpu) > 0 && root.Total(allocation) > 0, "Sample while playing");
             Check(profile.Nodes.Any(n => n.Name.Contains("Toy3D.") && n.Total(cpu) > 0), "Resolve engine symbols");
-            using var json = System.Text.Json.JsonDocument.Parse(profile.Export());
+            string stacks = Path.Combine(folder, "Stacks.json");
+            await viewer.ExportAsync(stacks, overwrite: false);
+            using var input = File.OpenRead(stacks);
+            using var json = await System.Text.Json.JsonDocument.ParseAsync(input);
             Check(json.RootElement.GetProperty("nodes").GetArrayLength() == profile.Nodes.Count, "Export managed stacks");
             T Find<T>(string tag) where T : Control => viewer.GetVisualDescendants().OfType<T>().Single(c => c.Tag as string == tag);
             void Save(string name)

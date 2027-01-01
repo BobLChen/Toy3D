@@ -70,9 +70,15 @@ internal static class StackCases
         long beforeExport = GC.GetAllocatedBytesForCurrentThread();
         byte[] data = profile.Export();
         long exported = GC.GetAllocatedBytesForCurrentThread() - beforeExport;
+        using var sink = new CompareStream(data);
+        long beforeStream = GC.GetAllocatedBytesForCurrentThread();
+        profile.Export(sink);
+        long streamed = GC.GetAllocatedBytesForCurrentThread() - beforeStream;
+        Check(sink.Position == data.Length && sink.CanWrite && sink.LargestWrite <= 65536);
         Console.WriteLine($"[Stacks] {profile.Nodes.Count} nodes, build {Stopwatch.GetElapsedTime(start, created).TotalMilliseconds:F2} ms / {built} B, " +
             $"{threads * hits * 3} events {Stopwatch.GetElapsedTime(created, end).TotalMilliseconds:F2} ms / {recorded} B, " +
             $"export {data.Length} B / allocated {exported} B");
+        Console.WriteLine($"[Stream] largest write {sink.LargestWrite} B / allocated {streamed} B");
         Check(profile.Nodes.Count == threads * depth + 1 && profile.Root.Children.Count == threads);
         Check(profile.Root.Total(StackMetric.Managed) == threads * (hits + 1));
         Check(profile.Root.Total(StackMetric.External) == threads * hits);
@@ -91,6 +97,19 @@ internal static class StackCases
         }
         if (threads == 2)
         {
+            var legacy = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                version = 1, seconds = profile.Duration.TotalSeconds, initiatingThread = profile.InitiatingThread,
+                lostEvents = profile.LostEvents, noStack = profile.NoStack, truncated = profile.Truncated, dropped = profile.Dropped,
+                nodes = profile.Nodes.Select(n => new
+                {
+                    id = n.Id, parent = n.Parent?.Id, thread = n.ThreadId, function = n.Name,
+                    managed = n.Total(StackMetric.Managed), external = n.Total(StackMetric.External),
+                    allocatedBytes = n.Total(StackMetric.AllocatedBytes), selfManaged = n.Self(StackMetric.Managed),
+                    selfExternal = n.Self(StackMetric.External), selfAllocatedBytes = n.Self(StackMetric.AllocatedBytes),
+                }),
+            });
+            Check(data.AsSpan().SequenceEqual(legacy));
             using var json = JsonDocument.Parse(data);
             var nodes = json.RootElement.GetProperty("nodes");
             Check(json.RootElement.GetProperty("version").GetInt32() == 1);
@@ -102,6 +121,35 @@ internal static class StackCases
                 Check(row.GetProperty("selfAllocatedBytes").GetInt64() == n.Self(StackMetric.AllocatedBytes));
                 Check(row.GetProperty("managed").GetInt64() == n.Total(StackMetric.Managed));
             }
+        }
+    }
+
+    private sealed class CompareStream(byte[] expected) : Stream
+    {
+        private int _position;
+        private bool _closed;
+        public int LargestWrite { get; private set; }
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => !_closed;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => _position; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            Check(expected.AsSpan(_position, buffer.Length).SequenceEqual(buffer));
+            _position += buffer.Length;
+            LargestWrite = Math.Max(LargestWrite, buffer.Length);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            _closed = true;
+            base.Dispose(disposing);
         }
     }
 }

@@ -129,16 +129,44 @@ public sealed class StackProfile
     }
 
     /// <summary>Flat parent indices permit bounded decoding even for deeply nested stacks.</summary>
-    public byte[] Export() => JsonSerializer.SerializeToUtf8Bytes(new
+    public byte[] Export()
     {
-        version = 1, seconds = Duration.TotalSeconds, initiatingThread = InitiatingThread,
-        lostEvents = LostEvents, noStack = NoStack, truncated = Truncated, dropped = Dropped,
-        nodes = _nodes.Select(n => new
+        using var output = new MemoryStream();
+        Export(output);
+        return output.ToArray();
+    }
+
+    /// <summary>Write version 1 JSON incrementally, leaving the caller's stream open.</summary>
+    public void Export(Stream destination)
+    {
+        using var writer = new Utf8JsonWriter(destination);
+        writer.WriteStartObject();
+        writer.WriteNumber("version"u8, 1);
+        writer.WriteNumber("seconds"u8, Duration.TotalSeconds);
+        writer.WriteNumber("initiatingThread"u8, InitiatingThread);
+        writer.WriteNumber("lostEvents"u8, LostEvents);
+        writer.WriteNumber("noStack"u8, NoStack);
+        writer.WriteNumber("truncated"u8, Truncated);
+        writer.WriteNumber("dropped"u8, Dropped);
+        writer.WriteStartArray("nodes"u8);
+        foreach (var n in _nodes)
         {
-            id = n.Id, parent = n.Parent?.Id, thread = n.ThreadId, function = n.Name,
-            managed = n.Total(StackMetric.Managed), external = n.Total(StackMetric.External),
-            allocatedBytes = n.Total(StackMetric.AllocatedBytes), selfManaged = n.Self(StackMetric.Managed),
-            selfExternal = n.Self(StackMetric.External), selfAllocatedBytes = n.Self(StackMetric.AllocatedBytes),
-        }),
-    });
+            writer.WriteStartObject();
+            writer.WriteNumber("id"u8, n.Id);
+            if (n.Parent == null) writer.WriteNull("parent"u8);
+            else writer.WriteNumber("parent"u8, n.Parent.Id);
+            writer.WriteNumber("thread"u8, n.ThreadId);
+            writer.WriteString("function"u8, n.Name);
+            writer.WriteNumber("managed"u8, n.Total(StackMetric.Managed));
+            writer.WriteNumber("external"u8, n.Total(StackMetric.External));
+            writer.WriteNumber("allocatedBytes"u8, n.Total(StackMetric.AllocatedBytes));
+            writer.WriteNumber("selfManaged"u8, n.Self(StackMetric.Managed));
+            writer.WriteNumber("selfExternal"u8, n.Self(StackMetric.External));
+            writer.WriteNumber("selfAllocatedBytes"u8, n.Self(StackMetric.AllocatedBytes));
+            writer.WriteEndObject();
+            if (writer.BytesPending >= 16 * 1024) writer.Flush();
+        }
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+    }
 }
