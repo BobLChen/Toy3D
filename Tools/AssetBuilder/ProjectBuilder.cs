@@ -65,17 +65,18 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
     private BuildResult Compile(CancellationToken token, ImportRequest? request = null)
     {
         Directory.CreateDirectory(paths.Library);
-        var previous = File.Exists(paths.Manifest) ? AssetCatalog.Open(paths).Entries.ToDictionary(e => e.Id) : [];
+        var previous = File.Exists(paths.Manifest) ? AssetCatalog.Open(paths) : null;
+        string sourceRoot = paths.Sources;
         var sources = new Dictionary<string, Source>(StringComparer.OrdinalIgnoreCase);
         var built = new Dictionary<Guid, AssetRecord>();
-        var ids = new HashSet<Guid>();
+        var byId = new Dictionary<Guid, Source>();
         var pending = new HashSet<Guid>();
         var indexes = new List<string>();
         var options = new EnumerationOptions
         {
             RecurseSubdirectories = true, IgnoreInaccessible = false, AttributesToSkip = FileAttributes.ReparsePoint,
         };
-        foreach (string file in Directory.EnumerateFiles(paths.Sources, "*", options).Order(StringComparer.Ordinal))
+        foreach (string file in Directory.EnumerateFiles(sourceRoot, "*", options).Order(StringComparer.Ordinal))
         {
             token.ThrowIfCancellationRequested();
             if (file.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) ||
@@ -97,36 +98,37 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
             }
             var settings = ProjectPaths.ReadJson<ImportSettings>(meta);
             using var stream = File.OpenRead(file);
-            if (settings.Id == Guid.Empty || !ids.Add(settings.Id) ||
-                !sources.TryAdd(path, Discover(path, file, settings, stream)))
+            var source = Discover(path, file, settings, stream);
+            if (settings.Id == Guid.Empty || !byId.TryAdd(settings.Id, source) || !sources.TryAdd(path, source))
                 throw new InvalidDataException($"Duplicate path or asset id at '{path}'.");
         }
 
         var receipts = CollectImports(sources, indexes, built, request, token);
-        int changed = built.Values.Count(r => !previous.TryGetValue(r.Id, out var prior) || prior.Revision != r.Revision);
+        int changed = built.Values.Count(r => previous == null || !previous.TryGet(r.Id, out var prior) || prior.Revision != r.Revision);
         foreach (var source in sources.Values)
             if (built.TryGetValue(source.Settings.Id, out var imported) &&
                 !imported.Path.Equals(source.Path, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Imported and source IDs conflict.");
-        var byId = sources.Values.ToDictionary(s => s.Settings.Id);
         var textures = built.Values.Where(a => a.Kind == AssetKind.Texture)
             .ToDictionary(a => a.Path, StringComparer.OrdinalIgnoreCase);
         foreach (var source in sources.Values) BuildOne(source);
         var manifest = new AssetManifest(1, built.Values.OrderBy(r => r.Path, StringComparer.Ordinal).ToArray());
-        var catalog = new AssetCatalog(manifest);
         token.ThrowIfCancellationRequested();
-        byte[] index = JsonSerializer.SerializeToUtf8Bytes(manifest, ProjectPaths.Json);
-        if (index.Length > 16 * 1024 * 1024) throw new InvalidDataException("Asset index exceeds 16 MB.");
+        // Reuse the validated catalog only when the complete ordered records match.
+        // A move or deletion can change the index even if no asset needs cooking.
+        bool reuse = previous != null && previous.Matches(manifest) && File.Exists(paths.Manifest);
+        var catalog = reuse ? previous! : new AssetCatalog(manifest);
+        byte[]? index = reuse ? null : JsonSerializer.SerializeToUtf8Bytes(manifest, ProjectPaths.Json);
+        if (index?.Length > 16 * 1024 * 1024) throw new InvalidDataException("Asset index exceeds 16 MB.");
         foreach (var receipt in receipts)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(receipt.Path)!);
             ProjectPaths.WriteAtomic(receipt.Path, receipt.Contents);
         }
-        if (!File.Exists(paths.Manifest) || !ProjectPaths.ReadBytes(paths.Manifest).AsSpan().SequenceEqual(index))
-            ProjectPaths.WriteAtomic(paths.Manifest, index);
+        if (index != null) ProjectPaths.WriteAtomic(paths.Manifest, index);
         return new(catalog, changed, built.Count - changed);
 
-        string Relative(string file) => ProjectPaths.Normalize(Path.GetRelativePath(paths.Sources, file));
+        string Relative(string file) => ProjectPaths.Normalize(Path.GetRelativePath(sourceRoot, file));
         Source Lookup(string file) => sources.TryGetValue(Relative(file), out var value)
             ? value : throw new InvalidDataException($"Dependency outside project or missing: {Path.GetFileName(file)}.");
 
@@ -160,9 +162,9 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
                 Inputs = dependencies.Select(d => new { d.Id, d.Revision }),
             }));
             AssetRecord record;
-            if (previous.TryGetValue(id, out var prior) && prior.Revision == revision && Exists(prior))
+            if (previous != null && previous.TryGet(id, out var prior) && prior.Revision == revision && Exists(prior))
             {
-                record = prior with { Path = source.Path };
+                record = prior.Path == source.Path ? prior : prior with { Path = source.Path };
             }
             else
             {

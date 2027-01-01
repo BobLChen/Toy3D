@@ -90,6 +90,22 @@ public sealed class AssetCatalog
     }
 
     public static AssetCatalog Open(ProjectPaths paths) => new(ProjectPaths.ReadJson<AssetManifest>(paths.Manifest));
+    /// <summary>Compare the full ordered manifest, including dependency order, without copying any arrays.</summary>
+    public bool Matches(AssetManifest manifest)
+    {
+        if (manifest is not { Version: 1, Entries: not null } || manifest.Entries.Length != _byId.Count) return false;
+        int index = 0;
+        foreach (var current in _byId.Values)
+        {
+            var next = manifest.Entries[index++];
+            if (ReferenceEquals(current, next)) continue;
+            if (next == null || current.Id != next.Id || current.Path != next.Path || current.Kind != next.Kind ||
+                current.Revision != next.Revision || current.Blob != next.Blob || current.Length != next.Length ||
+                current.Storage != next.Storage || !current.References.SequenceEqual(next.References)) return false;
+        }
+        return true;
+    }
+
     public IEnumerable<AssetRecord> Dependents(Guid id) => _dependents.Value.GetValueOrDefault(id) ?? [];
 
     private Dictionary<Guid, IReadOnlyList<AssetRecord>> BuildDependents()

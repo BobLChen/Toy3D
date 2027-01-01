@@ -61,6 +61,17 @@ internal static class CatalogCases
         var manifest = new AssetManifest(1, [c, leaf, b, a]);
         var roundTrip = JsonSerializer.Deserialize<AssetManifest>(JsonSerializer.Serialize(manifest))!;
         var shared = new AssetCatalog(roundTrip);
+        Check(shared.Matches(manifest) && shared.Matches(roundTrip));
+        Check(!shared.Matches(null!) && !shared.Matches(new(2, manifest.Entries)));
+        Check(!shared.Matches(new(1, [c, a, leaf, b])) && !shared.Matches(new(1, [c, leaf, b])));
+        foreach (var changed in new AssetRecord[]
+        {
+            null!, c with { Id = Guid.NewGuid() }, c with { Path = c.Path.ToUpperInvariant() },
+            c with { Kind = AssetKind.Model }, c with { Revision = new('b', 64) }, c with { Blob = new('b', 64) },
+            c with { Length = 42 }, c with { Storage = AssetStorage.Imported },
+            c with { Dependencies = [b.Id, leaf.Id, a.Id] },
+        })
+            Check(!shared.Matches(new(1, [changed, leaf, b, a])));
         var ok = new bool[64];
         Parallel.For(0, ok.Length, i =>
         {

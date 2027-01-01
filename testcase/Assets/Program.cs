@@ -7,6 +7,8 @@ using Toy3D.Assets.Build;
 using Toy3D.Scenes;
 using static Tests;
 
+if (args is [] or ["--rescan"]) Measure("Project path lookups and incremental scans", RescanCases.Run);
+if (args is ["--rescan"]) return;
 if (args is ["--watch"])
 {
     Measure("live reload", () => Watch().GetAwaiter().GetResult());

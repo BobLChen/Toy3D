@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -66,24 +67,34 @@ public sealed class ProjectPaths
         if (settings.StartupScene != null) Normalize(settings.StartupScene);
     }
 
+    private static readonly SearchValues<char> Invalid = SearchValues.Create(":*?\"<>|");
+
     public static string Normalize(string path)
     {
         if (string.IsNullOrWhiteSpace(path) || Path.IsPathRooted(path)) throw new InvalidDataException("Expected a relative path.");
         string normalized = path.Replace('\\', '/');
-        foreach (var part in normalized.Split('/'))
-            if (part is "" or "." or ".." || part.EndsWith('.') || part.EndsWith(' ') ||
-                part.IndexOfAny([':', '*', '?', '"', '<', '>', '|']) >= 0 || part.Any(char.IsControl))
-                throw new InvalidDataException("Invalid project path.");
+        ReadOnlySpan<char> text = normalized;
+        if (text.ContainsAny(Invalid) || text.ContainsAnyInRange('\0', '\u001f') || text.ContainsAnyInRange('\u007f', '\u009f'))
+            throw new InvalidDataException("Invalid project path.");
+        foreach (var range in text.Split('/'))
+        {
+            var part = text[range];
+            if (part.IsEmpty || part[^1] is '.' or ' ') throw new InvalidDataException("Invalid project path.");
+        }
         return normalized;
     }
 
     public static string Resolve(string root, string relative)
     {
         string path = Path.GetFullPath(root);
-        foreach (var part in Normalize(relative).Split('/'))
+        ReadOnlySpan<char> text = Normalize(relative);
+        foreach (var range in text.Split('/'))
         {
-            path = Path.Combine(path, part);
-            if ((File.Exists(path) || Directory.Exists(path)) && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+            path = Path.Join(path, text[range]);
+            // Attributes covers files and directories in one query. Missing paths
+            // return -1, which must not be interpreted as a set of attribute bits.
+            var attributes = new FileInfo(path).Attributes;
+            if (attributes != (FileAttributes)(-1) && (attributes & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidDataException("Project paths cannot follow links.");
         }
         return path;
