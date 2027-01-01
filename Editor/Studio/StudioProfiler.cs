@@ -6,7 +6,6 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
-using Toy3D.Assets;
 using Toy3D.Diagnostics;
 using Toy3D.Editor.Views;
 using Toy3D.Vulkan;
@@ -34,6 +33,7 @@ internal sealed class StudioProfiler : WorkspaceView
         var next = Command("›");
         var clear = Command("Clear");
         var export = Command("Export");
+        bool exporting = false;
         var graph = Command("Graph");
         var stacks = Command("Stacks");
         var capture = Command("RenderDoc");
@@ -182,7 +182,8 @@ internal sealed class StudioProfiler : WorkspaceView
             capture.IsEnabled = studio.PendingCapture == null;
             replay.IsVisible = capture.IsVisible && studio.LastCapture != null;
             pause.Content = history.Selected < 0 ? "Freeze" : "Resume";
-            export.IsEnabled = pause.IsEnabled = history.Count > 0;
+            pause.IsEnabled = history.Count > 0;
+            export.IsEnabled = !exporting && history.Count > 0;
             graph.IsEnabled = history.Display >= 0 && history[history.Display].PassCount > 0;
             previous.IsEnabled = history.Display > 0;
             next.IsEnabled = history.Display < history.Count - 1;
@@ -215,24 +216,26 @@ internal sealed class StudioProfiler : WorkspaceView
 
         async void Export()
         {
-            if (TopLevel.GetTopLevel(this) is not { } host) return;
+            if (exporting || history.Count == 0 || TopLevel.GetTopLevel(this) is not { } host) return;
+            exporting = true;
+            export.IsEnabled = false;
             try
             {
-                var data = history.Export();
+                var data = history.Capture();
                 using var file = await host.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
                 {
                     Title = "Export profiler frames", ShowOverwritePrompt = true, DefaultExtension = "json",
                     SuggestedFileName = $"frames-{DateTime.Now:yyyyMMdd-HHmmss}.json",
                     FileTypeChoices = [new FilePickerFileType("JSON") { Patterns = ["*.json"] }],
                 });
-                if (file?.TryGetLocalPath() is { } path)
-                {
-                    if (!path.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException("Select a .json file.");
-                    ProjectPaths.WriteAtomic(path, data);
-                }
+                if (file?.TryGetLocalPath() is { } path) await data.SaveAsync(path, overwrite: true);
             }
             catch (Exception error) { studio.Error(error); }
+            finally
+            {
+                exporting = false;
+                export.IsEnabled = history.Count > 0;
+            }
         }
     }
 

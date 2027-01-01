@@ -1227,7 +1227,11 @@ internal sealed partial class SceneSmokeTest(MainWindow window, Workspace host)
         Check(!history.Recording && history.Count == count, "Freeze frame history");
         var sample = history[history.Display];
         Check(sample.PassCount > 0 && sample.Draws > 0 && sample.Cpu > 0 && sample.Bodies > 0, "Profiler data");
-        using var capture = System.Text.Json.JsonDocument.Parse(history.Export());
+        var frozen = history.Capture();
+        using var bytes = new MemoryStream();
+        frozen.Write(bytes);
+        bytes.Position = 0;
+        using var capture = System.Text.Json.JsonDocument.Parse(bytes);
         Check(capture.RootElement.GetArrayLength() == count &&
             capture.RootElement[history.Display].GetProperty("passes").GetArrayLength() == sample.PassCount, "JSON export");
         var usage = sample.Allocator;
@@ -1264,6 +1268,21 @@ internal sealed partial class SceneSmokeTest(MainWindow window, Workspace host)
             await InspectStacks(panel, folder);
         Click("Clear");
         Check(history.Count == 0, "Clear profiler");
+        if (Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } destination)
+        {
+            // Simulate overwriting a recycled slot after the file picker was opened.
+            Array.Clear(sample.Passes);
+            Array.Clear(sample.Graphs);
+            string file = Path.Combine(destination, "Frames.json");
+            await frozen.SaveAsync(file, overwrite: false);
+            var saved = await File.ReadAllBytesAsync(file);
+            Check(bytes.GetBuffer().AsSpan(0, (int)bytes.Length).SequenceEqual(saved), "Stable background frame export");
+            bool rejected = false;
+            try { await history.Capture().SaveAsync(file, overwrite: false); }
+            catch (IOException) { rejected = true; }
+            var unchanged = await File.ReadAllBytesAsync(file);
+            Check(rejected && saved.AsSpan().SequenceEqual(unchanged), "Preserve existing profile");
+        }
         host.DockFactory.SetActiveDockable(host.DockFactory.Console);
         await Frame(host.Frames);
         Check(!history.Visible, "Inactive profiler");

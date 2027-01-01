@@ -118,7 +118,7 @@ dotnet run --project Tools/AssetBuilder -c Release -- --merge base.toy3d mine.to
 
 ## 性能分析
 
-在 3D 工作区选择 **View → Profiler** 或底部 Console 旁的 Profiler 标签。播放时记录最近 240 个渲染帧，切走后停止采集。点击图线或 **Freeze** 锁定帧，左右箭头逐帧查看，**Resume** 恢复采集。**Clear** 清空历史。**Export** 将当前窗口的帧和各渲染阶段导出为 JSON。
+在 3D 工作区选择 **View → Profiler** 或底部 Console 旁的 Profiler 标签。播放时记录最近 240 个渲染帧，切走后停止采集。点击图线或 **Freeze** 锁定帧，左右箭头逐帧查看，**Resume** 恢复采集。**Clear** 清空历史。**Export** 记录点击时窗口内的帧和各渲染阶段。选定 JSON 路径后，后台任务将快照写入临时文件，写入成功后再替换目标文件。后续采集和清空历史都不会改变快照。
 
 ![Signal Run 的实测帧和渲染阶段](Profiler.png)
 

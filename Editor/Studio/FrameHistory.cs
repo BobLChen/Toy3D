@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text.Json;
 using Toy3D.Rendering;
 using VulkanMemory;
 
@@ -136,34 +135,5 @@ internal sealed class FrameHistory
         return _scratch[(int)Math.Ceiling(Count * 0.95) - 1];
     }
 
-    public byte[] Export()
-    {
-        Dictionary<RenderGraphInfo, int> layouts = new(ReferenceEqualityComparer.Instance);
-        object Describe(RenderGraphProfile entry, int index)
-        {
-            bool known = layouts.TryGetValue(entry.Graph, out int id);
-            if (!known) layouts.Add(entry.Graph, id = layouts.Count);
-            return new
-            {
-                id, layout = known ? null : entry.Graph,
-                timings = index == 0 ? null : entry.Timings.ToArray(),
-            };
-        }
-        var rows = Enumerable.Range(0, Count).Select(i =>
-        {
-            var s = this[i];
-            return new
-            {
-                submission = s.Id, cpuMs = s.Cpu, simulationMs = s.Tick, buildMs = s.Build, submitMs = s.Submit,
-                gpuMs = s.Gpu, threadAllocatedBytes = s.Allocated, cachedAssetBytes = s.Assets,
-                renderResourceBytes = s.Graphics, allocator = s.Allocator, draws = s.Draws, triangles = s.Triangles,
-                bodies = s.Bodies, voices = s.Voices, skinning = s.Skinning, passes = s.Passes.Take(s.PassCount),
-                graphs = s.PassCount == 0 ? [] : s.Graphs.Select(Describe).ToArray(),
-            };
-        });
-        return JsonSerializer.SerializeToUtf8Bytes(rows, new JsonSerializerOptions
-        {
-            Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() },
-        });
-    }
+    public FrameCapture Capture() => new(this);
 }
