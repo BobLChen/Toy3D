@@ -35,17 +35,26 @@ public sealed class WaveField : PresentationScript
         var store = Node.Scene.Entities;
         _query = store.Query.With<EntityVisual>().With<Wave>();
         _clock = 0;
+        store.Create(_query, Columns * Rows, new Populate(Node.Id, Columns, Rows, Spacing));
         _active = true;
-        for (int z = 0; z < Rows; z++)
-        for (int x = 0; x < Columns; x++)
-        {
-            var p = new Vector3(x - (Columns - 1) * 0.5f, 0, z - (Rows - 1) * 0.5f) * Spacing;
-            var phase = new Wave(Vector3.Distance(p, new(1.6f, 0, -1.3f)) * 2.1f, p.X * 1.35f + p.Z * 0.9f, Spacing * 0.86f);
-            var id = store.Create(_query);
-            store.Set(id, phase);
-            store.Set(id, new EntityVisual(Node.Id, new(p, Quaternion.Identity, Vector3.One), Vector4.One));
-        }
         Animate(true);
+    }
+
+    private readonly record struct Populate(Guid Prototype, int Columns, int Rows, float Spacing) : IEntityInitializer
+    {
+        public void Initialize(EntityBatch batch)
+        {
+            var waves = batch.Values<Wave>();
+            var visuals = batch.Values<EntityVisual>();
+            int z = Math.DivRem(batch.First, Columns, out int x);
+            for (int i = 0; i < batch.Count; i++)
+            {
+                var p = new Vector3(x - (Columns - 1) * 0.5f, 0, z - (Rows - 1) * 0.5f) * Spacing;
+                waves[i] = new(Vector3.Distance(p, new(1.6f, 0, -1.3f)) * 2.1f, p.X * 1.35f + p.Z * 0.9f, Spacing * 0.86f);
+                visuals[i] = new(Prototype, new(p, Quaternion.Identity, Vector3.One), Vector4.One);
+                if (++x == Columns) { x = 0; z++; }
+            }
+        }
     }
 
     public override void Update(in FrameTime time)

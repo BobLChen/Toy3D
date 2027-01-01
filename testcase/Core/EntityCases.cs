@@ -93,6 +93,7 @@ internal static class EntityCases
         MeasureArchetypes();
         StructuralChanges();
         BulkDelete();
+        BatchRollback();
 
         const int population = 262144;
         using var serial = new EntityStore();
@@ -162,9 +163,12 @@ internal static class EntityCases
         Fill();
         Migrate();
         Erase();
-        Fill();
+        void Batch() => store.Create(layout, count, new Populate(ids));
+        Batch();
         store.Run(layout, new WholeChunks(), 1);
         Time("create and set", Fill);
+        Erase();
+        Time("batch create and set", Batch);
         Time("add and remove", Migrate);
         for (int i = 0; i < count; ++i)
             Check(store.Get<Weight>(ids[i]).Value == i && store.Get<Velocity>(ids[i]).Value == new Vector3(i, -i, 0) &&
@@ -191,6 +195,93 @@ internal static class EntityCases
             long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
             Console.WriteLine($"[Structural] {count} entities, {label}, {ms:F3} ms, {bytes} B");
             Check(bytes == 0);
+        }
+    }
+
+    private readonly ref struct Populate(Span<EntityId> ids, bool fail = false) : IEntityInitializer
+    {
+        private readonly Span<EntityId> _ids = ids;
+
+        public void Initialize(EntityBatch batch)
+        {
+            batch.Entities.CopyTo(_ids[batch.First..]);
+            var weights = batch.Values<Weight>();
+            var velocities = batch.Values<Velocity>();
+            var transforms = batch.Values<Matrix4x4>();
+            for (int row = 0; row < batch.Count; ++row)
+            {
+                int i = batch.First + row;
+                weights[row] = new(i);
+                velocities[row] = new(new(i, -i, 0));
+                transforms[row] = Matrix4x4.CreateTranslation(i, i, 0);
+            }
+            if (fail && batch.First >= 500) throw new ApplicationException("Abort initialization.");
+        }
+    }
+
+    private readonly record struct Reenter(EntityStore Store) : IEntityInitializer
+    {
+        public void Initialize(EntityBatch batch) => Store.Create();
+    }
+
+    private readonly struct Defaults : IEntityInitializer
+    {
+        public void Initialize(EntityBatch batch)
+        {
+            foreach (var value in batch.Values<Weight>()) Check(value == default);
+            foreach (var value in batch.Values<Velocity>()) Check(value == default);
+            foreach (var value in batch.Values<Matrix4x4>()) Check(value == default);
+        }
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Size = 4096)]
+    private struct Large { }
+
+    private static void BatchRollback()
+    {
+        using var store = new EntityStore();
+        using var foreign = new EntityStore();
+        var layout = store.Query.With<Weight>().With<Velocity>().With<Matrix4x4>();
+        const int count = 2048;
+        var leaked = new EntityId[count];
+        store.Create(layout, 0, new Reenter(store));
+        Throws<ArgumentException>(() => store.Create(foreign.Query, count, new Defaults()));
+        Throws<ArgumentException>(() => store.Create(layout.Without<Paused>(), count, new Defaults()));
+        Throws<ArgumentOutOfRangeException>(() => store.Create(layout, -1, new Defaults()));
+        Throws<InvalidOperationException>(() => store.Create(layout, int.MaxValue, new Populate(leaked)));
+        Throws<InvalidOperationException>(() => store.Create(layout.With<Large>(), 200000, new Populate(leaked)));
+        Check(leaked.All(id => id == default) && store.Count == 0 && store.Chunks == 0);
+        Throws<InvalidOperationException>(() => store.Create(layout, 1, new Reenter(store)));
+        Throws<InvalidOperationException>(() => store.Create(store.Query.With<Weight>(), 1, new Defaults()));
+        Throws<ApplicationException>(() => store.Create(layout, count, new Populate(leaked, true)));
+        Check(store.Count == 0 && store.BufferBytes == 0 && store.Chunks == 0 && store.Archetypes == 0);
+        Check(leaked[500] != default && !leaked.Any(store.Alive));
+        var keep = store.Create(layout);
+        store.Set(keep, new Weight(-7));
+        store.Create(layout, count, new Defaults());
+        Check(!leaked.Any(store.Alive));
+        store.Run(layout, new ClearExceptFirst(keep), 1);
+        Check(store.Count == 1 && store.Get<Weight>(keep).Value == -7);
+        long before = store.BufferBytes;
+        int chunks = store.Chunks;
+        Throws<ApplicationException>(() => store.Create(layout, count, new Populate(leaked, true)));
+        Check(store.Count == 1 && store.BufferBytes == before && store.Chunks == chunks &&
+            store.Get<Weight>(keep).Value == -7 && !leaked.Any(store.Alive));
+        store.Create(layout, count, new Defaults());
+        Check(store.Count == count + 1 && store.Get<Weight>(keep).Value == -7 && !leaked.Any(store.Alive));
+        store.Run(layout, new WholeChunks(), 1);
+        var ids = new EntityId[count];
+        store.Create(layout, count, new Populate(ids));
+        for (int i = 0; i < count; ++i)
+            Check(store.Get<Weight>(ids[i]).Value == i && store.Get<Matrix4x4>(ids[i]).Translation == new Vector3(i, i, 0));
+    }
+
+    private readonly record struct ClearExceptFirst(EntityId Keep) : IEntityJob
+    {
+        public void Execute(EntityChunk chunk)
+        {
+            for (int i = 0; i < chunk.Count; i++)
+                if (chunk.Entities[i] != Keep) chunk.Destroy(i);
         }
     }
 

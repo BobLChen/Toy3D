@@ -30,6 +30,8 @@ public readonly struct EntityQuery
 /// <summary>Dense, typed component columns grouped by archetype. All structural edits belong to the owning thread.</summary>
 public sealed partial class EntityStore : IDisposable
 {
+    private const int MaxEntities = 1_048_576;
+    private const long MaxBuffers = 512L * 1024 * 1024;
     private static long _sequence;
     private readonly long _identity = Interlocked.Increment(ref _sequence);
     private readonly int _owner = Environment.CurrentManagedThreadId;
@@ -37,7 +39,7 @@ public sealed partial class EntityStore : IDisposable
     private readonly List<Column> _columns = [];
     private readonly Dictionary<ulong, Layout> _layouts = [];
     private Slot[] _slots = [];
-    private int _next, _free = -1;
+    private int _next, _retired, _free = -1;
     private bool _disposed, _running;
     public int Count { get; private set; }
     public int Archetypes => _layouts.Count;
@@ -119,27 +121,26 @@ public sealed partial class EntityStore : IDisposable
 
     public EntityId Create() => Create(Query);
 
-    public EntityId Create(EntityQuery archetype)
+    private void ValidateCreation(EntityQuery archetype)
     {
         Own();
         if (archetype.Store != this || archetype.Excluded != 0)
             throw new ArgumentException("Create with the required components of this store.");
+    }
+
+    public EntityId Create(EntityQuery archetype)
+    {
+        ValidateCreation(archetype);
         int index = _free < 0 ? _next : _free;
         if (index == _slots.Length)
         {
-            if (index >= 1_048_576) throw new InvalidOperationException("Entity limit reached.");
+            if (index >= MaxEntities) throw new InvalidOperationException("Entity limit reached.");
             Array.Resize(ref _slots, Math.Max(128, index * 2));
         }
         ref var slot = ref _slots[index];
         var entity = new EntityId(_identity, index, slot.Generation);
         var block = Append(archetype.Required, entity);
-        // Only migrations can leave nonzero data outside the live range. A new
-        // entity observes default values even when reusing a migrated row.
-        if (block.MovedEnd >= block.Count)
-        {
-            ClearColumns(block, block.Count - 1, block.MovedEnd - block.Count + 1);
-            block.MovedEnd = 0;
-        }
+        InitializeRange(block, block.Count - 1);
         if (_free < 0) _next++;
         else _free = slot.Row;
         slot.Block = block;
@@ -148,24 +149,40 @@ public sealed partial class EntityStore : IDisposable
         return entity;
     }
 
+    // Migrations can leave nonzero data outside the live range. A new entity
+    // observes default values even when reusing a migrated row.
+    private static void InitializeRange(Block block, int row)
+    {
+        if (block.MovedEnd <= row) return;
+        ClearColumns(block, row, block.MovedEnd - row);
+        block.MovedEnd = 0;
+    }
+
+    private Layout GetLayout(ulong mask)
+    {
+        if (_layouts.TryGetValue(mask, out var layout)) return layout;
+        if (_layouts.Count == 4096) throw new InvalidOperationException("Archetype limit reached. Trim unused archetypes first.");
+        return new(mask, this);
+    }
+
+    private Block NextBlock(Layout layout)
+    {
+        int index = layout.Count / layout.Capacity;
+        if (index < layout.Blocks.Count) return layout.Blocks[index];
+        if (BufferBytes + layout.Bytes > MaxBuffers)
+            throw new InvalidOperationException("Component buffer limit reached. Trim unused chunks or remove entities.");
+        var block = new Block(layout, this);
+        layout.Blocks.Add(block);
+        if (index == 0) _layouts.Add(layout.Mask, layout);
+        BufferBytes += layout.Bytes;
+        Chunks++;
+        return block;
+    }
+
     private Block Append(ulong mask, EntityId entity)
     {
-        if (!_layouts.TryGetValue(mask, out var layout))
-        {
-            if (_layouts.Count == 4096) throw new InvalidOperationException("Archetype limit reached. Trim unused archetypes first.");
-            layout = new(mask, this);
-        }
-        int index = layout.Count / layout.Capacity;
-        if (index == layout.Blocks.Count)
-        {
-            if (BufferBytes + layout.Bytes > 512L * 1024 * 1024)
-                throw new InvalidOperationException("Component buffer limit reached. Trim unused chunks or remove entities.");
-            layout.Blocks.Add(new(layout, this));
-            if (index == 0) _layouts.Add(mask, layout);
-            BufferBytes += layout.Bytes;
-            Chunks++;
-        }
-        var block = layout.Blocks[index];
+        var layout = GetLayout(mask);
+        var block = NextBlock(layout);
         block.Entities[block.Count++] = entity;
         layout.Count++;
         return block;
@@ -251,7 +268,7 @@ public sealed partial class EntityStore : IDisposable
         ref var slot = ref _slots[index];
         slot.Block = null;
         Count--;
-        if (slot.Generation == uint.MaxValue) return;
+        if (slot.Generation == uint.MaxValue) { _retired++; return; }
         slot.Generation++;
         slot.Row = _free;
         _free = index;
