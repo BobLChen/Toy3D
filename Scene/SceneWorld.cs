@@ -197,6 +197,7 @@ public sealed partial class SceneWorld : IDisposable
 
     public void Remove(Component component)
     {
+        _store.CheckWritable();
         Require(component);
         if (component is Transform) throw new InvalidOperationException("Every GameObject needs a transform.");
         if (component is Camera camera) ForgetCameras([camera]);
@@ -219,6 +220,7 @@ public sealed partial class SceneWorld : IDisposable
 
     public void Delete(GameObject root)
     {
+        _store.CheckWritable();
         Require(root);
         DeleteSubtrees(Subtree(root), null);
     }
@@ -226,6 +228,7 @@ public sealed partial class SceneWorld : IDisposable
     /// <summary>Validate the entire selection first. Duplicate roots and nested selections are removed once.</summary>
     public void DeleteMany(IEnumerable<GameObject> roots)
     {
+        _store.CheckWritable();
         ArgumentNullException.ThrowIfNull(roots);
         int capacity = roots.TryGetNonEnumeratedCount(out var count) ? Math.Min(count, _nodes.Count) : 0;
         var selected = new HashSet<GameObject>(capacity);
@@ -283,14 +286,23 @@ public sealed partial class SceneWorld : IDisposable
                 joint.Enabled = false;
             }
         }
+        List<Exception>? failures = null;
         for (int i = removed.Count - 1; i >= 0; i--)
         {
             var node = removed[i];
-            for (int j = 0; j < node.Components.Count; j++) Destroy(node.Components[j]);
+            for (int j = 0; j < node.Components.Count; j++)
+            {
+                // OnDestroyed runs after detachment. Finish the selection even if a
+                // script fails, so a deleted component cannot remain on a live node.
+                var part = node.Components[j];
+                try { Destroy(part); }
+                catch (Exception error) when (!part.IsAlive) { (failures ??= []).Add(error); }
+            }
             _store.Destroy(node);
         }
         _nodes.RemoveAll(node => !node.IsAlive);
         ReleaseUnusedPrefabMaterials();
+        if (failures != null) throw new AggregateException("Scene component cleanup failed.", failures);
     }
 
     private void ReleaseUnusedPrefabMaterials()
@@ -309,6 +321,7 @@ public sealed partial class SceneWorld : IDisposable
 
     public void DeleteMaterial(Material material)
     {
+        _store.CheckWritable();
         Require(material);
         if (_nodes.Exists(n => n.Get<MeshRenderer>()?.Material == material))
             throw new InvalidOperationException("Material still in use.");
@@ -318,6 +331,7 @@ public sealed partial class SceneWorld : IDisposable
 
     public void Reparent(GameObject node, GameObject? parent, bool keepWorld = true)
     {
+        _store.CheckWritable();
         Require(node);
         if (node.Parent == parent) return;
         int depth = CheckParent(parent, node);

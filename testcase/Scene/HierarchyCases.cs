@@ -45,6 +45,55 @@ internal static class HierarchyCases
         Stress();
         Bulk();
         NestedSelection();
+        FailingDestroy();
+    }
+
+    private static void FailingDestroy()
+    {
+        var schema = new SceneSchema();
+        schema.Types.Register<ScriptProbe>();
+        using var world = new SceneWorld(schema);
+        var root = world.Create("Root");
+        var child = world.Create("Child", root);
+        var other = world.Create("Other");
+        var keep = world.Create("Keep");
+        var camera = world.Add<Camera>(keep);
+        world.Settings.MainCamera = camera;
+        var collider = world.Add<Collider>(keep);
+        var timeline = world.Add<Timeline>(keep);
+        timeline.SetCut(0, camera);
+        var link = world.Add<NavigationLink>(keep);
+        link.Landing = child;
+        var removed = new List<string>();
+        foreach (var node in new[] { root, child, other })
+        {
+            var probe = world.Add<ScriptProbe>(node);
+            probe.Destroying = () =>
+            {
+                removed.Add(node.Name);
+                if (node == child)
+                {
+                    Reject<InvalidOperationException>(() => world.Remove(collider));
+                    Reject<InvalidOperationException>(() => world.Delete(keep));
+                    Reject<InvalidOperationException>(() => world.DeleteMany([keep]));
+                    Reject<InvalidOperationException>(() => world.Reparent(keep, root, false));
+                }
+                if (node != other) throw new IOException(node.Name);
+            };
+        }
+        AggregateException? failure = null;
+        try { world.DeleteMany([root, other]); }
+        catch (AggregateException error) { failure = error; }
+        Check(failure?.InnerExceptions is [IOException { Message: "Child" }, IOException { Message: "Root" }]);
+        Check(removed.Count == 3 && removed.IndexOf("Child") < removed.IndexOf("Root"));
+        Check(!root.IsAlive && !child.IsAlive && !other.IsAlive && root.Children.IsEmpty);
+        Check(world.Nodes.SequenceEqual([keep]) && keep.Parent == null && link.Landing == null);
+        Check(world.ActiveCamera == camera && keep.Get<Collider>() == collider && collider.IsAlive);
+        using var restored = SceneWorld.Deserialize(world.Serialize(), schema);
+        Check(restored.Nodes.Count == 1 && restored.ActiveCamera?.Id == camera.Id);
+        world.Remove(collider);
+        world.Delete(keep);
+        Check(world.Nodes.Count == 0);
     }
 
     private static void Bulk()
