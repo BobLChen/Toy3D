@@ -12,15 +12,14 @@ internal sealed class BinauralFilter
     private readonly float[] _history = new float[2 * Taps];
     private readonly float[] _current = new float[2 * Taps];
     private readonly float[] _target = new float[2 * Taps];
-    private int _head, _fade;
+    private int _head, _fade, _tail;
     private float _azimuth = float.NaN, _elevation;
-    public int Tail { get; set; }
 
     public void Reset()
     {
         Array.Clear(_history);
         _azimuth = float.NaN;
-        _head = _fade = Tail = 0;
+        _head = _fade = _tail = 0;
     }
 
     public void Aim(Kemar table, float azimuth, float elevation)
@@ -40,6 +39,7 @@ internal sealed class BinauralFilter
     public void MixRun(ReadOnlySpan<float> input, int channels, float coefficient, ref float filter,
         float gain, Span<float> stereo)
     {
+        _tail = Taps - 1;
         int j = 0;
         for (int i = 0; i < stereo.Length;)
         {
@@ -47,7 +47,7 @@ internal sealed class BinauralFilter
             {
                 float mono = channels == 1 ? input[j] : (input[j] + input[j + 1]) * .5f;
                 filter += (mono - filter) * coefficient;
-                Mix(filter * gain, ref stereo[i], ref stereo[i + 1]);
+                Convolve(filter * gain, ref stereo[i], ref stereo[i + 1]);
                 j += channels;
                 i += 2;
                 continue;
@@ -100,8 +100,25 @@ internal sealed class BinauralFilter
         _history.AsSpan(_head, 4).CopyTo(_history.AsSpan(_head + Taps));
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Mix(float value, ref float left, ref float right)
+    {
+        _tail = Taps - 1;
+        Convolve(value, ref left, ref right);
+    }
+
+    // No further input is required to reproduce the contribution of preceding frames.
+    public bool Drain(Span<float> stereo)
+    {
+        for (int i = 0; i < stereo.Length && _tail > 0; i += 2)
+        {
+            Convolve(0, ref stereo[i], ref stereo[i + 1]);
+            _tail--;
+        }
+        return _tail == 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void Convolve(float value, ref float left, ref float right)
     {
         if (_head == 0) _head = Taps;
         _head--;

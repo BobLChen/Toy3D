@@ -420,9 +420,13 @@ public sealed partial class AudioMixer
             var parameters = voice.Parameters;
             if (!parameters.Active || voice.Completed) continue;
             active = true;
-            // A live headphone filter can still contribute delayed samples after gain reaches zero.
-            if (parameters.Left == 0 && parameters.Right == 0 && voice.Binaural == null)
+            if (parameters.Left == 0 && parameters.Right == 0)
             {
+                if (voice.Binaural is { } delayed)
+                {
+                    delayed.Aim(_hrtf!, parameters.Azimuth, parameters.Elevation);
+                    if (stride != 2 || delayed.Drain(samples)) voice.Binaural = null;
+                }
                 AdvanceSilent(voice, parameters, frameCount);
                 continue;
             }
@@ -464,12 +468,7 @@ public sealed partial class AudioMixer
                 if (a >= frames)
                 {
                     // Drain the last impulse even if a non-looping clip ends on a block boundary.
-                    if (binaural is { Tail: > 0 })
-                    {
-                        binaural.Mix(0, ref samples[i], ref samples[i + 1]);
-                        if (--binaural.Tail > 0) continue;
-                    }
-                    voice.Completed = true;
+                    if (binaural == null || binaural.Drain(samples[i..])) voice.Completed = true;
                     break;
                 }
                 if (a >= ready)
@@ -546,7 +545,6 @@ public sealed partial class AudioMixer
                 {
                     cursor = frames;
                     if (binaural == null) { voice.Completed = true; break; }
-                    binaural.Tail = Kemar.Taps - 1;
                     continue;
                 }
                 cursor %= frames;
@@ -584,7 +582,7 @@ public sealed partial class AudioMixer
             }
         }
         Volatile.Write(ref voice.Cursor, cursor);
-        if (cursor == end) voice.Completed = true;
+        if (cursor == end && voice.Binaural == null) voice.Completed = true;
     }
 
     public void SetPaused(bool paused)

@@ -61,22 +61,10 @@ public sealed partial class AudioMixer
 
             output = output[block.Length..];
             position += frames;
-            if (position != voice.SectionEnd) continue;
-            if (state.Loop) position = 0;
-            else if (binaural != null) binaural.Tail = Kemar.Taps - 1;
+            if (position == voice.SectionEnd && state.Loop) position = 0;
         }
         Volatile.Write(ref voice.Cursor, position);
-        if (position != voice.SectionEnd) return;
-        if (binaural != null)
-        {
-            for (int i = 0; i < output.Length && binaural.Tail > 0; i += 2)
-            {
-                binaural.Mix(0, ref output[i], ref output[i + 1]);
-                binaural.Tail--;
-            }
-            if (binaural.Tail > 0) return;
-        }
-        voice.Completed = true;
+        if (position == voice.SectionEnd && (binaural == null || binaural.Drain(output))) voice.Completed = true;
     }
 
     private static void MixStereo(ReadOnlySpan<float> input, Span<float> output, float gain)

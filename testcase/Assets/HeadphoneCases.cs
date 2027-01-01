@@ -12,6 +12,7 @@ internal static class HeadphoneCases
         SharedResponses();
         Impulses();
         Contiguous();
+        MutedStream();
         Moving();
     }
 
@@ -136,6 +137,54 @@ internal static class HeadphoneCases
         mixer.SelectOutput("", SpeakerLayout.Stereo);
         var plain = Response(Vector3.UnitX);
         Check(!mixer.Headphones && plain[0] == 0 && plain[1] > 0.49f && plain.AsSpan(2).IndexOfAnyExcept(0f) < 0);
+    }
+
+    private static void MutedStream()
+    {
+        var id = Guid.NewGuid();
+        int page = AssetFile.BlockSize / sizeof(float);
+        var data = new float[page * 3 + 1];
+        data[0] = 0.5f;
+        for (int i = 1; i < data.Length; ++i) data[i] = 0.25f * MathF.Sin(i * 0.13f);
+        using var assets = Clip(id, new(48000, 1, data));
+        using var scene = new SceneWorld();
+        var source = scene.Add<AudioSource>(scene.Create("Stream"));
+        source.PlayOnStart = false;
+        source.Sound = id;
+        source.Streaming = true;
+        scene.Audio.SelectOutput("", SpeakerLayout.Stereo, true);
+        using var host = new EngineHost();
+        host.Add(new SceneSimulation(scene, assets));
+        host.Start();
+        foreach (float pitch in new[] { 1, 1.5f })
+        {
+            source.Pitch = pitch;
+            source.Play();
+            var response = new float[288];
+            scene.Audio.Mix(response.AsSpan(0, 2));
+            int buffered = source.BufferedBytes;
+            source.Volume = 0;
+            scene.Audio.Mix(response.AsSpan(2, 80));
+            scene.Audio.Mix(response.AsSpan(82));
+            Check(response.AsSpan(2).ContainsAnyExcept(0f) && buffered == AssetFile.BlockSize);
+
+            var samples = new float[1024];
+            for (int i = 0; i < 80; i++)
+            {
+                scene.Audio.MixRealtime(samples);
+                Check(!samples.AsSpan().ContainsAnyExcept(0f));
+            }
+            double time = (144 + 80 * 512) * pitch / (double)AudioMixer.SampleRate;
+            Console.WriteLine($"[HRTF] Muted {pitch}x, {source.BufferedBytes} B, {source.StarvedFrames} starved frames");
+            Check(source.BufferedBytes == buffered && source.StarvedFrames == 0 && source.Time == time);
+            source.Volume = 1;
+            scene.Audio.Mix(samples);
+            source.Seek(time);
+            var fresh = new float[samples.Length];
+            scene.Audio.Mix(fresh);
+            Check(fresh.SequenceEqual(samples) && samples.Any(v => v != 0));
+            source.Stop();
+        }
     }
 
     private static void Contiguous()
