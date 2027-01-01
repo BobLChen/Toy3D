@@ -33,7 +33,7 @@ public sealed class ShaderCompiler(string glslc = "glslc")
 
     public CompiledShader Compile(string path, IReadOnlyCollection<string>? keywords = null)
     {
-        var compile = Prepare(path, keywords, out var definition);
+        var compile = Prepare(path, ShaderSource.Read(path), keywords, out var definition);
         var program = compile(definition);
         var vertex = program.Vertex;
         var fragment = program.Fragment;
@@ -43,9 +43,13 @@ public sealed class ShaderCompiler(string glslc = "glslc")
     }
 
     public ShaderVariantStats CompileVariants(string path, string outputDirectory,
+        IReadOnlyCollection<string>? defaults = null) =>
+        CompileExpanded(path, ShaderSource.Read(path), outputDirectory, defaults);
+
+    internal ShaderVariantStats CompileExpanded(string path, string source, string outputDirectory,
         IReadOnlyCollection<string>? defaults = null)
     {
-        var compile = Prepare(path, defaults, out var definition);
+        var compile = Prepare(path, source, defaults, out var definition);
         Directory.CreateDirectory(outputDirectory);
         var stem = Path.Combine(outputDirectory, Path.GetFileNameWithoutExtension(path));
         return ShaderVariant.Pack(stem, definition, selected =>
@@ -55,10 +59,9 @@ public sealed class ShaderCompiler(string glslc = "glslc")
         });
     }
 
-    private Func<ShaderDefinition, ProgramData> Prepare(string path, IReadOnlyCollection<string>? defaults,
+    private Func<ShaderDefinition, ProgramData> Prepare(string path, string source, IReadOnlyCollection<string>? defaults,
         out ShaderDefinition definition)
     {
-        var source = ShaderSource.Read(path);
         (definition, int end) = ShaderParser.ParseHeader(ref source);
         if (defaults != null) definition = definition.Variant(definition.VariantIndex(defaults));
 

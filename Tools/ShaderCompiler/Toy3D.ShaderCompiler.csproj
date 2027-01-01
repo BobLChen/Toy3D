@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Toy3D.ShaderTests" />
     <ProjectReference Include="../../Shaders/Toy3D.Shaders.csproj" />
     <PackageReference Include="Silk.NET.SPIRV.Reflect" Version="2.23.0" />
     <PackageReference Include="YaccLexTools.Gplex" Version="1.2.3.1" GeneratePathProperty="true" ExcludeAssets="all" PrivateAssets="all" />

@@ -8,6 +8,12 @@ if (args.Length < 2)
 
 try
 {
+    if (args is ["--build", var manifest, var directory, var tool])
+    {
+        ShaderBuild.Run(manifest, directory, tool);
+        return 0;
+    }
+
     var glslc = "glslc";
     var keywords = new List<string>();
     for (int i = 2; i < args.Length; i++)
@@ -21,9 +27,7 @@ try
     }
 
     var stats = new ShaderCompiler(glslc).CompileVariants(args[0], args[1], keywords);
-    Console.WriteLine($"{Path.GetFileName(args[0])}: {stats.Variants} variants, " +
-        $"{stats.UniqueStages}/{stats.Variants * 2} unique stages, " +
-        $"{stats.PropertySets} property sets, {stats.StageLayouts} stage layouts, SPIR-V {stats.TotalBytes} -> {stats.UniqueBytes} bytes.");
+    ShaderBuild.Report(args[0], stats);
     return 0;
 }
 catch (Exception ex)

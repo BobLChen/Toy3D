@@ -76,10 +76,13 @@ Shader "Example/Tint"
 ```powershell
 dotnet build Toy3D.slnx -c Release
 dotnet run --project testcase/Shaders -c Release
+dotnet run --project testcase/Shaders -c Release -- --incremental
 dotnet run --project testcase/Shaders -c Debug -- --gpu
 dotnet run --project Tools/ShaderCompiler -c Release -- resources/triangle.shader Runtime/obj/variants
 dotnet run -c Release -- -DGRAYSCALE -DUNCLAMPED
 ```
+
+MSBuild 按 `.shader` 检查展开后的源码、引擎编译工具源码和 `glslc` 可执行文件的内容。构建时会校验两个默认阶段的 SPIR-V 和变体归档，缺失或损坏时只重编对应着色器。嵌套 `#include` 内容变化会触发依赖它的着色器重新编译。单独更新 Git 版本号或文件时间戳可复用已有产物。验证信息存放在 `obj` 的 `resources/*.inputs`，不随程序发布。
 
 构建工具的 `-DKEYWORD` 选择默认组合，可重复指定不同组的关键字。Player 的同名选项从已编译的组合中选择，放在可选的 `--allocator` 后、`--profile-frames` 前。按 **V** 循环切换。Editor 在 **Project → resources → triangle.shader → Keywords** 中选择，**Reset scene** 恢复默认值。Inspector 会同步显示所选组合的属性、材质字段、阶段和实际绑定。修改源码后需重新构建。
 

@@ -8,14 +8,16 @@
     <ProjectReference Include="$(MSBuildThisFileDirectory)../Tools/ShaderCompiler/Toy3D.ShaderCompiler.csproj"
                       ReferenceOutputAssembly="false" Private="false" OutputItemType="ShaderCompilerPath" />
     <VulkanShader Include="$(VulkanShaderRoot)/*.shader" />
-    <ShaderLibrarySource Include="$(MSBuildThisFileDirectory)*.cs" />
+    <ShaderLibrarySource Include="$(MSBuildThisFileDirectory)*.cs;$(MSBuildThisFileDirectory)*.csproj;$(MSBuildThisFileFullPath)" />
+    <ShaderLibrarySource Include="$(MSBuildThisFileDirectory)../Tools/ShaderCompiler/*.cs;$(MSBuildThisFileDirectory)../Tools/ShaderCompiler/*.csproj;
+                                  $(MSBuildThisFileDirectory)../Tools/ShaderCompiler/*.l;$(MSBuildThisFileDirectory)../Tools/ShaderCompiler/*.y" />
     <VulkanSource Include="$(VulkanShaderRoot)/**/*.glsl;$(VulkanShaderRoot)/**/*.inc" />
     <None Remove="@(VulkanShader);@(VulkanSource)" />
     <None Condition="'$(Toy3DShipping)' != 'true'" Include="@(VulkanSource)" Link="resources/%(RecursiveDir)%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Condition="'$(Toy3DShipping)' != 'true'" Include="@(VulkanShader)" Link="resources/%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <UpToDateCheckInput Include="@(VulkanShader);@(VulkanSource)" />
+    <UpToDateCheckInput Include="@(VulkanShader);@(VulkanSource);@(ShaderLibrarySource)" />
   </ItemGroup>
 
   <Target Name="CollectVulkanShaderOutputs" BeforeTargets="AssignTargetPaths;CollectUpToDateCheckBuiltDesignTime">
@@ -26,15 +28,22 @@
       <None Include="@(ShaderOutput)" TargetPath="resources/%(Filename)%(Extension)"
             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
       <UpToDateCheckBuilt Include="@(ShaderOutput->'$(TargetDir)resources/%(Filename)%(Extension)')" />
-      <FileWrites Include="@(ShaderOutput)" />
+      <FileWrites Include="@(ShaderOutput);@(VulkanShader->'$(IntermediateOutputPath)resources/%(Filename).inputs');$(IntermediateOutputPath)Toy3D.Shaders.list" />
     </ItemGroup>
   </Target>
 
   <Target Name="CompileVulkanShaders" AfterTargets="ResolveProjectReferences"
           DependsOnTargets="CollectVulkanShaderOutputs"
-          Condition="'$(DesignTimeBuild)' != 'true'"
-          Inputs="@(VulkanShader);@(VulkanSource);@(ShaderCompilerPath);$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath);@(ShaderLibrarySource)"
-          Outputs="@(ShaderOutput)">
-    <Exec Command="dotnet &quot;@(ShaderCompilerPath)&quot; &quot;%(VulkanShader.FullPath)&quot; &quot;$(IntermediateOutputPath)resources&quot; --glslc &quot;$(VulkanShaderCompiler)&quot;" />
+          Condition="'$(DesignTimeBuild)' != 'true' and '@(VulkanShader)' != ''">
+    <!-- Assembly version metadata changes on every commit. Track actual compiler inputs instead. -->
+    <GetFileHash Files="@(ShaderLibrarySource)">
+      <Output TaskParameter="Items" ItemName="_ShaderToolInputs" />
+    </GetFileHash>
+    <PropertyGroup>
+      <_ShaderToolSignature>$(NETCoreSdkVersion)|$(Configuration)|@(_ShaderToolInputs->'%(FileHash)', ',')</_ShaderToolSignature>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)Toy3D.Shaders.list" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="$(_ShaderToolSignature);@(VulkanShader->'%(FullPath)')" />
+    <Exec Command="dotnet &quot;@(ShaderCompilerPath)&quot; --build &quot;$(IntermediateOutputPath)Toy3D.Shaders.list&quot; &quot;$(IntermediateOutputPath)resources&quot; &quot;$(VulkanShaderCompiler)&quot;" />
   </Target>
 </Project>

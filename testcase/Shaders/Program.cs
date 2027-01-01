@@ -6,7 +6,8 @@ using Toy3D.Shaders;
 using Toy3D.Shaders.Compiler;
 using static ShaderChecks;
 
-if (args is not ([] or ["--gpu"] or ["--publish"])) throw new ArgumentException("Usage: Toy3D.ShaderTests [--gpu | --publish]");
+if (args is not ([] or ["--gpu"] or ["--publish"] or ["--incremental"]))
+    throw new ArgumentException("Usage: Toy3D.ShaderTests [--gpu | --publish | --incremental]");
 
 const string manifest = """
     Shader "Test/Interface"
@@ -75,6 +76,12 @@ var archive = stem + ".variants";
 var scratch = Path.Combine(root, "stage.spv");
 try
 {
+    if (args is not ["--publish"]) IncrementalCases.Run(root);
+    if (args is ["--incremental"])
+    {
+        Console.WriteLine($"PASS · {Count} incremental shader checks");
+        return;
+    }
     PackCases.Publish(stem);
     if (args is ["--publish"])
     {
