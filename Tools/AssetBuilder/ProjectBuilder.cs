@@ -156,6 +156,7 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
             {
                 Importer = graph ? ShaderGraph.Revision.Value : source.Kind == AssetKind.Audio && source.Settings.Codec != AudioCodec.Pcm
                     ? $"{importer?.Version}/audio-3-{source.Settings.Codec}"
+                    : source.Kind == AssetKind.Animation ? $"{importer?.Version}/animation-2"
                     : importer?.Version ?? (source.Kind == AssetKind.Audio ? "audio-2" : "1"),
                 source.Kind, source.Hash, source.Settings.Srgb, source.Settings.GenerateMips,
                 source.Settings.Usage, source.Settings.Format,
@@ -187,7 +188,17 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
                     var mesh = gltf.Load(source.File, source.Settings, file => ResolveDependency(file).Id);
                     (blob, length) = ArtifactWriter.Save(paths.Library, mesh.Save);
                 }
-                else if (importer == null && source.Kind != AssetKind.Animation)
+                else if (source.Kind == AssetKind.Animation)
+                {
+                    var bytes = importer?.Import(source.File, source.Settings, file => Lookup(file).Settings.Id)
+                        ?? ProjectPaths.ReadBytes(source.File);
+                    if (bytes.Length > ProjectPaths.MaxFile) throw new InvalidDataException("Compiled animation too large.");
+                    if (importer == null && Digest(bytes) != source.Hash)
+                        throw new IOException($"Source changed during import: {source.Path}.");
+                    var clip = ModelAnimation.Parse(bytes);
+                    (blob, length) = ArtifactWriter.Save(paths.Library, clip.Save);
+                }
+                else if (importer == null)
                 {
                     blob = source.Hash;
                     length = source.Length;
@@ -196,14 +207,10 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
                 }
                 else
                 {
-                    byte[] bytes = importer?.Import(source.File, source.Settings, file => Lookup(file).Settings.Id)
-                        ?? ProjectPaths.ReadBytes(source.File);
-                    if (source.Kind == AssetKind.Animation) ModelAnimation.Parse(bytes);
+                    byte[] bytes = importer.Import(source.File, source.Settings, file => Lookup(file).Settings.Id);
                     if (bytes.Length > ProjectPaths.MaxFile) throw new InvalidDataException("Compiled asset too large.");
                     length = bytes.Length;
                     blob = Digest(bytes);
-                    if (importer == null && blob != source.Hash)
-                        throw new IOException($"Source changed during import: {source.Path}.");
                     string output = ProjectPaths.Resolve(paths.Library, blob + ".br");
                     if (!File.Exists(output))
                     {
@@ -216,7 +223,7 @@ public sealed partial class ProjectBuilder(ProjectPaths paths, params IAssetImpo
                 }
                 changed++;
                 record = new(id, source.Path, source.Kind, revision, blob, length, dependencies.Select(d => d.Id).ToArray(),
-                    importer is GltfImporter || source.Kind == AssetKind.Audio ? AssetStorage.Library : AssetStorage.Legacy);
+                    importer is GltfImporter || source.Kind is AssetKind.Audio or AssetKind.Animation ? AssetStorage.Library : AssetStorage.Legacy);
             }
             pending.Remove(id);
             built.Add(id, record);
