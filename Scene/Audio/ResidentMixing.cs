@@ -32,7 +32,7 @@ public sealed partial class AudioMixer
                 var available = stream.ReadFrames(position, realtime, state.Loop);
                 if (available.IsEmpty)
                 {
-                    Interlocked.Add(ref voice.Starved, output.Length / 2);
+                    Starve(voice, output.Length / 2);
                     break;
                 }
                 frames = Math.Min(frames, available.Length / channels);

@@ -59,6 +59,8 @@ internal static class MixerCases
         mixer.Mix(samples);
         using var reference = assets.AcquireAudio(id);
         Check(reference.Value.Samples.AsSpan(cursor * 2, samples.Length).SequenceEqual(samples));
+        Check(mixer.Statistics is { Streams: 128, ResidentSampleBytes: 0, StarvedVoiceFrames: 0 } &&
+            mixer.Statistics.StreamBufferBytes == voices[0].BufferedBytes);
         Check(voices[0].BufferedBytes > 0 && voices.Skip(1).All(v => v.BufferedBytes == 0));
         voices[0].Stop();
         var voice = voices[2];
@@ -126,9 +128,10 @@ internal static class MixerCases
         voice.Play();
         mixer.Mix(silence.AsSpan(0, 2));
         Check(mixer.Voices == 0 && mixer.ReverbActive && mixer.ReverbBufferBytes > 0);
+        Check(mixer.Statistics is { Voices: 0, ResidentSampleBytes: 0, ReverbBufferBytes: > 0 });
         for (int frames = tail - 1; frames > 0; frames -= 1024)
             mixer.Mix(silence.AsSpan(0, 2 * Math.Min(frames, 1024)));
-        Check(mixer.ReverbBufferBytes == 0 && !mixer.ReverbActive);
+        Check(mixer.ReverbBufferBytes == 0 && !mixer.ReverbActive && mixer.Statistics == default);
     }
 
     private static void Occlusion()
@@ -297,6 +300,14 @@ internal static class MixerCases
         var samples = new float[frames * 2];
         mixer.Mix(samples); // Load a full page before measuring the steady-state mix.
         for (int i = 1; i < 8; i++) mixer.MixRealtime(samples);
+        var stats = mixer.Statistics;
+        Check(stats.Voices == voices && stats.Streams == (streaming ? voices : 0));
+        Check(stats.StreamBufferBytes == (streaming ? sources.Sum(s => s.BufferedBytes) : 0));
+        Check(stats.ResidentSampleBytes == (streaming ? 0 : sources[0].BufferedBytes));
+        long sampled = GC.GetAllocatedBytesForCurrentThread();
+        long total = 0;
+        for (int i = 0; i < 512; i++) total += mixer.Statistics.Voices;
+        Check(GC.GetAllocatedBytesForCurrentThread() == sampled && total == 512 * voices);
         long before = GC.GetAllocatedBytesForCurrentThread();
         long start = Stopwatch.GetTimestamp();
         double sum = 0;

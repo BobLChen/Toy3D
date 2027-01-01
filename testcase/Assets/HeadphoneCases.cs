@@ -298,6 +298,9 @@ internal static class HeadphoneCases
         bytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
         Console.WriteLine($"[HRTF] {count} moving voices, 1024 frames · {duration.TotalMilliseconds / blocks:F3} ms/block · {bytes} B for {blocks} blocks");
         Check(bytes == 0 && fresh.All(float.IsFinite));
+        Check(mixer.Statistics.BinauralBufferBytes == count * 6 * 144 * sizeof(float));
+        mixer.SelectOutput("", SpeakerLayout.Stereo);
+        Check(mixer.Statistics.BinauralBufferBytes == 0);
     }
 
     public static void Preview(string path)

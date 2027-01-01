@@ -144,6 +144,11 @@ public sealed class AudioSource : ScriptComponent
 internal readonly record struct MixParameters(bool Active, bool Loop, bool Spatial, bool Occluded,
     float Left, float Right, float ReverbSend, float LowFrequencySend, float Azimuth, float Elevation, double Step);
 
+/// <summary>Sample and filter storage held by registered voices. Device and starvation
+/// counters accumulate since mixer start. One missed output frame on two voices counts twice.</summary>
+public readonly record struct AudioStatistics(int Voices, int Streams, long ResidentSampleBytes, long StreamBufferBytes,
+    int ReverbBufferBytes, int BinauralBufferBytes, long StarvedVoiceFrames, long DeviceFrames);
+
 public sealed partial class AudioMixer
 {
     public const int SampleRate = 48000;
@@ -156,7 +161,8 @@ public sealed partial class AudioMixer
     public bool Headphones => _hrtf != null;
     private float _outputGain = 1;
     private bool _paused;
-    private long _mixedFrames;
+    private long _mixedFrames, _starvedVoiceFrames;
+    private HashSet<float[]>? _measuredClips;
     public long MixedFrames => Interlocked.Read(ref _mixedFrames);
     public int MixerThreadId => _device?.ThreadId ?? 0;
     private double _retry;
@@ -168,6 +174,32 @@ public sealed partial class AudioMixer
     internal AudioListener? Listener;
     public float Master { get; set; } = 1;
     public int Voices => _voices.Count;
+    /// <summary>Read on the simulation thread. Shared PCM arrays count once, even when
+    /// many voices play the same asset. Stream pages and device counters are sampled
+    /// without waiting for the output worker or initiating any page reads.</summary>
+    public AudioStatistics Statistics
+    {
+        get
+        {
+            int streams = 0, filters = 0;
+            long resident = 0, pages = 0;
+            foreach (var voice in _voices)
+            {
+                if (voice.Stream is { } stream)
+                {
+                    streams++;
+                    pages += stream.BufferedBytes;
+                }
+                else if (voice.Lease?.Value.Samples is { } samples && (_measuredClips ??= []).Add(samples))
+                    resident += (long)samples.Length * sizeof(float);
+                filters += voice.Binaural?.BufferedBytes ?? 0;
+            }
+            _measuredClips?.Clear();
+            return new(Voices, streams, resident, pages, _room?.BufferedBytes ?? 0, filters,
+                Interlocked.Read(ref _starvedVoiceFrames), MixedFrames);
+        }
+    }
+
     public bool Active => _engine != null;
     public bool DeviceOpen => _device != null;
     public bool OutputEnabled
@@ -225,7 +257,7 @@ public sealed partial class AudioMixer
         _world = world;
         _engine = engine;
         _retry = 0;
-        _mixedFrames = 0;
+        _mixedFrames = _starvedVoiceFrames = 0;
         _paused = false;
     }
 
@@ -405,6 +437,12 @@ public sealed partial class AudioMixer
         }
     }
 
+    private void Starve(AudioSource voice, int frames)
+    {
+        Interlocked.Add(ref voice.Starved, frames);
+        Interlocked.Add(ref _starvedVoiceFrames, frames);
+    }
+
     private bool MixBlock(Span<float> samples, SpeakerLayout layout, bool realtime)
     {
         samples.Clear();
@@ -482,7 +520,7 @@ public sealed partial class AudioMixer
                     }
                     if (a >= ready)
                     {
-                        Interlocked.Add(ref voice.Starved, frameCount - frame);
+                        Starve(voice, frameCount - frame);
                         break;
                     }
                 }

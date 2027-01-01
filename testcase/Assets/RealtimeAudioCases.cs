@@ -197,6 +197,7 @@ internal static class RealtimeAudioCases
                 scene.Audio.MixRealtime(block, layout);
                 Check(Math.Abs(music.Time - 256d / AudioMixer.SampleRate) < 1e-12 && music.StarvedFrames == 0);
                 Check(!store.Entered.IsSet && music.BufferedBytes == 0 && !block.AsSpan().ContainsAnyExcept(0f));
+                long priorStarvation = scene.Audio.Statistics.StarvedVoiceFrames;
                 music.Seek(0);
                 music.Volume = 1;
                 fx.Paused = false;
@@ -206,6 +207,10 @@ internal static class RealtimeAudioCases
                 Check(block[0] == clip.Samples[0] && block[stride - 1] == clip.Samples[channels - 1] && block.Any(v => v != 0));
                 for (int i = 0; i < 50; i++) scene.Audio.MixRealtime(block, layout);
                 Check(music.Time == 0 && music.StarvedFrames == 51 * 256 && fx.Time > 0);
+                var totals = scene.Audio.Statistics;
+                Check(totals.StarvedVoiceFrames == priorStarvation + music.StarvedFrames);
+                Check(totals.Voices == 2 && totals.Streams == 1 && totals.StreamBufferBytes == music.BufferedBytes &&
+                    totals.ResidentSampleBytes == fx.BufferedBytes);
             }
             finally { store.Resume.Set(); }
             fx.Stop();
@@ -255,7 +260,10 @@ internal static class RealtimeAudioCases
             {
                 scene.Audio.MixRealtime(block, layout);
                 Check(store.Entered.Wait(3000));
+                long missed = scene.Audio.Statistics.StarvedVoiceFrames;
                 music.Stop();
+                var retired = scene.Audio.Statistics;
+                Check(retired.StreamBufferBytes == 0 && retired.StarvedVoiceFrames == missed && missed > 0);
                 Check(scene.Audio.Voices == 0 && music.BufferedBytes == 0 && store.Open == 1);
             }
             finally { store.Resume.Set(); }

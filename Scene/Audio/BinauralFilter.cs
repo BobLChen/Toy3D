@@ -12,6 +12,7 @@ internal sealed class BinauralFilter
     private readonly float[] _history = new float[2 * Taps];
     private readonly float[] _current = new float[2 * Taps];
     private readonly float[] _target = new float[2 * Taps];
+    public int BufferedBytes => (_history.Length + _current.Length + _target.Length) * sizeof(float);
     private int _head, _fade, _tail;
     private float _azimuth = float.NaN, _elevation;
 
