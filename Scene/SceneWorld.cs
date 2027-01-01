@@ -541,7 +541,7 @@ public sealed partial class SceneWorld : IDisposable
     {
         ThrowIfDisposed();
         var revisions = Settings.CompatibleSaves;
-        if (revisions.Length > 64 || revisions.Any(r => r.Length != 64 || !r.All(char.IsAsciiHexDigit)) ||
+        if (revisions is not { Length: <= 64 } || revisions.Any(r => r is not { Length: 64 } || !r.All(char.IsAsciiHexDigit)) ||
             revisions.Distinct(StringComparer.OrdinalIgnoreCase).Count() != revisions.Length)
             throw new InvalidDataException("Use up to 64 distinct scene revisions, each with 64 hexadecimal digits.");
         foreach (var node in _nodes)
@@ -549,25 +549,33 @@ public sealed partial class SceneWorld : IDisposable
             Depth(node);
             if (node.Transform == null) throw new InvalidDataException("Missing transform.");
             _ = node.Transform.Local.Matrix;
-            node.Get<Collider>()?.Validate();
-            node.Get<RigidBody>()?.Validate();
-            node.Get<Joint>()?.Describe();
-            node.Get<CharacterMotor>()?.Validate();
-            node.Get<AudioSource>()?.Validate();
-            node.Get<AnimationPlayer>()?.ValidateBlend();
-            node.Get<FullBodyIK>()?.Validate();
-            node.Get<IKGoal>()?.Validate();
-            node.Get<IKJoint>()?.Validate();
-            node.Get<LocalLight>()?.Validate();
-            node.Get<ParticleEmitter>()?.ValidateGraph();
-            node.Get<StreamingCell>()?.Validate();
-            node.Get<NavigationAgent>()?.ValidateTree();
-            node.Get<NavigationLink>()?.Validate();
-            node.Get<Timeline>()?.Validate();
-            node.Get<TimelineTrack>()?.Validate();
-            if (node.Get<Camera>() is { } camera && camera.Near >= camera.Far)
-                throw new InvalidDataException("Expected camera near < far.");
-            if (node.Get<MeshRenderer>()?.Material is { } material) Require(material);
+            // Check every attached component, including disabled and inactive ones.
+            var parts = node.Components;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                switch (parts[i])
+                {
+                    case Collider collider: collider.Validate(); break;
+                    case RigidBody body: body.Validate(); break;
+                    case Joint joint: joint.Describe(); break;
+                    case CharacterMotor motor: motor.Validate(); break;
+                    case AudioSource audio: audio.Validate(); break;
+                    case AnimationPlayer player: player.ValidateBlend(); break;
+                    case FullBodyIK rig: rig.Validate(); break;
+                    case IKGoal goal: goal.Validate(); break;
+                    case IKJoint limit: limit.Validate(); break;
+                    case LocalLight light: light.Validate(); break;
+                    case ParticleEmitter emitter: emitter.ValidateGraph(); break;
+                    case StreamingCell cell: cell.Validate(); break;
+                    case NavigationAgent agent: agent.ValidateTree(); break;
+                    case NavigationLink link: link.Validate(); break;
+                    case Timeline timeline: timeline.Validate(); break;
+                    case TimelineTrack track: track.Validate(); break;
+                    case Camera camera when camera.Near >= camera.Far:
+                        throw new InvalidDataException("Expected camera near < far.");
+                    case MeshRenderer { Material: { } material }: Require(material); break;
+                }
+            }
         }
         if (Settings.MainCamera != null) Require(Settings.MainCamera);
     }

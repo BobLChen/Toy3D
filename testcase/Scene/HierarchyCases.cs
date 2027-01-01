@@ -46,6 +46,46 @@ internal static class HierarchyCases
         Bulk();
         NestedSelection();
         FailingDestroy();
+        ValidateComponents();
+    }
+
+    private static void ValidateComponents()
+    {
+        using var world = new SceneWorld();
+        using var external = new SceneWorld();
+        var material = world.CreateMaterial("Surface");
+        for (int i = 0; i < 8192; i++)
+        {
+            var item = i % 4 == 0 ? world.CreateMesh(Primitive.Cube, material) : world.Create("Group");
+            if (i % 8 == 0) world.Add<Collider>(item);
+            if (i % 16 == 0) world.Add<LocalLight>(item);
+        }
+        var mesh = world.Nodes[0].Get<MeshRenderer>()!;
+        var camera = world.Add<Camera>(mesh.Node);
+        camera.Enabled = false;
+        mesh.Node.Active = false;
+        camera.Far = camera.Near;
+        Reject<InvalidDataException>(world.Validate);
+        camera.Far = 100;
+        mesh.Material = external.CreateMaterial("Foreign");
+        Reject<ArgumentException>(world.Validate);
+        mesh.Material = material;
+        world.Settings.CompatibleSaves = null!;
+        Reject<InvalidDataException>(world.Validate);
+        world.Settings.CompatibleSaves = [null!];
+        Reject<InvalidDataException>(world.Validate);
+        world.Settings.CompatibleSaves = [new('A', 64), new('a', 64)];
+        Reject<InvalidDataException>(world.Validate);
+        world.Settings.CompatibleSaves = [new('A', 64), new('B', 64)];
+        world.Validate();
+        world.Settings.CompatibleSaves = [];
+        for (int i = 0; i < 4; i++) world.Validate();
+        long bytes = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < 32; i++) world.Validate();
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds / 32;
+        bytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
+        Check(bytes == 0);
+        Console.WriteLine($"[Validate] {world.Nodes.Count} nodes {ms:F3} ms/pass, {bytes} B over 32 passes");
     }
 
     private static void FailingDestroy()
