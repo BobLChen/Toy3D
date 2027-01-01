@@ -35,7 +35,17 @@ public sealed class Collider : Component
     [EngineProperty(Minimum = 0, Step = 0.05)] public float StaticFriction { get; set => Change(ref field, value); } = 0.6f;
     [EngineProperty(Minimum = 0, Step = 0.05)] public float DynamicFriction { get; set => Change(ref field, value); } = 0.5f;
     [EngineProperty(Minimum = 0, Maximum = 1, Step = 0.05)] public float Restitution { get; set => Change(ref field, value); } = 0.1f;
-    [EngineProperty] public bool IsTrigger { get; set => Change(ref field, value); }
+    [EngineProperty] public bool IsTrigger
+    {
+        get;
+        set
+        {
+            // A trigger that has just become solid must already be visible to queries
+            // even though its native shape will be replaced on the next sync.
+            if (field && !value) Node?.Scene?.Physics.IncludePendingSolids();
+            Change(ref field, value);
+        }
+    }
     [EngineProperty(Minimum = 0, Maximum = 31)] public int Layer { get; set => Change(ref field, value); }
     [EngineProperty] public int CollisionMask { get; set => Change(ref field, value); } = -1;
 

@@ -36,7 +36,10 @@ public sealed partial class PhysicsWorld
     private Hit[] _scratch = [];
     private RaycastHit[] _hits = [];
     private int _hitCount;
-    private bool _legacyRaycast, _legacyBatch, _legacyPage;
+    private bool _legacyRaycast, _legacyBatch, _legacyPage, _legacySolids;
+    private bool _pendingSolids;
+
+    internal void IncludePendingSolids() => _pendingSolids = true;
 
     /// <summary>Payload bytes retained for native hits and borrowed managed results.</summary>
     public long QueryBufferBytes => _scratch.LongLength * Unsafe.SizeOf<Hit>() + _hits.LongLength * Unsafe.SizeOf<RaycastHit>();
@@ -88,7 +91,7 @@ public sealed partial class PhysicsWorld
             }
             catch (EntryPointNotFoundException) { _legacyPage = true; }
         }
-        return Closest(Gather(null, origin, direction, distance, mask), triggers, ignore, out nearest);
+        return Closest(Gather(null, origin, direction, distance, mask, triggers), triggers, ignore, out nearest);
     }
 
     // Input directions are exact displacements. Return at most one resolved solid hit
@@ -122,7 +125,7 @@ public sealed partial class PhysicsWorld
         {
             if (ray.Distance == 0 || !_legacyBatch && ray.Count == 0) { ray.Count = 0; continue; }
             ReadOnlySpan<Hit> candidates = !_legacyBatch && (uint)ray.Count <= LocalHits
-                ? ray.Hits[..ray.Count] : Gather(null, ray.Origin, ray.Direction, ray.Distance, mask);
+                ? ray.Hits[..ray.Count] : Gather(null, ray.Origin, ray.Direction, ray.Distance, mask, false);
             ray.Count = Closest(candidates, false, ignore, out var nearest) == null ? 0 : 1;
             ray.Hits[0] = nearest;
         }
@@ -150,7 +153,7 @@ public sealed partial class PhysicsWorld
 
         // A rejected trigger or a recently removed actor may hide another hit.
         // The native scratch array is separate from the borrowed, sorted result.
-        foreach (ref readonly var hit in Gather(null, origin, direction, distance, layerMask))
+        foreach (ref readonly var hit in Gather(null, origin, direction, distance, layerMask, triggers))
             if (Resolve(hit.Id, triggers, ignore) is { } collider && collider != ignoreAlso) return true;
         return false;
     }
@@ -173,23 +176,43 @@ public sealed partial class PhysicsWorld
         return Query(shape, center, displacement, length, layerMask, triggers, ignore);
     }
 
-    // A particle needs only the first opposing contact. Ignore separating normals
-    // before taking the minimum, without invalidating the public multi-hit spans.
     internal bool SweepContact(QueryShape sphere, Vector3 origin, Vector3 motion, float length, int layerMask,
         Collider? ignore, out float distance)
     {
-        distance = float.PositiveInfinity;
-        if (!float.IsFinite(origin.LengthSquared()) || !(length is >= 1e-7f and <= 1e6f))
+        bool found = OpposingContact(sphere, origin, motion, length, layerMask, ignore, 0, out var hit, out _);
+        distance = found ? hit.Distance : float.PositiveInfinity;
+        return found;
+    }
+
+    internal bool SweepBlocking(QueryShape shape, Vector3 origin, Vector3 motion, int layerMask,
+        Collider? ignore, out Hit hit, out bool grazing) =>
+        OpposingContact(shape, origin, motion, motion.Length(), layerMask, ignore, -1e-7f, out hit, out grazing);
+
+    // Resolve only the closest opposing normal. Keep the actor-ID tie break from
+    // the sorted public sweep without modifying the borrowed results.
+    private bool OpposingContact(QueryShape shape, Vector3 origin, Vector3 motion, float length, int layerMask,
+        Collider? ignore, float threshold, out Hit nearest, out bool grazing)
+    {
+        nearest = default;
+        grazing = false;
+        if (!float.IsFinite(origin.LengthSquared()) || !(length is >= 1e-8f and <= 1e6f))
             throw new ArgumentOutOfRangeException(nameof(motion));
         if (_native == null || layerMask == 0 || ActorCount == 0) return false;
         CheckThread();
-        foreach (ref readonly var hit in Gather(sphere, origin, motion / length, length, layerMask))
+        foreach (ref readonly var hit in Gather(shape, origin, motion / length, length, layerMask, false))
         {
-            if (hit.Distance >= distance || Vector3.Dot(hit.Normal, motion) >= 0 ||
-                Resolve(hit.Id, false, ignore) == null) continue;
-            distance = hit.Distance;
+            if (nearest.Id != 0 && (hit.Distance > nearest.Distance ||
+                hit.Distance == nearest.Distance && hit.Id >= nearest.Id)) continue;
+            float approach = Vector3.Dot(hit.Normal, motion);
+            if (approach >= threshold)
+            {
+                // A longer displacement could turn a grazing contact into a blocker.
+                if (approach < 0) grazing = true;
+                continue;
+            }
+            if (Resolve(hit.Id, false, ignore) != null) nearest = hit;
         }
-        return distance < float.PositiveInfinity;
+        return nearest.Id != 0;
     }
 
     // Round outwards at large coordinates and allow a small margin at grazing contacts.
@@ -212,8 +235,8 @@ public sealed partial class PhysicsWorld
             !Vector3.GreaterThanAll(halfExtents, Vector3.Zero)) return true;
         const int capacity = 16;
         if (_scratch.Length < capacity) _scratch = new Hit[capacity];
-        int count = pxQuery(_native, new Pose(center, Quaternion.Identity), (int)ColliderShape.Box,
-            halfExtents, default, 0, layerMask, _scratch, capacity);
+        int count = NativeQuery(new Pose(center, Quaternion.Identity), (int)ColliderShape.Box,
+            halfExtents, default, 0, layerMask, false, capacity);
         if ((uint)count > (uint)ActorCount) throw new InvalidOperationException("Invalid PhysX query result.");
         if (count >= capacity) return true;
         for (int i = 0; i < count; i++)
@@ -235,7 +258,7 @@ public sealed partial class PhysicsWorld
         }
         if (_native == null || layerMask == 0) return [];
         CheckThread();
-        var sorted = Gather(shape, origin, direction, distance, layerMask);
+        var sorted = Gather(shape, origin, direction, distance, layerMask, triggers);
         sorted.Sort(static (a, b) => a.Distance != b.Distance ? a.Distance.CompareTo(b.Distance) : a.Id.CompareTo(b.Id));
         int previous = _hitCount;
         if (_hits.Length < sorted.Length)
@@ -259,15 +282,26 @@ public sealed partial class PhysicsWorld
         return collider != ignore && (triggers || !collider.IsTrigger) && Available(collider) ? collider : null;
     }
 
-    private Span<Hit> Gather(QueryShape? shape, Vector3 origin, Vector3 direction, float distance, int layerMask)
+    private int NativeQuery(in Pose pose, int shape, in Vector3 dimensions, in Vector3 direction,
+        float distance, int layerMask, bool triggers, int capacity)
+    {
+        if (!triggers && !_pendingSolids && !_legacySolids)
+        {
+            try { return pxQuerySolids(_native!, pose, shape, dimensions, direction, distance, layerMask, _scratch, capacity); }
+            catch (EntryPointNotFoundException) { _legacySolids = true; }
+        }
+        return pxQuery(_native!, pose, shape, dimensions, direction, distance, layerMask, _scratch, capacity);
+    }
+
+    private Span<Hit> Gather(QueryShape? shape, Vector3 origin, Vector3 direction, float distance, int layerMask, bool triggers)
     {
         if (ActorCount == 0) return [];
         if (_scratch.Length == 0) _scratch = new Hit[16];
         var pose = new Pose(origin, shape?.Rotation ?? Quaternion.Identity);
         while (true)
         {
-            int count = pxQuery(_native!, pose, shape.HasValue ? (int)shape.Value.Kind : 3, shape?.Dimensions ?? default,
-                direction, distance, layerMask, _scratch, _scratch.Length);
+            int count = NativeQuery(pose, shape.HasValue ? (int)shape.Value.Kind : 3, shape?.Dimensions ?? default,
+                direction, distance, layerMask, triggers, _scratch.Length);
             if ((uint)count > (uint)ActorCount) throw new InvalidOperationException("Invalid PhysX query result.");
             // Older bridges stop counting at capacity. Keep one spare slot so
             // both versions can prove completeness with one shape per actor.

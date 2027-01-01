@@ -60,7 +60,10 @@ public sealed class CharacterMotor : ScriptComponent
         if (axis.LengthSquared() > 1) axis = Vector2.Normalize(axis);
         float speed = (RemoteInput?.Sprint ?? (PlayerInput && world.Input.Held("Sprint", InputPlayer))) ? Speed * 1.6f : Speed;
         var horizontal = new Vector3(axis.X, 0, -axis.Y) * (speed * dt);
-        Grounded = _vertical <= 0 && Ground(center, skin * 4, out _);
+        var floor = default(PhysX.Hit);
+        bool grazing = false;
+        Grounded = _vertical <= 0 && world.Physics.SweepBlocking(shape, center, -up * (skin * 4),
+            Layers, own, out floor, out grazing) && floor.Normal.Y >= slope;
         if (Grounded) _vertical = JumpRequested || (RemoteInput?.Jump ?? (PlayerInput && world.Input.Pressed("Jump", InputPlayer))) ?
             MathF.Sqrt(2 * gravity * JumpHeight) : 0;
         JumpRequested = false;
@@ -90,8 +93,12 @@ public sealed class CharacterMotor : ScriptComponent
 
         float dy = _vertical * dt;
         float probe = Math.Abs(dy) + skin + (Grounded && dy <= 0 ? Math.Max(skin, StepHeight) : 0);
+        // An unmoved capsule above the same floor already has the nearest
+        // downward hit, unless a near-tangent surface could also block a longer probe.
+        bool reuse = Grounded && !grazing && center == origin && dy <= 0 && floor.Distance <= probe;
+        var hit = floor;
         Grounded = false;
-        if (Cast(center, up * MathF.CopySign(probe, dy > 0 ? 1 : -1), out var hit) &&
+        if ((reuse || Cast(center, up * MathF.CopySign(probe, dy > 0 ? 1 : -1), out hit)) &&
             (hit.Distance <= Math.Abs(dy) + skin || hit.Normal.Y >= slope))
         {
             Grounded = dy <= 0 && hit.Normal.Y >= slope;
@@ -106,19 +113,10 @@ public sealed class CharacterMotor : ScriptComponent
         transform.Translation = center;
         world.SetWorld(Node, transform);
 
-        bool Ground(Vector3 start, float distance, out RaycastHit ground) =>
+        bool Ground(Vector3 start, float distance, out PhysX.Hit ground) =>
             Cast(start, -up * distance, out ground) && ground.Normal.Y >= slope;
 
-        bool Cast(Vector3 start, Vector3 displacement, out RaycastHit contact)
-        {
-            foreach (var result in world.Physics.Sweep(shape, start, displacement, Layers, false, own))
-            {
-                if (Vector3.Dot(result.Normal, displacement) >= -1e-7f) continue;
-                contact = result;
-                return true;
-            }
-            contact = default;
-            return false;
-        }
+        bool Cast(Vector3 start, Vector3 displacement, out PhysX.Hit contact) =>
+            world.Physics.SweepBlocking(shape, start, displacement, Layers, own, out contact, out _);
     }
 }

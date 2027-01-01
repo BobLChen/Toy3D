@@ -87,9 +87,7 @@ public readonly record struct NavigationCrossing(NavigationLink? Link, int Start
         bool Blocked(Vector3 movement, Vector3 origin)
         {
             if (movement.LengthSquared() < 1e-12f) return false;
-            foreach (var hit in scene.Physics.Sweep(shape, origin, movement, motor.Layers, false, own))
-                if (Vector3.Dot(hit.Normal, movement) < -1e-7f) return true;
-            return false;
+            return scene.Physics.SweepBlocking(shape, origin, movement, motor.Layers, own, out _, out _);
         }
     }
 }

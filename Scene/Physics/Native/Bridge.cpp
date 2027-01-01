@@ -259,7 +259,8 @@ API PxRigidActor* pxAdd(World* world, uint32_t key, const Definition& d, const S
     if (!shape) return nullptr;
     shape->setLocalPose(local);
     shape->setSimulationFilterData(PxFilterData(d.layer, d.mask, 0, 0));
-    shape->setQueryFilterData(PxFilterData(d.layer, 0, 0, 0));
+    // Scene queries match any shared bit. Word 0 includes triggers, word 1 is solid-only.
+    shape->setQueryFilterData(PxFilterData(d.layer, (d.flags & Trigger) ? 0 : d.layer, 0, 0));
     PxRigidDynamic* body = d.motion ? physics->createRigidDynamic(pose) : nullptr;
     PxRigidActor* actor = body;
     if (!d.motion) actor = physics->createRigidStatic(pose);
@@ -444,10 +445,10 @@ API int pxRaycastBatch(World* world, MotionRay* rays, uint32_t count, uint32_t m
 }
 
 // One shape per actor. Returns the hit count even when only the first capacity hits fit.
-API int pxQuery(World* world, const Pose& pose, uint32_t shape, const PxVec3& dimensions, const PxVec3& direction,
-                float distance, uint32_t mask, Hit* hits, uint32_t capacity) noexcept
+static int query(World* world, const Pose& pose, uint32_t shape, const PxVec3& dimensions, const PxVec3& direction,
+                 float distance, const PxFilterData& layers, Hit* hits, uint32_t capacity) noexcept
 {
-    const PxQueryFilterData data(PxFilterData(mask, 0, 0, 0),
+    const PxQueryFilterData data(layers,
         PxQueryFlag::eSTATIC | PxQueryFlag::eDYNAMIC | PxQueryFlag::eNO_BLOCK);
     if (shape == 3)
     {
@@ -476,6 +477,18 @@ API int pxQuery(World* world, const Pose& pose, uint32_t shape, const PxVec3& di
     Hits<PxOverlapHit> result(hits, capacity);
     world->scene->overlap(geometry.any(), transform, result, data);
     return result.used;
+}
+
+API int pxQuery(World* world, const Pose& pose, uint32_t shape, const PxVec3& dimensions, const PxVec3& direction,
+                float distance, uint32_t mask, Hit* hits, uint32_t capacity) noexcept
+{
+    return query(world, pose, shape, dimensions, direction, distance, PxFilterData(mask, 0, 0, 0), hits, capacity);
+}
+
+API int pxQuerySolids(World* world, const Pose& pose, uint32_t shape, const PxVec3& dimensions, const PxVec3& direction,
+                      float distance, uint32_t mask, Hit* hits, uint32_t capacity) noexcept
+{
+    return query(world, pose, shape, dimensions, direction, distance, PxFilterData(0, mask, 0, 0), hits, capacity);
 }
 
 namespace

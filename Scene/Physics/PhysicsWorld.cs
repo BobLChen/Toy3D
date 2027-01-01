@@ -395,6 +395,7 @@ public sealed partial class PhysicsWorld
                 body.Pending = default;
             }
         }
+        _pendingSolids = false;
         SyncJoints();
         if (_actors.Count == 0 && _native != null)
         {
