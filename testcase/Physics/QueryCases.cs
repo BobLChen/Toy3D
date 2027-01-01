@@ -78,7 +78,7 @@ internal static class QueryCases
         for (int i = 0; i < 256; i++) Check(Closest() == items[2]);
         double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        Console.WriteLine($"[queries] 512 candidates, 256 filtered closest rays {ms:F3} ms, {allocated} B");
+        Console.WriteLine($"[queries] 512 candidates, 256 filtered closest rays {ms:F3} ms, {allocated} B, retained {physics.QueryBufferBytes} B");
         Check(allocated == 0 && one[0].Collider == items[0]);
         Check(physics.QueryBufferBytes < 20 * 1024);
         foreach (int count in new[] { 1, 15, 16, 17, 31, 32, 33, 257, 512, 513, 1025, 2049, 4095, size })
@@ -132,6 +132,25 @@ internal static class QueryCases
         engine.Tick(1.0 / 60);
         Check(physics.ActorCount == size - 3);
         Check(physics.Raycast(origin, direction, 20, out hit) && hit.Collider == items[3]);
+        // More than a page at exactly the same distance, then a whole page
+        // of rejected candidates. Keep the registration-order tie break.
+        for (int i = 3; i < 99; i++) items[i].Node.Transform.Position = Vector3.Zero;
+        engine.Tick(1.0 / 60);
+        foreach (float z in new[] { 0, 4, -4, 10000 })
+        {
+            var from = new Vector3(0, 0, z);
+            var axis = z < 0 ? -direction : direction;
+            float length = Math.Abs(z) + 1;
+            for (int i = 3; i < 99; i++)
+            {
+                var all = physics.RaycastAll(from, axis, length, -1, false);
+                bool found = physics.Raycast(from, axis, length, out var closest, -1, false);
+                Check(found == !all.IsEmpty && (!found || all[0] == closest));
+                items[i].Enabled = false;
+            }
+            Check(!physics.Raycast(from, axis, length, out _, -1, false));
+            for (int i = 3; i < 99; i++) items[i].Enabled = true;
+        }
         engine.Dispose();
         Check(physics.QueryBufferBytes == 0 && !physics.Raycast(origin, direction, 20, out _));
         Check(!physics.RaycastAny(origin, direction, 20));

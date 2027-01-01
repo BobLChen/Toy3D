@@ -405,6 +405,25 @@ API uint32_t pxRaycastAny(World* world, const PxVec3& origin, const PxVec3& dire
     return id(result.block.actor);
 }
 
+// A saturated first page is an unordered sample. A live sample bounds the
+// subsequent complete ray without assuming any traversal order.
+API int pxRaycastPage(World* world, const PxVec3& origin, const PxVec3& direction, float distance,
+                      uint32_t mask, Hit* hits, uint32_t capacity) noexcept
+{
+    constexpr uint32_t pageSize = 16;
+    if (!world || !hits || capacity < pageSize) return -1;
+    const PxQueryFilterData data(PxFilterData(mask, 0, 0, 0),
+        PxQueryFlag::eSTATIC | PxQueryFlag::eDYNAMIC | PxQueryFlag::eNO_BLOCK);
+    PxRaycastBufferN<pageSize> result;
+    world->scene->raycast(origin, direction, distance, result, PxHitFlag::eDEFAULT, data);
+    for (uint32_t i = 0; i < result.nbTouches; i++)
+    {
+        const auto& h = result.hits[i];
+        hits[i] = {id(h.actor), h.distance, h.position, h.normal};
+    }
+    return result.nbTouches;
+}
+
 // Keep up to three candidates per segment. Filtering uses live managed state.
 // An overflow count tells the caller to replay just that segment in full.
 API int pxRaycastBatch(World* world, MotionRay* rays, uint32_t count, uint32_t mask) noexcept

@@ -91,6 +91,8 @@ internal static class PhysX
     [DllImport(Library)] internal static extern void pxDisconnect(World world, nint joint);
     [DllImport(Library)] internal static extern int pxQuery(World world, in Pose pose, int shape, in Vector3 dimensions,
         in Vector3 direction, float distance, int mask, [Out] Hit[] hits, int capacity);
+    [DllImport(Library)] internal static extern int pxRaycastPage(World world, in Vector3 origin, in Vector3 direction,
+        float distance, int mask, ref Hit hits, int capacity);
     [DllImport(Library)] internal static extern int pxRaycastBatch(World world, ref MotionRay first, int count, int mask);
     [DllImport(Library)] internal static extern uint pxRaycastAny(World world, in Vector3 origin, in Vector3 direction,
         float distance, int mask, uint first, uint second);

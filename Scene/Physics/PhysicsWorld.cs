@@ -176,8 +176,8 @@ public sealed partial class PhysicsWorld
             // A disabled or deleted actor can still block the native ray until the next step.
         }
 
-        var candidates = Gather(null, origin, direction, distance, layerMask);
-        if (Closest(candidates, triggers, ignore, out var nearest) is not { } selected) return false;
+        if (ClosestRay(origin, direction, distance, layerMask, triggers, ignore, out var nearest) is not { } selected)
+            return false;
         hit = new(selected, nearest.Distance, nearest.Point, nearest.Normal);
         return true;
     }

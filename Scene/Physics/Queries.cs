@@ -36,7 +36,7 @@ public sealed partial class PhysicsWorld
     private Hit[] _scratch = [];
     private RaycastHit[] _hits = [];
     private int _hitCount;
-    private bool _legacyRaycast, _legacyBatch;
+    private bool _legacyRaycast, _legacyBatch, _legacyPage;
 
     /// <summary>Payload bytes retained for native hits and borrowed managed results.</summary>
     public long QueryBufferBytes => _scratch.LongLength * Unsafe.SizeOf<Hit>() + _hits.LongLength * Unsafe.SizeOf<RaycastHit>();
@@ -63,6 +63,32 @@ public sealed partial class PhysicsWorld
             selected = collider;
         }
         return selected;
+    }
+
+    // A hit in any order bounds the nearest live result. Replay a full window
+    // to include ties and leave a margin for roundoff in the narrow phase.
+    private Collider? ClosestRay(Vector3 origin, Vector3 direction, float distance, int mask,
+        bool triggers, Collider? ignore, out Hit nearest)
+    {
+        const int capacity = 16;
+        if (!_legacyPage)
+        {
+            Span<Hit> page = stackalloc Hit[capacity];
+            try
+            {
+                int count = pxRaycastPage(_native!, origin, direction, distance, mask, ref page[0], capacity);
+                if ((uint)count > capacity) throw new InvalidOperationException("Invalid PhysX ray page.");
+                var selected = Closest(page[..count], triggers, ignore, out nearest);
+                if (count < capacity || count == ActorCount) return selected;
+                if (selected != null)
+                {
+                    float margin = 0.0005f + (origin.Length() + nearest.Distance) * 2e-6f;
+                    distance = Math.Min(distance, nearest.Distance + margin);
+                }
+            }
+            catch (EntryPointNotFoundException) { _legacyPage = true; }
+        }
+        return Closest(Gather(null, origin, direction, distance, mask), triggers, ignore, out nearest);
     }
 
     // Input directions are exact displacements. Return at most one resolved solid hit
