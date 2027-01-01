@@ -473,6 +473,12 @@ public sealed class SceneWorld : IDisposable
         return Schema.Serializer.Serialize(_store, Streaming.TemporaryObjects(this));
     }
 
+    internal bool ContentEquals(ReadOnlySpan<byte> expected)
+    {
+        Validate();
+        return Schema.Serializer.ContentEquals(_store, expected, Streaming.TemporaryObjects(this));
+    }
+
     public void Save(string path)
     {
         Validate();

@@ -84,7 +84,7 @@ public sealed class SceneDocument(SceneWorld scene, Toy3D.Assets.AssetManager? a
         if (!commit) { Restore(before); return; }
         try
         {
-            if (!before.Content.AsSpan().SequenceEqual(EditWorld.Serialize()))
+            if (!EditWorld.ContentEquals(before.Content))
             {
                 Push(_undo, before);
                 _redo.Clear();

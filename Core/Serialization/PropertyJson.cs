@@ -29,11 +29,25 @@ internal static class PropertyJson
             case null: writer.WriteNullValue(); break;
             case EngineObject reference: writer.WriteStringValue(reference.Id); break;
             case Enum item: writer.WriteStringValue(item.ToString()); break;
+            case bool flag: writer.WriteBooleanValue(flag); break;
+            case string text: writer.WriteStringValue(text); break;
+            case Guid id: writer.WriteStringValue(id); break;
+            case sbyte n: writer.WriteNumberValue((int)n); break;
+            case byte n: writer.WriteNumberValue((int)n); break;
+            case short n: writer.WriteNumberValue((int)n); break;
+            case ushort n: writer.WriteNumberValue((int)n); break;
+            case int n: writer.WriteNumberValue(n); break;
+            case uint n: writer.WriteNumberValue(n); break;
+            case long n: writer.WriteNumberValue(n); break;
+            case ulong n: writer.WriteNumberValue(n); break;
+            case float n: writer.WriteNumberValue(n); break;
+            case double n: writer.WriteNumberValue(n); break;
+            case decimal n: writer.WriteNumberValue(n); break;
             case Vector2 v: Vector(writer, [v.X, v.Y]); break;
             case Vector3 v: Vector(writer, [v.X, v.Y, v.Z]); break;
             case Vector4 v: Vector(writer, [v.X, v.Y, v.Z, v.W]); break;
             case Quaternion q: Vector(writer, [q.X, q.Y, q.Z, q.W]); break;
-            default: JsonSerializer.Serialize(writer, value, value.GetType()); break;
+            default: throw new InvalidDataException("Unsupported property type.");
         }
     }
 
@@ -83,7 +97,27 @@ internal static class PropertyJson
         }
         int count = type == typeof(Vector2) ? 2 : type == typeof(Vector3) ? 3 :
             type == typeof(Vector4) || type == typeof(Quaternion) ? 4 : 0;
-        if (count == 0) return json.Deserialize(type);
+        if (count == 0)
+        {
+            if (type == typeof(Guid)) return json.GetGuid();
+            return Type.GetTypeCode(type) switch
+            {
+                TypeCode.Boolean => json.GetBoolean(),
+                TypeCode.String => json.GetString(),
+                TypeCode.SByte => json.GetSByte(),
+                TypeCode.Byte => json.GetByte(),
+                TypeCode.Int16 => json.GetInt16(),
+                TypeCode.UInt16 => json.GetUInt16(),
+                TypeCode.Int32 => json.GetInt32(),
+                TypeCode.UInt32 => json.GetUInt32(),
+                TypeCode.Int64 => json.GetInt64(),
+                TypeCode.UInt64 => json.GetUInt64(),
+                TypeCode.Single => json.GetSingle(),
+                TypeCode.Double => json.GetDouble(),
+                TypeCode.Decimal => json.GetDecimal(),
+                _ => throw new InvalidDataException("Unsupported property type.")
+            };
+        }
         if (json.GetArrayLength() != count) throw new InvalidDataException($"Expected {count} components.");
         float x = json[0].GetSingle(), y = json[1].GetSingle();
         if (count == 2) return new Vector2(x, y);

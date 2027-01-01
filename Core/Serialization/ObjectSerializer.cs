@@ -38,11 +38,25 @@ public sealed partial class ObjectSerializer
 
     public byte[] Serialize(ObjectStore store, IReadOnlySet<EngineObject>? omit = null)
     {
+        using var bytes = new DocumentBuffer(_maxBytes);
+        Write(bytes, store, omit);
+        return bytes.ToArray();
+    }
+
+    /// <summary>Validate and compare the complete serialized graph without allocating a second snapshot.</summary>
+    public bool ContentEquals(ObjectStore store, ReadOnlySpan<byte> expected, IReadOnlySet<EngineObject>? omit = null)
+    {
+        using var bytes = new DocumentBuffer(_maxBytes);
+        Write(bytes, store, omit);
+        return bytes.Matches(expected);
+    }
+
+    private void Write(DocumentBuffer bytes, ObjectStore store, IReadOnlySet<EngineObject>? omit)
+    {
         ArgumentNullException.ThrowIfNull(store);
         store.CheckWritable();
         if (store.Count > _maxObjects) throw new InvalidDataException("Too many objects.");
         int remaining = _maxElements;
-        using var bytes = new MemoryStream();
         using var writer = new Utf8JsonWriter(bytes, new JsonWriterOptions { Indented = true });
         writer.WriteStartObject();
         writer.WriteString("format", "Toy3D");
@@ -85,8 +99,6 @@ public sealed partial class ObjectSerializer
         writer.WriteEndArray();
         writer.WriteEndObject();
         writer.Flush();
-        CheckSize(bytes.Length);
-        return bytes.ToArray();
     }
 
     public ObjectStore Deserialize(ReadOnlyMemory<byte> utf8)
@@ -175,14 +187,15 @@ public sealed partial class ObjectSerializer
     public void Save(string path, ObjectStore store, IReadOnlySet<EngineObject>? omit = null)
     {
         var destination = Path.GetFullPath(path);
-        var bytes = Serialize(store, omit);
+        using var bytes = new DocumentBuffer(_maxBytes);
+        Write(bytes, store, omit);
         var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
         var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         try
         {
             using (output)
             {
-                output.Write(bytes);
+                bytes.WriteTo(output);
                 output.Flush(flushToDisk: true);
             }
             File.Move(temporary, destination, overwrite: true);

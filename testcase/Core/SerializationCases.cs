@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Toy3D.Core.Objects;
 using Toy3D.Core.Reflection;
@@ -69,6 +70,7 @@ internal static class SerializationCases
         Migrations();
         DamagedInput();
         Limits();
+        SegmentedOutput();
         Files();
     }
 
@@ -104,6 +106,8 @@ internal static class SerializationCases
         input.Locked = -1;
         var json = codec.Serialize(store);
         using var copy = codec.Deserialize(json);
+        using var parsed = JsonDocument.Parse(json);
+        var data = parsed.RootElement.GetProperty("objects")[0].GetProperty("data");
         var output = copy.Find<Values>(input.Id)!;
         foreach (var member in types.Get<Values>().Properties.Where(p => !p.Transient))
         {
@@ -111,7 +115,12 @@ internal static class SerializationCases
             var after = member.GetValue(output);
             if (before is System.Collections.IList a && after is System.Collections.IList b)
                 Check(!ReferenceEquals(a, b) && a.Cast<object?>().SequenceEqual(b.Cast<object?>()), member.Name);
-            else Check(Equals(before, after), member.Name);
+            else
+            {
+                Check(Equals(before, after), member.Name);
+                if (before is not (Enum or Vector2 or Vector3 or Vector4 or Quaternion))
+                    Check(data.GetProperty(member.Name).GetRawText() == JsonSerializer.Serialize(before), member.Name);
+            }
         }
         input.Mode = (Mode)55;
         Throws<ArgumentException>(() => codec.Serialize(store));
@@ -293,6 +302,50 @@ internal static class SerializationCases
         Throws<ObjectDisposedException>(() => exact.Serialize(store));
     }
 
+    private static void SegmentedOutput()
+    {
+        var types = Types();
+        var codec = new ObjectSerializer(types);
+        using var store = new ObjectStore();
+        var item = store.Create<Values>();
+        item.Samples = Enumerable.Range(1, 25000).Select(i => 1f / i).ToArray();
+        item.Caption = new string('界', 32769) + "\t\n\ud83d\ude80";
+        item.Labels = [new string('x', 100000), "\\\""];
+        var saved = codec.Serialize(store);
+        var exact = new ObjectSerializer(types, saved.Length);
+        Check(exact.ContentEquals(store, saved));
+        Check(!exact.ContentEquals(store, saved.AsSpan(1)));
+        foreach (int position in new[] { 0, 4095, 4096, 65535, 65536, saved.Length / 2, saved.Length - 1 })
+        {
+            saved[position] ^= 1;
+            Check(!exact.ContentEquals(store, saved));
+            saved[position] ^= 1;
+        }
+        using var restored = exact.Deserialize(saved);
+        Check(exact.ContentEquals(restored, saved));
+        foreach (int limit in new[] { 1, 4095, 65536, saved.Length - 1 })
+        {
+            var restricted = new ObjectSerializer(types, limit);
+            Throws<InvalidDataException>(() => restricted.ContentEquals(store, []));
+            Throws<InvalidDataException>(() => restricted.Serialize(store));
+        }
+        item.Samples[^1] = float.NaN;
+        Throws<ArgumentOutOfRangeException>(() => exact.ContentEquals(store, []));
+        item.Samples[^1] = 1f / item.Samples.Length;
+        Check(exact.Serialize(store).AsSpan().SequenceEqual(saved));
+
+        var temp = store.Create<Unit>();
+        var omit = new HashSet<EngineObject> { temp };
+        Check(codec.ContentEquals(store, saved, omit) && !codec.ContentEquals(store, saved));
+        // Returned snapshots must stay valid after reuse, including overlapping writes on independent stores.
+        Parallel.For(0, 8, _ =>
+        {
+            using var worker = exact.Deserialize(saved);
+            if (!exact.ContentEquals(worker, saved)) throw new Exception("Snapshot corruption.");
+        });
+        Check(exact.ContentEquals(restored, saved));
+    }
+
     private static void Files()
     {
         var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
@@ -309,8 +362,10 @@ internal static class SerializationCases
             Throws<FileNotFoundException>(() => codec.Load(path));
             codec.Save(path, store);
             item.Health = 42;
+            item.Title = new string('Z', 100000);
             codec.Save(path, store);
             var saved = File.ReadAllBytes(path);
+            Check(saved.AsSpan().SequenceEqual(codec.Serialize(store)));
             item.Health = -1;
             Throws<ArgumentOutOfRangeException>(() => codec.Save(path, store));
             Check(saved.SequenceEqual(File.ReadAllBytes(path)));
