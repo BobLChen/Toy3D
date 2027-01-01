@@ -11,7 +11,8 @@ internal sealed partial class SkinInstance
     private ulong _boxesRevision, _streamRevision;
     internal ulong SourceRevision { get; private set; }
     internal ulong PoseRevision { get; private set; }
-    internal ReadOnlySpan<Vertex> Input => _morphs.Length == 0 ? _mesh.Value.Vertices : _morphed;
+    internal ReadOnlyMemory<Vertex> InputMemory => _morphs?.Vertices ?? _mesh.Value.Vertices;
+    internal ReadOnlySpan<Vertex> Input => InputMemory.Span;
     internal SkinDeformer Influences => _deformer;
     internal ReadOnlySpan<int> Offsets => _deformer.Offsets;
     internal ReadOnlySpan<SkinDeformer.Weight> Weights => _deformer.Weights;

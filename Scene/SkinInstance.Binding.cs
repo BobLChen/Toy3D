@@ -81,6 +81,7 @@ internal sealed partial class SkinInstance
             foreach (var (element, channel) in _channels)
                 channels.Add(element, new(element, _data.Elements[element].Name, channel.Default));
             int budget = 8_000_000;
+            Dictionary<Mesh, MorphSource>? sources = null;
             foreach (var filter in filters)
             {
                 if (!_meshes.TryGetValue(filter.Mesh, out var mesh)) continue;
@@ -108,7 +109,14 @@ internal sealed partial class SkinInstance
                     mesh.Deformer = new(mesh.Points, weights);
                     mesh.Selected = weights;
                 }
-                result.Add(new(assets, filter, weights, bone, mesh.Deformer, mesh.Curves, channels));
+                MorphSource? source = null;
+                if (mesh.Curves.Length != 0)
+                {
+                    sources ??= [];
+                    if (!sources.TryGetValue(mesh, out source))
+                        sources.Add(mesh, source = new(mesh.Curves, channels));
+                }
+                result.Add(new(assets, filter, weights, bone, mesh.Deformer, source));
             }
         }
     }

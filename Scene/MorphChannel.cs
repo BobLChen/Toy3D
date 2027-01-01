@@ -30,15 +30,43 @@ public sealed class MorphChannel
     public void Reset() => _manual = null;
 }
 
-internal sealed class MorphBinding(MorphChannel channel, MorphCurve curve)
+// Shared by the material slots of one mesh on one actor. Use the asset's read-only
+// vertices until a channel changes, then reuse the private copy even on return to rest.
+internal sealed class MorphSource
 {
-    private float _last = float.NaN;
-    public bool Changed => _last != channel.Weight;
-
-    public void Apply(Span<Vertex> vertices)
+    private struct Binding(MorphChannel channel, MorphCurve curve)
     {
-        _last = channel.Weight;
-        curve.Apply(vertices, _last);
+        private float _last;
+        public readonly bool Changed => _last != channel.Weight;
+
+        public void Apply(Span<Vertex> vertices)
+        {
+            _last = channel.Weight;
+            if (_last != 0) curve.Apply(vertices, _last);
+        }
+    }
+
+    private readonly Binding[] _bindings;
+    public Vertex[]? Vertices { get; private set; }
+    public ulong Revision { get; private set; } = 1;
+
+    public MorphSource(MorphCurve[] curves, Dictionary<int, MorphChannel> channels)
+    {
+        _bindings = new Binding[curves.Length];
+        for (int i = 0; i < curves.Length; i++) _bindings[i] = new(channels[curves[i].Element], curves[i]);
+    }
+
+    public void Update(Vertex[] original)
+    {
+        foreach (ref readonly var binding in _bindings.AsSpan())
+        {
+            if (!binding.Changed) continue;
+            Vertices ??= new Vertex[original.Length];
+            original.CopyTo(Vertices, 0);
+            foreach (ref var item in _bindings.AsSpan()) item.Apply(Vertices);
+            Revision++;
+            return;
+        }
     }
 }
 

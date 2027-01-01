@@ -15,9 +15,9 @@ public sealed unsafe partial class SceneRenderer
         public BufferSlice Slice => slice;
         public ulong IndexOffset => indexOffset;
         public ulong LastUse;
-        public BufferSlice SkinSource;
+        public SkinInput? SkinSource;
         public InfluenceBuffer? Influences;
-        public ulong PoseRevision, SourceRevision;
+        public ulong PoseRevision;
     }
 
     private sealed class Texture(ImageTarget target)

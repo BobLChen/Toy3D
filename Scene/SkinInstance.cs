@@ -155,14 +155,13 @@ internal sealed partial class SkinInstance : IDisposable
     private readonly Matrix4x4[] _inverse, _palette;
     private readonly ulong[] _dirtyNormals;
     private readonly SkinDeformer _deformer;
-    private readonly Vertex[] _morphed;
+    private readonly MorphSource? _morphs;
     private Vertex[]? _vertices;
     private MeshData? _cpu;
-    private readonly MorphBinding[] _morphs;
     private long _paletteRevision;
 
     private SkinInstance(AssetManager assets, MeshFilter filter, SkinCluster[] clusters, Func<int, GameObject?> bone,
-        SkinDeformer deformer, MorphCurve[] curves, Dictionary<int, MorphChannel> channels)
+        SkinDeformer deformer, MorphSource? morphs)
     {
         _filter = filter;
         _bones = new GameObject[clusters.Length];
@@ -174,9 +173,7 @@ internal sealed partial class SkinInstance : IDisposable
         }
         _palette = new Matrix4x4[2 * _bones.Length];
         _dirtyNormals = new ulong[(_bones.Length + 63) / 64];
-        _morphs = new MorphBinding[curves.Length];
-        _morphed = _morphs.Length > 0 ? new Vertex[deformer.VertexCount] : [];
-        for (int i = 0; i < curves.Length; i++) _morphs[i] = new(channels[curves[i].Element], curves[i]);
+        _morphs = morphs;
         _deformer = deformer;
         _mesh = assets.AcquireMesh(filter.Mesh);
     }
@@ -184,8 +181,7 @@ internal sealed partial class SkinInstance : IDisposable
     public void Update()
     {
         if (!_filter.IsAlive || !_filter.Enabled || !_filter.Node.ActiveInHierarchy) return;
-        bool sourceChanged = _filter.Skin != this;
-        bool changed = sourceChanged || _paletteRevision == 0;
+        bool changed = _filter.Skin != this || _paletteRevision == 0;
         long revision = _filter.Node.Scene.TransformRevision;
         if (changed || revision != _paletteRevision)
         {
@@ -209,17 +205,10 @@ internal sealed partial class SkinInstance : IDisposable
             }
             _paletteRevision = revision;
         }
-        foreach (var morph in _morphs) sourceChanged |= morph.Changed;
-        if (!changed && !sourceChanged) return;
-        if (sourceChanged)
-        {
-            if (_morphs.Length > 0)
-            {
-                _mesh.Value.Vertices.CopyTo(_morphed, 0);
-                foreach (var morph in _morphs) morph.Apply(_morphed);
-            }
-            SourceRevision++;
-        }
+        _morphs?.Update(_mesh.Value.Vertices);
+        ulong sourceRevision = _morphs?.Revision ?? 1;
+        if (!changed && SourceRevision == sourceRevision) return;
+        SourceRevision = sourceRevision;
         PoseRevision++;
         _cpu = null;
         _filter.Skin = this;

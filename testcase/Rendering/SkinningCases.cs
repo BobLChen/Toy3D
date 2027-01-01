@@ -116,8 +116,9 @@ internal static class SkinningCases
             var image = target.DrawScene(frame, capture: cmd => readback.Copy(cmd, device.Geometry(mesh))).ToArray();
             var cost = device.LastSkinning;
             Check(cost.Dispatches == 2 && cost.Vertices == mesh.Vertices.Length * 2 && cost.PaletteBytes == 8 * 128);
-            long expectedBytes = (i % 8 == 0 ? 2 * inputBytes : 0) + (i % 32 == 0 ? influenceBytes : 0);
-            Check(cost.SourceBytes == expectedBytes && !skin.HasCpuMesh && device.ResidentInfluenceBuffers == 1);
+            long expectedBytes = (i % 8 == 0 ? inputBytes : 0) + (i % 32 == 0 ? influenceBytes : 0);
+            Check(cost.SourceBytes == expectedBytes && !skin.HasCpuMesh && device.ResidentInfluenceBuffers == 1 &&
+                device.ResidentSkinInputs == 1);
             var gpu = readback.Read<Vertex>();
             var cpu = filter.Deformed!.Vertices;
             Check(skin.HasCpuMesh && gpu.Length == cpu.Length);
@@ -138,7 +139,7 @@ internal static class SkinningCases
             frame.Build(model, 1);
             Check(frame.Skins.Count == 0 && frame.Pick(new(0.55f, 0.55f)) == hit);
             var reference = target.DrawScene(frame);
-            Check(device.ResidentInfluenceBuffers == 0);
+            Check(device.ResidentInfluenceBuffers == 0 && device.ResidentSkinInputs == 0);
             int mismatch = 0;
             for (int k = 0; k < image.Length; k++)
                 if (Vector4.Distance(image[k], reference[k]) > 1e-4f) mismatch++;
@@ -151,10 +152,10 @@ internal static class SkinningCases
             frame.GpuSkinning = true;
         }
         Console.WriteLine($"[Skin] {device.DeviceName} · 128 poses, 8 joints, 4 allocators · max position {maxPosition:G4}, normal {maxNormal:G4}");
-        // Retiring one submesh must leave the other owner's weights resident.
+        // Retiring one submesh must leave the other owner's weights and input resident.
         frame.Build(model, 1);
         var beforeHide = target.DrawScene(frame).ToArray();
-        Check(device.LastSkinning.SourceBytes == 2 * inputBytes + influenceBytes);
+        Check(device.LastSkinning.SourceBytes == inputBytes + influenceBytes);
         filter.Enabled = false;
         frame.Build(model, 1);
         target.DrawScene(frame);
@@ -162,7 +163,7 @@ internal static class SkinningCases
         filter.Enabled = true;
         frame.Build(model, 1);
         var restored = target.DrawScene(frame);
-        Check(restored.SequenceEqual(beforeHide) && device.LastSkinning.SourceBytes == inputBytes &&
+        Check(restored.SequenceEqual(beforeHide) && device.LastSkinning.SourceBytes == 0 &&
             device.LastSkinning.PaletteBytes == 8 * 128);
 
         // Change both poses but offset only one submesh. It must get a distinct upload.
@@ -185,7 +186,7 @@ internal static class SkinningCases
         frame.GpuSkinning = false;
         frame.Build(model, 1);
         target.DrawScene(frame);
-        Check(device.ResidentInfluenceBuffers == 0);
+        Check(device.ResidentInfluenceBuffers == 0 && device.ResidentSkinInputs == 0);
         frame.GpuSkinning = true;
         Console.WriteLine($"[Influences] {influenceBytes} B uploaded once for two submeshes, {inputBytes} B per morph source");
 
@@ -263,6 +264,73 @@ internal static class SkinningCases
         frame.Build(model, 1);
         target.DrawScene(frame);
         Check(device.LastSkinning == default && frame.Skins.Count == 0 && device.Statistics.DrawCalls == 0);
+        CheckCrowd(assets, rig.Id, device, target, readback, inputBytes, influenceBytes);
+    }
+
+    private static void CheckCrowd(AssetManager assets, Guid id, SceneRenderer device, FloatRenderTarget target,
+        RenderReadback readback, long inputBytes, long influenceBytes)
+    {
+        using var scene = new SceneWorld();
+        var camera = scene.Add<Camera>(scene.Create("Camera"));
+        camera.Node.Transform.Position = new(0, 0, 4);
+        camera.Orthographic = true;
+        camera.Height = 2.8f;
+        scene.Settings.MainCamera = camera;
+        var template = assets.PrepareModel(id);
+        var players = new AnimationPlayer[8];
+        for (int i = 0; i < players.Length; i++)
+        {
+            players[i] = template.Instantiate(scene).Get<AnimationPlayer>()!;
+            players[i].PlayOnStart = false;
+        }
+        using var engine = new EngineHost();
+        engine.Add(new SceneSimulation(scene, assets));
+        engine.Start();
+        using var frame = new SceneFrame(assets);
+        var filters = scene.Nodes.Select(n => n.Get<MeshFilter>()).OfType<MeshFilter>().ToArray();
+        Check(filters.Length == players.Length * 2);
+
+        void Verify(int index, int streams, int dispatches, long bytes)
+        {
+            frame.Build(scene, 1);
+            var skin = filters[index].Skin!;
+            target.DrawScene(frame, capture: cmd => readback.Copy(cmd, device.Geometry(skin.RasterStream()!)));
+            var gpu = readback.Read<Vertex>();
+            var cpu = filters[index].Deformed!.Vertices;
+            Check(device.LastSkinning.Dispatches == dispatches && device.LastSkinning.SourceBytes == bytes);
+            Check(device.ResidentSkinInputs == streams && device.ResidentInfluenceBuffers == 1);
+            Check(gpu.Length == cpu.Length);
+            for (int i = 0; i < gpu.Length; i++)
+                Check(Vector3.Distance(cpu[i].Position, gpu[i].Position) < 1e-5f &&
+                    Vector3.Distance(cpu[i].Normal, gpu[i].Normal) < 1e-5f);
+        }
+
+        Verify(0, 1, filters.Length, inputBytes + influenceBytes);
+        Console.WriteLine($"[Skin inputs] {filters.Length} submeshes, {device.LastSkinning.SourceBytes} B for shared vertices and weights");
+        players[0].Morphs.Values.Single().Override(0.75f);
+        players[0].ApplySkin();
+        Verify(0, 2, 2, inputBytes);
+        Verify(2, 2, 0, 0);
+        players[1].Morphs.Values.Single().Override(0.25f);
+        players[1].ApplySkin();
+        Verify(3, 3, 2, inputBytes);
+        Verify(1, 3, 0, 0);
+        Verify(4, 3, 0, 0);
+        filters[0].Enabled = false;
+        players[0].Morphs.Values.Single().Override(0);
+        players[0].ApplySkin();
+        Verify(1, 3, 1, inputBytes);
+        filters[0].Enabled = true;
+        players[0].ApplySkin();
+        Verify(0, 3, 1, 0);
+        players[1].Node.Active = false;
+        Verify(4, 2, 0, 0);
+        players[0].Node.Active = false;
+        Verify(4, 1, 0, 0);
+        for (int i = 2; i < players.Length; i++) players[i].Node.Active = false;
+        frame.Build(scene, 1);
+        target.DrawScene(frame);
+        Check(device.ResidentSkinInputs == 0 && device.ResidentInfluenceBuffers == 0);
     }
 
     private static void CheckUpdates(AnimationPlayer animation, MeshFilter filter, GameObject[] bones, MorphChannel channel)

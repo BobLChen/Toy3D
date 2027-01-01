@@ -204,7 +204,21 @@ internal static class SkinBatchCases
         var first = filters[0].Skin!;
         var second = filters[1].Skin!;
         Check(first.Offsets.Overlaps(second.Offsets) && first.Weights.Overlaps(second.Weights));
-        Check(!first.Palette.Overlaps(second.Palette) && !first.Input.Overlaps(second.Input));
+        var skins = scene.Nodes.Select(n => n.Get<MeshFilter>()?.Skin).OfType<SkinInstance>().ToArray();
+        int InputCount()
+        {
+            int count = 0;
+            for (int i = 0; i < skins.Length; i++)
+            {
+                int j = 0;
+                while (j < i && !skins[i].Input.Overlaps(skins[j].Input)) j++;
+                if (i == j) count++;
+            }
+            return count;
+        }
+        int inputs = InputCount();
+        Console.WriteLine($"[Morph] {skins.Length} submeshes, {inputs} input streams, {inputs * first.Input.Length * 32} vertex bytes");
+        Check(!first.Palette.Overlaps(second.Palette) && skins.Length == 2 * actors && inputs == 1);
         var rest = filters[0].Deformed!.Vertices.ToArray();
         for (int i = 0; i < actors; i++)
         {
@@ -223,6 +237,15 @@ internal static class SkinBatchCases
         Check(!filters[0].Deformed!.Vertices.AsSpan().SequenceEqual(filters[1].Deformed!.Vertices));
         Check(filters[2].Deformed == unmodified && filters[2].Deformed!.Vertices.AsSpan().SequenceEqual(rest));
         Check(players[2].Morphs.Values.Single().Weight == 0);
+        Check(InputCount() == 2 && !first.Input.Overlaps(second.Input) && skins[2].Input.Overlaps(skins[3].Input));
+        players[2].Morphs.Values.Single().Override(0.5f);
+        host.Tick(0);
+        Check(InputCount() == 3 && !skins[2].Input.Overlaps(skins[4].Input) && skins[4].Input.Overlaps(skins[5].Input));
+        var independent = skins[4].Input.ToArray();
+        players[1].Morphs.Values.Single().Override(0);
+        host.Tick(0);
+        Check(skins[4].Input.SequenceEqual(independent) && !skins[4].Input.SequenceEqual(skins[2].Input));
+        Check(skins[2].Input.SequenceEqual(skins[0].Input));
         players[0].Enabled = false;
         host.Tick(0);
         Check(filters[0].Skin == null && filters[1].Skin != null && assets.ResidentCount == 1);

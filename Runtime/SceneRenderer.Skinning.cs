@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Silk.NET.Vulkan;
+using Toy3D.Assets;
 using Toy3D.Scenes;
 using Toy3D.Vulkan;
 using VulkanMemory;
@@ -14,6 +15,18 @@ public readonly record struct SkinningStatistics(int Dispatches, int Vertices, l
 
 public sealed unsafe partial class SceneRenderer
 {
+    private sealed class SkinInput(ReadOnlyMemory<Vertex> key, BufferSlice slice)
+    {
+        public readonly ReadOnlyMemory<Vertex> Key = key;
+        public readonly BufferSlice Slice = slice;
+        public int Owners;
+        public ulong Revision, LastUse;
+    }
+
+    // ReadOnlyMemory compares the backing array and range, never the mutable vertex contents.
+    private readonly Dictionary<ReadOnlyMemory<Vertex>, SkinInput> _skinInputs = [];
+    internal int ResidentSkinInputs => _skinInputs.Count;
+
     private sealed class InfluenceBuffer(SkinDeformer key, BufferSlice slice)
     {
         public readonly SkinDeformer Key = key;
@@ -39,12 +52,47 @@ public sealed unsafe partial class SceneRenderer
     private void RetireMesh(Mesh mesh)
     {
         _geometry.Retire(mesh.Slice, mesh.LastUse);
-        if (mesh.SkinSource.Size != 0) _geometry.Retire(mesh.SkinSource, mesh.LastUse);
+        if (mesh.SkinSource != null) ReleaseInput(mesh.SkinSource);
         if (mesh.Influences is { } shared && --shared.Owners == 0)
         {
             _influences.Remove(shared.Key);
             _geometry.Retire(shared.Slice, shared.LastUse);
         }
+    }
+
+    private void ReleaseInput(SkinInput input)
+    {
+        if (--input.Owners != 0) return;
+        _skinInputs.Remove(input.Key);
+        _geometry.Retire(input.Slice, input.LastUse);
+    }
+
+    private BufferSlice PrepareInput(Mesh mesh, SkinInstance skin, ulong alignment, ref long sourceBytes)
+    {
+        var vertices = skin.InputMemory;
+        var input = mesh.SkinSource;
+        if (input == null || !input.Key.Equals(vertices))
+        {
+            // The first nonzero morph moves just this actor off the shared bind pose.
+            if (!_skinInputs.TryGetValue(vertices, out var next))
+            {
+                ulong size = (ulong)MemoryMarshal.AsBytes(vertices.Span).Length;
+                next = new(vertices, _geometry.Allocate(size, alignment));
+                _skinInputs.Add(vertices, next);
+            }
+            if (input != null) ReleaseInput(input);
+            mesh.SkinSource = input = next;
+            input.Owners++;
+        }
+        if (input.Revision != skin.SourceRevision)
+        {
+            var bytes = MemoryMarshal.AsBytes(vertices.Span);
+            _copies.Add((StageUpload(bytes), input.Slice, 0));
+            input.Revision = skin.SourceRevision;
+            sourceBytes += bytes.Length;
+        }
+        input.LastUse = _serial;
+        return input.Slice;
     }
 
     private InfluenceBuffer AcquireInfluences(SkinInstance skin, ulong alignment, ref long sourceBytes)
@@ -71,14 +119,7 @@ public sealed unsafe partial class SceneRenderer
         ulong alignment = Math.Max(16, _styleAlignment);
         long sourceBytes = 0;
         var influences = mesh.Influences ??= AcquireInfluences(skin, alignment, ref sourceBytes);
-        if (mesh.SourceRevision != skin.SourceRevision)
-        {
-            var input = MemoryMarshal.AsBytes(skin.Input);
-            if (mesh.SkinSource.Size == 0) mesh.SkinSource = _geometry.Allocate((ulong)input.Length, alignment);
-            _copies.Add((StageUpload(input), mesh.SkinSource, 0));
-            mesh.SourceRevision = skin.SourceRevision;
-            sourceBytes += input.Length;
-        }
+        var input = PrepareInput(mesh, skin, alignment, ref sourceBytes);
         // Frame preparation sees immutable palettes. Shared weights alone do not
         // imply equal transforms, and an upload slice cannot cross submissions.
         var pose = MemoryMarshal.AsBytes(skin.Palette);
@@ -94,7 +135,7 @@ public sealed unsafe partial class SceneRenderer
         }
         influences.LastUse = _serial;
         influences.LastJob = _skins.Count;
-        _skins.Add(new(mesh.SkinSource, upload, mesh.Slice, influences.Slice, (uint)skin.Input.Length,
+        _skins.Add(new(input, upload, mesh.Slice, influences.Slice, (uint)skin.Input.Length,
             (uint)skin.Palette.Length / 2, skin.PaletteMemory));
         mesh.PoseRevision = skin.PoseRevision;
         LastSkinning = new(_skins.Count, checked(LastSkinning.Vertices + skin.Input.Length),
