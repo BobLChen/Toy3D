@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using System.Text.Json;
 using Toy3D.Assets;
@@ -10,6 +11,7 @@ internal static class TimelineMediaCases
 {
     public static void Run()
     {
+        Dense();
         using var temp = new TestDirectory();
         var project = ProjectPaths.Create(temp.Root, "Cut");
         var builder = new ProjectBuilder(project);
@@ -129,8 +131,96 @@ internal static class TimelineMediaCases
         lane.RemoveClip(2);
         Check(!audio.Playing && store.ResidentCount == 0 && lane.ClipCount == 2);
         sequence.Seek(0.55);
+        // A single long clip must remain active while the opposite lane has
+        // many short clips, gaps and identical start times, even on reverse seeks.
+        audio.Streaming = false;
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            while (lane.ClipCount != 0) lane.RemoveClip(0);
+            var shortClip = (pass == 0 ? voice : move) with { Length = 1.0 / 32, Offset = 0 };
+            var longClip = (pass == 0 ? move : voice) with { Start = 0.25, Length = 0.75, Offset = 0 };
+            for (int i = 0; i < 32; ++i) lane.AddClip(shortClip with { Start = i / 16.0 });
+            int row = lane.AddClip(longClip);
+            for (int i = 0; i < 256; ++i)
+            {
+                double time = i * 131 % 256 / 128.0;
+                sequence.Seek(time);
+                bool brief = (time % (1.0 / 16)) < shortClip.Length;
+                bool held = time >= longClip.Start && time < longClip.End;
+                Check(audio.Playing == (pass == 0 ? brief : held));
+                Check(player.ActiveClip == ((pass == 0 ? held : brief) ? clip : Guid.Empty));
+            }
+            sequence.Seek(0.5);
+            Reject<InvalidDataException>(() => lane.EditClip(row, longClip with { Length = -1 }));
+            Check(audio.Playing && player.ActiveClip == clip && lane.ClipAt(row) == longClip);
+            row = lane.EditClip(row, longClip with { Start = 1 });
+            Check(!audio.Playing && player.ActiveClip == Guid.Empty);
+            sequence.Seek(1.5);
+            Check(audio.Playing && player.ActiveClip == clip);
+            lane.RemoveClip(row);
+            sequence.Seek(1.5);
+            Check(audio.Playing == (pass == 0) && (player.ActiveClip == clip) == (pass == 1));
+        }
         scene.Remove(lane);
         Check(!audio.Playing && store.ResidentCount == 0);
         Console.WriteLine("[Timeline] Trimmed sound, paired animation, 256 seeks, streaming, cooked dependencies and release");
+    }
+
+    private static void Dense()
+    {
+        const int count = TimelineTrack.MaxClips, edits = 1024, seeks = 131072;
+        using var world = new SceneWorld();
+        var director = world.Add<Timeline>(world.Create("Sequence"));
+        director.Duration = count + 1;
+        var track = world.Add<TimelineTrack>(world.Create("Lane"));
+        track.Director = director.Node;
+        var sound = new TimelineClip(AssetKind.Audio, Guid.NewGuid(), 0, 0.25);
+        var motion = new TimelineClip(AssetKind.Animation, Guid.NewGuid(), 0, 0.5);
+        long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        for (int i = count / 2 - 1; i >= 0; --i)
+        {
+            track.AddClip(sound with { Start = i });
+            track.AddClip(motion with { Start = i });
+        }
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Media] {count} inserts, {ms:F3} ms, {bytes} B");
+        Reject<InvalidDataException>(() => track.AddClip(sound with { Start = count }));
+        Reject<InvalidDataException>(() => track.EditClip(0, motion with { Start = 1 }));
+        Reject<InvalidDataException>(() => track.EditClip(1, sound with { Start = double.NaN }));
+        Reject<ArgumentOutOfRangeException>(() => track.RemoveClip(-1));
+        int at = 1;
+        before = GC.GetAllocatedBytesForCurrentThread();
+        start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < edits; ++i)
+            at = track.EditClip(at, sound with { Start = (i & 1) == 0 ? count : 0, Offset = i * 0.0001 });
+        ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Media] {edits} moves across {count} clips, {ms:F3} ms, {bytes} B");
+        Check(bytes == 0 && at == 1 && track.ClipCount == count && track.ClipAt(1).Offset == (edits - 1) * 0.0001);
+        for (int i = 0; i < count; ++i)
+        {
+            var clip = track.ClipAt(i);
+            Check(clip.Start == i / 2 && clip.Asset == (i % 2 == 0 ? motion.Asset : sound.Asset));
+        }
+        var duplicate = world.Duplicate(track.Node).Get<TimelineTrack>()!;
+        duplicate.EditClip(0, motion with { Length = 0.4 });
+        Check(duplicate.ClipAt(0).Length == 0.4 && track.ClipAt(0) == motion);
+        world.Delete(duplicate.Node);
+        using var engine = new EngineHost();
+        engine.Add(new SceneSimulation(world));
+        engine.Start();
+        before = GC.GetAllocatedBytesForCurrentThread();
+        start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < seeks; ++i) director.Seek(i * 37 % 1024 * 0.125);
+        ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Media] {seeks} seeks across {count} clips, {ms:F3} ms, {bytes} B");
+        Check(bytes == 0);
+        using var restored = SceneWorld.Deserialize(world.Serialize());
+        var copy = restored.Find<TimelineTrack>(track.Id)!;
+        for (int i = 0; i < count; i++) Check(copy.ClipAt(i) == track.ClipAt(i));
+        while (copy.ClipCount > 0) copy.RemoveClip(copy.ClipCount / 2);
+        Check(copy.ClipCount == 0 && track.ClipCount == count);
     }
 }
