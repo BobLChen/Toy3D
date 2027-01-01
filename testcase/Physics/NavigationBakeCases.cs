@@ -16,6 +16,7 @@ internal static class NavigationBakeCases
             Compare(mode);
         }
         OuterTile();
+        NavigationHeightfieldCases.Run();
     }
 
     private static Collider Box(SceneWorld world, Vector3 point, Vector3 size, int layer = 0)

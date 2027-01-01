@@ -10,7 +10,7 @@ namespace Toy3D.Scenes;
 public readonly record struct NavigationEdge(Vector3 Start, Vector3 End, bool Boundary);
 
 /// <summary>One Detour mesh per grid. A tile reads a border of neighboring samples to build its portals.</summary>
-internal sealed class PolygonNavigation
+internal sealed partial class PolygonNavigation
 {
     private const float HeightUnit = 0.005f;
     private const int TileSize = 32, Border = 2;
@@ -62,11 +62,13 @@ internal sealed class PolygonNavigation
     {
         _edges = null;
         int rebuilt = 0;
+        using var buffer = new TileBuffer(grid, TileCount == 1 ? 0 : Border);
+        var context = new RcContext();
         for (int i = 0; i < TileCount; i++)
         {
             if ((mask & (1UL << i)) == 0) continue;
             int x = i % _columns, z = i / _columns;
-            var data = BakeTile(grid, heights, x, z);
+            var data = BakeTile(grid, buffer, context, heights, x, z);
             long previous = _mesh.GetTileRefAt(x, z, 0);
             if (previous != 0)
             {
@@ -89,31 +91,11 @@ internal sealed class PolygonNavigation
         return rebuilt;
     }
 
-    private DtMeshData? BakeTile(NavigationGrid grid, ReadOnlySpan<float> heights, int tx, int tz)
+    private DtMeshData? BakeTile(NavigationGrid grid, TileBuffer buffer, RcContext context,
+        ReadOnlySpan<float> heights, int tx, int tz)
     {
-        float size = grid.CellSize;
-        int border = TileCount == 1 ? 0 : Border;
-        int x0 = tx * TileSize - border, z0 = tz * TileSize - border;
-        int w = Math.Min(grid.Columns, TileSize) + 2 * border, h = Math.Min(grid.Rows, TileSize) + 2 * border;
-        var lower = _lower + new Vector3(x0 * size, 0, z0 * size);
-        var upper = lower + new Vector3(w * size, 200 + HeightUnit * 2, h * size);
-        var context = new RcContext();
-        var field = new RcHeightfield(w, h, Recast(lower), Recast(upper), size, HeightUnit, border);
-        bool filled = false;
-        for (int z = Math.Max(0, z0); z < Math.Min(grid.Rows, z0 + h); z++)
-        for (int x = Math.Max(0, x0); x < Math.Min(grid.Columns, x0 + w); x++)
-        for (int i = x + z * grid.Columns; i < heights.Length; i += grid.Columns * grid.Rows)
-        {
-            if (!float.IsFinite(heights[i])) continue;
-            int y = Math.Max(1, (int)MathF.Round((heights[i] - lower.Y) / HeightUnit));
-            if (!RcRasterizations.AddSpan(field, x - x0, z - z0, y - 1, y, RcRecast.RC_WALKABLE_AREA, 0))
-                throw new InvalidDataException("Failed to store a walkable navigation sample.");
-            filled = true;
-        }
-        if (!filled) return null;
-        int clearance = Math.Max(1, (int)MathF.Ceiling(grid.Clearance / HeightUnit) - 1);
-        int step = (int)MathF.Floor(grid.MaxStep / HeightUnit + 0.0001f);
-        var compact = RcCompacts.BuildCompactHeightfield(context, clearance, step, field);
+        var compact = buffer.Build(heights, _lower, tx, tz);
+        if (compact == null) return null;
         RcRegions.BuildRegionsMonotone(context, compact, 0, 20);
         var contours = RcContours.BuildContours(context, compact, 0.1f, 8, RcBuildContoursFlags.RC_CONTOUR_TESS_WALL_EDGES);
         if (contours.conts.Count == 0) return null;
