@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Toy3D.Core;
 using Toy3D.Core.Geometry;
 using Toy3D.Core.Objects;
@@ -11,7 +12,13 @@ public sealed class GameObject : EngineObject
 {
     private readonly List<Component> _components = [];
     public IReadOnlyList<Component> Components => _components;
-    public SceneWorld Scene { get; internal set; } = null!;
+    public SceneWorld Scene { get; private set; } = null!;
+    private static readonly IComparer<GameObject> SceneOrder =
+        Comparer<GameObject>.Create((a, b) => a._order.CompareTo(b._order));
+    private long _order;
+    private List<GameObject>? _children;
+    /// <summary>Direct children in scene order. Consume before the next hierarchy edit.</summary>
+    public ReadOnlySpan<GameObject> Children => CollectionsMarshal.AsSpan(_children);
     public Transform Transform { get; private set; } = null!;
     [EngineProperty(Hidden = true, ReadOnly = true)]
     public GameObject? Parent
@@ -20,10 +27,45 @@ public sealed class GameObject : EngineObject
         internal set
         {
             if (field == value) return;
+            if (Scene != null)
+            {
+                field?.RemoveChild(this);
+                value?.AddChild(this);
+            }
             field = value;
             InvalidateWorld();
         }
     }
+
+    internal void EnterScene(SceneWorld scene, long order)
+    {
+        // Deserialization and copying restore references before all nodes are
+        // bound. Do not attach partially restored copies to a live hierarchy.
+        Scene = scene;
+        _order = order;
+        Parent?.AddChild(this);
+    }
+
+    private void AddChild(GameObject node)
+    {
+        var children = _children ??= [];
+        if (children.Count == 0 || children[^1]._order < node._order) children.Add(node);
+        else children.Insert(~children.BinarySearch(node, SceneOrder), node);
+    }
+
+    private void RemoveChild(GameObject node)
+    {
+        var children = _children!;
+        int index = children[^1] == node ? children.Count - 1 : children.BinarySearch(node, SceneOrder);
+        children.RemoveAt(index);
+        if (children.Count == 0 && children.Capacity > 32) _children = null;
+    }
+
+    protected override void OnDestroyed()
+    {
+        if (Scene != null) Parent?.RemoveChild(this);
+    }
+
     [EngineProperty] public bool Active { get; set; } = true;
     public T? Get<T>() where T : Component
     {

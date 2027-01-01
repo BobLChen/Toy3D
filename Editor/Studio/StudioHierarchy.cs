@@ -64,18 +64,21 @@ internal sealed class StudioHierarchy : StudioPanel
         };
         title.PointerPressed += (_, _) => Studio.Select(null);
         rows.Children.Add(title);
-        var children = Studio.World.Nodes.ToLookup(n => n.Parent);
         if (!string.IsNullOrWhiteSpace(Studio.Filter))
         {
             foreach (var node in Studio.World.Nodes.Where(n => n.Name.Contains(Studio.Filter, StringComparison.OrdinalIgnoreCase)))
                 AddRow(node, 0, false);
         }
-        else foreach (var node in children[null]) AddRow(node, 0, true);
+        else
+        {
+            foreach (var node in Studio.World.Nodes)
+                if (node.Parent == null) AddRow(node, 0, true);
+        }
 
         void AddRow(GameObject node, int depth, bool expand)
         {
             bool selected = Studio.Document.Selection.Contains(node.Id);
-            bool hasChildren = expand && children.Contains(node);
+            bool hasChildren = expand && !node.Children.IsEmpty;
             bool collapsed = Studio.Collapsed.Contains(node.Id);
             var line = new Grid { ColumnDefinitions = new("19,21,*,26") };
             if (hasChildren)
@@ -143,7 +146,7 @@ internal sealed class StudioHierarchy : StudioPanel
             row.PointerCaptureLost += (_, _) => EndDrag();
             rows.Children.Add(row);
             if (hasChildren && !collapsed)
-                foreach (var child in children[node]) AddRow(child, depth + 1, true);
+                foreach (var child in node.Children) AddRow(child, depth + 1, true);
         }
     }
 

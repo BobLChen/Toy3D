@@ -81,6 +81,7 @@ public sealed class SceneWorld : IDisposable
     private readonly ObjectStore _store;
     private readonly HashSet<Material> _prefabMaterials = [];
     private readonly List<GameObject> _nodes = [];
+    private long _nextOrder;
     public SceneSchema Schema { get; }
     public SceneSettings Settings { get; }
     public double SimulationTime { get; internal set; }
@@ -133,11 +134,16 @@ public sealed class SceneWorld : IDisposable
     {
         CheckParent(parent);
         var node = _store.Create<GameObject>(name);
-        node.Scene = this;
         node.Parent = parent;
         Add<Transform>(node);
-        _nodes.Add(node);
+        Register(node);
         return node;
+    }
+
+    private void Register(GameObject node)
+    {
+        node.EnterScene(this, _nextOrder++);
+        _nodes.Add(node);
     }
 
     public Material CreateMaterial(string name) => _store.Create<Material>(name);
@@ -200,8 +206,9 @@ public sealed class SceneWorld : IDisposable
         var removed = Subtree(root);
         foreach (var owner in _nodes)
         {
-            foreach (var script in owner.Components)
+            for (int i = 0; i < owner.Components.Count; i++)
             {
+                var script = owner.Components[i];
                 if (script is not (ScriptComponent or TimelineTrack)) continue;
                 foreach (var field in Schema.Types.Get(script.GetType()).Properties)
                     if (field.ValueType == typeof(GameObject) && field.AllowsNull && !field.ReadOnly &&
@@ -213,9 +220,10 @@ public sealed class SceneWorld : IDisposable
                 joint.Enabled = false;
             }
         }
-        foreach (var node in removed.AsEnumerable().Reverse())
+        for (int i = removed.Count - 1; i >= 0; i--)
         {
-            foreach (var component in node.Components) Destroy(component);
+            var node = removed[i];
+            for (int j = 0; j < node.Components.Count; j++) Destroy(node.Components[j]);
             _store.Destroy(node);
         }
         _nodes.RemoveAll(node => !node.IsAlive);
@@ -250,9 +258,7 @@ public sealed class SceneWorld : IDisposable
         Require(node);
         if (node.Parent == parent) return;
         int depth = CheckParent(parent, node);
-        foreach (var child in Subtree(node))
-            if (Depth(child, node) + depth > MaxDepth)
-                throw new InvalidOperationException("Hierarchy is too deep.");
+        CheckSubtreeDepth(node, depth);
         if (keepWorld) node.Transform.Local = LocalFromWorld(parent, node.World);
         node.Parent = parent;
     }
@@ -269,7 +275,7 @@ public sealed class SceneWorld : IDisposable
     public GameObject Duplicate(GameObject root)
     {
         Require(root);
-        var copy = Copy(this, root, false);
+        var copy = Copy(root, false);
         copy.Name += " Copy";
         return copy;
     }
@@ -314,7 +320,7 @@ public sealed class SceneWorld : IDisposable
     {
         Require(root);
         using var prefab = new SceneWorld(Schema);
-        prefab.Copy(this, root, true);
+        prefab.Copy(root, true);
         prefab.Save(path);
     }
 
@@ -345,16 +351,15 @@ public sealed class SceneWorld : IDisposable
         if (prefab.Nodes.Where(n => n.Parent == null).Take(2).ToArray() is not [var root])
             throw new InvalidDataException("Expected one prefab root.");
         int depth = CheckParent(parent);
-        if (prefab.Nodes.Any(node => depth + Depth(node, root) > MaxDepth))
-            throw new InvalidOperationException("Hierarchy is too deep.");
-        var copy = Copy(prefab, root, true, transientMaterials);
+        CheckSubtreeDepth(root, depth);
+        var copy = Copy(root, true, transientMaterials);
         copy.Parent = parent;
         return copy;
     }
 
-    private GameObject Copy(SceneWorld source, GameObject root, bool includeMaterials, bool transientMaterials = false)
+    private GameObject Copy(GameObject root, bool includeMaterials, bool transientMaterials = false)
     {
-        var nodes = source.Subtree(root);
+        var nodes = Subtree(root);
         List<EngineObject> group = [];
         foreach (var node in nodes)
         {
@@ -369,11 +374,16 @@ public sealed class SceneWorld : IDisposable
         return (GameObject)copies[root.Id];
     }
 
-    private List<GameObject> Subtree(GameObject root)
+    private static void CheckSubtreeDepth(GameObject root, int depth)
     {
-        var children = _nodes.ToLookup(n => n.Parent);
+        if (depth > MaxDepth) throw new InvalidOperationException("Hierarchy is too deep.");
+        foreach (var child in root.Children) CheckSubtreeDepth(child, depth + 1);
+    }
+
+    private static List<GameObject> Subtree(GameObject root)
+    {
         var result = new List<GameObject> { root };
-        for (int i = 0; i < result.Count; i++) result.AddRange(children[result[i]]);
+        for (int i = 0; i < result.Count; i++) result.AddRange(result[i].Children);
         return result;
     }
 
@@ -383,7 +393,7 @@ public sealed class SceneWorld : IDisposable
         {
             switch (item)
             {
-                case GameObject node: node.Scene = this; _nodes.Add(node); break;
+                case GameObject node: Register(node); break;
                 case Component part when part.Node != null: Bind(part.Node, part); break;
                 case Material or SceneSettings: break;
                 default: throw new InvalidDataException("Invalid scene entry.");

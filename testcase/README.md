@@ -54,6 +54,8 @@
 
 [GraphicsCases](Assets/GraphicsCases.cs) 随 Assets 组运行。覆盖 PNG/JPEG、非二次幂及单像素边长、线性和 sRGB Mip、glTF/GLB、交错数据、三种索引宽度、子网格、贴图、采样器、依赖和损坏文件。
 
+[场景层级](Scene/HierarchyCases.cs) 用 `dotnet run --project testcase/Scene -c Release -- --hierarchy` 检查重挂、环与深度限制、复制、删除和重载。压力测试将增量维护的子节点顺序与整场景分组结果对照，并报告 8,196 个节点下的重挂与删除开销。`GameObject.Children` 提供直接子节点的只读视图，层级修改后需重新获取。
+
 [Scene](Scene/Program.cs) 用 `dotnet run --project testcase/Scene -c Release` 验证层级变换与深度限制、跨场景引用、序列化、预制体、组件和 10,000 次固定更新，覆盖多选、操作失败回滚、合并拖动、撤销重做、暂停单步和播放还原。
 
 ## 三维编辑器与独立启动
