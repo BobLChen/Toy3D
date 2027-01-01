@@ -38,6 +38,11 @@ internal static class SerializationCases
         [EngineProperty] public string? Caption = "default";
         [EngineProperty] public string[] Labels = ["木头", "\n\"🧊"];
         [EngineProperty] public int[] Empty = [];
+        [EngineProperty] public uint[] Unsigned = [uint.MaxValue];
+        [EngineProperty] public Mode[] Modes = [Mode.Moving, Mode.Idle];
+        [EngineProperty] public List<Vector2> Coordinates = [Vector2.UnitX];
+        [EngineProperty] public Vector4[] Colors = [Vector4.UnitY];
+        [EngineProperty] public List<Guid> Assets = [Guid.NewGuid()];
         [EngineProperty(Hidden = true, ReadOnly = true)] public int Locked { get; set; } = 7;
         [EngineProperty(Transient = true)] public int RuntimeOnly = 3;
         public int Ignored = 4;
@@ -110,6 +115,8 @@ internal static class SerializationCases
         Check(curve.Rotations.AsSpan().SequenceEqual(clone.Rotations) && clone.Rotations != curve.Rotations);
         Check(curve.Weights.SequenceEqual(clone.Weights) && clone.Weights != curve.Weights);
 
+        CheckCurveDocument(codec, source, curve);
+
         var a = source.Create<Unit>();
         var b = source.Create<Unit>();
         a.Children = [b, a];
@@ -156,6 +163,26 @@ internal static class SerializationCases
         Check(target.Count == 4);
     }
 
+    private static void CheckCurveDocument(ObjectSerializer codec, ObjectStore source, Curve curve)
+    {
+        byte[] json = codec.Serialize(source);
+        long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        bool same = codec.ContentEquals(source, json);
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Curve] compare {json.Length} B in {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F2} ms, {bytes} B");
+        Check(same);
+        using (codec.Deserialize(json)) { }
+        before = GC.GetAllocatedBytesForCurrentThread();
+        start = Stopwatch.GetTimestamp();
+        using var restored = codec.Deserialize(json);
+        bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Curve] restore in {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F2} ms, {bytes} B");
+        var loaded = restored.Find<Curve>(curve.Id)!;
+        Check(loaded.Times.SequenceEqual(curve.Times) && loaded.Positions.SequenceEqual(curve.Positions));
+        Check(loaded.Rotations.SequenceEqual(curve.Rotations) && loaded.Weights.SequenceEqual(curve.Weights));
+        Check(codec.ContentEquals(restored, json));
+    }
+
     private static void ScalarValues()
     {
         var types = Types();
@@ -184,12 +211,21 @@ internal static class SerializationCases
         input.Optional = [int.MinValue, null, int.MaxValue];
         input.Caption = "test\n转义";
         input.Labels = ["新名称", "é"];
-        input.Empty = [3, 2, 1];
+        input.Empty = [3, 2, int.MinValue];
+        input.Unsigned = [uint.MaxValue, 0];
+        input.Modes = [Mode.Idle];
+        input.Coordinates = [new(-0.5f, 0.25f)];
+        input.Colors = [new(1, 2, 3, 4)];
         input.Locked = -1;
         var json = codec.Serialize(store);
         using var copy = codec.Deserialize(json);
         using var parsed = JsonDocument.Parse(json);
         var data = parsed.RootElement.GetProperty("objects")[0].GetProperty("data");
+        Check(data.GetProperty("Modes")[0].GetString() == "Idle");
+        Check(data.GetProperty("Unsigned")[0].GetUInt32() == uint.MaxValue);
+        Check(data.GetProperty("Coordinates")[0].EnumerateArray().Select(x => x.GetSingle()).SequenceEqual([-0.5f, 0.25f]));
+        Check(data.GetProperty("Colors")[0].EnumerateArray().Select(x => x.GetSingle()).SequenceEqual([1f, 2f, 3f, 4f]));
+        Check(data.GetProperty("Assets")[0].GetGuid() == input.Assets[0]);
         var output = copy.Find<Values>(input.Id)!;
         foreach (var member in types.Get<Values>().Properties.Where(p => !p.Transient))
         {
@@ -331,6 +367,13 @@ internal static class SerializationCases
         BadRecord(r => r["data"] = "bad");
         BadRecord(r => r["data"]!.AsObject().Remove("Health"));
         BadRecord(r => r["name"] = null);
+        BadField("Coordinates", JsonNode.Parse("[[1,2,3]]"), 1);
+        BadField("Colors", JsonNode.Parse("[[1,2,3,null]]"), 1);
+        BadField("Colors", JsonNode.Parse("[[1,2,3,1e99]]"), 1);
+        BadField("Assets", JsonNode.Parse("[null]"), 1);
+        BadField("Modes", JsonNode.Parse("[1]"), 1);
+        BadField("Empty", JsonNode.Parse("[2147483648]"), 1);
+        BadField("Unsigned", JsonNode.Parse("[-1]"), 1);
         BadField("Health", -1);
         BadField("Health", 101);
         BadField("Health", "29");

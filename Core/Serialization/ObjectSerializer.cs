@@ -88,7 +88,7 @@ public sealed partial class ObjectSerializer
                 }
                 property.Validate(item, value);
                 writer.WritePropertyName(property.Name);
-                PropertyJson.Write(writer, value, ref remaining);
+                PropertyJson.Write(writer, value, property.ElementType, ref remaining);
                 CheckSize(writer.BytesCommitted + writer.BytesPending);
             }
             writer.WriteEndObject();

@@ -164,10 +164,12 @@ public sealed class EnginePropertyInfo
                 case Vector4[] a: CheckFinite(MemoryMarshal.Cast<Vector4, float>(a)); return;
                 case Quaternion[] a: CheckFinite(MemoryMarshal.Cast<Quaternion, float>(a)); return;
                 case List<float> a: CheckFinite(CollectionsMarshal.AsSpan(a)); return;
-                case double[] a:
-                    foreach (double d in a)
-                        if (!double.IsFinite(d)) throw new ArgumentOutOfRangeException(Name);
-                    return;
+                case List<Vector2> a: CheckFinite(MemoryMarshal.Cast<Vector2, float>(CollectionsMarshal.AsSpan(a))); return;
+                case List<Vector3> a: CheckFinite(MemoryMarshal.Cast<Vector3, float>(CollectionsMarshal.AsSpan(a))); return;
+                case List<Vector4> a: CheckFinite(MemoryMarshal.Cast<Vector4, float>(CollectionsMarshal.AsSpan(a))); return;
+                case List<Quaternion> a: CheckFinite(MemoryMarshal.Cast<Quaternion, float>(CollectionsMarshal.AsSpan(a))); return;
+                case double[] a: CheckFinite(a); return;
+                case List<double> a: CheckFinite(CollectionsMarshal.AsSpan(a)); return;
             }
             foreach (var item in (IList)value)
             {
@@ -176,6 +178,12 @@ public sealed class EnginePropertyInfo
             }
         }
         else ValidateScalar(instance, value);
+    }
+
+    private void CheckFinite(ReadOnlySpan<double> values)
+    {
+        foreach (double value in values)
+            if (!double.IsFinite(value)) throw new ArgumentOutOfRangeException(Name);
     }
 
     private void CheckFinite(ReadOnlySpan<float> values)
