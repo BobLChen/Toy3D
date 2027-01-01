@@ -95,6 +95,45 @@ public sealed partial class PhysicsWorld
         return Query(shape, center, displacement, length, layerMask, triggers, ignore);
     }
 
+    // A particle needs only the first opposing contact. Ignore separating normals
+    // before taking the minimum, without invalidating the public multi-hit spans.
+    internal bool SweepContact(QueryShape sphere, Vector3 origin, Vector3 motion, float length, int layerMask,
+        Collider? ignore, out float distance)
+    {
+        distance = float.PositiveInfinity;
+        if (!float.IsFinite(origin.LengthSquared()) || !(length is >= 1e-7f and <= 1e6f))
+            throw new ArgumentOutOfRangeException(nameof(motion));
+        if (_native == null || layerMask == 0 || ActorCount == 0) return false;
+        CheckThread();
+        foreach (ref readonly var hit in Gather(sphere, origin, motion / length, length, layerMask))
+        {
+            if (hit.Distance >= distance || Vector3.Dot(hit.Normal, motion) >= 0 ||
+                Resolve(hit.Id, false, ignore) == null) continue;
+            distance = hit.Distance;
+        }
+        return distance < float.PositiveInfinity;
+    }
+
+    // Conservative rejection for batches of particle sweeps. A saturated overlap
+    // is a candidate, even when all returned hits are filtered out. Never sort or
+    // grow the shared hit arrays just to reject a batch.
+    internal bool MayOverlapBox(Vector3 center, Vector3 halfExtents, int layerMask, Collider? ignore)
+    {
+        if (_native == null || layerMask == 0 || ActorCount == 0) return false;
+        CheckThread();
+        if (!float.IsFinite(center.LengthSquared() + halfExtents.LengthSquared()) ||
+            !Vector3.GreaterThanAll(halfExtents, Vector3.Zero)) return true;
+        const int capacity = 16;
+        if (_scratch.Length < capacity) _scratch = new Hit[capacity];
+        int count = pxQuery(_native, new Pose(center, Quaternion.Identity), (int)ColliderShape.Box,
+            halfExtents, default, 0, layerMask, _scratch, capacity);
+        if ((uint)count > (uint)ActorCount) throw new InvalidOperationException("Invalid PhysX query result.");
+        if (count >= capacity) return true;
+        for (int i = 0; i < count; i++)
+            if (Resolve(_scratch[i].Id, false, ignore) != null) return true;
+        return false;
+    }
+
     private ReadOnlySpan<RaycastHit> Query(QueryShape? shape, Vector3 origin, Vector3 direction, float distance,
         int layerMask, bool triggers, Collider? ignore)
     {

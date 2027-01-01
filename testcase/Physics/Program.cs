@@ -39,6 +39,8 @@ if (args is [] or ["--input"]) Measure("Control routing, impulses and input edge
 if (args is ["--input"]) return;
 if (args is [] or ["--queries"]) Measure("Sparse and filtered PhysX queries", QueryCases.Run);
 if (args is ["--queries"]) return;
+if (args is [] or ["--fabric"] or ["--sweeps"]) Measure("Cloth particle sweeps and collision filtering", FabricSweepCases.Run);
+if (args is ["--sweeps"]) return;
 if (args is [] or ["--tearing"] or ["--fabric"]) Measure("Cloth topology, strain limits and independent pieces", FabricTearCases.Run);
 if (args is ["--tearing"]) return;
 if (args is [] or ["--crowd"] or ["--navigation"])

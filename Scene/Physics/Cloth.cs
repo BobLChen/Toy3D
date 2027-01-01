@@ -176,28 +176,63 @@ public sealed partial class Cloth : ScriptComponent
         SelfContacts = SelfCandidates = 0;
         if (SelfDistance > 0 && _spacing > 1e-6f) SeparateLayers();
         else if (_next.Length != 0) ClearContacts();
-        if (CollisionRadius > 0 && CollisionLayers != 0 && Node.Scene.Physics.Loaded) Collide();
+        if (CollisionRadius > 0 && CollisionLayers != 0 && Node.Scene.Physics.Loaded)
+            SweepParticles(Node.Scene.Physics, CollisionRadius, CollisionLayers, Node.Get<Collider>(), _pinned, _previous, _positions);
         _dirty = true;
     }
 
-    private void Collide()
+    internal static int SweepParticles(PhysicsWorld physics, float radius, int layers, Collider? ignore,
+        ReadOnlySpan<bool> pinned, Span<Vector3> previous, Span<Vector3> positions)
     {
-        var sphere = QueryShape.Sphere(CollisionRadius);
-        var ignore = Node.Get<Collider>();
-        for (int i = 0; i < _positions.Length; i++)
+        var sphere = QueryShape.Sphere(radius);
+        int sweeps = 0;
+        const int batch = 32;
+        bool dense = false;
+        for (int start = 0, end; start < positions.Length; start = end)
         {
-            if (_pinned[i]) continue;
-            var motion = _positions[i] - _previous[i];
-            float distance = motion.Length();
-            if (distance < 1e-7f) continue;
-            foreach (var hit in Node.Scene.Physics.Sweep(sphere, _previous[i], motion, CollisionLayers, false, ignore))
+            end = positions.Length - start < batch + 8 ? positions.Length : start + batch;
+            if (!dense && end - start >= 8)
             {
-                if (Vector3.Dot(hit.Normal, motion) >= 0) continue;
-                _positions[i] = _previous[i] + motion * (Math.Max(0, hit.Distance - 0.0005f) / distance);
-                _previous[i] = _positions[i];
-                break;
+                var min = new Vector3(float.PositiveInfinity);
+                var max = new Vector3(float.NegativeInfinity);
+                bool moving = false;
+                for (int i = start; i < end; ++i)
+                {
+                    if (pinned[i]) continue;
+                    var a = previous[i];
+                    var b = positions[i];
+                    float length = Vector3.Distance(a, b);
+                    if (length < 1e-7f) continue;
+                    if (!(length <= 1e6f)) throw new ArgumentOutOfRangeException(nameof(positions));
+                    moving = true;
+                    min = Vector3.Min(min, Vector3.Min(a, b));
+                    max = Vector3.Max(max, Vector3.Max(a, b));
+                }
+                if (!moving) continue;
+                // Both endpoints plus the sphere radius bound the entire sweep. Round outwards
+                // at large world coordinates, including a small margin for grazing contacts.
+                var center = (min + max) * 0.5f;
+                var extent = Vector3.Max(center - min, max - center) + new Vector3(radius + 0.0005f) +
+                    Vector3.Abs(center) * 1e-6f;
+                if (!physics.MayOverlapBox(center, extent, layers, ignore)) continue;
             }
+            int hits = 0;
+            for (int i = start; i < end; i++)
+            {
+                if (pinned[i]) continue;
+                var motion = positions[i] - previous[i];
+                float distance = motion.Length();
+                if (distance < 1e-7f) continue;
+                sweeps++;
+                if (!physics.SweepContact(sphere, previous[i], motion, distance, layers, ignore, out float contact)) continue;
+                positions[i] = previous[i] + motion * (Math.Max(0, contact - 0.0005f) / distance);
+                previous[i] = positions[i];
+                hits++;
+            }
+            // A resting sheet can touch the same floor across many consecutive batches.
+            dense = hits * 2 >= end - start;
         }
+        return sweeps;
     }
 
     public override void LateUpdate(in FrameTime time)
