@@ -274,6 +274,7 @@ public sealed unsafe partial class SceneRenderer : IRenderDevice
         _programs.Clear();
         _skins.Clear();
         _particleJobs.Clear();
+        _particleCopies.Clear();
         LastParticles = default;
         LastSkinning = default;
         var plan = _execution.Select(frame, extent, format);

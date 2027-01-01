@@ -97,12 +97,13 @@ internal static class EmitterCases
         Draw("gpu-off");
         Check(device.LastParticles == default && emitter.Stream == null);
 
-        void Restart(ParticleNode[] graph, int slots)
+        void Restart(ParticleNode[] graph, int slots, int? burst = null)
         {
             emitter.Enabled = false;
             engine.Tick(0);
             emitter.SetGraph(graph);
-            emitter.Capacity = emitter.Burst = slots;
+            emitter.Capacity = slots;
+            emitter.Burst = burst ?? slots;
             emitter.Rate = 0;
             emitter.Enabled = true;
             engine.Tick(0);
@@ -119,6 +120,31 @@ internal static class EmitterCases
                 instances.Copy(cmd, device.ParticleOutput(0));
             });
         }
+
+        // Capacity is a hard limit, not an immediate reservation. Expand on the GPU
+        // without replaying births or replacing a previous slot with uninitialized data.
+        Restart(ParticleGraph.Vortex(), 65536, n);
+        engine.Tick(0.0625);
+        Capture();
+        var prefix = state.Read<byte>();
+        Console.WriteLine($"[Particle growth] {n} of {emitter.Capacity} slots, {device.LastParticles.DeviceBytes} B");
+        Check(device.LastParticles is { Slots: n, DeviceBytes: 256 * 272 + 32 });
+        foreach (int requested in new[] { 256, 257, 941, 4097 })
+        {
+            emitter.Emit(requested - device.LastParticles.Slots);
+            Capture();
+            Check(device.LastParticles is { Dispatches: 1, Steps: 1 } && device.LastParticles.Slots == requested);
+            Check(device.LastParticles.DeviceBytes == BitOperations.RoundUpToPowerOf2((uint)requested) * 272UL + 32);
+            Check(prefix.AsSpan().SequenceEqual(state.Read<byte>()));
+            Check(BitConverter.ToUInt32(instances.Read<byte>(), 4) == requested);
+        }
+        Capture();
+        Check(device.LastParticles.Steps == 0 && prefix.AsSpan().SequenceEqual(state.Read<byte>()));
+        for (int i = 0; i < 65; i++) emitter.Emit(128);
+        Capture();
+        Check(device.LastParticles is { Steps: 64, DeviceBytes: 16384 * 272 + 32 });
+        Check(BitConverter.ToUInt32(instances.Read<byte>(), 4) == 64 * 128);
+        Check(state.Read<byte>().AsSpan().IndexOfAnyExcept((byte)0) < 0);
 
         ParticleNode[] extra =
         [
@@ -237,7 +263,7 @@ internal static class EmitterCases
             $"{time / Math.Max(1, samples):F4} ms GPU ({samples} samples)");
 
         // Two materials on one mesh must consume each step once. Check both indirect command ranges.
-        Restart(ParticleGraph.Halo(), 1024);
+        Restart(ParticleGraph.Halo(), 1301, 1024);
         var filter = emitter.Node.Get<MeshFilter>()!;
         var cube = Primitives.Get(Primitive.Cube);
         filter.Deformed = new(cube.Vertices, cube.Indices, [new(0, 18, Vector4.One), new(18, 18, new(1, 0, 0, 1))]);
@@ -256,12 +282,25 @@ internal static class EmitterCases
         Check(counts.Read<uint>() is [18, 1024, 0, 0, 0] && second.Read<uint>() is [18, 1024, 18, 0, 0]);
         Check(Math.Abs(state.Read<Vector4>()[0].W - 0.1f) < 1e-5f);
         if (output != null) VisibilityCases.Save(output, "gpu-realtime", realtime, w, h);
+        var prior = state.Read<byte>();
+        emitter.Emit(277);
+        frame.Build(scene, (float)w / h);
+        target.DrawScene(frame, capture: cmd =>
+        {
+            state.Copy(cmd, device.ParticleState(0));
+            counts.Copy(cmd, device.ParticleOutput(0));
+            second.Copy(cmd, device.ParticleOutput(1));
+        });
+        Check(device.LastParticles is { Dispatches: 2, Steps: 1, Slots: 1301, DeviceBytes: 1301 * (96 + 2 * 176) + 64 });
+        Check(prior.AsSpan().SequenceEqual(state.Read<byte>()));
+        Check(counts.Read<uint>()[1] == 1301 && second.Read<uint>()[1] == 1301);
         filter.Submesh = 1;
         material.Transparent = true;
         engine.Tick(0.1);
         frame.Build(scene, (float)w / h);
         target.DrawScene(frame, capture: cmd => counts.Copy(cmd, device.ParticleOutput(0)));
-        Check(device.LastParticles is { Dispatches: 1, Steps: 1, Slots: 1024 } && frame.TransparentBatches.Count == 1);
-        Check(counts.Read<uint>() is [18, 1024, 18, 0, 0]);
+        Check(device.LastParticles is { Dispatches: 1, Steps: 1, Slots: 1301, DeviceBytes: 1301 * 272 + 32 } &&
+            frame.TransparentBatches.Count == 1);
+        Check(counts.Read<uint>() is [18, 1301, 18, 0, 0]);
     }
 }

@@ -19,7 +19,7 @@ public sealed unsafe partial class SceneRenderer
     private const ulong ParticleStateSize = 96;
     private sealed class ParticleBuffers(BufferSlice state)
     {
-        public readonly BufferSlice State = state;
+        public BufferSlice State = state;
         public readonly List<BufferSlice> Outputs = [];
         public long Sequence;
         public int Used, Slots;
@@ -29,6 +29,7 @@ public sealed unsafe partial class SceneRenderer
     private readonly record struct ParticleJob(BufferSlice Input, BufferSlice State, BufferSlice Output, uint Slots, bool Repeat);
     private readonly Dictionary<ParticleStream, ParticleBuffers> _emitters = [];
     private readonly List<ParticleJob> _particleJobs = [];
+    private readonly List<(BufferSlice From, BufferSlice To, ulong Bytes)> _particleCopies = [];
     private byte[] _particleUpload = [];
     private Pipeline _particlePipeline;
 
@@ -60,22 +61,45 @@ public sealed unsafe partial class SceneRenderer
         var stream = batch.Stream;
         var emitter = stream.Emitter;
         ulong alignment = Math.Max(16, _styleAlignment);
+        // The shader wraps births at the configured capacity, but only addresses
+        // the initialized prefix. Round that prefix up to amortize growth.
+        ulong reserve = Math.Min((uint)stream.Capacity, BitOperations.RoundUpToPowerOf2((uint)stream.Slots));
+        ulong stateSize = reserve * ParticleStateSize;
+        ulong outputSize = ParticleCommandSize + reserve * (ulong)sizeof(InstanceData);
         if (!_emitters.TryGetValue(stream, out var buffers))
         {
-            buffers = new(_geometry.Allocate((ulong)stream.Capacity * ParticleStateSize, alignment));
+            buffers = new(_geometry.Allocate(stateSize, alignment));
             _emitters.Add(stream, buffers);
         }
-        bool repeat = buffers.LastUse == _serial;
-        if (!repeat) buffers.Used = 0;
-        buffers.LastUse = _serial;
-        if (buffers.Outputs.Count == buffers.Used)
-            buffers.Outputs.Add(_geometry.Allocate(ParticleCommandSize + (ulong)stream.Capacity * (ulong)sizeof(InstanceData), alignment));
-        var output = buffers.Outputs[buffers.Used++];
-
         // A new camera or a renderer returning after a long pause can only replay the retained steps.
         long start = Math.Max(buffers.Sequence, stream.Sequence - ParticleStream.History);
         int steps = (int)(stream.Sequence - start);
         int previous = start == buffers.Sequence ? buffers.Slots : 0;
+        if (buffers.State.Size < stateSize)
+        {
+            var old = buffers.State;
+            buffers.State = _geometry.Allocate(stateSize, alignment);
+            if (previous > 0)
+                _particleCopies.Add((old, buffers.State, (ulong)previous * ParticleStateSize));
+            // A migration reads the old range on this submission, even if its
+            // original simulation has already completed.
+            _geometry.Retire(old, previous > 0 ? _serial : buffers.LastUse);
+        }
+
+        bool repeat = buffers.LastUse == _serial;
+        if (!repeat) buffers.Used = 0;
+        if (buffers.Outputs.Count == buffers.Used)
+            buffers.Outputs.Add(_geometry.Allocate(outputSize, alignment));
+        else if (buffers.Outputs[buffers.Used].Size < outputSize)
+        {
+            // Each material writes fresh draw data, so only the state needs a copy.
+            var old = buffers.Outputs[buffers.Used];
+            buffers.Outputs[buffers.Used] = _geometry.Allocate(outputSize, alignment);
+            _geometry.Retire(old, buffers.LastUse);
+        }
+        var output = buffers.Outputs[buffers.Used++];
+        buffers.LastUse = _serial;
+
         var program = MemoryMarshal.AsBytes(stream.Program.AsSpan());
         int bytes = 128 + program.Length + steps * sizeof(ParticleStream.Step);
         if (_particleUpload.Length < bytes) Array.Resize(ref _particleUpload, (int)BitOperations.RoundUpToPowerOf2((uint)bytes));
@@ -116,7 +140,12 @@ public sealed unsafe partial class SceneRenderer
         var cmd = slot.Command;
         const Access storage = Access.ShaderStorageReadBit | Access.ShaderStorageWriteBit;
         TraceScene.Barrier(_vk, cmd, Stage.AllCommandsBit, Access.MemoryReadBit | Access.MemoryWriteBit,
-            Stage.AllTransferBit | Stage.ComputeShaderBit, Access.TransferWriteBit | storage);
+            Stage.AllTransferBit | Stage.ComputeShaderBit, Access.TransferReadBit | Access.TransferWriteBit | storage);
+        foreach (var (from, to, bytes) in _particleCopies)
+        {
+            var copy = new BufferCopy(from.Offset, to.Offset, bytes);
+            _vk.CmdCopyBuffer(cmd, from.Buffer, to.Buffer, 1, &copy);
+        }
         foreach (var job in _particleJobs)
             _vk.CmdFillBuffer(cmd, job.Output.Buffer, job.Output.Offset + 4, 4, 0);
         TraceScene.Barrier(_vk, cmd, Stage.AllTransferBit, Access.TransferWriteBit, Stage.ComputeShaderBit, storage);
