@@ -9,10 +9,17 @@ public sealed partial class AudioMixer
 {
     // Integer phase and unit step let us consume contiguous runs without
     // interpolation, stream checks or a loop-boundary test per sample.
-    private static void MixContiguousStereo(AudioSource voice, AudioClip? clip, AudioStream? stream,
+    private void MixContiguousStereo(AudioSource voice, AudioClip? clip, AudioStream? stream,
         int channels, Span<float> output, bool realtime)
     {
         var state = voice.Parameters;
+        var binaural = state.Spatial ? voice.Binaural : null;
+        float gain = 0;
+        if (binaural != null)
+        {
+            binaural.Aim(_hrtf!, state.Azimuth, state.Elevation);
+            gain = MathF.Sqrt(state.Left * state.Left + state.Right * state.Right);
+        }
         int position = (int)voice.Cursor;
         voice.BassA = voice.BassB = 0;
         while (!output.IsEmpty && position < voice.SectionEnd)
@@ -32,7 +39,11 @@ public sealed partial class AudioMixer
                 input = available[..(frames * channels)];
             }
             var block = output[..(2 * frames)];
-            if (state.Spatial)
+            if (binaural != null)
+            {
+                binaural.MixRun(input, channels, state.Occluded ? .12f : 1, ref voice.LowPass, gain, block);
+            }
+            else if (state.Spatial)
             {
                 var stereo = MemoryMarshal.Cast<float, Vector2>(block);
                 var gains = new Vector2(state.Left, state.Right);
@@ -50,10 +61,22 @@ public sealed partial class AudioMixer
 
             output = output[block.Length..];
             position += frames;
-            if (position == voice.SectionEnd && state.Loop) position = 0;
+            if (position != voice.SectionEnd) continue;
+            if (state.Loop) position = 0;
+            else if (binaural != null) binaural.Tail = Kemar.Taps - 1;
         }
         Volatile.Write(ref voice.Cursor, position);
-        if (position == voice.SectionEnd) voice.Completed = true;
+        if (position != voice.SectionEnd) return;
+        if (binaural != null)
+        {
+            for (int i = 0; i < output.Length && binaural.Tail > 0; i += 2)
+            {
+                binaural.Mix(0, ref output[i], ref output[i + 1]);
+                binaural.Tail--;
+            }
+            if (binaural.Tail > 0) return;
+        }
+        voice.Completed = true;
     }
 
     private static void MixStereo(ReadOnlySpan<float> input, Span<float> output, float gain)

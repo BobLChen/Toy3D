@@ -10,6 +10,7 @@ internal static class HeadphoneCases
     public static void Run()
     {
         Impulses();
+        Contiguous();
         Moving();
     }
 
@@ -104,6 +105,60 @@ internal static class HeadphoneCases
         mixer.SelectOutput("", SpeakerLayout.Stereo);
         var plain = Response(Vector3.UnitX);
         Check(!mixer.Headphones && plain[0] == 0 && plain[1] > 0.49f && plain.AsSpan(2).IndexOfAnyExcept(0f) < 0);
+    }
+
+    private static void Contiguous()
+    {
+        int[] chunks = [3, 137, 5, 29, 512, 7, 1029, 31];
+        foreach (int channels in new[] { 1, 2 })
+        foreach (bool loop in new[] { false, true })
+        foreach (int length in new[] { 1, 7, 143, 145, AssetFile.BlockSize / sizeof(float) / channels + 913 })
+        {
+            var id = Guid.NewGuid();
+            var random = new Random(4958);
+            var samples = new float[channels * length];
+            for (int i = 0; i < samples.Length; i++) samples[i] = random.NextSingle() * 0.8f - 0.4f;
+            using var assets = Clip(id, new(48000, channels, samples));
+            using var scene = new SceneWorld();
+            var source = scene.Add<AudioSource>(scene.Create("Direction"));
+            source.PlayOnStart = false;
+            source.Loop = loop;
+            source.Sound = id;
+            scene.Audio.SelectOutput("", SpeakerLayout.Stereo, true);
+            using var host = new EngineHost();
+            host.Add(new SceneSimulation(scene, assets));
+            host.Start();
+
+            float[] Render(bool single, bool streaming)
+            {
+                source.Streaming = streaming;
+                source.Play();
+                int start = Math.Max(0, length - 1425);
+                if (start != 0) source.Seek(start / 48000d);
+                int frames = loop ? 2031 : length - start + 143;
+                var output = new float[frames * 2];
+                int cursor = 0;
+                for (int block = 0; cursor < frames; block++)
+                {
+                    source.Node.Transform.Position = new(MathF.Sin(block), 0.5f, -MathF.Cos(block));
+                    int end = Math.Min(frames, cursor + chunks[block % chunks.Length]);
+                    while (cursor < end)
+                    {
+                        int size = single ? 1 : end - cursor;
+                        scene.Audio.Mix(output.AsSpan(2 * cursor, 2 * size));
+                        cursor += size;
+                    }
+                }
+                Check(source.Playing == loop && source.StarvedFrames == 0);
+                source.Stop();
+                return output;
+            }
+
+            var reference = Render(true, false);
+            Check(reference.Any(x => x != 0) && reference.All(float.IsFinite));
+            Check(Render(false, false).SequenceEqual(reference));
+            Check(Render(false, true).SequenceEqual(reference));
+        }
     }
 
     private static void Moving()
