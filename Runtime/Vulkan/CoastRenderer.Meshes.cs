@@ -28,7 +28,8 @@ internal sealed unsafe partial class CoastRenderer
     internal int IndirectInstances => _meshCount;
 
     private uint _objectCapacity;
-    private int _sparseFrames;
+    private int _sparseFrames, _idleFrames;
+    private ulong _tileBytes;
 
     // Both indices and indirect mesh commands share binding 3. Resize once before binding the
     // descriptor set, even when a terrain stream and a new mesh batch arrive in the same frame.
@@ -42,7 +43,14 @@ internal sealed unsafe partial class CoastRenderer
         bool resize = _objectCapacity == 0 || objects > _objectCapacity || _sparseFrames >= 120;
         uint capacity = resize ? Math.Max(minimum, BitOperations.RoundUpToPowerOf2(objects)) : _objectCapacity;
         uint words = _terrain ? CoastVisibility.IndexWords(capacity) : _beacon.Length == 0 ? 0u : 2u;
-        ulong start = (_objectStart + 4UL * words + 15) & ~15UL;
+        // Ray geometry uses this space for one offset per object before emission.
+        // Only sprite jobs need the much larger screen-space bit masks.
+        _idleFrames = _tileBytes != 0 && _gpuParticles + _cpuSegments == 0 ? _idleFrames + 1 : 0;
+        ulong tiles = _gpuParticles + _cpuSegments > 0
+            ? CoastParticles.TileWords * 4UL * ((_size.Width + 15) / 16) * ((_size.Height + 15) / 16)
+            : _idleFrames >= 120 ? 0 : _tileBytes;
+        ulong objectStart = (ParticleBinsStart + Math.Max(4UL * capacity, tiles) + 15) & ~15UL;
+        ulong start = (objectStart + 4UL * words + 15) & ~15UL;
         ulong bytes = capacity * (ulong)sizeof(CoastTerrain.Item);
         if (start + MeshBytes(InitialMeshCapacity) > _drawLimit || bytes > _drawLimit)
             throw new NotSupportedException("Terrain storage exceeds device limits.");
@@ -58,7 +66,11 @@ internal sealed unsafe partial class CoastRenderer
         bool underused = _bounds.Length > InitialMeshCapacity && _meshCount <= _bounds.Length / 4;
         _smallFrames = underused ? _smallFrames + 1 : 0;
         bool meshes = _meshCount > _bounds.Length || _smallFrames >= 120 || _bounds.Length > maximum;
-        if (!resize && !meshes) return false;
+        if (!resize && !meshes && _objectStart == objectStart)
+        {
+            _tileBytes = tiles;
+            return false;
+        }
 
         uint size = meshes ? Math.Clamp(BitOperations.RoundUpToPowerOf2((uint)_meshCount), InitialMeshCapacity, maximum)
             : (uint)_bounds.Length;
@@ -83,6 +95,8 @@ internal sealed unsafe partial class CoastRenderer
         ReplaceBuffer(3, draws);
         if (meshes) _smallFrames = 0;
         _objectCapacity = capacity;
+        _tileBytes = tiles;
+        _objectStart = objectStart;
         _meshStart = start;
         _bounds = bounds;
         _commands = commands;

@@ -198,14 +198,6 @@ internal sealed unsafe partial class CoastRenderer
         var eye = pose.Translation;
         bool changed = _world.Update(eye, world, frame.Assets, settingsOverride: coast.Settings);
         _worldChanged = _world.GeometryChanged;
-        bool resized = ReserveDraws(_graph.Features.GpuDriven ? frame.OpaqueCount : 0, waitForSlots);
-        if (resized || _world.InstancesChanged)
-        {
-            var items = CollectionsMarshal.AsSpan(_world.Items);
-            CoastVisibility.Layout(items, _objectOffsets, checked((uint)(_objectStart / 4)));
-            if (_objectOffsets[^1] > _meshStart / 4) throw new InvalidDataException("Terrain draw indices exceed capacity.");
-            if (!items.IsEmpty) Upload(1, MemoryMarshal.AsBytes(items), stage);
-        }
         if (changed)
         {
             if (_world.Changes.Count > 0) Upload(2, MemoryMarshal.AsBytes(_world.Table.AsSpan()), stage, CoastTerrain.TableOffset * 16);
@@ -265,6 +257,15 @@ internal sealed unsafe partial class CoastRenderer
         _gpuParticles = !gpu ? 0 : weather != Weather.Clear ?
             1024u + (uint)MathF.Ceiling(7168 * Math.Clamp(rainSnow.X + rainSnow.Y, 0, 1)) :
             fx?.Spray == true && ocean != null ? (uint)Math.Clamp(fx.SprayCount, 0, 1024) : 0;
+        bool resized = ReserveDraws(_graph.Features.GpuDriven ? frame.OpaqueCount : 0, waitForSlots);
+        bool upload = resized || _world.InstancesChanged;
+        if (upload || _objectOffsets[0] != _objectStart / 4)
+        {
+            var items = CollectionsMarshal.AsSpan(_world.Items);
+            CoastVisibility.Layout(items, _objectOffsets, checked((uint)(_objectStart / 4)));
+            if (_objectOffsets[^1] > _meshStart / 4) throw new InvalidDataException("Terrain draw indices exceed capacity.");
+            if (upload && !items.IsEmpty) Upload(1, MemoryMarshal.AsBytes(items), stage);
+        }
         if (fx != null || weather != Weather.Clear || world.DebugFeature is >= RenderFeature.Flipbook and <= RenderFeature.VectorField)
         {
             if (_atlasSeed != world.Seed)

@@ -120,9 +120,12 @@ void main()
         sum=min(imageLoad(waterColor,p),vec4(65504));
         transmittance=enabled(F_OIT) ? exp(-texelFetch(colorMap,p,0).r) : 1.0-sum.a;
     }
+    // On idle frames there may be no tile storage, or masks left by an earlier frame.
     uint base=tileStart(p/16);
+    uint tileCount=0u;
+    if (cmd.value.x!=0u) tileCount=draws.values[base];
     float stop=s.a;
-    if (enabled(F_SoftParticle) && (draws.values[base]>0u || scene.fx.z>0.0))
+    if (enabled(F_SoftParticle) && (tileCount>0u || scene.fx.z>0.0))
     {
         // Restore the unquantized surface distance. Retain a nearer water interface from the ocean pass.
         float z=texelFetch(depthMap,p,0).r;
@@ -155,7 +158,7 @@ void main()
         }
     }
     // Iterate only occupied words. IDs are stable regardless of the order in which workgroups emitted them.
-    uint groups=draws.values[base]>0u ? 9u : 0u;
+    uint groups=tileCount>0u ? 9u : 0u;
     for (uint group=0u;group<groups;group++)
     {
         uint words=draws.values[base+1u+group];
@@ -234,7 +237,7 @@ void main()
     {
         if (inspecting(F_CPUParticle) || inspecting(F_GPUParticle)) diagnostic=sum.rgb/max(sum.a,0.00001)*(1.0-transmittance);
         if (inspecting(F_OIT) && enabled(F_OIT))
-            diagnostic=vec3(1.0-transmittance,min(1.0,sum.a*0.5),min(1.0,float(draws.values[base])/96.0));
+            diagnostic=vec3(1.0-transmittance,min(1.0,sum.a*0.5),min(1.0,float(tileCount)/96.0));
         s.rgb=diagnostic;
     }
     else if (enabled(F_OIT)) s.rgb=mix(sum.rgb/max(sum.a,0.00001),s.rgb,transmittance);

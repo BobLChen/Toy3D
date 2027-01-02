@@ -214,16 +214,20 @@ internal sealed unsafe partial class CoastRenderer
 
     internal void Emit()
     {
-        var bins = _buffers[3];
-        _vk.CmdFillBuffer(_cmd, bins.Buffer, bins.Offset + ParticleBinsStart, _objectStart - ParticleBinsStart, 0);
-        Barrier();
         uint jobs = _gpuParticles + _cpuSegments;
         if (jobs == 0) return;
+        var bins = _buffers[3];
+        _vk.CmdFillBuffer(_cmd, bins.Buffer, bins.Offset + ParticleBinsStart, _tileBytes, 0);
+        Barrier();
         Push(_gpuParticles);
         Dispatch("emit", (jobs + 63) / 64, 1);
     }
 
-    internal void Particles() => Screen("particles", _size);
+    internal void Particles()
+    {
+        Push(_gpuParticles + _cpuSegments);
+        Screen("particles", _size);
+    }
     internal void Exposure() => Dispatch("exposure", 1, 1);
 
     internal void Temporal(Execution c)

@@ -206,5 +206,20 @@ internal static class LoadCases
         Step(144);
         Step(145);
         Check(f.Device.Statistics.ImageBytes == baseline.ImageBytes && f.Device.Statistics.BufferCapacity == baseline.BufferCapacity);
+
+        if (height != 1080 || mode != Reconstruction.TAA) return;
+        // At native 1080p the tile masks alone exceed a normal pool page.
+        ulong commands = renderer.DrawCommands.Size, buffers = renderer.BufferBytes;
+        f.World.SetFeature(F.GPUParticle, false);
+        f.World.SetFeature(F.CPUParticle, false);
+        for (int i = 0; i < 120; i++) f.Render();
+        Check(f.Device.Landscape == renderer && renderer.ActiveSprites == 0 && renderer.BusiestTile == 0);
+        Console.WriteLine($"[Check] 1080p idle sprite bins, commands {commands} -> {renderer.DrawCommands.Size} B, " +
+            $"renderer buffers {buffers} -> {renderer.BufferBytes} B");
+        Check(renderer.DrawCommands.Size < commands && renderer.BufferBytes < buffers);
+        f.World.SetFeature(F.GPUParticle, true);
+        f.World.SetFeature(F.CPUParticle, true);
+        f.Render();
+        Check(renderer.DrawCommands.Size == commands && renderer.ActiveSprites > 0 && renderer.BusiestTile > 0);
     }
 }

@@ -181,8 +181,6 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         // Bindings 1 and 3 are sized and written together after the first terrain update.
         Buffer(2, _terrain ? (TreeBase + TreeTexels) * 16UL : 16);
         _drawLimit = limits.MaxStorageBufferRange;
-        _objectStart = (ParticleBinsStart + Math.Max(4UL * CoastTerrain.MaxObjects,
-            CoastParticles.TileWords * 4UL * ((_size.Width + 15) / 16) * ((_size.Height + 15) / 16)) + 15) & ~15UL;
         Buffer(4, (ulong)(Math.Max(1, _beacon.Length) * sizeof(BeaconMesh.Point)));
         Buffer(5, _pyramid[^1].End * 4UL);
         Buffer(6, 3 * WaveSide * WaveSide * 16);
