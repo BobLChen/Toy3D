@@ -186,12 +186,18 @@ public sealed partial class Cloth : ScriptComponent
     {
         var sphere = QueryShape.Sphere(radius);
         int sweeps = 0;
-        const int batch = 32;
+        const int batch = PhysX.RayBatchSize;
+        Span<PhysX.MotionRay> rays = stackalloc PhysX.MotionRay[batch];
+        Span<Vector3> motions = stackalloc Vector3[batch];
         bool dense = false;
         for (int start = 0, end; start < positions.Length; start = end)
         {
-            end = positions.Length - start < batch + 8 ? positions.Length : start + batch;
-            if (!dense && end - start >= 8)
+            // Avoid an uncullable tail of fewer than eight particles.
+            int left = positions.Length - start;
+            int count = left <= batch ? left : Math.Min(batch, left - 8);
+            end = start + count;
+            Collider? only = null;
+            if (!dense && count >= 8)
             {
                 var min = new Vector3(float.PositiveInfinity);
                 var max = new Vector3(float.NegativeInfinity);
@@ -209,23 +215,28 @@ public sealed partial class Cloth : ScriptComponent
                     max = Vector3.Max(max, Vector3.Max(a, b));
                 }
                 if (!moving) continue;
-                if (!physics.MayOverlapMotion(min, max, radius, layers, ignore)) continue;
+                if (!physics.MayOverlapMotion(min, max, radius, layers, ignore, out only)) continue;
             }
-            int hits = 0;
-            for (int i = start; i < end; i++)
+            for (int i = 0; i < count; i++)
             {
-                if (pinned[i]) continue;
-                var motion = positions[i] - previous[i];
-                float distance = motion.Length();
-                if (distance < 1e-7f) continue;
-                sweeps++;
-                if (!physics.SweepContact(sphere, previous[i], motion, distance, layers, ignore, out float contact)) continue;
-                positions[i] = previous[i] + motion * (Math.Max(0, contact - 0.0005f) / distance);
-                previous[i] = positions[i];
+                int index = start + i;
+                rays[i].Origin = previous[index];
+                motions[i] = pinned[index] ? default : positions[index] - previous[index];
+            }
+            sweeps += physics.CastBatch(rays[..count], motions[..count], layers, ignore, sphere, only);
+            int hits = 0;
+            for (int i = 0; i < count; i++)
+            {
+                ref readonly var ray = ref rays[i];
+                if (ray.Count == 0) continue;
+                int index = start + i;
+                float contact = ray.Hits[0].Distance;
+                positions[index] = previous[index] + motions[i] * (Math.Max(0, contact - 0.0005f) / ray.Distance);
+                previous[index] = positions[index];
                 hits++;
             }
             // A resting sheet can touch the same floor across many consecutive batches.
-            dense = hits * 2 >= end - start;
+            dense = only == null && hits * 2 >= count;
         }
         return sweeps;
     }

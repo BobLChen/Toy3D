@@ -94,41 +94,70 @@ public sealed partial class PhysicsWorld
         return Closest(Gather(null, origin, direction, distance, mask, triggers), triggers, ignore, out nearest);
     }
 
-    // Input directions are exact displacements. Return at most one resolved solid hit
-    // per segment, including when several triggers precede the first solid.
-    internal void RaycastBatch(Span<MotionRay> rays, int mask, Collider? ignore)
+    // Keep displacements separate from normalized directions for exact integration
+    // and contact tests. The native buffer stores only the first three candidates.
+    internal int CastBatch(Span<MotionRay> rays, ReadOnlySpan<Vector3> motions, int mask, Collider? ignore,
+        QueryShape? sphere = null, Collider? only = null)
     {
-        if (rays.Length > RayBatchSize) throw new ArgumentOutOfRangeException(nameof(rays));
-        if (rays.IsEmpty) return;
-        if (_native == null || mask == 0 || ActorCount == 0)
+        if (rays.Length > RayBatchSize || rays.Length != motions.Length)
+            throw new ArgumentOutOfRangeException(nameof(rays));
+        if (sphere is { } shape && (shape.Kind != ColliderShape.Sphere || !(shape.Dimensions.X > 0)))
+            throw new ArgumentException("Batch sweeps require a sphere.", nameof(sphere));
+        int moving = 0;
+        for (int i = 0; i < rays.Length; i++)
         {
-            foreach (ref var ray in rays) ray.Count = 0;
-            return;
+            ref var ray = ref rays[i];
+            var delta = motions[i];
+            float length = delta.Length();
+            ray.Count = 0;
+            if (sphere.HasValue ? length < 1e-7f : delta.LengthSquared() <= 1e-10f)
+            {
+                ray.Distance = 0;
+                continue;
+            }
+            if (!float.IsFinite(ray.Origin.LengthSquared()) || !float.IsFinite(length) || sphere.HasValue && length > 1e6f)
+                throw new ArgumentOutOfRangeException(nameof(motions));
+            ray.Distance = length;
+            ray.Direction = delta / length;
+            moving++;
         }
+        if (moving == 0 || _native == null || mask == 0 || ActorCount == 0) return moving;
         CheckThread();
-        foreach (ref var ray in rays)
-        {
-            if (ray.Direction.LengthSquared() <= 1e-10f) { ray.Distance = 0; continue; }
-            ray.Distance = ray.Direction.Length();
-            ray.Direction = UnitRay(ray.Origin, ray.Direction, ray.Distance);
-        }
         if (!_legacyBatch)
         {
             try
             {
-                if (pxRaycastBatch(_native, ref rays[0], rays.Length, mask) != 1)
-                    throw new InvalidOperationException("Invalid PhysX ray batch.");
+                nint handle = only != null && only != ignore && !only.IsTrigger && Available(only) &&
+                    _actors.TryGetValue(only, out var actor) && (actor.Definition.Layer & (uint)mask) != 0 ? actor.Handle : 0;
+                if (pxCastBatch(_native, ref rays[0], rays.Length, mask, sphere?.Dimensions.X ?? 0,
+                    _pendingSolids ? 1 : 0, handle) != 1)
+                    throw new InvalidOperationException("Invalid PhysX motion batch.");
+                // With a proven single candidate the bridge returns only its hits.
+                // Resolve its live flags once per batch, then reject separating sweeps.
+                if (handle != 0)
+                {
+                    if (sphere.HasValue)
+                        for (int i = 0; i < rays.Length; i++)
+                            if (rays[i].Count != 0 && Vector3.Dot(rays[i].Hits[0].Normal, motions[i]) >= 0)
+                                rays[i].Count = 0;
+                    return moving;
+                }
             }
             catch (EntryPointNotFoundException) { _legacyBatch = true; }
         }
-        foreach (ref var ray in rays)
+        for (int i = 0; i < rays.Length; i++)
         {
-            if (ray.Distance == 0 || !_legacyBatch && ray.Count == 0) { ray.Count = 0; continue; }
+            ref var ray = ref rays[i];
+            if (ray.Distance == 0 || !_legacyBatch && ray.Count == 0) continue;
             ReadOnlySpan<Hit> candidates = !_legacyBatch && (uint)ray.Count <= LocalHits
-                ? ray.Hits[..ray.Count] : Gather(null, ray.Origin, ray.Direction, ray.Distance, mask, false);
-            ray.Count = Closest(candidates, false, ignore, out var nearest) == null ? 0 : 1;
+                ? ray.Hits[..ray.Count] : Gather(sphere, ray.Origin, ray.Direction, ray.Distance, mask, false);
+            bool found = sphere.HasValue
+                ? OpposingContact(candidates, motions[i], ignore, 0, out var nearest, out _)
+                : Closest(candidates, false, ignore, out nearest) != null;
+            ray.Count = found ? 1 : 0;
             ray.Hits[0] = nearest;
         }
+        return moving;
     }
 
     /// <summary>Test visibility while ignoring up to two colliders. Preserves borrowed multi-hit results.</summary>
@@ -176,30 +205,27 @@ public sealed partial class PhysicsWorld
         return Query(shape, center, displacement, length, layerMask, triggers, ignore);
     }
 
-    internal bool SweepContact(QueryShape sphere, Vector3 origin, Vector3 motion, float length, int layerMask,
-        Collider? ignore, out float distance)
-    {
-        bool found = OpposingContact(sphere, origin, motion, length, layerMask, ignore, 0, out var hit, out _);
-        distance = found ? hit.Distance : float.PositiveInfinity;
-        return found;
-    }
-
     internal bool SweepBlocking(QueryShape shape, Vector3 origin, Vector3 motion, int layerMask,
-        Collider? ignore, out Hit hit, out bool grazing) =>
-        OpposingContact(shape, origin, motion, motion.Length(), layerMask, ignore, -1e-7f, out hit, out grazing);
-
-    // Resolve only the closest opposing normal. Keep the actor-ID tie break from
-    // the sorted public sweep without modifying the borrowed results.
-    private bool OpposingContact(QueryShape shape, Vector3 origin, Vector3 motion, float length, int layerMask,
-        Collider? ignore, float threshold, out Hit nearest, out bool grazing)
+        Collider? ignore, out Hit nearest, out bool grazing)
     {
         nearest = default;
         grazing = false;
+        float length = motion.Length();
         if (!float.IsFinite(origin.LengthSquared()) || !(length is >= 1e-8f and <= 1e6f))
             throw new ArgumentOutOfRangeException(nameof(motion));
         if (_native == null || layerMask == 0 || ActorCount == 0) return false;
         CheckThread();
-        foreach (ref readonly var hit in Gather(shape, origin, motion / length, length, layerMask, false))
+        var candidates = Gather(shape, origin, motion / length, length, layerMask, false);
+        return OpposingContact(candidates, motion, ignore, -1e-7f, out nearest, out grazing);
+    }
+
+    // Ignore separating normals and retain the actor-ID tie break of a sorted sweep.
+    private bool OpposingContact(ReadOnlySpan<Hit> candidates, Vector3 motion, Collider? ignore, float threshold,
+        out Hit nearest, out bool grazing)
+    {
+        nearest = default;
+        grazing = false;
+        foreach (ref readonly var hit in candidates)
         {
             if (nearest.Id != 0 && (hit.Distance > nearest.Distance ||
                 hit.Distance == nearest.Distance && hit.Id >= nearest.Id)) continue;
@@ -216,19 +242,20 @@ public sealed partial class PhysicsWorld
     }
 
     // Round outwards at large coordinates and allow a small margin at grazing contacts.
-    internal bool MayOverlapMotion(Vector3 min, Vector3 max, float radius, int layerMask, Collider? ignore)
+    internal bool MayOverlapMotion(Vector3 min, Vector3 max, float radius, int layerMask, Collider? ignore, out Collider? only)
     {
         var center = (min + max) * 0.5f;
         var extent = Vector3.Max(center - min, max - center) + new Vector3(radius + 0.0005f) +
             Vector3.Abs(center) * 1e-6f;
-        return MayOverlapBox(center, extent, layerMask, ignore);
+        return MayOverlapBox(center, extent, layerMask, ignore, out only);
     }
 
     // Conservative rejection for batches of particle sweeps. A saturated overlap
     // is a candidate, even when all returned hits are filtered out. Never sort or
     // grow the shared hit arrays just to reject a batch.
-    private bool MayOverlapBox(Vector3 center, Vector3 halfExtents, int layerMask, Collider? ignore)
+    private bool MayOverlapBox(Vector3 center, Vector3 halfExtents, int layerMask, Collider? ignore, out Collider? only)
     {
+        only = null;
         if (_native == null || layerMask == 0 || ActorCount == 0) return false;
         CheckThread();
         if (!float.IsFinite(center.LengthSquared() + halfExtents.LengthSquared()) ||
@@ -240,8 +267,12 @@ public sealed partial class PhysicsWorld
         if ((uint)count > (uint)ActorCount) throw new InvalidOperationException("Invalid PhysX query result.");
         if (count >= capacity) return true;
         for (int i = 0; i < count; i++)
-            if (Resolve(_scratch[i].Id, false, ignore) != null) return true;
-        return false;
+        {
+            if (Resolve(_scratch[i].Id, false, ignore) is not { } collider) continue;
+            if (only != null) { only = null; return true; }
+            only = collider;
+        }
+        return only != null;
     }
 
     private ReadOnlySpan<RaycastHit> Query(QueryShape? shape, Vector3 origin, Vector3 direction, float distance,

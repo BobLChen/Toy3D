@@ -95,7 +95,8 @@ internal static class PhysX
         in Vector3 direction, float distance, int mask, [Out] Hit[] hits, int capacity);
     [DllImport(Library)] internal static extern int pxRaycastPage(World world, in Vector3 origin, in Vector3 direction,
         float distance, int mask, ref Hit hits, int capacity);
-    [DllImport(Library)] internal static extern int pxRaycastBatch(World world, ref MotionRay first, int count, int mask);
+    [DllImport(Library)] internal static extern int pxCastBatch(World world, ref MotionRay first, int count, int mask,
+        float radius, int triggers, nint only);
     [DllImport(Library)] internal static extern uint pxRaycastAny(World world, in Vector3 origin, in Vector3 direction,
         float distance, int mask, uint first, uint second);
     [DllImport(Library)] internal static extern int pxRaycast(World world, in Vector3 origin, in Vector3 direction,

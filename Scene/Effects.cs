@@ -221,6 +221,7 @@ public sealed partial class ParticleEmitter : ScriptComponent
         {
             int count = Math.Min(batch, _count - start);
             var particles = _particles.AsSpan(start, count);
+            Collider? only = null;
             bool cull = !dense && count >= 8;
             bool trace = true;
             if (cull)
@@ -238,7 +239,7 @@ public sealed partial class ParticleEmitter : ScriptComponent
                     min = Vector3.Min(min, Vector3.Min(p.Position, end));
                     max = Vector3.Max(max, Vector3.Max(p.Position, end));
                 }
-                trace = moving && physics.MayOverlapMotion(min, max, 0, CollisionLayers, own);
+                trace = moving && physics.MayOverlapMotion(min, max, 0, CollisionLayers, own, out only);
             }
             if (trace)
             {
@@ -247,9 +248,8 @@ public sealed partial class ParticleEmitter : ScriptComponent
                     ref var p = ref particles[i];
                     if (!cull) motions[i] = Integrate(ref p, start + i, origin, dt, damping);
                     rays[i].Origin = p.Position;
-                    rays[i].Direction = motions[i];
                 }
-                physics.RaycastBatch(rays[..count], CollisionLayers, own);
+                physics.CastBatch(rays[..count], motions[..count], CollisionLayers, own, only: only);
             }
             int hits = 0;
             for (int i = 0; i < count; i++)
@@ -264,7 +264,7 @@ public sealed partial class ParticleEmitter : ScriptComponent
                 }
                 else p.Position += motions[i];
             }
-            dense = hits * 2 >= count;
+            dense = only == null && hits * 2 >= count;
         }
     }
 

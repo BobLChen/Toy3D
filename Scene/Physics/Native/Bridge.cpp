@@ -427,21 +427,64 @@ API int pxRaycastPage(World* world, const PxVec3& origin, const PxVec3& directio
 
 // Keep up to three candidates per segment. Filtering uses live managed state.
 // An overflow count tells the caller to replay just that segment in full.
-API int pxRaycastBatch(World* world, MotionRay* rays, uint32_t count, uint32_t mask) noexcept
+API int pxCastBatch(World* world, MotionRay* rays, uint32_t count, uint32_t mask,
+                    float radius, uint32_t triggers, PxRigidActor* only) noexcept
 {
-    if (!world || !rays || count > 32) return 0;
-    const PxQueryFilterData data(PxFilterData(mask, 0, 0, 0),
-        PxQueryFlag::eSTATIC | PxQueryFlag::eDYNAMIC | PxQueryFlag::eNO_BLOCK);
+    if (!world || !rays || count > 32 || !(radius >= 0 && PxIsFinite(radius))) return 0;
+    const PxSphereGeometry sphere(radius);
+    // A complete overlap with one eligible shape lets us test that shape
+    // first. The cache is borrowed for this synchronous batch only.
+    PxQueryCache cache;
+    if (only && only->getShapes(&cache.shape, 1) != 1) return 0;
+    cache.actor = only;
+    const PxQueryFilterData data(triggers ? PxFilterData(mask, 0, 0, 0) : PxFilterData(0, mask, 0, 0),
+        PxQueryFlag::eSTATIC | PxQueryFlag::eDYNAMIC | (cache.actor ? PxQueryFlag::eANY_HIT : PxQueryFlag::eNO_BLOCK));
     for (uint32_t i = 0; i < count; i++)
     {
         auto& ray = rays[i];
         ray.count = 0;
         if (ray.distance == 0) continue;
-        Hits<PxRaycastHit> result(ray.hits, 3);
-        world->scene->raycast(ray.origin, ray.direction, ray.distance, result, PxHitFlag::eDEFAULT, data);
-        ray.count = result.used;
+        if (cache.actor)
+        {
+            auto accept = [&](const auto& result)
+            {
+                if (!result.hasBlock || result.block.actor != only) return;
+                const auto& h = result.block;
+                ray.hits[0] = {id(only), h.distance, h.position, h.normal};
+                ray.count = 1;
+            };
+            if (radius == 0)
+            {
+                PxRaycastBuffer result;
+                world->scene->raycast(ray.origin, ray.direction, ray.distance, result, PxHitFlag::eDEFAULT, data, nullptr, &cache);
+                accept(result);
+            }
+            else
+            {
+                PxSweepBuffer result;
+                world->scene->sweep(sphere, PxTransform(ray.origin), ray.direction, ray.distance, result, PxHitFlag::eDEFAULT, data, nullptr, &cache);
+                accept(result);
+            }
+        }
+        else if (radius == 0)
+        {
+            Hits<PxRaycastHit> result(ray.hits, 3);
+            world->scene->raycast(ray.origin, ray.direction, ray.distance, result, PxHitFlag::eDEFAULT, data);
+            ray.count = result.used;
+        }
+        else
+        {
+            Hits<PxSweepHit> result(ray.hits, 3);
+            world->scene->sweep(sphere, PxTransform(ray.origin), ray.direction, ray.distance, result, PxHitFlag::eDEFAULT, data);
+            ray.count = result.used;
+        }
     }
     return 1;
+}
+
+API int pxRaycastBatch(World* world, MotionRay* rays, uint32_t count, uint32_t mask) noexcept
+{
+    return pxCastBatch(world, rays, count, mask, 0, 1, nullptr);
 }
 
 // One shape per actor. Returns the hit count even when only the first capacity hits fit.

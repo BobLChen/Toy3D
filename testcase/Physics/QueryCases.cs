@@ -40,21 +40,24 @@ internal static class QueryCases
         Console.WriteLine($"[queries] {size} actors, one hit, first query allocated {allocated} B, retained {physics.QueryBufferBytes} B");
 
         Check(Unsafe.SizeOf<PhysX.MotionRay>() == 128);
-        Reject<ArgumentOutOfRangeException>(() => physics.RaycastBatch(new PhysX.MotionRay[33], 1, null));
-        Reject<ArgumentOutOfRangeException>(() => physics.RaycastBatch(
-            [new() { Origin = origin, Direction = new(float.NaN, 0, 0) }], 1, null));
+        Reject<ArgumentOutOfRangeException>(() => physics.CastBatch(new PhysX.MotionRay[33], new Vector3[33], 1, null));
+        Reject<ArgumentOutOfRangeException>(() => physics.CastBatch(
+            [new() { Origin = origin }], [new(float.NaN, 0, 0)], 1, null));
+        Reject<ArgumentOutOfRangeException>(() => physics.CastBatch(new PhysX.MotionRay[1], [], 1, null));
+        Reject<ArgumentException>(() => physics.CastBatch([], [], 1, null, QueryShape.Box(Vector3.One)));
         void Segments(int mask)
         {
             Span<PhysX.MotionRay> rays = stackalloc PhysX.MotionRay[32];
+            Span<Vector3> motions = stackalloc Vector3[32];
             for (int count = 0; count <= rays.Length; count++)
             {
                 for (int i = 0; i < count; i++)
                 {
                     rays[i].Origin = origin;
-                    rays[i].Direction = direction * (3 * i);
+                    motions[i] = direction * (3 * i);
                     rays[i].Count = 1;
                 }
-                physics.RaycastBatch(rays[..count], mask, items[1]);
+                physics.CastBatch(rays[..count], motions[..count], mask, items[1]);
                 for (int i = 0; i < count; i++)
                 {
                     var expected = default(RaycastHit);

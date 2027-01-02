@@ -110,6 +110,18 @@ internal static class FabricSweepCases
         from[0] = new Vector3(2e6f, 0, 0);
         Reject<ArgumentOutOfRangeException>(() => Run(32, 4));
 
+        // Switching from a lone candidate to an overflowing set must not reuse
+        // the cached sphere or drop the closest of the overlapping obstacles.
+        for (int i = 0; i < 21; i++) Add(new(0, 7 + i * .15f, 0), new(3, .05f, 3), 2);
+        engine.Tick(1.0 / 60);
+        for (int i = 0; i < 72; i++)
+        {
+            pinned[i] = i % 5 == 0;
+            from[i] = new(0, 12, 0);
+            to[i] = i % 7 == 0 ? from[i] : new(0, 4, 0);
+        }
+        foreach (int length in new[] { 1, 7, 8, 31, 32, 33, 36, 39, 40, 63, 64, 65, 71, 72 })
+            Verify(length, 4);
         var random = new Random(821);
         for (int trial = 0; trial < 40; trial++)
         {
