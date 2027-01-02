@@ -57,6 +57,22 @@ internal static class TransformCases
         root.Transform.Local = saved;
         AssertWorld(leaf);
 
+        var offset = world.Create("Offset", leaf);
+        for (int i = 0; i < 256; i++)
+        {
+            offset.Transform.Position = new(rng.NextSingle() * 10, rng.NextSingle() * 10, rng.NextSingle() * -10);
+            if (i % 3 == 0) leaf.Transform.Rotation = Quaternion.CreateFromYawPitchRoll(i, i * .4f, -.2f);
+            Check(offset.World == offset.Transform.Local.Matrix * leaf.World);
+            offset.Transform.Scale = new(-1, .125f, 3);
+            Check(offset.World == offset.Transform.Local.Matrix * leaf.World);
+            offset.Transform.Scale = Vector3.One;
+        }
+        offset.Transform.Position = new(float.PositiveInfinity, 1, 2);
+        Reject<ArgumentException>(() => _ = offset.World);
+        offset.Transform.Position = default;
+        Check(offset.World == leaf.World);
+        world.Delete(offset);
+
         var copy = world.Duplicate(child);
         var second = world.Nodes.Single(n => n.Parent == copy);
         AssertWorld(second);
@@ -132,11 +148,13 @@ internal static class TransformCases
             nodes[i].Transform.Local = new(new(1, i % 7, .125f), Quaternion.Identity, Vector3.One);
         }
 
-        foreach (string mode in new[] { "static", "root", "leaf" })
+        foreach (string mode in new[] { "static", "root", "leaf", "rotated" })
         {
+            if (mode == "rotated")
+                for (int i = 1; i < nodes.Length; ++i) nodes[i].Transform.Rotation = poses[i].Rotation;
             float Step(int frame)
             {
-                if (mode == "root") nodes[0].Transform.Position = new(frame, 1, 2);
+                if (mode is "root" or "rotated") nodes[0].Transform.Position = new(frame, 1, 2);
                 if (mode == "leaf") nodes[^1].Transform.Position = new(frame, 1, 2);
                 float result = 0;
                 for (int i = nodes.Length - 1; i >= 0; i--) result += nodes[i].World.M41;

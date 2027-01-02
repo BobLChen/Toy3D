@@ -158,8 +158,20 @@ public sealed class GameObject : EngineObject
             parent.UpdateWorld(revision, remaining - 1);
         if (_checkedAt == 0 || (parent != null && parent._changedAt > _checkedAt))
         {
-            var local = Transform.Local.Matrix;
-            _world = parent == null ? local : local * parent._world;
+            var pose = Transform;
+            if (parent != null && pose.Rotation == Quaternion.Identity && pose.Scale == Vector3.One &&
+                Transform3.Finite(pose.Position))
+            {
+                // Translation-only attachments inherit the parent's basis, including shear.
+                var result = parent._world;
+                result.Translation = Vector3.Transform(pose.Position, result);
+                _world = result;
+            }
+            else
+            {
+                var local = pose.Local.Matrix;
+                _world = parent == null ? local : local * parent._world;
+            }
             _changedAt = revision;
         }
         Volatile.Write(ref _checkedAt, revision);
