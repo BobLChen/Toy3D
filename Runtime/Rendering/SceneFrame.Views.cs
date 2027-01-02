@@ -117,13 +117,19 @@ public sealed partial class SceneFrame
 
     private void TrimViews(int count)
     {
+        Exception? failure = null;
         while (_views.Count > count)
         {
-            _views[^1].Dispose();
+            var child = _views[^1];
             _views.RemoveAt(_views.Count - 1);
+            try { child.Dispose(); }
+            catch (Exception error) { failure = failure == null ? error : new AggregateException(failure, error); }
         }
-        if (count != 0) return;
-        _compositor?.Dispose();
-        _compositor = null;
+        if (count == 0)
+        {
+            _compositor?.Dispose();
+            _compositor = null;
+        }
+        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
     }
 }

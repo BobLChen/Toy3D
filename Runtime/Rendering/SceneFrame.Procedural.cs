@@ -16,11 +16,7 @@ public sealed partial class SceneFrame
 {
     /// <summary>Feed generated geometry into the same deferred, shadow and ray queues as scene objects.</summary>
     public void BuildProcedural(SceneWorld world, CameraView camera, ReadOnlySpan<ProceduralSurface> surfaces)
-    {
-        BeginBuild();
-        TrimViews(0);
-        BuildCamera(world, MathF.Abs(camera.Projection.M22 / camera.Projection.M11), camera, null, surfaces);
-    }
+        => BuildScene(world, MathF.Abs(camera.Projection.M22 / camera.Projection.M11), camera, surfaces);
 
     private void AddSurfaces(ReadOnlySpan<ProceduralSurface> surfaces)
     {
@@ -31,6 +27,8 @@ public sealed partial class SceneFrame
         foreach (ref readonly var surface in surfaces)
         {
             var (mesh, part, data, texture, sampler, hidden, solid) = surface;
+            if (mesh == null || texture == null || (uint)part >= (uint)mesh.Parts.Length)
+                throw new ArgumentException("Expected a valid mesh part and albedo texture.", nameof(surfaces));
             var bounds = mesh.Bounds[part].Transform(data.Model);
             hidden &= pvs;
             bool visible = !hidden && (!cull || _relativeFrustum.Intersects(new(bounds.Min - _eye, bounds.Max - _eye)));
@@ -55,8 +53,20 @@ public sealed partial class SceneFrame
     /// <summary>Single forward quad for a procedural view. The caller owns the shader and data texture through submission.</summary>
     public void BuildProcedural(CameraView camera, ShaderVariant shader, TextureData texture, InstanceData parameters)
     {
+        ArgumentNullException.ThrowIfNull(shader);
+        ArgumentNullException.ThrowIfNull(texture);
         BeginBuild();
-        TrimViews(0);
+        try
+        {
+            TrimViews(0);
+            // Even a world with no streamed meshes is referenced by the streaming camera.
+            if (Coast != null || StreamStatus != default) { _stream.Reset(); StreamStatus = default; }
+        }
+        catch (Exception failure)
+        {
+            Discard(failure);
+            throw;
+        }
         Coast = null;
         Trace = null;
         Camera = camera;
@@ -72,6 +82,5 @@ public sealed partial class SceneFrame
         _models.Trim(_generation);
         _textures.Trim(_generation);
         _shaders.Trim(_generation);
-        if (StreamStatus != default) { _stream.Reset(); StreamStatus = default; }
     }
 }

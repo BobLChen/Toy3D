@@ -154,6 +154,12 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
             _catalog = assets.Catalog;
         }
         _generation++;
+        (_lastTransforms, _transforms) = (_transforms, _lastTransforms);
+        ClearDraws();
+    }
+
+    private void ClearDraws()
+    {
         Lights.Clear();
         LocalShadowCount = 0;
         _items.Clear();
@@ -167,7 +173,6 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         _transparentBatches.Clear();
         _uploads.Clear();
         _shadowBatches.Clear();
-        (_lastTransforms, _transforms) = (_transforms, _lastTransforms);
         _transforms.Clear();
         _instances.Clear();
         _batches.Clear();
@@ -184,19 +189,42 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
     {
         Build(world, 1);
         if (_batches.Count != 1 || Coast != null || Trace != null)
+        {
+            Release();
             throw new InvalidOperationException("A preview requires one forward mesh.");
+        }
         _batches[0] = _batches[0] with { Shader = shader };
         Scene = Scene with { LightColor = new(Scene.LightColor.AsVector3(), seconds) };
     }
 
-    public void Build(SceneWorld world, float aspect, CameraView? camera = null)
+    public void Build(SceneWorld world, float aspect, CameraView? camera = null) =>
+        BuildScene(world, aspect, camera, default);
+
+    private void BuildScene(SceneWorld world, float aspect, CameraView? camera, ReadOnlySpan<ProceduralSurface> surfaces)
     {
         BeginBuild();
-        var lens = camera == null && world.ActiveCamera is { Enabled: true } main && main.Node.ActiveInHierarchy
-            ? main : null;
-        if (lens != null && BuildSplit(world, aspect, lens)) return;
-        TrimViews(0);
-        BuildCamera(world, aspect, camera, lens);
+        try
+        {
+            var lens = camera == null && world.ActiveCamera is { Enabled: true } main && main.Node.ActiveInHierarchy
+                ? main : null;
+            if (lens != null && BuildSplit(world, aspect, lens)) return;
+            TrimViews(0);
+            BuildCamera(world, aspect, camera, lens, surfaces);
+        }
+        catch (Exception failure)
+        {
+            Discard(failure);
+            throw;
+        }
+    }
+
+    private void Discard(Exception failure)
+    {
+        // Partial rows must not become pickable or feed the next frame's motion history.
+        Array.Clear(_subjects);
+        InvalidateHistory();
+        try { Release(); }
+        catch (Exception cleanup) { throw new AggregateException(failure, cleanup); }
     }
 
     private void BuildCamera(SceneWorld world, float aspect, CameraView? camera, Camera? lens,
@@ -645,43 +673,54 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
 
     private void Release()
     {
-        _items.Clear();
-        _instances.Clear();
-        _visibleCount = _casterCount = 0;
-        _transforms.Clear();
+        ClearDraws();
         _lastTransforms.Clear();
-        Skins.Clear();
-        _rasterPoses.Clear();
-        ParticleBatches.Clear();
-        _prototypes.Clear();
-        _instanceMaterials.Clear();
-        SurfacePrograms.Clear();
-        _transparentBatches.Clear();
-        _uploads.Clear();
-        _shadowBatches.Clear();
-        TrimViews(0);
+        Coast = null;
+        Trace = null;
+        Camera = default;
+        Scene = default;
+        ClearColor = default;
         ClearPickIndices();
+        // This is a camera teardown, catalog change or failed build. Normal
+        // frames retain their capacity and perform only the logical clear.
+        _items.TrimExcess();
+        _instances.TrimExcess();
+        _sortStorage.Clear();
+        _sortStorage.TrimExcess();
+        _drawOrder.Clear();
+        _drawOrder.TrimExcess();
+        _transforms.TrimExcess();
+        _lastTransforms.TrimExcess();
+        _batches.TrimExcess();
+        _shadowBatches.TrimExcess();
+        _transparentBatches.TrimExcess();
+        _uploads.TrimExcess();
+        _keys.TrimExcess();
+        _groups.TrimExcess();
+        TraceObjects.TrimExcess();
+        ParticleBatches.TrimExcess();
         _stream.Reset();
         StreamStatus = default;
         _models.Trim(-1);
         _textures.Trim(-1);
         _shaders.Trim(-1);
+        TrimViews(0);
     }
 
     public void Dispose()
     {
         if (_disposed) return;
-        Release();
         _disposed = true;
+        _catalog = null;
+        Array.Clear(_subjects);
+        try { Release(); }
+        catch (Exception failure)
+        {
+            try { Pipeline.Dispose(); }
+            catch (Exception cleanup) { throw new AggregateException(failure, cleanup); }
+            throw;
+        }
         Pipeline.Dispose();
-        _groups.Clear();
-        _keys.Clear();
-        _programs.Clear();
-        _images.Clear();
-        _batches.Clear();
-        TraceObjects.Clear();
-        Overlays.Clear();
-        Coast = null;
     }
 
     private sealed class Leases<TKey, T> where TKey : notnull where T : class

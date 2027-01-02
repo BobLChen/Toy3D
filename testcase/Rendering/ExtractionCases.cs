@@ -32,6 +32,7 @@ internal static class ExtractionCases
         Edits(frame);
         FollowPlayers(frame);
         EntityRenderingCases.Extraction();
+        FrameLifecycleCases.Run();
     }
 
     private static void FollowPlayers(SceneFrame frame)
