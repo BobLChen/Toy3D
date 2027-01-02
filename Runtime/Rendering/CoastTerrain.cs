@@ -351,6 +351,7 @@ internal sealed partial class CoastTerrain : IDisposable
             _visibility.Add(view, hidden);
             VisibilityBuilds++;
         }
+        int ordinal = 0;
         foreach (var (key, page) in _pages)
         {
             float size = key.Size;
@@ -358,8 +359,10 @@ internal sealed partial class CoastTerrain : IDisposable
             float radius = MathF.Sqrt(size * size * 0.5f + MathF.Pow((page.High - page.Low) * 0.5f, 2));
             bool excluded = hidden?.Contains(key) == true;
             int address = settings.VirtualTexture ? key.VirtualId : page.Slot;
+            // Ground ignores the alpha channel. Its dense ordinal tracks source order even
+            // when props are interleaved or a virtual page changes physical slots.
             Items.Add(new(new(center - Origin, radius + size * 0.12f),
-                new(size, key.Level, address, (int)Kind.Ground), new(excluded ? 0 : 1, page.Authored ? 1 : 0, 1, 1)));
+                new(size, key.Level, address, (int)Kind.Ground), new(excluded ? 0 : 1, page.Authored ? 1 : 0, 1, ordinal++)));
             if (page.Props.Count == 0) continue;
             if (excluded) HiddenCells++;
             foreach (var prop in page.Props)

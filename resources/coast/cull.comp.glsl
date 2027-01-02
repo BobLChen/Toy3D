@@ -196,10 +196,50 @@ void meshGroup(uint group)
         draws.values[maskStart()+group*2u+lane]=localMask[lane];
 }
 
+// Restore source order for adjacent patches at identical rasterized depth.
+// Each group has at most 352 pages. The packed ordinal is local to primary draws.
+shared uint patches[TERRAIN_CAPACITY];
+const uint PATCH_WORDS=(TERRAIN_CAPACITY+31u)/32u;
+shared uint patchMask[PATCH_WORDS];
+
+void orderGround(uint group)
+{
+    uint lane=gl_LocalInvocationID.x;
+    uint count=draws.values[group*8u+1u];
+    uint first=draws.values[group*8u+7u];
+    if (lane<PATCH_WORDS) patchMask[lane]=0u;
+    barrier();
+    for (uint i=lane; i<count; i+=64u)
+    {
+        uint entry=draws.values[first+i], page=entry>>16u;
+        patches[page]=entry&65535u;
+        atomicOr(patchMask[page/32u],1u<<(page%32u));
+    }
+    barrier();
+    uint prefix=0u, bit=1u<<(lane%32u);
+    for (uint word=0u; word<PATCH_WORDS; word+=2u)
+    {
+        uint lo=patchMask[word], hi=word+1u<PATCH_WORDS ? patchMask[word+1u] : 0u;
+        uint mask=lane<32u ? lo : hi;
+        if ((mask&bit)!=0u)
+        {
+            uint rank=prefix+uint(bitCount(mask&(bit-1u)))+(lane<32u ? 0u : uint(bitCount(lo)));
+            draws.values[first+rank]=patches[word*32u+lane];
+        }
+        prefix+=uint(bitCount(lo)+bitCount(hi));
+    }
+}
+
 void main()
 {
     uint id = gl_GlobalInvocationID.x;
-    if (cmd.value.x==3u) { scanMasks(); return; }
+    if (cmd.value.x==3u)
+    {
+        uint scan=cmd.value.y>64u ? 1u : 0u;
+        if (gl_WorkGroupID.x<scan) scanMasks();
+        else orderGround(gl_WorkGroupID.x==scan ? 0u : 12u);
+        return;
+    }
     if (cmd.value.x==4u)
     {
         if (id<cmd.value.y && (draws.values[maskStart()+id/32u]&(1u<<(id%32u)))!=0u)
@@ -249,6 +289,7 @@ void main()
     {
         uint page = uint(obj.shape.z);
         atomicOr(draws.values[112u + page/32u],1u << (page%32u));
+        id|=uint(obj.color.a)<<16u;
     }
     if (transition)
     {

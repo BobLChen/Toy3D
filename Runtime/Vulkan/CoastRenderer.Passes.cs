@@ -92,13 +92,16 @@ internal sealed unsafe partial class CoastRenderer
         if (groups == 0) return;
         Push(detail ? 2u : _graph.Features.Occlusion ? 1u : 0u, meshes, start, stride);
         Dispatch("cull", groups, 1);
-        if (meshGroups <= 1) return;
-
-        // A single workgroup can scatter its own mask. Across workgroups, scan
-        // visibility counts first, then write visible instances in input order.
+        // Ground patches share equal-depth edges. Order the two primary lists once,
+        // alongside the mesh prefix scan, before either can feed the depth pass.
+        bool terrain = !detail && _objectOffsets[7] != _objectOffsets[6];
+        if (meshGroups <= 1 && !terrain) return;
         ComputeBarrier();
         Push(3, meshes, start, stride);
-        Dispatch("cull", 1, 1);
+        Dispatch("cull", (meshGroups > 1 ? 1u : 0u) + (terrain ? 2u : 0u), 1);
+        if (meshGroups <= 1) return;
+
+        // Scatter visible mesh instances in input order across workgroups.
         ComputeBarrier();
         Push(4, meshes, start, stride);
         Dispatch("cull", meshGroups, 1);

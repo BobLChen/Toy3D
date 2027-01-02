@@ -32,6 +32,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
     internal int FoamIndex => WaveSide * WaveSide * (1 + (int)((_frame - 1) & 1));
     internal BufferSlice DepthChain => _buffers[5];
     internal BufferSlice DrawCommands => _buffers[3];
+    internal ReadOnlySpan<uint> TerrainDrawOffsets => _objectOffsets;
     internal ImageTarget SceneDepth => _targets[12];
     internal ImageTarget Environment => _targets[20];
     private readonly BufferPool _pool;

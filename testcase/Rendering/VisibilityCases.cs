@@ -182,6 +182,7 @@ internal static class VisibilityCases
             Check(device.Statistics.ImageBytes == normal);
             Check(initial.SequenceEqual(capture.Verify()));
             var gpu = capture.Counts();
+            var gpuGround = capture.Ground();
             var terrain = capture.TerrainShadows();
             Check(terrain.All(n => n > 0 && n <= gpu[6]) && terrain.Sum() < 3 * gpu[6]);
             Console.WriteLine($"[Visibility] Cascade ground instances {string.Join(", ", terrain)} of {gpu[6]} candidates");
@@ -192,11 +193,13 @@ internal static class VisibilityCases
             c.SetFeature(F.GPUDriven, false);
             var cpu = Draw();
             Check(capture.Counts().SequenceEqual(gpu));
+            Check(capture.Ground().SequenceEqual(gpuGround), "GPU and CPU ground order");
             Check(Difference(cpu, full) < 0.0001);
             c.SetFeature(F.GPUDriven, true);
             c.SetFeature(F.FrustumCulling, false);
             Draw();
             Check(capture.Counts().Take(6).Sum() > gpu.Take(6).Sum());
+            Check(capture.Ground().Length == device.Landscape.Pages);
             c.SetFeature(F.FrustumCulling, true);
             c.SetFeature(F.OcclusionCulling, true);
             c.SetFeature(F.HiZ, false);
@@ -234,6 +237,32 @@ internal static class VisibilityCases
                 Check(culled.SequenceEqual(capture.Verify()), $"Depth after moving by {offset}");
                 c.SetFeature(F.OcclusionCulling, true);
             }
+            device.ProfilePasses = true;
+            c.DebugFeature = F.Grass;
+            var stable = Draw().ToArray();
+            var primary = capture.Ground();
+            int varying = 0;
+            float maximum = 0;
+            const int repeats = 32;
+            var timings = new List<double>(repeats);
+            for (int i = 0; i < repeats; ++i)
+            {
+                var pixels = Draw();
+                Check(capture.Ground().SequenceEqual(primary), "Repeatable terrain draw lists");
+                foreach (var pass in device.LastPassTimings)
+                    if (pass.Name == "Cull" && pass.GpuMilliseconds is { } time) timings.Add(time);
+                for (int j = 0; j < pixels.Length; ++j)
+                {
+                    if (stable[j] == pixels[j]) continue;
+                    varying++;
+                    maximum = Math.Max(maximum, Vector4.Distance(stable[j], pixels[j]));
+                }
+            }
+            device.ProfilePasses = false;
+            timings.Sort();
+            string cost = timings.Count == 0 ? "n/a" : $"{timings[timings.Count / 2]:F4} ms";
+            Console.WriteLine($"[Draw order] {repeats} repeated terrain frames, {varying} changed samples, max {maximum:F6}, median Cull {cost}");
+            Check(varying == 0, "Stationary grass diagnostic");
             bool meshCapable = device.MeshShading, rateCapable = device.VariableRateShading;
             foreach (var f in new[] { F.RenderGraph,F.Deferred,F.GPUDriven,F.HiZ,F.OcclusionCulling,F.FrustumCulling,
                        F.MeshShader,F.VRS,F.Grass,F.Foliage,F.Impostor,F.Billboard })
@@ -279,7 +308,7 @@ internal static class VisibilityCases
     {
         private readonly SceneRenderer _device;
         private readonly BufferPool _pool;
-        private readonly BufferSlice _depth, _levels, _draws;
+        private readonly BufferSlice _depth, _levels, _draws, _near, _far;
         private readonly int _width, _height;
 
         public Capture(SceneRenderer device, int width, int height)
@@ -291,6 +320,8 @@ internal static class VisibilityCases
             _depth = _pool.Allocate((ulong)width * (ulong)height * 4, 16);
             _levels = _pool.Allocate(DepthLevel.Layout((uint)width, (uint)height)[^1].End * 4UL, 16);
             _draws = _pool.Allocate((128 + 3 * 4) * 4, 16);
+            _near = _pool.Allocate(CoastTerrain.Capacity * 4, 16);
+            _far = _pool.Allocate(CoastTerrain.Capacity * 4, 16);
         }
 
         public void Record(CommandBuffer cmd)
@@ -308,6 +339,19 @@ internal static class VisibilityCases
             vk.CmdCopyImageToBuffer(cmd, coast.SceneDepth.Image, ImageLayout.General, _depth.Buffer, 1, &region);
             Copy(coast.DepthChain, _levels);
             Copy(coast.DrawCommands, _draws);
+            CopyGroup(0, _near);
+            CopyGroup(12, _far);
+
+            void CopyGroup(int group, BufferSlice target)
+            {
+                var offsets = coast.TerrainDrawOffsets;
+                ulong offset = offsets[group] * 4UL, size = offsets[group + 1] * 4UL - offset;
+                if (size == 0) return;
+                var source = coast.DrawCommands;
+                if (size > target.Size || offset + size > source.Size) throw new InvalidDataException("Invalid ground list.");
+                var region = new BufferCopy(source.Offset + offset, target.Offset, size);
+                vk.CmdCopyBuffer(cmd, source.Buffer, target.Buffer, 1, &region);
+            }
 
             void Copy(BufferSlice source, BufferSlice target)
             {
@@ -325,6 +369,22 @@ internal static class VisibilityCases
         }
 
         public float[] Depth() => Read<float>(_depth);
+        public uint[] Ground()
+        {
+            var data = Read<int>(_draws);
+            uint[] Group(BufferSlice source, int group)
+            {
+                int count = data[group * 8 + 1];
+                var offsets = _device.Landscape!.TerrainDrawOffsets;
+                Check(data[group * 8 + 7] == offsets[group] && (uint)count <= offsets[group + 1] - offsets[group]);
+                var ids = Read<uint>(source)[..count];
+                for (int i = 0; i < ids.Length; i++)
+                    Check(ids[i] < data[104] && (i == 0 || ids[i] > ids[i - 1]));
+                return ids;
+            }
+            return [.. Group(_near, 0), .. Group(_far, 12)];
+        }
+
         public int[] TerrainShadows()
         {
             var data = Read<int>(_draws);
@@ -372,7 +432,7 @@ internal static class VisibilityCases
 
         public void Dispose()
         {
-            foreach (var slice in new[] { _depth, _levels, _draws }) _pool.Retire(slice, 0);
+            foreach (var slice in new[] { _depth, _levels, _draws, _near, _far }) _pool.Retire(slice, 0);
             _pool.Collect(0);
             _pool.Dispose();
         }
