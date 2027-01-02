@@ -6,7 +6,47 @@ namespace Toy3D.Rendering;
 /// <summary>Direct-draw fallback. Uses the same local coordinates, group IDs and frustum as the compute pass.</summary>
 internal sealed class CoastVisibility
 {
-    public List<uint>[] Groups { get; } = Enumerable.Range(0, 13).Select(_ => new List<uint>()).ToArray();
+    internal const int GroupCount = 13;
+    public List<uint>[] Groups { get; } = Enumerable.Range(0, GroupCount).Select(_ => new List<uint>()).ToArray();
+
+    // Only trees can cross-fade between two primary groups and use either shadow group.
+    // Terrain cascades index distinct lists with a fixed Capacity stride.
+    internal const int MaxIndexWords = 4 * MaxObjects + 3 * Capacity;
+
+    internal static void Layout(ReadOnlySpan<Item> items, Span<uint> offsets, uint first)
+    {
+        if (items.Length > MaxObjects || offsets.Length != GroupCount + 1)
+            throw new ArgumentOutOfRangeException();
+        offsets.Clear();
+        foreach (ref readonly var item in items)
+        {
+            int kind = (int)item.Shape.W;
+            if ((uint)kind > (int)Kind.Building || kind != item.Shape.W)
+                throw new InvalidDataException("Unknown terrain instance kind.");
+            if (kind is (int)Kind.Pine or (int)Kind.Impostor)
+            {
+                offsets[2]++;
+                offsets[3]++;
+                offsets[8]++;
+                offsets[9]++;
+            }
+            else
+            {
+                offsets[kind == (int)Kind.Ground && item.Shape.Y >= 2 ? 12 : kind]++;
+                offsets[kind + 6]++;
+            }
+        }
+        if (offsets[6] > Capacity) throw new InvalidDataException("Terrain page count exceeds the shadow budget.");
+        if (offsets[6] != 0) offsets[6] = 3 * Capacity;
+        for (int i = 0; i < GroupCount; i++)
+        {
+            uint count = offsets[i];
+            offsets[i] = first;
+            first = checked(first + count);
+        }
+        offsets[GroupCount] = first;
+    }
+
     public uint Overlap { get; private set; }
     public uint[] Map { get; } = new uint[256 * 256];
 

@@ -16,8 +16,41 @@ using State = Toy3D.Rendering.ResourceState;
 
 internal static class VisibilityCases
 {
+    private static void PackedIndices()
+    {
+        const int count = CoastTerrain.MaxObjects, pages = CoastTerrain.Capacity;
+        static CoastTerrain.Item Item(CoastTerrain.Kind type, int level = 0) =>
+            new(new(0, 0, 50, 1), new(0, level, 0, (int)type), default);
+        var inputs = new CoastTerrain.Item[count];
+        var offsets = new uint[CoastVisibility.GroupCount + 1];
+        Array.Fill(inputs, Item(CoastTerrain.Kind.Impostor));
+        CoastVisibility.Layout(inputs, offsets, 1024);
+        Check(offsets[^1] == 1024 + 4 * count);
+        foreach (int i in new[] { 2, 3, 8, 9 }) Check(offsets[i + 1] - offsets[i] == count);
+
+        for (int i = 0; i < pages; i++) inputs[i] = Item(CoastTerrain.Kind.Ground, i % 4);
+        for (int i = pages; i < count; i++) inputs[i] = Item((CoastTerrain.Kind)(1 + i % 5));
+        CoastVisibility.Layout(inputs, offsets, 1024);
+        Check(offsets[1] - offsets[0] == pages / 2 && offsets[13] - offsets[12] == pages / 2 &&
+            offsets[7] - offsets[6] == 3 * pages && offsets[^1] <= 1024 + CoastVisibility.MaxIndexWords);
+        var visibility = new CoastVisibility();
+        foreach (bool impostors in new[] { false, true })
+        {
+            visibility.Build(inputs, Matrix4x4.Identity, default, false, impostors, false, [Matrix4x4.Identity]);
+            for (int i = 0; i < visibility.Groups.Length; ++i)
+                Check(visibility.Groups[i].Count <= offsets[i + 1] - offsets[i]);
+        }
+        inputs[pages] = Item(CoastTerrain.Kind.Ground);
+        Reject<InvalidDataException>(() => CoastVisibility.Layout(inputs, offsets, 1024));
+        inputs[pages] = Item((CoastTerrain.Kind)6);
+        Reject<InvalidDataException>(() => CoastVisibility.Layout(inputs, offsets, 1024));
+        CoastVisibility.Layout([], offsets, 256);
+        Check(offsets.All(value => value == 256));
+    }
+
     public static void Graph()
     {
+        PackedIndices();
         var g = new RenderGraph();
         Reject<ArgumentException>(() => g.Import(" "));
         Reject<ArgumentException>(() => g.Temporary("A", ""));
@@ -128,6 +161,8 @@ internal static class VisibilityCases
             var initial = capture.Verify();
             if (w != 513) continue;
             ulong normal = device.Statistics.ImageBytes;
+            Console.WriteLine($"[Views] terrain commands {device.Landscape!.DrawCommands.Size} B, renderer {device.Landscape.BufferBytes} B");
+            Check(device.Landscape.DrawCommands.Size < 3 * 1024 * 1024);
             Check(device.OccludedInstances > 0);
             Console.WriteLine($"[Visibility] {device.OccludedInstances} hidden, {device.Statistics.Instances} visible, " +
                 $"{device.Statistics.GpuMilliseconds:F3} ms, {normal:N0} image bytes");
@@ -299,7 +334,12 @@ internal static class VisibilityCases
         public int[] Counts()
         {
             var data = Read<int>(_draws);
-            return Enumerable.Range(0, 13).Select(i => data[i * 8 + 1]).ToArray();
+            for (int i = 0; i < CoastVisibility.GroupCount - 1; i++)
+            {
+                int length = data[(i + 1) * 8 + 7] - data[i * 8 + 7];
+                Check(length >= 0 && data[i * 8 + 1] <= length, $"Draw list {i} exceeds capacity");
+            }
+            return Enumerable.Range(0, CoastVisibility.GroupCount).Select(i => data[i * 8 + 1]).ToArray();
         }
 
         public float[] Verify()

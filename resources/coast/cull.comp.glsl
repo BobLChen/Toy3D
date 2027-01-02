@@ -7,7 +7,8 @@ layout(local_size_x = 64) in;
 void appendObject(uint group, uint id)
 {
     uint slot = atomicAdd(draws.values[group * 8u + 1u], 1u);
-    draws.values[256u + group * 65536u + slot] = id;
+    uint first = draws.values[group * 8u + 7u];
+    draws.values[first + slot] = id;
     if (group == 4u) atomicAdd(draws.values[group * 8u + 4u], 1u);
 }
 
@@ -35,7 +36,7 @@ void appendCaster(uint group, uint id, vec3 center, float radius)
     {
         if ((rejected&(1u<<level))!=0u) continue;
         uint slot=atomicAdd(draws.values[128u+level*4u+1u],1u);
-        draws.values[256u+group*65536u+level*TERRAIN_CAPACITY+slot]=id;
+        draws.values[draws.values[group*8u+7u]+level*TERRAIN_CAPACITY+slot]=id;
     }
 }
 

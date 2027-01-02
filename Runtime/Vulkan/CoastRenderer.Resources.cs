@@ -179,8 +179,10 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
         Buffer(1, (ulong)((_terrain ? CoastTerrain.MaxObjects : 1) * sizeof(CoastTerrain.Item)));
         Buffer(2, _terrain ? (TreeBase + TreeTexels) * 16UL : 16);
         _drawLimit = limits.MaxStorageBufferRange;
-        _meshStart = (ParticleBinsStart + Math.Max(4UL * CoastTerrain.MaxObjects,
+        _objectStart = (ParticleBinsStart + Math.Max(4UL * CoastTerrain.MaxObjects,
             CoastParticles.TileWords * 4UL * ((_size.Width + 15) / 16) * ((_size.Height + 15) / 16)) + 15) & ~15UL;
+        int words = _terrain ? CoastVisibility.MaxIndexWords : _beacon.Length == 0 ? 0 : 2;
+        _meshStart = (_objectStart + 4UL * (uint)words + 15) & ~15UL;
         Buffer(3, _meshStart + MeshBytes(InitialMeshCapacity));
         Buffer(4, (ulong)(Math.Max(1, _beacon.Length) * sizeof(BeaconMesh.Point)));
         Buffer(5, _pyramid[^1].End * 4UL);

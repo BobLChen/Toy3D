@@ -15,7 +15,7 @@ void main()
 {
     SetMeshOutputsEXT(24,8);
     uint blade = gl_LocalInvocationIndex;
-    Item item = objects.values[draws.values[256u + cmd.value.z * 65536u + gl_WorkGroupID.x]];
+    Item item = objects.values[draws.values[cmd.value.w + gl_WorkGroupID.x]];
     for (uint k = 0u; k < 3u; k++)
     {
         uint i = blade * 3u + k;

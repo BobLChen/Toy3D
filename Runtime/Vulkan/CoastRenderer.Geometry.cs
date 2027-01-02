@@ -43,10 +43,11 @@ internal sealed unsafe partial class CoastRenderer
             entries[126] = (uint)frame.Instances.Length;
         }
         foreach (var batch in frame.TransparentBatches) entries[106] += (uint)batch.Count;
-        for (int i = 0; i < 13; i++)
+        for (int i = 0; i < CoastVisibility.GroupCount; i++)
         {
             entries[i * 8] = VertexCount((uint)i % 6);
             entries[i * 8 + 5] = entries[i * 8 + 6] = 1;
+            entries[i * 8 + 7] = _objectOffsets[i]; // Last padding word, consumed by the compute culler.
         }
         // Three VkDrawIndirectCommand records follow the counters, outside the per-frame readback.
         for (int i = 0; i < AtlasCount; i++) entries[CounterCount + 4 * i] = VertexCount(0);
@@ -70,8 +71,10 @@ internal sealed unsafe partial class CoastRenderer
                     }
                 }
                 entries[i * 8 + 1] = (uint)instances.Count;
+                if (instances.Count > _objectOffsets[i + 1] - _objectOffsets[i])
+                    throw new InvalidDataException("CPU visibility group exceeds terrain draw index capacity.");
                 if (instances.Count != 0)
-                    Upload(3, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(instances)), stage, (256UL + (ulong)i * CoastTerrain.MaxObjects) * 4);
+                    Upload(3, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(instances)), stage, 4UL * _objectOffsets[i]);
             }
             entries[109] = _cpuVisibility.Overlap;
             if (diagnostic)
@@ -133,7 +136,7 @@ internal sealed unsafe partial class CoastRenderer
                 }
                 uint group = batch == 6 ? 12u : kind + (shadow ? 6u : 0u);
                 bool terrainShadow = shadow && kind == (uint)CoastTerrain.Kind.Ground && _graph.Features.GpuDriven;
-                Push(kind, layer, group, terrainShadow ? layer * CoastTerrain.Capacity : 0);
+                Push(kind, layer, group, _objectOffsets[group] + (terrainShadow ? layer * CoastTerrain.Capacity : 0));
                 var buffer = _buffers[3];
                 ulong offset = buffer.Offset + (terrainShadow ? CounterCount * 4 + layer * 16 : group * 32);
                 if (!_graph.Features.GpuDriven)

@@ -16,7 +16,10 @@ internal sealed unsafe partial class CoastRenderer
     internal delegate BufferSlice StageData(ReadOnlySpan<byte> bytes);
     private CompiledCameraGraph _graph;
     private CommandBuffer _cmd;
-    private const ulong DebugMapStart = (256 + 12 * CoastTerrain.MaxObjects + CoastTerrain.Capacity) * 4;
+    // The feedback map and particle bins precede the packed terrain lists and mesh streams.
+    private const ulong DebugMapStart = 256 * 4;
+    private ulong _objectStart;
+    private readonly uint[] _objectOffsets = new uint[CoastVisibility.GroupCount + 1];
     private const ulong ParticleBinsStart = DebugMapStart + 4 * 65536;
     private readonly CoastParticles _sparks = new();
     private int? _atlasSeed;
@@ -197,7 +200,13 @@ internal sealed unsafe partial class CoastRenderer
         _worldChanged = _world.GeometryChanged;
         if (changed)
         {
-            if (_world.InstancesChanged && _world.Items.Count > 0) Upload(1, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_world.Items)), stage);
+            if (_world.InstancesChanged)
+            {
+                var items = CollectionsMarshal.AsSpan(_world.Items);
+                CoastVisibility.Layout(items, _objectOffsets, checked((uint)(_objectStart / 4)));
+                if (_objectOffsets[^1] > _meshStart / 4) throw new InvalidDataException("Terrain draw indices exceed capacity.");
+                if (!items.IsEmpty) Upload(1, MemoryMarshal.AsBytes(items), stage);
+            }
             if (_world.Changes.Count > 0) Upload(2, MemoryMarshal.AsBytes(_world.Table.AsSpan()), stage, CoastTerrain.TableOffset * 16);
             if (_world.DirtyCount > 0)
                 Upload(2, MemoryMarshal.AsBytes(_world.Dirty.AsSpan(0, _world.DirtyCount)), stage, CoastTerrain.DirtyOffset * 16);

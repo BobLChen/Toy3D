@@ -22,7 +22,7 @@ Shader "Toy3D/Coast"
 
             void main()
             {
-                uint index = draws.values[256u + cmd.value.z * 65536u + cmd.value.w + uint(gl_InstanceIndex)];
+                uint index = draws.values[cmd.value.w + uint(gl_InstanceIndex)];
             #ifdef SHADOW
                 if ((index & (1u << (16u + cmd.value.y))) != 0u)
                 {

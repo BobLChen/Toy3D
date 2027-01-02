@@ -53,7 +53,7 @@ layout(std430, binding = 2) buffer Pages { vec4 texels[]; } pages;
 layout(std430, binding = 2) readonly buffer Pages { vec4 texels[]; } pages;
 #endif
 const uint TERRAIN_CAPACITY = 352u;
-const uint DEBUG_MAP = 256u + 12u*65536u + TERRAIN_CAPACITY;
+const uint DEBUG_MAP = 256u;
 const uint PAGE_TEXELS = 33u*33u;
 const uint ATLAS_TEXELS = PAGE_TEXELS*TERRAIN_CAPACITY;
 const uint PAGE_TABLE = 2u*ATLAS_TEXELS;

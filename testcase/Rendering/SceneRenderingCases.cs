@@ -677,6 +677,8 @@ internal static class SceneRenderingCases
         Check(device.RayTriangles == (device.SupportsPathTracing ? 12 : 0));
         var capacity = device.Statistics.BufferCapacity;
         var rendererBytes = device.Landscape!.BufferBytes;
+        Check(device.Landscape.DrawCommands.Size < 2 * 1024 * 1024);
+        Console.WriteLine($"[Views] scene commands {device.Landscape.DrawCommands.Size} B, renderer {rendererBytes} B");
         settings.View = CoastView.Beauty;
         var beauty = Draw();
         Check(Vector4.Distance(beauty[center],background[center]) > 0.05);
