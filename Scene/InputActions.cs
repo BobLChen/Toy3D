@@ -184,9 +184,12 @@ public sealed class InputActions
         _impulses.Add(source);
     }
 
-    public void DisconnectPad(int player)
+    public void DisconnectPad(int player) => Disconnect(PadPrefix(player));
+    public void DisconnectKeyboard() => Disconnect("Key.");
+    public void DisconnectMouse() => Disconnect("Mouse.");
+
+    private void Disconnect(string prefix)
     {
-        string prefix = PadPrefix(player);
         bool compact = false;
         foreach (var (name, source) in _controls)
         {

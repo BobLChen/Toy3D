@@ -111,7 +111,7 @@ Particle Emitter 以当前节点的 Mesh Filter 和 Mesh Renderer 作为粒子�
 
 [Signal Run](Examples/Relay/README.md) 把独立运行、预览、物理、音频、输入、导航和多人模式连在一起。示例使用真实的运行时 UI 和引擎资产，不改动单文件三角形。Editor 使用 Avalonia，Play 通过 SceneDocument 运行编辑世界的副本。
 
-- [输入](Scene/InputActions.cs) 在项目根目录保存可选的 `Input.json`。Project settings → Input actions 可改本地玩家编号、绑定和标量。Character Motor 和 Vehicle 的 Input Player 使用 1 到 4。脚本可通过 MovementFor、Axis 等指定玩家。键盘默认分配 WASD 和方向键，独立 Player 按连接顺序分配 Pad、Pad2、Pad3 和 Pad4，设备移除时只清空其对应控件。脚本在 Update 和 FixedUpdate 内分别读取 Axis、Held、Pressed、Released。丢失焦点时清空状态，手柄死区按轴配置。
+- [输入](Scene/InputActions.cs) 在项目根目录保存可选的 `Input.json`。Project settings → Input actions 可改本地玩家编号、绑定和标量。Character Motor 和 Vehicle 的 Input Player 使用 1 到 4。脚本可通过 MovementFor、Axis 等指定玩家。键盘默认分配 WASD 和方向键，[独立 Player](Player/GameInput.cs) 按连接顺序分配 Pad、Pad2、Pad3 和 Pad4。其余手柄按顺序等待空位，拔出手柄时其他玩家保留原编号。断开键盘或鼠标只释放该类控件，手柄状态保持不变。脚本在 Update 和 FixedUpdate 内分别读取 Axis、Held、Pressed、Released。丢失焦点时清空状态，手柄死区按轴配置。
 - [角色](Scene/Physics/CharacterMotor.cs) 的原点是竖直胶囊中心，米制，Y 向上。移动时排除自身和触发器。需要触发或刚体交互时另加同尺寸 Capsule Collider 和运动学 RigidBody。AI 角色关闭 Player Input，通过 Intent 移动。
 - [导航](Scene/Navigation.cs) 以网格节点为中心，向下射线确定地面，用胶囊重叠排除障碍。默认地面第 0 层、障碍第 1 层、角色另用其他层。Levels 默认 1，每格最多保存 8 层。桥面和下层道路需在高度上满足 Clearance。更改环境后调用 Bake 或设置 Rebuild Seconds。Play 后切到 Scene 可看路径，选中网格可重建，选中代理可看状态。
 - [动画](Scene/AnimationPlayer.cs) 实例化含动画的 FBX 时自动绑定文档内的元素编号。动画资源在开始播放或切换时持有租约，停止后归还。Play 支持指定过渡秒数，Moving Clip 可按移动状态切换。自定义 [动画文件](Examples/Relay/Assets/Hover.anim) 使用以秒为单位的变换轨道和可选 Events，独立组件的根元素编号为 0。播放中选中节点可拖动时间。Inspector 里的 Create 1D blend tree 可设置 2 到 32 个片段和递增阈值。参数由脚本、水平速度或输入轴驱动。运行时按归一化相位采样，只持有当前相邻片段，权重较高的片段触发事件。蒙皮按控制点拆分权重，矩阵在网格局部空间计算，暂未覆盖所有 FBX 变形器和属性轨道。

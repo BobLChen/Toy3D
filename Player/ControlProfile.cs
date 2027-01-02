@@ -22,17 +22,16 @@ internal sealed class ControlProfile
         var groups = new Dictionary<string, DeviceGroup>(StringComparer.OrdinalIgnoreCase);
         foreach (var key in Enum.GetValues<Key>())
             if (key is not (Key.Unknown or Key.Escape or Key.F1 or Key.F2 or Key.F3 or Key.F4 or Key.F8))
-                groups[$"Key.{key}"] = new(Kind.KeyboardMouse);
+                groups[ControlNames.Keyboard(key)] = new(Kind.KeyboardMouse);
         foreach (var button in Enum.GetValues<MouseButton>())
-            if (button != MouseButton.Unknown) groups[$"Mouse.{button}"] = new(Kind.KeyboardMouse);
+            if (button != MouseButton.Unknown) groups[ControlNames.Pointer(button)] = new(Kind.KeyboardMouse);
         for (int i = 1; i <= InputActions.MaxPlayers; i++)
         {
-            string prefix = i == 1 ? "Pad." : $"Pad{i}.";
+            var pad = ControlNames.Gamepad(i);
             foreach (var button in Enum.GetValues<ButtonName>())
-                if (button is not (ButtonName.Unknown or ButtonName.Start)) groups[prefix + button] = new(Kind.Button, i);
-            groups[prefix + "LeftTrigger"] = groups[prefix + "RightTrigger"] = new(Kind.Button, i);
-            foreach (string axis in new[] { "LeftX", "LeftY", "RightX", "RightY" })
-                groups[prefix + axis] = new(Kind.Stick, i);
+                if (button is not (ButtonName.Unknown or ButtonName.Start)) groups[pad.Button(button)] = new(Kind.Button, i);
+            groups[pad.LeftTrigger] = groups[pad.RightTrigger] = new(Kind.Button, i);
+            groups[pad.LeftX] = groups[pad.LeftY] = groups[pad.RightX] = groups[pad.RightY] = new(Kind.Stick, i);
         }
         return groups;
     }

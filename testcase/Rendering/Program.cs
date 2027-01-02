@@ -28,10 +28,11 @@ if (args is ["--pipelines"])
     return;
 }
 
-if (args is ["--controls"])
+if (args is [] or ["--cpu"] or ["--controls"])
 {
+    Measure("Player device events, focus and hotplug", PlayerInputCases.Run);
     Measure("Local overrides, defaults, map upgrades and invalid profiles", ControlProfileCases.Run);
-    return;
+    if (args is ["--controls"]) return;
 }
 
 if (args is ["--surface"] or ["--surface", _])

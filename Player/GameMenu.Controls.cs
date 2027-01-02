@@ -82,7 +82,7 @@ internal sealed partial class GameMenu
         if (button == ButtonName.Start) { Toggle(); return true; }
         if (!Visible) return false;
         if (_listening >= 0 && _conflict < 0)
-            return CaptureControl(player == 1 ? $"Pad.{button}" : $"Pad{player}.{button}");
+            return CaptureControl(ControlNames.Gamepad(player).Button(button));
         switch (button)
         {
             case ButtonName.B: Toggle(); break;

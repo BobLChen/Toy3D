@@ -246,7 +246,7 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         if (!settings.Fullscreen) window.Size = new(settings.Width, settings.Height);
         window.FramesPerSecond = settings.FrameLimit;
     }, window.Close);
-    if (world != null) GameInput.Connect(world.Input, input, window, menu);
+    using var gameInput = world == null ? null : new GameInput(world.Input, input, window, menu);
     foreach (var keyboard in input.Keyboards)
     {
         keyboard.KeyDown += (device, key, _) =>
