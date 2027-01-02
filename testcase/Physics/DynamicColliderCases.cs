@@ -13,6 +13,7 @@ internal static class DynamicColliderCases
         const int count = 1024;
         foreach (int groups in new[] { 1, 16, count }) Simulate(count, groups);
         Roots(count);
+        SleepingChildren(count);
         Changes();
     }
 
@@ -110,6 +111,73 @@ internal static class DynamicColliderCases
                 Check(Math.Abs(body.Node.Transform.Position.Y - (moving ? 160 * Step : 0)) < .0001f);
             }
         }
+    }
+
+    private static void SleepingChildren(int count)
+    {
+        using var scene = new SceneWorld();
+        scene.Settings.Gravity = default;
+        var root = scene.Create("Frame");
+        root.Transform.Rotation = Quaternion.CreateFromYawPitchRoll(.4f, -.15f, -.32f);
+        root.Transform.Scale = new(1.25f);
+        var parent = scene.Create("Pivot", root);
+        parent.Transform.Position = new(5, -2, 7);
+        parent.Transform.Rotation = Quaternion.CreateFromYawPitchRoll(-.61f, .8f, .18f);
+        var children = new RigidBody[count];
+        for (int i = 0; i < count; ++i)
+        {
+            var child = scene.Create("Child", parent);
+            child.Transform.Position = new(2 * (i % 32), 0, 2 * (i / 32));
+            child.Transform.Rotation = Quaternion.CreateFromYawPitchRoll(.001f * i, -.09f, .6f);
+            scene.Add<Collider>(child).CollisionMask = 0;
+            children[i] = scene.Add<RigidBody>(child);
+        }
+        var frame = scene.Add<Collider>(root);
+        frame.Layer = 1;
+        frame.CollisionMask = 0;
+        var driver = scene.Add<RigidBody>(root);
+        using var engine = new EngineHost(Step);
+        engine.Add(new SceneSimulation(scene));
+        engine.Start();
+        for (int i = 0; i < 96; ++i) engine.Tick(Step);
+        var poses = children.Select(body => body.Node.Transform.Local).ToArray();
+        const int steps = 64;
+        long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < steps; ++i) engine.Tick(Step);
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Dynamic PhysX] {count} sleeping descendants, {steps} steps, {ms:F2} ms, {bytes} B");
+        Check(bytes == 0 && driver.IsSleeping);
+        for (int i = 0; i < count; i++)
+            Check(children[i].IsSleeping && children[i].Node.Transform.Local == poses[i]);
+
+        // During readback, a moving simulated ancestor must not drag a sleeping descendant along.
+        var chosen = children[^1];
+        var origin = chosen.Node.World.Translation;
+        var initial = new Dictionary<uint, PhysicsWorld.NavigationGeometry>();
+        var current = new Dictionary<uint, PhysicsWorld.NavigationGeometry>();
+        scene.Physics.CaptureGeometry(1, initial);
+        Check(initial.Count == count);
+        driver.LinearVelocity = 3 * Vector3.UnitX;
+        driver.AngularVelocity = Vector3.UnitY;
+        for (int i = 0; i < 8; ++i) engine.Tick(Step);
+        Check(chosen.IsSleeping && Vector3.Distance(chosen.Node.World.Translation, origin) < .001f);
+        // Updating an unused sphere setting on a box dirties the descriptor, not its pose.
+        chosen.Node.Get<Collider>()!.Radius += .25f;
+        scene.Physics.RefreshQueries(default);
+        scene.Physics.CaptureGeometry(1, current);
+        Check(initial.Count == current.Count && initial.All(pair => current[pair.Key] == pair.Value));
+        chosen.AddImpulse(3 * Vector3.UnitZ);
+        scene.Physics.RefreshQueries(default);
+        engine.Tick(Step);
+        Check(!chosen.IsSleeping && Vector3.Distance(chosen.Node.World.Translation, origin + .05f * Vector3.UnitZ) < .001f);
+
+        // Deliberate editor motion must still reach the native scene before the next step.
+        parent.Transform.Position += new Vector3(0, 2, 0);
+        var target = chosen.Node.World.Translation;
+        scene.Physics.RefreshQueries(default);
+        engine.Tick(Step);
+        Check(Vector3.Distance(chosen.Node.World.Translation, target + .05f * Vector3.UnitZ) < .001f);
     }
 
     private static void Simulate(int count, int groups)

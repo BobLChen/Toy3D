@@ -17,6 +17,7 @@ public sealed partial class PhysicsWorld
         public readonly RigidBody? Body = body;
         public readonly Definition Definition = definition;
         public State Last = state;
+        public long ReadBackAt;
         public int Depth;
         public int RemovalOrder, ExitIndex;
         public MeshKey? Mesh;
@@ -389,6 +390,13 @@ public sealed partial class PhysicsWorld
             }
             else
             {
+                // Velocity, force and collider edits must not round-trip the native pose through
+                // a chain of rotated parents. Only an actual transform edit can replace it.
+                if (actor.ReadBackAt != 0)
+                {
+                    if (node.WorldChangedSince(actor.ReadBackAt)) actor.ReadBackAt = 0;
+                    else state = state with { Pose = actor.Last.Pose };
+                }
                 if (actor.Last.Pose != state.Pose) pxMove(actor.Handle, state.Pose, apply ? definition.Motion : Motion.Static);
                 if (definition.Motion == Motion.Dynamic)
                 {
@@ -514,8 +522,8 @@ public sealed partial class PhysicsWorld
         var body = actor.Body!;
         bool sleeping = pxRead(actor.Handle, out var state) != 0;
         // A moving parent can change a sleeping child's local pose during this same pass.
-        if (sleeping && body.IsSleeping && actor.Depth == 0 && actor.Last == state &&
-            body.Node.Transform.Rotation == state.Pose.Rotation) return;
+        if (sleeping && body.IsSleeping && actor.ReadBackAt != 0 && actor.Last == state &&
+            (actor.Depth == 0 || !body.Node.WorldChangedSince(actor.ReadBackAt))) return;
         body.IsSleeping = sleeping;
         if (!float.IsFinite(state.Pose.Position.LengthSquared() + state.Pose.Rotation.LengthSquared() +
             state.Linear.LengthSquared() + state.Angular.LengthSquared()) || state.Pose.Rotation.LengthSquared() < 1e-12f)
@@ -526,18 +534,11 @@ public sealed partial class PhysicsWorld
         var pose = node.Parent is { } parent ? frame.ToLocal(parent, state.Pose) : state.Pose;
         node.Transform.Position = pose.Position;
         node.Transform.Rotation = Quaternion.Normalize(pose.Rotation);
-        // Compare against the exact round-trip representation so sleeping bodies are not woken by rounding.
-        if (node.Parent == null)
-            actor.Last = state with { Pose = new(pose.Position, Quaternion.Normalize(node.Transform.Rotation)) };
-        else
-        {
-            var world = WorldTransform(node, true, out _);
-            actor.Last = state with { Pose = new(world.Position, world.Rotation) };
-        }
-        // The readback is already applied in PhysX. Publish its world revision
-        // before any callbacks can edit the body or an ancestor for the next tick.
+        // Store the exact native pose. A later ancestor readback or scene edit is detected by
+        // the world revision, independently of invalidation of the collider configuration.
+        actor.Last = state;
         _ = node.World;
-        actor.Collider.SyncedAt = node.Scene.TransformRevision;
+        actor.ReadBackAt = actor.Collider.SyncedAt = node.Scene.TransformRevision;
         body.NeedsSync = false;
     }
 }
