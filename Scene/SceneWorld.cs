@@ -357,6 +357,20 @@ public sealed partial class SceneWorld : IDisposable
         node.Transform.Local = LocalFromWorld(node.Parent, world);
     }
 
+    /// <summary>Move in world space while preserving the exact local rotation and signed scale.</summary>
+    public void SetWorldPosition(GameObject node, Vector3 position)
+    {
+        Require(node);
+        if (node.Parent is { } parent)
+        {
+            var basis = parent.World;
+            // Subtract the parent origin before applying the inverse basis to nearby points.
+            position = Vector3.TransformNormal(position - basis.Translation, Transform3.Inverse(basis));
+        }
+        if (!Transform3.Finite(position)) throw new ArgumentException("Expected a finite position.", nameof(position));
+        node.Transform.Position = position;
+    }
+
     private static Transform3 LocalFromWorld(GameObject? parent, Matrix4x4 world) =>
         Transform3.FromMatrix(parent == null ? world : world * Transform3.Inverse(parent.World));
 

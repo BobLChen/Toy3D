@@ -71,7 +71,18 @@ internal static class TransformCases
         Reject<ArgumentException>(() => _ = offset.World);
         offset.Transform.Position = default;
         Check(offset.World == leaf.World);
+        var target = new Vector3(1.25f, 7, -9);
+        offset.Transform.Local = new(Vector3.Zero, Quaternion.CreateFromYawPitchRoll(.3f, -.4f, .1f), new(2, -1, .5f));
+        var basis = offset.Transform.Local;
+        world.SetWorldPosition(offset, target);
+        Check(Vector3.Distance(offset.World.Translation, target) < 1e-4f);
+        Check(offset.Transform.Rotation == basis.Rotation && offset.Transform.Scale == basis.Scale);
+        var moved = offset.Transform.Local;
+        Reject<ArgumentException>(() => world.SetWorldPosition(offset, new(1, float.NaN, 1)));
+        Reject<ArgumentException>(() => world.SetWorldPosition(offset, new(float.PositiveInfinity, 0, 0)));
+        Check(moved == offset.Transform.Local);
         world.Delete(offset);
+        Reject<ArgumentException>(() => world.SetWorldPosition(offset, target));
 
         var copy = world.Duplicate(child);
         var second = world.Nodes.Single(n => n.Parent == copy);

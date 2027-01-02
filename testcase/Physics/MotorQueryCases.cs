@@ -9,6 +9,39 @@ internal static class MotorQueryCases
     internal static void Run()
     {
         foreach (int sensors in new[] { 0, 32 }) Floor(sensors);
+        foreach (bool parented in new[] { false, true }) PreservePose(parented);
+    }
+
+    private static void PreservePose(bool parented)
+    {
+        using var world = new SceneWorld();
+        world.Settings.Gravity = default;
+        var frame = world.Create("Frame");
+        frame.Transform.Local = new(new(8, -2, 6), Quaternion.CreateFromYawPitchRoll(.3f, -.25f, .61f), new(3, 2, 1));
+        var walker = world.Create("Walker", parented ? frame : null);
+        var motor = world.Add<CharacterMotor>(walker);
+        motor.PlayerInput = false;
+        walker.Transform.Local = new(new(1, 2, 3), Quaternion.CreateFromYawPitchRoll(.1f, .5f, -.2f), new(-1, .75f, 2));
+        using var host = new EngineHost();
+        host.Add(new SceneSimulation(world));
+        host.Start();
+        var pose = walker.Transform.Local;
+        var start = walker.World;
+        for (int i = 0; i < 64; ++i) motor.Move(1f / 60);
+        Check(walker.Transform.Local == pose);
+        motor.Intent = Vector2.UnitX;
+        for (int i = 0; i < 64; ++i)
+        {
+            motor.Move(1f / 60);
+            Check(walker.Transform.Rotation == pose.Rotation && walker.Transform.Scale == pose.Scale);
+            var target = start.Translation + Vector3.UnitX * (motor.Speed * (i + 1) / 60);
+            Check(Vector3.Distance(walker.World.Translation, target) < .0002f);
+        }
+        if (parented) return;
+        motor.FaceMovement = true;
+        walker.Transform.Scale = Vector3.One;
+        motor.Move(1f / 60);
+        Check(Vector3.Distance(Vector3.TransformNormal(-Vector3.UnitZ, walker.World), Vector3.UnitX) < 1e-5f);
     }
 
     private static void Floor(int sensors)

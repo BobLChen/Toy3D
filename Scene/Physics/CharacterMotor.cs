@@ -109,9 +109,12 @@ public sealed class CharacterMotor : ScriptComponent
         else center.Y += dy;
         Velocity = (center - origin) / dt;
         if (FaceMovement && horizontal.LengthSquared() > 1e-10f && Matrix4x4.Decompose(transform, out var scale, out _, out _))
+        {
             transform = Matrix4x4.CreateScale(scale) * Matrix4x4.CreateRotationY(MathF.Atan2(-horizontal.X, -horizontal.Z));
-        transform.Translation = center;
-        world.SetWorld(Node, transform);
+            transform.Translation = center;
+            world.SetWorld(Node, transform);
+        }
+        else if (center != origin) world.SetWorldPosition(Node, center);
 
         bool Ground(Vector3 start, float distance, out PhysX.Hit ground) =>
             Cast(start, -up * distance, out ground) && ground.Normal.Y >= slope;
