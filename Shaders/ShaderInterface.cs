@@ -54,17 +54,25 @@ public sealed record ShaderDefinition(string Name, ShaderProperty[] Properties, 
     {
         get
         {
-            var names = new List<string>();
-            int index = SelectedVariant;
+            // Compute the exact result size without retaining a list per combination.
+            int count = 0, index = SelectedVariant;
             for (int i = KeywordSets.Length - 1; i >= 0; i--)
             {
                 var options = KeywordSets[i].Keywords;
-                var keyword = options[index % options.Length];
-                if (keyword != ShaderKeywordSet.Off) names.Add(keyword);
+                if (options[index % options.Length] != ShaderKeywordSet.Off) count++;
                 index /= options.Length;
             }
-            names.Reverse();
-            return names.ToArray();
+            if (count == 0) return [];
+            var names = new string[count];
+            index = SelectedVariant;
+            for (int i = KeywordSets.Length - 1; count != 0; i--)
+            {
+                var options = KeywordSets[i].Keywords;
+                var keyword = options[index % options.Length];
+                if (keyword != ShaderKeywordSet.Off) names[--count] = keyword;
+                index /= options.Length;
+            }
+            return names;
         }
     }
 
@@ -72,6 +80,10 @@ public sealed record ShaderDefinition(string Name, ShaderProperty[] Properties, 
     // disabled state when available, otherwise the first keyword is mandatory.
     public int VariantIndex(IEnumerable<string> keywords)
     {
+        // At most ten sets with multiple options can fit the variant limit.
+        // Common array/list selections need only a mask of unconsumed inputs.
+        if (keywords is string[] { Length: <= 16 } array) return Select(array.AsSpan());
+        if (keywords is List<string> { Count: <= 16 } list) return Select(CollectionsMarshal.AsSpan(list));
         var remaining = new HashSet<string>(StringComparer.Ordinal);
         foreach (var keyword in keywords)
             if (keyword == ShaderKeywordSet.Off || !remaining.Add(keyword))
@@ -93,6 +105,38 @@ public sealed record ShaderDefinition(string Name, ShaderProperty[] Properties, 
             index = index * options.Length + digit;
         }
         if (remaining.Count > 0) throw new InvalidDataException($"Unknown shader keyword '{remaining.First()}'.");
+        return index;
+    }
+
+    private int Select(ReadOnlySpan<string> keywords)
+    {
+        int index = 0;
+        uint remaining = (1u << keywords.Length) - 1;
+        foreach (var set in KeywordSets)
+        {
+            var options = set.Keywords;
+            int digit = -1, omitted = 0;
+            for (int i = 0; i < options.Length; i++)
+            {
+                if (options[i] == ShaderKeywordSet.Off) { omitted = i; continue; }
+                if (remaining == 0) continue;
+                int at = keywords.IndexOf(options[i]);
+                if (at < 0 || (remaining & (1u << at)) == 0) continue;
+                if (digit >= 0)
+                    throw new InvalidDataException($"Shader keywords '{options[digit]}' and '{options[i]}' are mutually exclusive.");
+                remaining &= ~(1u << at);
+                digit = i;
+            }
+            index = index * options.Length + (digit < 0 ? omitted : digit);
+        }
+        if (remaining != 0)
+        {
+            int i = System.Numerics.BitOperations.TrailingZeroCount(remaining);
+            string name = keywords[i];
+            if (name == ShaderKeywordSet.Off || keywords[..i].Contains(name))
+                throw new InvalidDataException($"Invalid or duplicate shader keyword '{name}'.");
+            throw new InvalidDataException($"Unknown shader keyword '{name}'.");
+        }
         return index;
     }
 

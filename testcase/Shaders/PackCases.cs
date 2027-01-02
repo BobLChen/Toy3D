@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Silk.NET.Vulkan;
@@ -11,6 +12,7 @@ internal static class PackCases
     internal static void ReadVariants()
     {
         Layouts();
+        Selection();
         const int trials = 2048;
         foreach (string shader in new[] { "mesh", "coastObject", "ui" })
         {
@@ -37,6 +39,73 @@ internal static class PackCases
             Console.WriteLine($"[Shader load] {shader} {hits} selections, {ms:F2} ms, {bytes / trials} B/load");
             Check(hits == trials, $"all {shader} selections");
         }
+    }
+
+    private static void Selection()
+    {
+        var sets = Enumerable.Range(0, 10).Select(i => new ShaderKeywordSet(
+            i % 2 == 0 ? ShaderKeywordKind.MultiCompile : ShaderKeywordKind.ShaderFeature,
+            i % 3 == 0 ? [$"K{i}", "_"] : ["_", $"K{i}"])).ToArray();
+        var definition = new ShaderDefinition("Selection", [], sets, "Pass", "main", "main");
+        definition.Validate();
+        var rows = Enumerable.Range(0, definition.VariantCount).Select(definition.Variant).ToArray();
+        var active = rows.Select(row => row.EnabledKeywords).ToArray();
+        Check(rows.Length == 1024, "full keyword range");
+        for (int i = 0; i < rows.Length; i++)
+        {
+            var expected = sets.Select((set, j) => set.Keywords[i >> (9 - j) & 1]).Where(key => key != "_").ToArray();
+            Check(active[i].SequenceEqual(expected), "macro order");
+            Check(definition.VariantIndex(expected.Reverse()) == i, "enumerable selection");
+            Array.Reverse(active[i]);
+            Check(definition.VariantIndex(active[i]) == i, "unordered selection");
+        }
+        Reject(() => definition.VariantIndex(new[] { "K1", "K1" }), "duplicate switch");
+        Reject(() => definition.VariantIndex(new[] { "K0", "K9", "k9" }), "unknown switch");
+        Reject(() => definition.VariantIndex(new[] { "_" }), "explicit off keyword");
+
+        foreach (int length in new[] { 0, 1, 15, 16, 17, 48 })
+        {
+            var required = Enumerable.Range(0, length).Select(i =>
+                new ShaderKeywordSet(ShaderKeywordKind.MultiCompile, [$"ACTIVE_{i}"])).ToArray();
+            var single = definition with { KeywordSets = required };
+            single.Validate();
+            var options = required.Select(set => set.Keywords[0]).ToArray();
+            Check(single.EnabledKeywords.SequenceEqual(options) && single.VariantIndex(options) == 0 &&
+                single.VariantIndex(options.ToList()) == 0 && single.VariantIndex(Array.Empty<string>()) == 0,
+                "required macro sets across the mask threshold");
+            if (length < 2) continue;
+            options[^1] = options[0];
+            Reject(() => single.VariantIndex(options), "required duplicate");
+            Reject(() => single.VariantIndex(options.ToList()), "required list duplicate");
+        }
+
+        const int trials = 65536;
+        Check(SwitchRows(definition, active, trials) == trials, "warm shader selection");
+        long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        int hits = SwitchRows(definition, active, trials);
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Shader index] {hits} switches, {ms:F2} ms, {bytes} B");
+        Check(hits == trials && bytes == 0, "no temporary allocations while switching shader rows");
+
+        before = GC.GetAllocatedBytesForCurrentThread();
+        start = Stopwatch.GetTimestamp();
+        int names = 0;
+        for (int i = 0; i < trials; i++) names += rows[i % rows.Length].EnabledKeywords.Length;
+        ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Shader names] {names} keywords, {ms:F2} ms, {bytes} B");
+        Check(names == 5 * trials, "expanded keyword count");
+    }
+
+    // Keep the tier transition of the benchmark loop out of the thread allocation sample.
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+    private static int SwitchRows(ShaderDefinition definition, string[][] active, int trials)
+    {
+        int hits = 0;
+        for (int i = 0; i < trials; i++)
+            if (definition.VariantIndex(active[i % active.Length]) == i % active.Length) hits++;
+        return hits;
     }
 
     private static void Layouts()
