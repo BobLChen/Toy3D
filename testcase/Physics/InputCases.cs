@@ -9,6 +9,7 @@ internal static class InputCases
     {
         Phases();
         Compare();
+        PadRelease();
         // Isolate per-thread allocation counters from the previous native physics workloads.
         Task.Factory.StartNew(MeasureFrames, CancellationToken.None, TaskCreationOptions.LongRunning,
             TaskScheduler.Default).GetAwaiter().GetResult();
@@ -107,6 +108,54 @@ internal static class InputCases
         Reject<ArgumentOutOfRangeException>(() => map.Delta("Mouse.X", float.NaN));
         Reject<InvalidDataException>(() => map.Configure(null!));
         Check(map.Held("Aim"));
+    }
+
+    private static void PadRelease()
+    {
+        var map = new InputActions();
+        const int count = 1024, trials = 256;
+        var bindings = Enumerable.Range(0, count).Select(i => new InputBinding($"Action{i}",
+            i % 4 == 0 ? $"Pad.Axis{i}" : $"pAD3.Axis{i}", Player: i % 4 + 1)).ToArray();
+        map.Configure(bindings);
+        for (int i = count - 1; i >= 0; --i) map.Delta(bindings[i].Control, 1);
+        map.DisconnectPad(3);
+        map.DisconnectPad(3);
+        for (int i = 0; i < count; ++i)
+        {
+            var b = bindings[i];
+            Check(map.Held(b.Action, b.Player) == (i % 4 == 0));
+            Check(map.Released(b.Action, b.Player) == (i % 4 != 0));
+        }
+        map.Set(bindings[^1].Control, 1);
+        map.Finish();
+        Check(!map.Held("Action0") && map.Held(bindings[^1].Action, bindings[^1].Player));
+        map.Reset();
+        Disconnect(map, bindings, 16);
+        long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        Disconnect(map, bindings, trials);
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[input] {count} controls, {trials} pad releases, {ms:F2} ms, {bytes} B");
+
+        Check(bytes == 0);
+        for (int player = 1; player <= InputActions.MaxPlayers; player++)
+            Check(InputActions.PadPrefix(player) == (player == 1 ? "Pad." : $"Pad{player}."));
+        Reject<ArgumentOutOfRangeException>(() => map.DisconnectPad(0));
+        Reject<ArgumentOutOfRangeException>(() => map.DisconnectPad(InputActions.MaxPlayers + 1));
+
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        static void Disconnect(InputActions map, InputBinding[] bindings, int trials)
+        {
+            for (int trial = 0; trial < trials; ++trial)
+            {
+                for (int i = bindings.Length - 1; i >= 0; --i) map.Delta(bindings[i].Control, 1);
+                map.DisconnectPad(3);
+                map.DisconnectPad(1);
+                map.Finish();
+                map.BeginFixed();
+                map.Finish();
+            }
+        }
     }
 
     private static void Compare()

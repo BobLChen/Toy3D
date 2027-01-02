@@ -26,6 +26,10 @@ public sealed class InputActions
 
     public const string FileName = "Input.json";
     public const int MaxPlayers = 4;
+    private static readonly string[] PadPrefixes = Enumerable.Range(1, MaxPlayers)
+        .Select(index => index == 1 ? "Pad." : $"Pad{index}.").ToArray();
+    public static string PadPrefix(int player) => player is >= 1 and <= MaxPlayers
+        ? PadPrefixes[player - 1] : throw new ArgumentOutOfRangeException(nameof(player));
     private readonly Dictionary<string, State>[] _players = Enumerable.Range(0, MaxPlayers)
         .Select(_ => new Dictionary<string, State>(StringComparer.OrdinalIgnoreCase)).ToArray();
     private readonly List<State> _states = [];
@@ -86,7 +90,7 @@ public sealed class InputActions
         ];
         var pad = bindings.Where(b => b.Control.StartsWith("Pad.", StringComparison.Ordinal)).ToArray();
         for (int player = 2; player <= MaxPlayers; player++)
-            foreach (var key in pad) bindings.Add(key with { Control = $"Pad{player}.{key.Control[4..]}", Player = player });
+            foreach (var key in pad) bindings.Add(key with { Control = string.Concat(PadPrefix(player), key.Control.AsSpan(4)), Player = player });
         Configure(bindings.ToArray());
     }
 
@@ -182,18 +186,20 @@ public sealed class InputActions
 
     public void DisconnectPad(int player)
     {
-        if (player is < 1 or > MaxPlayers) throw new ArgumentOutOfRangeException(nameof(player));
-        var prefix = player == 1 ? "Pad." : $"Pad{player}.";
+        string prefix = PadPrefix(player);
+        bool compact = false;
         foreach (var (name, source) in _controls)
         {
             if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
             if (source.Impulse)
             {
                 source.Impulse = false;
-                _impulses.Remove(source);
+                compact = true;
             }
             Release(source);
         }
+        // Preserve other devices' impulses and avoid a search and shift for every released control.
+        if (compact) _impulses.RemoveAll(static source => !source.Impulse);
         FlushResets();
     }
 
