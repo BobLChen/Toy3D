@@ -85,6 +85,9 @@ internal static class LoadCases
         Check(failures.Count == 0, string.Join(", ", failures));
     }
 
+    private readonly record struct TravelFrame(int Index, double Wall, double Update, double Gpu, double GcPause,
+        long Allocated, int Pages, bool Building, bool Streaming, long BufferDelta);
+
     public static void Travel()
     {
         using var f = new CoastFixture(null, 640, 360);
@@ -108,17 +111,29 @@ internal static class LoadCases
         var wall = new double[frames];
         int changes = 0, pending = 0, pages = 0;
         ulong maxCapacity = 0, firstReturn = 0;
+        TravelFrame slowest = default;
+        int overBudget = 0;
         for (int i = 0; i < frames; i++)
         {
+            int builds = renderer.AccelerationBuilds;
+            ulong before = device.Statistics.BufferCapacity;
+            long allocated = GC.GetAllocatedBytesForCurrentThread();
+            var pause = GC.GetTotalPauseDuration();
             long start = Stopwatch.GetTimestamp();
             f.Tick(1.0/60);
             int offset = 512 - Math.Abs((i+1)%1024 - 512);
             f.Camera.Position = origin + new Vector3(offset, 0, 0);
             if (i%512 == 0) f.Coast.Sky.ChangeWeather(i%1024 == 0 ? Weather.Snow : Weather.Rain, 0.8f, 3, f.World.Elapsed);
+            long render = Stopwatch.GetTimestamp();
             f.Render();
             wall[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             var current = device.Statistics;
             gpu[i] = current.GpuMilliseconds ?? double.NaN;
+            if (wall[i] > 1000.0 / 60) overBudget++;
+            if (wall[i] > slowest.Wall)
+                slowest = new(i + 1, wall[i], Stopwatch.GetElapsedTime(start, render).TotalMilliseconds,
+                    gpu[i], (GC.GetTotalPauseDuration() - pause).TotalMilliseconds, GC.GetAllocatedBytesForCurrentThread() - allocated,
+                    device.PageUpdates, renderer.AccelerationBuilds != builds, device.Streaming, (long)current.BufferCapacity - (long)before);
             if (device.Streaming) pending++;
             if (device.PageUpdates > 0) changes++;
             pages += device.PageUpdates;
@@ -141,6 +156,11 @@ internal static class LoadCases
             $"buffer peak {maxCapacity} B, return {firstReturn} B");
         Console.WriteLine($"[Check] GPU p50 {gpu[1023]:F3}, p95 {gpu[1945]:F3}, p99 {gpu[2027]:F3} ms, " +
             $"serial p50 {wall[1023]:F3}, p95 {wall[1945]:F3}, p99 {wall[2027]:F3}, max {wall[^1]:F3} ms");
+        Console.WriteLine($"[Check] Travel over 16.67 ms {overBudget}/{frames}, slowest frame {slowest.Index}, " +
+            $"update {slowest.Update:F3} ms, render {slowest.Wall - slowest.Update:F3} ms, GPU {slowest.Gpu:F3} ms, " +
+            $"GC pause {slowest.GcPause:F3} ms, caller {slowest.Allocated} B, pages {slowest.Pages}, " +
+            $"AS rebuild {slowest.Building}, streaming {slowest.Streaming}, buffer delta {slowest.BufferDelta} B");
+        Check(slowest.Index is > 0 and <= frames && slowest.Wall == wall[^1] && slowest.Update <= slowest.Wall);
         Check(changes >= 32 && pending > 0 && pages > changes);
         // At most one additional rebuild per 128 m origin shift and up to two batches per return-to-start settlement.
         Check(renderer.AccelerationBuilds - startBuilds <= changes + frames / 128 + 4);
