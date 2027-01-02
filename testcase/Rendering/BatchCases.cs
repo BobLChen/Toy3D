@@ -15,6 +15,7 @@ internal static class BatchCases
     {
         MaterialKeywords();
         SharedMeshes();
+        MixedQueues();
         ParticleMaterials();
         using var assets = new AssetManager();
         using var frame = new SceneFrame(assets);
@@ -38,13 +39,14 @@ internal static class BatchCases
                 surfaces[i] = new(mesh, 0, data, image, default, shadows && i % 7 == 0, shadows && i % 5 == 0);
             }
             for (int i = 0; i < 3; ++i) frame.BuildProcedural(world, camera, surfaces);
+            long capacity = frame.InstanceQueueBytes;
             long allocated = GC.GetAllocatedBytesForCurrentThread();
             long start = Stopwatch.GetTimestamp();
             for (int i = 0; i < iterations; ++i) frame.BuildProcedural(world, camera, surfaces);
             var elapsed = Stopwatch.GetElapsedTime(start);
             allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
-            Console.WriteLine($"[Batches] {mode}, {frame.OpaqueCount} instances, {frame.ShadowBatches.Count} batches, {elapsed.TotalMilliseconds / iterations:F3} ms/frame, {allocated} B for {iterations}");
-            Check(frame.OpaqueCount == count && allocated == 0);
+            Console.WriteLine($"[Batches] {mode}, {frame.OpaqueCount} instances, {frame.ShadowBatches.Count} batches, {elapsed.TotalMilliseconds / iterations:F3} ms/frame, {allocated} B for {iterations}, {capacity} B reserved");
+            Check(frame.OpaqueCount == count && allocated == 0 && frame.InstanceQueueBytes == capacity);
             Verify(frame, surfaces);
         }
         frame.BuildProcedural(world, camera, []);
@@ -112,7 +114,7 @@ internal static class BatchCases
         for (int i = 0; i < repeats; i++) Build();
         double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds / repeats;
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        Console.WriteLine($"[Particle materials] {count} rows, {ms:F3} ms/frame, {allocated} B for {repeats}");
+        Console.WriteLine($"[Particle materials] {count} rows, {ms:F3} ms/frame, {allocated} B for {repeats}, {frame.InstanceQueueBytes} B reserved");
         Check(allocated == 0 && frame.Batches is [{ Count: count }] && frame.Instances.Length == count);
         Check(frame.Pick(new Vector2(.5f), out var entity) == emitter.Node.Id && entity == default);
         void Verify()
@@ -133,6 +135,48 @@ internal static class BatchCases
         Build();
         Check(frame.TransparentBatches is [{ Count: count }] && frame.Instances.IsEmpty);
         Verify();
+    }
+
+    private static void MixedQueues()
+    {
+        using var world = new SceneWorld();
+        using var assets = new AssetManager();
+        using var frame = new SceneFrame(assets);
+        world.Add<Coast>(world.Create("Realtime"));
+        var camera = new CameraView(Matrix4x4.Identity, 1, .1f, 200, 1);
+        var solid = world.CreateMaterial("Solid");
+        var glass = world.CreateMaterial("Glass");
+        glass.Transparent = true;
+        // A single mesh and shader must produce three independently ordered ranges.
+        const int n = 31;
+        var nodes = new GameObject[n * 3];
+        for (int i = 0; i < nodes.Length; ++i)
+        {
+            var node = nodes[i] = world.CreateMesh(Primitive.Cube, i % 3 == 1 ? glass : solid);
+            node.Transform.Position = new(0, 0, i % 3 == 0 ? 2 + i : -2 - i);
+            node.Get<MeshRenderer>()!.TintOverride = new(i, 1, 1, 1);
+        }
+        frame.Build(world, 1, camera);
+        Check(frame.Instances.Length == n && frame.OpaqueCount == n * 2 && frame.Culled == n);
+        Check(frame.UploadBatches.Count == 3 && frame.UploadInstances.Length == nodes.Length);
+        foreach (var batch in frame.UploadBatches)
+        {
+            Check(batch.Count == n);
+            int offset = batch.FirstInstance switch { 0 => 2, n => 0, n * 2 => 1, _ => -1 };
+            Check(offset >= 0);
+            for (int j = 0; j < n; j++)
+            {
+                int source = j * 3 + offset, row = batch.FirstInstance + j;
+                var model = nodes[source].World;
+                Check(frame.UploadInstances[row].Model == model && frame.UploadInstances[row].Tint.X == source);
+                if (row < frame.OpaqueCount) Check(frame.OpaqueBounds(row) == batch.Mesh.Bounds[0].Transform(model));
+            }
+        }
+        Check(frame.Pick(new Vector2(.5f)) == nodes[1].Id);
+        nodes[1].Active = false;
+        frame.Build(world, 1, camera);
+        Check(frame.Pick(new Vector2(.5f)) == nodes[2].Id);
+        Check(frame.UploadBatches[^1].Count == n - 1);
     }
 
     private static void SharedMeshes()
@@ -207,7 +251,7 @@ internal static class BatchCases
         for (int i = 0; i < repeats; i++) Build();
         double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds / repeats;
         long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-        Console.WriteLine($"[Material keys] {count} draws, {ms:F3} ms/frame, {bytes} B over {repeats} frames");
+        Console.WriteLine($"[Material keys] {count} draws, {ms:F3} ms/frame, {bytes} B over {repeats} frames, {frame.InstanceQueueBytes} B reserved");
         Check(bytes == 0 && frame.Batches.Count == 1 && frame.Batches[0].Shader == first);
 
         b.Keywords[0] = "GRAYSCALE";

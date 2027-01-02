@@ -56,8 +56,9 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
 
     private readonly record struct Key(ShaderVariant Shader, TextureData Texture, Sampling Sampler, MeshData Mesh, int Part,
         bool SolidMeshShadow = false);
-    private readonly record struct Item(int Group, Guid Node, InstanceData Data, Bounds Bounds, ParticleStream? Particles, EntityId Entity,
-        bool HiddenByPvs = false);
+    private enum Queue : byte { Visible, Shadow, Transparent }
+    private readonly record struct Item(int Group, Guid Node, Bounds Bounds, int ParticleBatch, EntityId Entity,
+        Queue Queue, bool HiddenByPvs);
     internal readonly record struct ParticleBatch(ParticleStream Stream, InstanceData Material, MeshPart Part);
     internal List<ParticleBatch> ParticleBatches { get; } = [];
     internal Dictionary<ShaderVariant, ShaderVariant?> SurfacePrograms { get; } = [];
@@ -68,8 +69,8 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
     internal TraceSettings? Trace { get; private set; }
     internal CoastFrame? Coast { get; private set; }
     private readonly List<Key> _keys = [];
-    private readonly List<Item> _visible = [];
-    private readonly List<Item> _casters = [], _transparent = [];
+    private readonly List<Item> _items = [];
+    private int _visibleCount, _casterCount;
     private readonly List<DrawBatch> _transparentBatches = [], _uploads = [];
     private readonly List<DrawBatch> _shadowBatches = [];
     private Dictionary<Guid, Matrix4x4> _lastTransforms = [], _transforms = [];
@@ -90,7 +91,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
     private AssetCatalog? _catalog;
     private long _generation;
     private bool _disposed;
-    private readonly List<(int Program, int Texture, int Group)> _drawOrder = [];
+    private readonly List<(int Queue, int Program, int Texture, int Bucket)> _drawOrder = [];
     private readonly List<int> _sortStorage = [];
 
     internal AssetManager Assets => assets;
@@ -105,20 +106,29 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
     private readonly Dictionary<ReadOnlyMemory<Vertex>, (SkinInstance Skin, MeshData Mesh)> _rasterPoses = [];
     public bool TransparentBackground { get; set; }
     public IReadOnlyList<DrawBatch> Batches => _batches;
-    public ReadOnlySpan<InstanceData> Instances => UploadInstances[.._visible.Count];
-    internal ReadOnlySpan<InstanceData> UploadInstances => CollectionsMarshal.AsSpan(_instances);
-    private ref readonly Item OpaqueItem(int index)
+    public ReadOnlySpan<InstanceData> Instances => UploadInstances[.._visibleCount];
+    /// <summary>Reserved CPU bytes for instance rows, picking metadata and grouping scratch across all views.</summary>
+    public long InstanceQueueBytes
     {
-        if (index < _visible.Count) return ref CollectionsMarshal.AsSpan(_visible)[index];
-        return ref CollectionsMarshal.AsSpan(_casters)[index - _visible.Count];
+        get
+        {
+            long bytes = (long)_instances.Capacity * Unsafe.SizeOf<InstanceData>() +
+                (long)_items.Capacity * Unsafe.SizeOf<Item>() +
+                (long)_sortStorage.Capacity * sizeof(int) + (long)_drawOrder.Capacity * Unsafe.SizeOf<(int, int, int, int)>();
+            foreach (var view in _views) bytes += view.InstanceQueueBytes;
+            return bytes;
+        }
     }
+
+    internal ReadOnlySpan<InstanceData> UploadInstances => CollectionsMarshal.AsSpan(_instances);
+    private ref readonly Item OpaqueItem(int index) => ref CollectionsMarshal.AsSpan(_items)[..OpaqueCount][index];
     internal bool HiddenByPvs(int index) => OpaqueItem(index).HiddenByPvs;
     internal bool SolidMeshShadow(int index) => _keys[OpaqueItem(index).Group].SolidMeshShadow;
-    internal int OpaqueCount => _visible.Count + _casters.Count;
+    internal int OpaqueCount => _visibleCount + _casterCount;
     internal Bounds OpaqueBounds(int index) => OpaqueItem(index).Bounds;
     internal IReadOnlyList<DrawBatch> TransparentBatches => _transparentBatches;
-    internal IReadOnlyList<DrawBatch> UploadBatches => _transparent.Count == 0 ? ShadowBatches : _uploads;
-    internal IReadOnlyList<DrawBatch> ShadowBatches => _casters.Count == 0 ? _batches : _shadowBatches;
+    internal IReadOnlyList<DrawBatch> UploadBatches => _items.Count == OpaqueCount ? ShadowBatches : _uploads;
+    internal IReadOnlyList<DrawBatch> ShadowBatches => _casterCount == 0 ? _batches : _shadowBatches;
     internal const int MaxLights = 64;
     internal const int MaxLocalShadows = 16;
     public int LocalShadowCount { get; private set; }
@@ -146,15 +156,14 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         _generation++;
         Lights.Clear();
         LocalShadowCount = 0;
-        _visible.Clear();
-        _casters.Clear();
+        _items.Clear();
+        _visibleCount = _casterCount = 0;
         Skins.Clear();
         _rasterPoses.Clear();
         ParticleBatches.Clear();
         _prototypes.Clear();
         _instanceMaterials.Clear();
         SurfacePrograms.Clear();
-        _transparent.Clear();
         _transparentBatches.Clear();
         _uploads.Clear();
         _shadowBatches.Clear();
@@ -288,15 +297,16 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         if (Trace is { } config && light != null) Trace = config with { Sun = radiance };
         Scene = new(Camera.ViewProjection, new(direction, 0), new(radiance, (float)world.SimulationTime));
         if (!surfaces.IsEmpty) AddSurfaces(surfaces);
-        Append(_visible, _batches);
-        if (_casters.Count > 0)
+        GroupItems();
+        Append(0, _visibleCount, _batches);
+        if (_casterCount > 0)
         {
             _shadowBatches.AddRange(_batches);
-            Append(_casters, _shadowBatches);
+            Append(_visibleCount, OpaqueCount, _shadowBatches);
         }
-        if (_transparent.Count != 0)
+        if (_items.Count > OpaqueCount)
         {
-            Append(_transparent, _transparentBatches);
+            Append(OpaqueCount, _items.Count, _transparentBatches);
             _uploads.AddRange(ShadowBatches);
             _uploads.AddRange(_transparentBatches);
         }
@@ -360,72 +370,98 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         }
     }
 
-    private void Append(List<Item> items, List<DrawBatch> batches)
+    private void Enqueue(int group, Guid node, in InstanceData data, Bounds bounds, ParticleStream? particles,
+        EntityId entity, bool visible, bool transparent, bool hidden = false)
     {
-        var rows = CollectionsMarshal.AsSpan(items);
-        if (rows.Length > 1 && _keys.Count > 1) GroupItems(rows);
-        _instances.EnsureCapacity(checked(_instances.Count + rows.Length));
-        for (int i = 0; i < rows.Length;)
+        var queue = transparent ? Queue.Transparent : visible ? Queue.Visible : Queue.Shadow;
+        if (queue == Queue.Visible) _visibleCount++;
+        else if (queue == Queue.Shadow) _casterCount++;
+        // Keep rare GPU stream references out of the per-instance sort and clear path.
+        int batch = 0;
+        if (particles != null)
+        {
+            var key = _keys[group];
+            ParticleBatches.Add(new(particles, data, key.Mesh.Parts[key.Part]));
+            batch = ParticleBatches.Count;
+        }
+        _items.Add(new(group, node, bounds, batch, entity, queue, hidden));
+        _instances.Add(data);
+    }
+
+    private void Append(int start, int end, List<DrawBatch> batches)
+    {
+        var rows = CollectionsMarshal.AsSpan(_items);
+        for (int i = start; i < end;)
         {
             ref readonly var item = ref rows[i];
             var key = _keys[item.Group];
-            if (item.Particles != null)
+            if (item.ParticleBatch != 0)
             {
-                ParticleBatches.Add(new(item.Particles, item.Data, key.Mesh.Parts[key.Part]));
-                batches.Add(new(key.Shader, key.Texture, key.Sampler, key.Mesh, key.Part, _instances.Count, 1)
-                    { ParticleBatch = ParticleBatches.Count });
-                _instances.Add(item.Data);
+                batches.Add(new(key.Shader, key.Texture, key.Sampler, key.Mesh, key.Part, i, 1)
+                    { ParticleBatch = item.ParticleBatch });
                 i++;
                 continue;
             }
-            int first = _instances.Count;
-            do _instances.Add(rows[i++].Data);
-            while (i < rows.Length && rows[i].Group == item.Group && rows[i].Particles == null);
-            batches.Add(new(key.Shader, key.Texture, key.Sampler, key.Mesh, key.Part, first, _instances.Count - first));
+            int first = i++;
+            while (i < end && rows[i].Group == item.Group && rows[i].ParticleBatch == 0) i++;
+            batches.Add(new(key.Shader, key.Texture, key.Sampler, key.Mesh, key.Part, first, i - first));
         }
     }
 
-    private void GroupItems(Span<Item> rows)
+    private void GroupItems()
     {
-        // Sort only the distinct draw keys. Each group owns a contiguous range in the output.
-        CollectionsMarshal.SetCount(_sortStorage, checked(_keys.Count + rows.Length));
+        var rows = CollectionsMarshal.AsSpan(_items);
+        int groups = _keys.Count;
+        if (rows.Length < 2 || groups == 1 && (_visibleCount == rows.Length ||
+            _casterCount == rows.Length || OpaqueCount == 0)) return;
+        // Each queue gets a separate range for every draw key. Preserve first-use
+        // ordering within queues, even when one key is both visible and shadow-only.
+        int queues = rows.Length > OpaqueCount ? 3 : _casterCount > 0 ? 2 : 1;
+        int buckets = checked(queues * groups);
+        CollectionsMarshal.SetCount(_sortStorage, checked(buckets + rows.Length));
         var storage = CollectionsMarshal.AsSpan(_sortStorage);
-        var offsets = storage[.._keys.Count];
-        var order = storage[_keys.Count..];
+        var offsets = storage[..buckets];
+        var order = storage[buckets..];
         offsets.Clear();
-        foreach (ref readonly var row in rows) offsets[row.Group]++;
+        foreach (ref readonly var row in rows) offsets[(int)row.Queue * groups + row.Group]++;
         _drawOrder.Clear();
-        for (int group = 0; group < offsets.Length; ++group)
+        for (int queue = 0; queue < queues; ++queue)
+        for (int group = 0; group < groups; ++group)
         {
-            if (offsets[group] == 0) continue;
+            int bucket = queue * groups + group;
+            if (offsets[bucket] == 0) continue;
             var key = _keys[group];
-            _drawOrder.Add((_programs[key.Shader], _images[key.Texture], group));
+            _drawOrder.Add((queue, _programs[key.Shader], _images[key.Texture], bucket));
         }
         if (_drawOrder.Count == 1) return;
         _drawOrder.Sort();
         int start = 0;
         foreach (var key in _drawOrder)
         {
-            int count = offsets[key.Group];
-            offsets[key.Group] = start;
+            int count = offsets[key.Bucket];
+            offsets[key.Bucket] = start;
             start += count;
         }
-        // Stable within a group. Move whole rows in cycles so picking, bounds, PVS and
-        // shadow flags follow the upload order without retaining a second full item buffer.
-        for (int i = 0; i < rows.Length; i++) order[offsets[rows[i].Group]++] = i;
+        // Permute the upload buffer alongside its metadata. Picking reads the
+        // same transform by index and never needs a second copy of each instance.
+        var instances = CollectionsMarshal.AsSpan(_instances);
+        for (int i = 0; i < rows.Length; i++) order[offsets[(int)rows[i].Queue * groups + rows[i].Group]++] = i;
         for (int i = 0; i < rows.Length; i++)
         {
             if (order[i] == i) continue;
             var saved = rows[i];
+            var data = instances[i];
             int index = i;
             while (order[index] != i)
             {
                 int next = order[index];
                 rows[index] = rows[next];
+                instances[index] = instances[next];
                 order[index] = index;
                 index = next;
             }
             rows[index] = saved;
+            instances[index] = data;
             order[index] = index;
         }
     }
@@ -553,7 +589,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
             _instanceMaterials.Add((node, index), basis);
             data = data with { Tint = basis.Color(instanceTint.GetValueOrDefault(Vector4.One)) };
         }
-        (transparent ? _transparent : visible ? _visible : _casters).Add(new(group, node, data, bounds, particles, entity));
+        Enqueue(group, node, in data, bounds, particles, entity, visible, transparent);
         if (visible) Triangles += part.IndexCount / 3;
     }
 
@@ -583,19 +619,22 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         Guid? hit = null;
         EntityId selected = default;
         float closest = float.PositiveInfinity;
-        Hit(_visible);
-        Hit(_transparent);
+        Hit(0, _visibleCount);
+        Hit(OpaqueCount, _items.Count);
         entity = selected;
         return hit;
 
-        void Hit(List<Item> items)
+        void Hit(int first, int end)
         {
-            foreach (ref readonly var item in CollectionsMarshal.AsSpan(items))
+            var rows = CollectionsMarshal.AsSpan(_items);
+            var instances = UploadInstances;
+            for (int i = first; i < end; i++)
             {
-                if (item.Particles != null || !ray.Intersect(item.Bounds, out float entry) || entry > closest) continue;
+                ref readonly var item = ref rows[i];
+                if (item.ParticleBatch != 0 || !ray.Intersect(item.Bounds, out float entry) || entry > closest) continue;
                 var key = _keys[item.Group];
                 var mesh = Skins.TryGetValue(key.Mesh, out var skin) ? skin.CpuMesh : key.Mesh;
-                float distance = PickMesh(mesh, key.Part, item.Data.Model, ray, closest);
+                float distance = PickMesh(mesh, key.Part, instances[i].Model, ray, closest);
                 if (distance >= closest) continue;
                 closest = distance;
                 hit = item.Node;
@@ -606,17 +645,17 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
 
     private void Release()
     {
-        _visible.Clear();
+        _items.Clear();
+        _instances.Clear();
+        _visibleCount = _casterCount = 0;
         _transforms.Clear();
         _lastTransforms.Clear();
-        _casters.Clear();
         Skins.Clear();
         _rasterPoses.Clear();
         ParticleBatches.Clear();
         _prototypes.Clear();
         _instanceMaterials.Clear();
         SurfacePrograms.Clear();
-        _transparent.Clear();
         _transparentBatches.Clear();
         _uploads.Clear();
         _shadowBatches.Clear();

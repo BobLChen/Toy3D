@@ -53,8 +53,7 @@ public sealed partial class SceneFrame
                 Emission = basis.Emission,
                 Dissolve = basis.Dissolve,
             };
-            (basis.Transparent ? _transparent : visible ? _visible : _casters).Add(
-                new(basis.Group, node, data, bounds, null, entity));
+            Enqueue(basis.Group, node, in data, bounds, null, entity, visible, basis.Transparent);
             if (visible) Triangles += mesh.Parts[part].IndexCount / 3;
             return;
         }

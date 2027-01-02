@@ -47,7 +47,7 @@ public sealed partial class SceneFrame
                 _keys.Add(key);
                 _images.TryAdd(texture, _images.Count);
             }
-            (visible ? _visible : _casters).Add(new(group, Guid.Empty, data, bounds, null, default, hidden));
+            Enqueue(group, Guid.Empty, in data, bounds, null, default, visible, false, hidden);
             if (visible) Triangles += mesh.Parts[part].IndexCount / 3;
         }
     }
@@ -65,8 +65,7 @@ public sealed partial class SceneFrame
         var mesh = Primitives.Get(Primitive.Quad);
         var sampler = new Sampling(WrapMode.Clamp, WrapMode.Clamp, true, true, true, true);
         _keys.Add(new(shader, texture, sampler, mesh, 0));
-        _visible.Add(new(0, Guid.Empty, parameters, mesh.Bounds[0], null, default));
-        _instances.Add(parameters);
+        Enqueue(0, Guid.Empty, in parameters, mesh.Bounds[0], null, default, true, false);
         _batches.Add(new(shader, texture, sampler, mesh, 0, 0, 1));
         Triangles = 2;
         ClearPickIndices();
