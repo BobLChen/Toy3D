@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json.Serialization;
 using Silk.NET.Vulkan;
@@ -39,10 +40,11 @@ public sealed record ShaderDefinition(string Name, ShaderProperty[] Properties, 
     {
         get
         {
+            if (KeywordSets == null) throw new InvalidDataException("Missing shader keyword sets.");
             int count = 1;
             foreach (var set in KeywordSets)
             {
-                if (set == null || set.Keywords.Length == 0 || set.Keywords.Length > MaxVariants / count)
+                if (set?.Keywords is not { Length: > 0 } || set.Keywords.Length > MaxVariants / count)
                     throw new InvalidDataException($"Expected nonempty keyword sets and at most {MaxVariants} variants.");
                 count *= set.Keywords.Length;
             }
@@ -155,18 +157,23 @@ public sealed record ShaderDefinition(string Name, ShaderProperty[] Properties, 
         if ((uint)SelectedVariant >= VariantCount)
             throw new InvalidDataException("Invalid shader variant index.");
 
+        if (Properties == null) throw new InvalidDataException("Missing shader properties.");
         if (KeywordSets.Length == 0 && Properties.Length == 0) return;
-        var names = new HashSet<string>(StringComparer.Ordinal);
+        var names = new NameSet();
         foreach (var set in KeywordSets)
         {
-            if (!Enum.IsDefined(set.Kind) || set.Keywords is [ShaderKeywordSet.Off] ||
-                set.Keywords.Count(k => k == ShaderKeywordSet.Off) > 1)
+            if (!Enum.IsDefined(set.Kind) || set.Keywords is [ShaderKeywordSet.Off])
                 throw new InvalidDataException("Invalid shader keyword set.");
+            bool hasOff = false;
             foreach (var keyword in set.Keywords)
             {
-                if (keyword == ShaderKeywordSet.Off) continue;
-                if (string.IsNullOrEmpty(keyword) || char.IsAsciiDigit(keyword[0]) || keyword.All(c => c == '_') ||
-                    keyword.Any(c => c != '_' && !char.IsAsciiLetterOrDigit(c)) || !names.Add(keyword))
+                if (keyword == ShaderKeywordSet.Off)
+                {
+                    if (hasOff) throw new InvalidDataException("Duplicate disabled shader keyword.");
+                    hasOff = true;
+                    continue;
+                }
+                if (!ValidKeyword(keyword) || !names.Add(keyword))
                     throw new InvalidDataException($"Invalid or duplicate shader keyword '{keyword}'.");
             }
         }
@@ -175,6 +182,45 @@ public sealed record ShaderDefinition(string Name, ShaderProperty[] Properties, 
             if (property is null || !names.Add(property.Name))
                 throw new InvalidDataException($"Duplicate or invalid property '{property?.Name}'.");
             property.Validate();
+        }
+    }
+
+    private static bool ValidKeyword(string? keyword)
+    {
+        if (string.IsNullOrEmpty(keyword) || char.IsAsciiDigit(keyword[0])) return false;
+        bool named = false;
+        foreach (char c in keyword)
+        {
+            if (c == '_') continue;
+            if (!char.IsAsciiLetterOrDigit(c)) return false;
+            named = true;
+        }
+        return named;
+    }
+
+    // Every row validates both namespaces together. Keep small tables local to the call.
+    private struct NameSet
+    {
+        private const int Capacity = 16;
+        [InlineArray(Capacity)]
+        private struct Buffer { private string _first; }
+
+        private Buffer _names;
+        private int _count;
+        private HashSet<string>? _overflow;
+
+        public bool Add(string name)
+        {
+            if (_overflow != null) return _overflow.Add(name);
+            if (_count < Capacity)
+            {
+                if (_names[.._count].Contains(name)) return false;
+                _names[_count++] = name;
+                return true;
+            }
+            _overflow = new(StringComparer.Ordinal);
+            for (int i = 0; i < Capacity; i++) _overflow.Add(_names[i]);
+            return _overflow.Add(name);
         }
     }
 }
@@ -327,15 +373,17 @@ public sealed class ShaderInterface
 
     private static void CheckStage(ShaderStageInfo stage, ShaderStageFlags expected)
     {
-        if (stage.Stage != expected || stage.PushConstants.Length > 1)
+        if (stage == null || stage.Stage != expected || stage.Bindings == null ||
+            stage.Inputs == null || stage.Outputs == null || stage.PushConstants is not { Length: <= 1 })
             throw new InvalidDataException($"Invalid {expected} layout.");
         foreach (var b in stage.Bindings)
             if (b == null || b.Stages != expected || b.Set >= 32 || b.Count == 0 ||
-                !Enum.IsDefined(b.Type) || b.Fields.Any(f => f == null))
+                !Enum.IsDefined(b.Type) || b.Fields == null || Array.IndexOf(b.Fields, null) >= 0)
                 throw new InvalidDataException($"Invalid {expected} descriptor.");
         foreach (var p in stage.PushConstants)
             if (p == null || p.Stages != expected || p.Size == 0 ||
-                (p.Size | p.Offset) % 4 != 0 || (ulong)p.Offset + p.Size > uint.MaxValue || p.Fields.Any(f => f == null))
+                (p.Size | p.Offset) % 4 != 0 || (ulong)p.Offset + p.Size > uint.MaxValue ||
+                p.Fields == null || Array.IndexOf(p.Fields, null) >= 0)
                 throw new InvalidDataException($"Invalid {expected} push constant range.");
         CheckLocations(stage.Inputs, expected);
         CheckLocations(stage.Outputs, expected);

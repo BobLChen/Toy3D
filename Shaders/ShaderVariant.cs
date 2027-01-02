@@ -104,14 +104,16 @@ public sealed partial class ShaderVariant
 
         private ShaderVariant ReadRow(int index)
         {
+            if ((uint)index >= _definition.VariantCount) throw new InvalidDataException("Invalid shader variant index.");
             _stream.Position = _rows + index * RowBytes;
             Span<byte> row = stackalloc byte[RowBytes];
             _stream.ReadExactly(row);
             for (int i = 0; i < _offsets.Length; i++)
                 _offsets[i] = BinaryPrimitives.ReadInt64LittleEndian(row[(i * sizeof(long))..]);
             AppendRowKey(_hash, _digest, index, _offsets);
-            var selected = _definition.Variant(index) with
+            var selected = _definition with
             {
+                SelectedVariant = index,
                 Pass = Record<string>(0, out _),
                 Properties = Record<ShaderProperty[]>(1, out _),
             };

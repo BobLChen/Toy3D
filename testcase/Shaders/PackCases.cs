@@ -49,6 +49,7 @@ internal static class PackCases
             i % 3 == 0 ? [$"K{i}", "_"] : ["_", $"K{i}"])).ToArray();
         var definition = new ShaderDefinition("Selection", [], sets, "Pass", "main", "main");
         definition.Validate();
+        ValidateNames(definition);
         var rows = Enumerable.Range(0, definition.VariantCount).Select(definition.Variant).ToArray();
         var active = rows.Select(row => row.EnabledKeywords).ToArray();
         Check(rows.Length == 1024, "full keyword range");
@@ -70,6 +71,13 @@ internal static class PackCases
                 new ShaderKeywordSet(ShaderKeywordKind.MultiCompile, [$"ACTIVE_{i}"])).ToArray();
             var single = definition with { KeywordSets = required };
             single.Validate();
+            if (length > 0)
+            {
+                var colliding = new ShaderProperty("ACTIVE_0", "Collision", PropertyKind.Float, [0]);
+                Reject(() => (single with { Properties = [colliding] }).Validate(), "property reuses a keyword");
+                Reject(() => (single with { KeywordSets = [.. required, required[^1]] }).Validate(),
+                    "duplicate keyword across groups");
+            }
             var options = required.Select(set => set.Keywords[0]).ToArray();
             Check(single.EnabledKeywords.SequenceEqual(options) && single.VariantIndex(options) == 0 &&
                 single.VariantIndex(options.ToList()) == 0 && single.VariantIndex(Array.Empty<string>()) == 0,
@@ -107,6 +115,35 @@ internal static class PackCases
         for (int i = 0; i < trials; i++)
             if (definition.VariantIndex(active[i % active.Length]) == i % active.Length) hits++;
         return hits;
+    }
+
+    private static void ValidateNames(ShaderDefinition definition)
+    {
+        const int trials = 65536;
+        Measure(definition, trials);
+        long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        Measure(definition, trials);
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Shader validate] {trials} definitions, {ms:F2} ms, {bytes} B");
+
+        Check(bytes == 0, "small definition validation stays allocation free");
+
+        ShaderDefinition Group(params string[] names) =>
+            definition with { KeywordSets = [new(ShaderKeywordKind.ShaderFeature, names)] };
+        Group("_", "_2", "a", "A", "_3_WORD").Validate();
+        foreach (string? name in new string?[] { null, "", "_", "__", "9a", "é", "a b", "x.", "F" })
+            Reject(() => Group("_", "F", name!).Validate(), "invalid or duplicate macro");
+        Reject(() => Group("_").Validate(), "only disabled option");
+        Reject(() => Group(null!).Validate(), "missing keywords");
+        Reject(() => (definition with { KeywordSets = null! }).Validate(), "missing keyword groups");
+        Reject(() => (definition with { Properties = null! }).Validate(), "missing properties");
+
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        static void Measure(ShaderDefinition definition, int trials)
+        {
+            for (int i = 0; i < trials; i++) definition.Validate();
+        }
     }
 
     private static void Defaults()
@@ -184,6 +221,14 @@ internal static class PackCases
             "repeated vertex binding");
         Reject(() => new ShaderInterface(definition, vertex, fragment with { Bindings = [other, other] }),
             "repeated fragment binding after merge");
+        foreach (var bad in new[]
+        {
+            vertex with { Bindings = null! }, vertex with { PushConstants = null! },
+            vertex with { Inputs = null! }, vertex with { Outputs = null! },
+            vertex with { Bindings = [shared with { Fields = null! }] },
+            vertex with { PushConstants = [range with { Fields = null! }] },
+        })
+            Reject(() => new ShaderInterface(definition, bad, fragment), "missing shader layout information");
         foreach (var item in new[] { position, high, high with { Location = uint.MaxValue } })
             Reject(() => new ShaderInterface(definition, vertex with { Inputs = [item, item] }, fragment),
                 "duplicate input location");
