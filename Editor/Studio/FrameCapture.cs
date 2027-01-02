@@ -16,7 +16,8 @@ internal sealed class FrameCapture
         double submitMs, double? gpuMs, long threadAllocatedBytes, long cachedAssetBytes, ulong renderResourceBytes,
         VmaUsage allocator, int draws, int triangles, int bodies, int voices, SkinningStatistics skinning,
         RenderPassTiming[] passes, View[] graphs, AudioStatistics audio, NetworkStatistics? network,
-        CpuParticleStatistics cpuParticles, ParticleStatistics gpuParticles, long instanceQueueBytes);
+        CpuParticleStatistics cpuParticles, ParticleStatistics gpuParticles, long instanceQueueBytes,
+        PhysicsStepStatistics? physics);
 
     // Avoid boxing a timing for every pass of every view in the capture.
     private sealed class TimingWriter : JsonConverter<RenderPassTiming>
@@ -60,7 +61,8 @@ internal sealed class FrameCapture
             }
             _frames[i] = new(s.Id, s.Cpu, s.Tick, s.Build, s.Submit, s.Gpu, s.Allocated, s.Assets, s.Graphics,
                 s.Allocator, s.Draws, s.Triangles, s.Bodies, s.Audio.Voices, s.Skinning,
-                s.Passes.AsSpan(0, s.PassCount).ToArray(), views, s.Audio, s.Network, s.CpuParticles, s.GpuParticles, s.InstanceQueueBytes);
+                s.Passes.AsSpan(0, s.PassCount).ToArray(), views, s.Audio, s.Network, s.CpuParticles, s.GpuParticles,
+                s.InstanceQueueBytes, s.Physics.Step == 0 ? null : s.Physics);
         }
     }
 

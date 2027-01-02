@@ -275,93 +275,152 @@ internal sealed class StudioProfiler : WorkspaceView
     private static Button Command(string name) =>
         new() { Classes = { "flat" }, Content = name, MinWidth = 23, Height = 25, Padding = new(6, 1) };
 
+    private sealed class CounterCard : Border
+    {
+        private readonly TextBlock[] _names = new TextBlock[5], _values = new TextBlock[5];
+        private readonly string[] _wide, _narrow;
+        private bool _compact;
+        public double LabelSize => _names[0].FontSize;
+
+        public CounterCard(string title, IBrush color, string labels, string? compact = null, TextBlock? suffix = null)
+        {
+            _wide = labels.Split('\n');
+            _narrow = compact?.Split('\n') ?? _wide;
+            Background = Inset;
+            CornerRadius = new(4);
+            Margin = new(3, 1);
+            Padding = new(7, 3);
+            var rows = new StackPanel();
+            var heading = Value(color);
+            heading.Text = title;
+            heading.Margin = new(0, 0, 0, 2);
+            rows.Children.Add(suffix == null ? heading : Pair(heading, suffix));
+            // A long label must only affect its own reading, not all five values.
+            for (int i = 0; i < _names.Length; i++)
+            {
+                _names[i] = Value(Secondary);
+                _names[i].Text = _wide[i];
+                _values[i] = Value(Text);
+                rows.Children.Add(Pair(_names[i], _values[i]));
+            }
+            Child = rows;
+        }
+
+        private static Grid Pair(TextBlock name, TextBlock value)
+        {
+            value.TextAlignment = TextAlignment.Right;
+            Grid.SetColumn(value, 1);
+            return new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 3, Children = { name, value } };
+        }
+
+        public void Compact(bool compact)
+        {
+            if (_compact == compact) return;
+            _compact = compact;
+            var labels = compact ? _narrow : _wide;
+            for (int i = 0; i < _names.Length; i++) _names[i].Text = labels[i];
+        }
+
+        public void Show(string first, string second, string third, string fourth, string fifth)
+        {
+            _values[0].Text = first;
+            _values[1].Text = second;
+            _values[2].Text = third;
+            _values[3].Text = fourth;
+            _values[4].Text = fifth;
+        }
+    }
+
     private sealed class Counters : UniformGrid
     {
-        private readonly TextBlock _memory = Value(Text), _scene = Value(Text), _audio = Value(Text), _link = Value(Text);
-        private readonly TextBlock _effects = Value(Text);
-        private readonly Border _network, _particles;
+        private readonly TextBlock _step = Value(Secondary);
+        private readonly CounterCard _memory, _scene, _mixer, _simulation, _particles, _network;
 
         public Counters()
         {
             VerticalAlignment = VerticalAlignment.Top;
-            Children.Add(Group("Memory", Highlight,
-                "Thread alloc\nCached assets\nGPU resources\nVMA used\nVMA reserved", _memory));
-            var scene = Group("Scene", Amber,
-                "Draw calls\nTriangles\nCPU draw queue\nPhysics bodies\nSkin calls/vtx", _scene);
-            ToolTip.SetTip(scene, "CPU bytes reserved for instance data, picking metadata and sorting across all views. " +
+            _memory = new("Memory", Highlight, "Thread alloc\nCached assets\nGPU resources\nVMA used\nVMA reserved",
+                "Thread\nAssets\nGPU\nVMA used\nVMA held");
+            _scene = new("Scene", Amber, "Draw calls\nTriangles\nCPU draw queue\nPhysics bodies\nSkin calls/vtx",
+                "Draws\nTriangles\nCPU queue\nBodies\nSkin/vtx");
+            ToolTip.SetTip(_scene, "CPU bytes reserved for instance data, picking metadata and sorting across all views. " +
                 "Skin counts compute dispatches and skinned vertices.");
-            Children.Add(scene);
-            var mixer = Group("Audio mixer", Green,
-                "Voices/streams\nShared PCM\nStream pages\nReverb/HRTF\nStarved frames", _audio);
-            ToolTip.SetTip(mixer, "PCM arrays count once. Missed frames accumulate per voice since playback started.");
-            Children.Add(mixer);
-            _particles = Group("Particles", Highlight,
-                "CPU live\nCPU pool\nGPU slots\nCalls/steps\nUpload/GPU", _effects);
+            _mixer = new("Audio mixer", Green, "Voices/streams\nShared PCM\nStream pages\nReverb/HRTF\nStarved frames",
+                "Voices/str\nPCM\nPages\nFX\nStarved");
+            ToolTip.SetTip(_mixer, "Voices/streams, shared PCM, streaming pages and reverb/HRTF buffers. " +
+                "Starved frames accumulate per voice since playback started.");
+            Children.Add(_memory);
+            Children.Add(_scene);
+            Children.Add(_mixer);
+            _simulation = new("PhysX", Amber, "Awake/asleep\nPairs/changes\nSync/simulate\nRead/dispatch\nTotal ms",
+                "Awake/sleep\nPairs/events\nSync/sim\nRead/send\nTotal ms", _step);
+            ToolTip.SetTip(_simulation, "Latest fixed step in milliseconds. Dynamic bodies awake/asleep, touching pairs " +
+                "and enter/exit notices. Dispatch includes joint checks and callbacks. Frames can share a step.");
+            _particles = new("Particles", Highlight, "CPU live\nCPU pool\nGPU slots\nCalls/steps\nUpload/GPU",
+                "CPU live\nCPU pool\nGPU slots\nCalls/steps\nUp/GPU");
             ToolTip.SetTip(_particles, "CPU pool includes graph columns. GPU work counts each camera. " +
                 "Slots include expired particles. Calls include indirect dispatches. Upload/GPU shows uploaded and device bytes.");
-            _network = Group("Network", Purple,
-                "Peers / spawns\nSent / received\nPacket buffers\nPending writes\nDeferred updates", _link);
+            _network = new("Network", Purple, "Peers / spawns\nSent / received\nPacket buffers\nPending writes\nDeferred updates");
             ToolTip.SetTip(_network, "Application traffic since session start, including message headers and partial transfers.");
             SizeChanged += (_, _) => Fit();
         }
 
-        private static Border Group(string title, IBrush color, string labels, TextBlock values)
-        {
-            var names = Value(Secondary);
-            names.Text = labels;
-            var heading = Value(color);
-            heading.Text = title;
-            heading.Margin = new(0, 0, 0, 2);
-            values.TextAlignment = TextAlignment.Right;
-            Grid.SetColumnSpan(heading, 2);
-            Grid.SetRow(names, 1);
-            Grid.SetRow(values, 1);
-            Grid.SetColumn(values, 1);
-            return new Border
-            {
-                Background = Inset, CornerRadius = new(4), Margin = new(3, 1), Padding = new(7, 3),
-                Child = new Grid
-                {
-                    ColumnDefinitions = new("Auto,*"), RowDefinitions = new("Auto,Auto"),
-                    Children = { heading, names, values },
-                },
-            };
-        }
-
         private void Fit()
         {
-            double width = _network.Parent == null ? 16 * _memory.FontSize + 4 : 19 * _memory.FontSize + 5;
-            int columns = Math.Clamp((int)(Bounds.Width / width), 1, Children.Count);
-            Columns = columns == 3 && Children.Count == 4 ? 2 : columns;
+            double width = _network.Parent == null ? 16 * _memory.LabelSize + 4 : 19 * _memory.LabelSize + 5;
+            bool compact = _network.Parent == null && Bounds.Width < width * Children.Count &&
+                Bounds.Width >= (13 * _memory.LabelSize + 2) * Children.Count;
+            foreach (CounterCard card in Children) card.Compact(compact);
+            int columns = compact ? Children.Count : Math.Clamp((int)(Bounds.Width / width), 1, Children.Count);
+            int rows = (Children.Count + columns - 1) / columns;
+            Columns = (Children.Count + rows - 1) / rows;
         }
 
         public void Show(FrameHistory.Sample sample)
         {
-            _memory.Text = $"{Size(sample.Allocated)}\n{Size(sample.Assets)}\n{Size(sample.Graphics)}\n" +
-                $"{Size(sample.Allocator.AllocationBytes)}\n{Size(sample.Allocator.BlockBytes)}";
-            _scene.Text = $"{sample.Draws:N0}\n{sample.Triangles:N0}\n{Size(sample.InstanceQueueBytes)}\n" +
-                $"{sample.Bodies:N0}\n{sample.Skinning.Dispatches:N0}/{sample.Skinning.Vertices:N0}";
+            _memory.Show(Size(sample.Allocated), Size(sample.Assets), Size(sample.Graphics),
+                Size(sample.Allocator.AllocationBytes), Size(sample.Allocator.BlockBytes));
+            _scene.Show($"{sample.Draws:N0}", $"{sample.Triangles:N0}", Size(sample.InstanceQueueBytes),
+                $"{sample.Bodies:N0}", $"{sample.Skinning.Dispatches:N0}/{sample.Skinning.Vertices:N0}");
+            var step = sample.Physics;
+            if (step.Step != 0)
+            {
+                if (_simulation.Parent == null) Children.Insert(Children.IndexOf(_mixer), _simulation);
+                _step.Text = $"#{step.Step}";
+                _simulation.Show($"{step.DynamicBodies - step.SleepingBodies}/{step.SleepingBodies}",
+                    $"{step.TouchingPairs}/{step.PairChanges}", $"{step.SyncMilliseconds:F2}/{step.SimulationMilliseconds:F2}",
+                    $"{step.ReadBackMilliseconds:F2}/{step.DispatchMilliseconds:F2}", $"{step.TotalMilliseconds:F3}");
+            }
+            else if (_simulation.Parent != null) Children.Remove(_simulation);
             var audio = sample.Audio;
-            _audio.Text = $"{audio.Voices} / {audio.Streams}\n{Size(audio.ResidentSampleBytes)}\n{Size(audio.StreamBufferBytes)}\n" +
-                $"{Size(audio.ReverbBufferBytes)}/{Size(audio.BinauralBufferBytes)}\n{audio.StarvedVoiceFrames:N0}";
+            _mixer.Show($"{audio.Voices} / {audio.Streams}", Size(audio.ResidentSampleBytes), Size(audio.StreamBufferBytes),
+                $"{Brief(audio.ReverbBufferBytes)}/{Brief(audio.BinauralBufferBytes)}", $"{audio.StarvedVoiceFrames:N0}");
             var cpu = sample.CpuParticles;
             var gpu = sample.GpuParticles;
             if (cpu.ReservedBytes != 0 || gpu.Dispatches != 0)
             {
                 if (_particles.Parent == null) Children.Insert(1, _particles);
-                _effects.Text = $"{cpu.Live:N0}\n{Size(cpu.ReservedBytes)}\n{gpu.Slots:N0}\n" +
-                    $"{gpu.Dispatches:N0} / {gpu.Steps:N0}\n{Size(gpu.UploadedBytes)}/{Size(gpu.DeviceBytes)}";
+                _particles.Show($"{cpu.Live:N0}", Size(cpu.ReservedBytes), $"{gpu.Slots:N0}",
+                    $"{gpu.Dispatches:N0} / {gpu.Steps:N0}", $"{Brief(gpu.UploadedBytes)}/{Brief(gpu.DeviceBytes)}");
             }
             else if (_particles.Parent != null) Children.Remove(_particles);
             if (sample.Network is { } link)
             {
                 if (_network.Parent == null) Children.Add(_network);
-                _link.Text = $"{link.Connections} / {link.Spawned}\n{Size(link.SentBytes)} / {Size(link.ReceivedBytes)}\n" +
-                    $"{Size(link.PacketBufferBytes)}\n{link.PendingWrites:N0}\n{link.DeferredSnapshots:N0}";
+                _network.Show($"{link.Connections} / {link.Spawned}", $"{Brief(link.SentBytes)} / {Brief(link.ReceivedBytes)}",
+                    Size(link.PacketBufferBytes), $"{link.PendingWrites:N0}", $"{link.DeferredSnapshots:N0}");
             }
             else if (_network.Parent != null) Children.Remove(_network);
             Fit();
         }
+
+        private static string Brief(double bytes) => bytes switch
+        {
+            < 1024 => $"{bytes:F0}B",
+            < 1048576 => $"{bytes / 1024:F0}KB",
+            < 1073741824 => $"{bytes / 1048576:F0}MB",
+            _ => $"{bytes / 1073741824:F0}GB",
+        };
 
         private static string Size(double bytes) => bytes switch
         {

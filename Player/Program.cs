@@ -355,6 +355,7 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         {
             if (frame != null)
                 Console.WriteLine($"[Instances] {frame.InstanceQueueBytes} B CPU queue reserved across {frame.ViewCount} view(s)");
+            if (active.Physics.LastStep is { Step: > 0 } step) CaptureRun.ReportPhysics(step);
             CaptureRun.ReportAudio(active.Audio.Statistics);
             CaptureRun.ReportParticles(active.GetCpuParticleStatistics(), scene?.LastParticles ?? default);
         }

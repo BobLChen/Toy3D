@@ -20,6 +20,12 @@ internal sealed class CaptureRun(int frameCount, bool exercise)
             $"{stats.PacketBufferBytes} B buffers · {stats.PendingWrites} pending writes · " +
             $"{stats.EncodedSnapshots} encoded · {stats.DeferredSnapshots} deferred · {stats.ReplayedCommands} replayed commands");
 
+    public static void ReportPhysics(PhysicsStepStatistics stats) =>
+        Console.WriteLine($"[PhysX] Step {stats.Step} · {stats.Actors} actors · {stats.DynamicBodies} dynamic · " +
+            $"{stats.SleepingBodies} asleep · {stats.Joints} joints · {stats.TouchingPairs} pairs · {stats.PairChanges} changes · " +
+            $"sync {stats.SyncMilliseconds:F3} ms · simulate {stats.SimulationMilliseconds:F3} ms · " +
+            $"read {stats.ReadBackMilliseconds:F3} ms · dispatch {stats.DispatchMilliseconds:F3} ms · total {stats.TotalMilliseconds:F3} ms");
+
     public static void ReportAudio(AudioStatistics stats) =>
         Console.WriteLine($"[Mixer] {stats.Voices} voices · {stats.Streams} streams · " +
             $"{stats.ResidentSampleBytes} B samples · {stats.StreamBufferBytes} B pages · " +

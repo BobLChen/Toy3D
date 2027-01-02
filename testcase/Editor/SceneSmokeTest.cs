@@ -1322,6 +1322,12 @@ internal sealed partial class SceneSmokeTest(MainWindow window, Workspace host)
         var row = capture.RootElement[history.Display];
         Check(sample.InstanceQueueBytes > 0 && row.GetProperty("instanceQueueBytes").GetInt64() == sample.InstanceQueueBytes,
             "Frozen draw queue capacity");
+        var physics = row.GetProperty("physics");
+        Check(sample.Physics.Step > 0 && sample.Physics.TotalMilliseconds > 0 &&
+            physics.GetProperty("Step").GetInt64() == sample.Physics.Step &&
+            physics.GetProperty("Actors").GetInt32() == sample.Physics.Actors &&
+            physics.GetProperty("TotalMilliseconds").GetDouble() == sample.Physics.TotalMilliseconds,
+            "Frozen PhysX step timings");
         var audio = row.GetProperty("audio");
         Check(row.GetProperty("voices").GetInt32() == sample.Audio.Voices &&
             audio.GetProperty("Voices").GetInt32() == sample.Audio.Voices &&
@@ -1332,7 +1338,15 @@ internal sealed partial class SceneSmokeTest(MainWindow window, Workspace host)
         Click("Stats");
         await Frame(host.Frames);
         bool Visible(string title) => panel.GetVisualDescendants().OfType<TextBlock>().Any(b => b.IsEffectivelyVisible && b.Text == title);
-        Check(Visible("Memory") && Visible("Scene") && Visible("Audio mixer") && !Visible("Network"), "Frame counters");
+        void CheckCounterText()
+        {
+            var values = panel.GetVisualDescendants().OfType<TextBlock>().Where(b => b.IsEffectivelyVisible);
+            foreach (var text in values)
+                Check(!text.TextLayout.TextLines.Any(line => line.HasCollapsed), $"Profiler text clipped '{text.Text}'");
+        }
+        CheckCounterText();
+        Check(Visible("Memory") && Visible("Scene") && Visible("PhysX") && Visible($"#{sample.Physics.Step}") &&
+            Visible("Audio mixer") && !Visible("Network"), "Frame counters");
         if (Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } statsDirectory)
         {
             var resolution = new PixelSize((int)panel.Bounds.Width, (int)panel.Bounds.Height);
@@ -1408,6 +1422,7 @@ internal sealed partial class SceneSmokeTest(MainWindow window, Workspace host)
         Click("Stats");
         await Frame(host.Frames);
         Check(Visible("Particles"), "Particle stats group");
+        CheckCounterText();
         Console.WriteLine($"[Profile] {effects.CpuParticles.Live} CPU live, {effects.CpuParticles.ReservedBytes} B pool, " +
             $"{effects.GpuParticles.Slots} GPU slots, {effects.GpuParticles.DeviceBytes} B device");
         if (Environment.GetEnvironmentVariable("TOY3D_TEST_OUTPUT") is { } particleDir)

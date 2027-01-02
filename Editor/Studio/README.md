@@ -122,15 +122,17 @@ dotnet run --project Tools/AssetBuilder -c Release -- --merge base.toy3d mine.to
 
 ![Signal Run 的实测帧和渲染阶段](Profiler.png)
 
-**Stats** 切换到所选帧的内存、场景和混音统计。有粒子池或 GPU 粒子调度时会显示 **Particles**。**Chart** 返回时间曲线，两种视图共用冻结位置。导出的每帧 JSON 保留原有字段，并增加以下数据。
+**Stats** 切换到所选帧的内存、场景、物理和混音统计。有粒子池或 GPU 粒子调度时会显示 **Particles**。**Chart** 返回时间曲线，两种视图共用冻结位置。导出的每帧 JSON 保留原有字段，并增加以下数据。
 
 - `audio` 来自 `AudioMixer.Statistics`。同一份 PCM 采样被多个声源共用时只计一次，可能也出现在资源缓存中。流式页面、混响延迟线和每个声源的双耳滤波缓冲分别统计。`StarvedVoiceFrames` 从混音器启动起累计，两个声源各缺 256 帧就增加 512。设备输出帧数见 `DeviceFrames`。
+- `physics` 来自 [PhysicsWorld.LastStep](../../Scene/Physics/PhysicsWorld.cs)，显示最近完成的 PhysX 固定步。无可用样本时为 `null`。多个渲染帧可能显示同一物理步，一帧也可能执行多步。跨帧比较时请核对 `Step`，不能把每帧显示的值直接相加。
+- **PhysX** 卡片的前两行分别显示活动与休眠动态刚体数、接触对数与本步进出通知数。触发器和移除时补发的退出通知均计入，每对每次通知计一次。后面三行依次显示同步与求解、回写与分发、单步总耗时，单位为毫秒。分发包含关节检查和用户回调。
 - `cpuParticles` 统计当前场景的 CPU 存活数和预留字节，`ReservedBytes` 已包含 `GraphBytes`，分屏只统计一次。`gpuParticles` 汇总所有相机提交的工作。**GPU slots** 是各相机提交的槽位数，过期槽可复用。**Calls/steps** 分别表示调度命令数和推进的模拟步数，间接调度也计一次。**Upload/GPU** 分别表示本帧上传量和本帧使用的设备缓冲区间大小。详见 [GPU 粒子模拟](../../PC.md#gpu-粒子模拟)。
 - `network` 来自 `Multiplayer.Statistics`。未绑定多人会话时为 `null`，面板隐藏该组。收发量统计会话启动以来实际传输的应用数据，包括消息头和部分读写。缓冲容量只计托管收发数组。两项均不含系统套接字和 TLS 额外开销。客户端可通过 `DeferredSnapshots` 查看因本地预制体暂时不可读而跳过的快照数。
 
-![同一帧的内存、粒子、场景和音频统计](FrameStats.png)
+![同一帧的内存、粒子、场景、物理和音频统计](FrameStats.png)
 
-独立 Player 使用 `--profile-frames 120` 可在结束时查看 `[Mixer]` 和 `[Particles]`。多人 Player 和专用服务器结束时还会打印 `[Traffic]`。
+独立 Player 使用 `--profile-frames 120` 可在结束时查看 `[Mixer]` 和 `[Particles]`。场景有物理步采样时还会打印 `[PhysX]`。多人 Player 和专用服务器结束时还会打印 `[Traffic]`。
 
 紫线是当前线程在模拟、场景提取和渲染提交上的总耗时，包含等待可用渲染资源的时间，P95 取当前窗口的 CPU 样本。绿线是 Vulkan 图形队列计时，按提交编号匹配。未收回的时间戳或无时间戳支持时显示横线。表格按 GPU 耗时降序，无 GPU 数据时使用 CPU。CPU 和 GPU 可重叠执行。
 

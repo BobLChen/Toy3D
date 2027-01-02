@@ -18,6 +18,7 @@ internal sealed class FrameHistory
         public ulong Graphics;
         public VmaUsage Allocator;
         public int Draws, Triangles, Bodies;
+        public PhysicsStepStatistics Physics;
         public AudioStatistics Audio;
         public NetworkStatistics? Network;
         public SkinningStatistics Skinning;
@@ -115,6 +116,7 @@ internal sealed class FrameHistory
         frame.GpuParticles = renderer.LastParticles;
         frame.Triangles = stats.Triangles;
         frame.Bodies = session.World.Physics.ActorCount;
+        frame.Physics = session.World.Physics.LastStep;
         frame.Audio = session.World.Audio.Statistics;
         frame.Network = session.World.Network?.Statistics;
         Array.Clear(frame.Passes, 0, frame.PassCount);
