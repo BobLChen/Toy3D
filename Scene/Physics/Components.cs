@@ -14,16 +14,17 @@ public readonly record struct RaycastHit(Collider Collider, float Distance, Vect
 [EngineType("Collider")]
 public sealed class Collider : Component
 {
-    // Nonzero only while a live static actor matches this shape. Activation,
-    // rigid body changes and mesh revisions are checked independently.
-    internal long StaticAt;
+    // The native shape matches these settings until an edit or removal.
+    // Body properties, world pose and mesh revisions are checked independently.
+    internal long SyncedAt;
+    internal RigidBody? SyncedBody;
     internal int SourceIndex = -1;
 
     private void Change<T>(ref T current, T value)
     {
         if (EqualityComparer<T>.Default.Equals(current, value)) return;
         current = value;
-        StaticAt = 0;
+        SyncedAt = 0;
     }
 
     [EngineProperty] public ColliderShape Shape { get; set => Change(ref field, value); }
@@ -71,14 +72,25 @@ public sealed class Collider : Component
 [EngineType("RigidBody")]
 public sealed class RigidBody : Component
 {
-    [EngineProperty(Minimum = 0.001, Step = 0.1)] public float Mass { get; set; } = 1;
-    [EngineProperty] public bool IsKinematic { get; set; }
-    [EngineProperty] public bool UseGravity { get; set; } = true;
-    [EngineProperty] public bool Continuous { get; set; }
-    [EngineProperty(Minimum = 0, Step = 0.01)] public float LinearDamping { get; set; }
-    [EngineProperty(Minimum = 0, Step = 0.01)] public float AngularDamping { get; set; } = 0.05f;
-    [EngineProperty] public Vector3 LinearVelocity { get; set; }
-    [EngineProperty] public Vector3 AngularVelocity { get; set; }
+    internal bool NeedsSync;
+
+    private void Change<T>(ref T current, T value) where T : struct, IEquatable<T>
+    {
+        if (!current.Equals(value)) NeedsSync = true;
+        current = value;
+    }
+
+    internal bool RequiresSync(bool wake, bool apply) =>
+        NeedsSync || wake && UseGravity || apply && Pending.Any;
+
+    [EngineProperty(Minimum = 0.001, Step = 0.1)] public float Mass { get; set => Change(ref field, value); } = 1;
+    [EngineProperty] public bool IsKinematic { get; set => Change(ref field, value); }
+    [EngineProperty] public bool UseGravity { get; set => Change(ref field, value); } = true;
+    [EngineProperty] public bool Continuous { get; set => Change(ref field, value); }
+    [EngineProperty(Minimum = 0, Step = 0.01)] public float LinearDamping { get; set => Change(ref field, value); }
+    [EngineProperty(Minimum = 0, Step = 0.01)] public float AngularDamping { get; set => Change(ref field, value); } = 0.05f;
+    [EngineProperty] public Vector3 LinearVelocity { get; set => Change(ref field, value); }
+    [EngineProperty] public Vector3 AngularVelocity { get; set => Change(ref field, value); }
     public bool IsSleeping { get; internal set; }
     internal PhysX.Forces Pending;
 

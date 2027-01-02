@@ -114,7 +114,8 @@ public sealed partial class PhysicsWorld
         CheckThread();
         foreach (var actor in _actors.Values)
         {
-            actor.Collider.StaticAt = 0;
+            actor.Collider.SyncedAt = 0;
+            actor.Collider.SyncedBody = null;
             actor.Body?.ResetSimulation();
         }
         foreach (var collider in _sources)
@@ -253,7 +254,8 @@ public sealed partial class PhysicsWorld
 
     private void Release(Actor actor)
     {
-        actor.Collider.StaticAt = 0;
+        actor.Collider.SyncedAt = 0;
+        actor.Collider.SyncedBody = null;
         pxRemove(actor.Handle);
         if (actor.Mesh is { } key) ReleaseMesh(key);
         _actors.Remove(actor.Collider);
@@ -343,7 +345,9 @@ public sealed partial class PhysicsWorld
             if (collider == null || !Available(collider)) continue;
             var node = collider.Node;
             var body = node.Get<RigidBody>() is { Enabled: true } rigid ? rigid : null;
-            if (body == null && collider.StaticAt != 0 && !node.WorldChangedSince(collider.StaticAt) &&
+            if (collider.SyncedAt != 0 && collider.SyncedBody == body &&
+                (body == null || !body.RequiresSync(wake, apply)) &&
+                !node.WorldChangedSince(collider.SyncedAt) &&
                 (collider.Shape is not (ColliderShape.TriangleMesh or ColliderShape.ConvexHull) ||
                     _actors[collider].Mesh == MeshFor(collider))) continue;
 
@@ -386,7 +390,13 @@ public sealed partial class PhysicsWorld
                 }
                 actor.Last = state;
             }
-            if (body == null) collider.StaticAt = node.Scene.TransformRevision;
+            if (body != null)
+            {
+                _ = node.World;
+                body.NeedsSync = false;
+            }
+            collider.SyncedBody = body;
+            collider.SyncedAt = node.Scene.TransformRevision;
             if (definition.Motion != Motion.Dynamic) continue;
             if (actor.Depth != depth) { actor.Depth = depth; _sort = true; }
             if (apply && body!.Pending.Any)
@@ -494,7 +504,11 @@ public sealed partial class PhysicsWorld
     private static void ReadBack(Actor actor, ref ParentFrame frame)
     {
         var body = actor.Body!;
-        body.IsSleeping = pxRead(actor.Handle, out var state) != 0;
+        bool sleeping = pxRead(actor.Handle, out var state) != 0;
+        // A moving parent can change a sleeping child's local pose during this same pass.
+        if (sleeping && body.IsSleeping && actor.Depth == 0 && actor.Last == state &&
+            body.Node.Transform.Rotation == state.Pose.Rotation) return;
+        body.IsSleeping = sleeping;
         if (!float.IsFinite(state.Pose.Position.LengthSquared() + state.Pose.Rotation.LengthSquared() +
             state.Linear.LengthSquared() + state.Angular.LengthSquared()) || state.Pose.Rotation.LengthSquared() < 1e-12f)
             throw new InvalidDataException($"Invalid PhysX state for '{body.Node.Name}': {state}.");
@@ -505,7 +519,17 @@ public sealed partial class PhysicsWorld
         node.Transform.Position = pose.Position;
         node.Transform.Rotation = Quaternion.Normalize(pose.Rotation);
         // Compare against the exact round-trip representation so sleeping bodies are not woken by rounding.
-        var world = WorldTransform(node, true, out _);
-        actor.Last = state with { Pose = new(world.Position, world.Rotation) };
+        if (node.Parent == null)
+            actor.Last = state with { Pose = new(pose.Position, Quaternion.Normalize(node.Transform.Rotation)) };
+        else
+        {
+            var world = WorldTransform(node, true, out _);
+            actor.Last = state with { Pose = new(world.Position, world.Rotation) };
+        }
+        // The readback is already applied in PhysX. Publish its world revision
+        // before any callbacks can edit the body or an ancestor for the next tick.
+        _ = node.World;
+        actor.Collider.SyncedAt = node.Scene.TransformRevision;
+        body.NeedsSync = false;
     }
 }

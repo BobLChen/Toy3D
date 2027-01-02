@@ -12,6 +12,104 @@ internal static class DynamicColliderCases
     {
         const int count = 1024;
         foreach (int groups in new[] { 1, 16, count }) Simulate(count, groups);
+        Roots(count);
+        Changes();
+    }
+
+    private static void Changes()
+    {
+        using var scene = new SceneWorld();
+        scene.Settings.Gravity = default;
+        var parent = scene.Create("Parent");
+        var node = scene.Create("Body", parent);
+        var collider = scene.Add<Collider>(node);
+        var body = scene.Add<RigidBody>(node);
+        using var engine = new EngineHost(Step);
+        engine.Add(new SceneSimulation(scene));
+        engine.Start();
+        void Tick() => engine.Tick(Step);
+        for (int i = 0; i < 96; ++i) Tick();
+        Check(body.IsSleeping);
+        scene.Settings.Gravity = new(0, -6, 0);
+        Tick();
+        Check(!body.IsSleeping && body.LinearVelocity.Y < -.09f);
+        body.UseGravity = false;
+        body.LinearVelocity = default;
+        Tick();
+        Check(body.LinearVelocity == default);
+        body.Mass = 2;
+        Tick();
+        body.AddImpulse(new(2, 0, 0));
+        scene.Physics.RefreshQueries(scene.Settings.Gravity);
+        Tick();
+        Check(body.LinearVelocity == Vector3.UnitX);
+        Tick();
+        Check(body.LinearVelocity == Vector3.UnitX);
+        body.AngularVelocity = Vector3.UnitZ;
+        body.AngularDamping = body.LinearDamping = 6;
+        body.Continuous = true;
+        Tick();
+        Check(body.LinearVelocity.X is > .89f and < .91f && body.AngularVelocity.Z is > .89f and < .91f);
+
+        body.IsKinematic = true;
+        body.LinearVelocity = body.AngularVelocity = default;
+        node.Transform.Position = new(2, 0, 0);
+        Tick();
+        parent.Transform.Position = new(4, 0, 0);
+        Tick();
+        Check(scene.Physics.Raycast(new(6, 0, 4), -Vector3.UnitZ, 8, out var hit) && hit.Collider == collider);
+        body.Enabled = false;
+        Tick();
+        body.Enabled = true;
+        body.IsKinematic = false;
+        Tick();
+        body.AddImpulse(new(4, 0, 0));
+        Tick();
+        Check(body.LinearVelocity.X is > 1.79f and < 1.81f);
+        scene.Remove(body);
+        var replacement = scene.Add<RigidBody>(node);
+        replacement.LinearVelocity = -Vector3.UnitX;
+        Tick();
+        Check(replacement.LinearVelocity.X == -1 && replacement.LinearVelocity.Y < 0);
+
+        replacement.Mass = float.NaN;
+        Reject<InvalidDataException>(Tick);
+        Check(!scene.Physics.Loaded);
+    }
+
+    private static void Roots(int count)
+    {
+        using var scene = new SceneWorld();
+        scene.Settings.Gravity = default;
+        var bodies = new RigidBody[count];
+        for (int i = 0; i < count; i++)
+        {
+            var node = scene.Create("Root");
+            node.Transform.Position = new(3 * (i % 32), 0, 3 * (i / 32));
+            scene.Add<Collider>(node);
+            bodies[i] = scene.Add<RigidBody>(node);
+        }
+        using var engine = new EngineHost(Step);
+        engine.Add(new SceneSimulation(scene));
+        engine.Start();
+        foreach (bool moving in new[] { false, true })
+        {
+            if (moving) foreach (var body in bodies) body.LinearVelocity = Vector3.UnitY;
+            for (int i = 0; i < 96; ++i) engine.Tick(Step);
+            const int steps = 64;
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            long start = Stopwatch.GetTimestamp();
+            for (int i = 0; i < steps; ++i) engine.Tick(Step);
+            double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Console.WriteLine($"[Dynamic PhysX] {count} roots, moving {moving}, {steps} steps, {ms:F2} ms, {bytes} B");
+            Check(bytes == 0);
+            foreach (var body in bodies)
+            {
+                Check(body.IsSleeping != moving);
+                Check(Math.Abs(body.Node.Transform.Position.Y - (moving ? 160 * Step : 0)) < .0001f);
+            }
+        }
     }
 
     private static void Simulate(int count, int groups)
