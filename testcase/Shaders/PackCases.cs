@@ -13,6 +13,7 @@ internal static class PackCases
     {
         Layouts();
         Selection();
+        Defaults();
         const int trials = 2048;
         foreach (string shader in new[] { "mesh", "coastObject", "ui" })
         {
@@ -106,6 +107,61 @@ internal static class PackCases
         for (int i = 0; i < trials; i++)
             if (definition.VariantIndex(active[i % active.Length]) == i % active.Length) hits++;
         return hits;
+    }
+
+    private static void Defaults()
+    {
+        const ShaderStageFlags vs = ShaderStageFlags.VertexBit, fs = ShaderStageFlags.FragmentBit;
+        const int fields = 128, iterations = 4096;
+        var properties = Enumerable.Range(0, fields).Select(i =>
+            new ShaderProperty($"k{i}", $"Value {i}", i % 2 == 0 ? PropertyKind.Int : PropertyKind.Float, [i])).ToArray();
+        var definition = new ShaderDefinition("Defaults", properties, [], "Pass", "main", "main");
+        var reflected = properties.Select((p, i) =>
+            new ShaderField(p.Name, i % 2 == 0 ? "int" : "float", (uint)i * 8, 4)).Reverse().ToArray();
+        var material = new ShaderBinding("material", 0, 0, DescriptorType.UniformBuffer, 1, fs, fields * 8, reflected);
+        var vertex = new ShaderStageInfo(vs, [], [], [], [], "");
+        var fragment = new ShaderStageInfo(fs, [], [], [material], [], "");
+        var layout = new ShaderInterface(definition, vertex, fragment);
+        for (int i = 0; i < 32; i++) layout.CreateMaterialDefaults();
+        long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        int sum = 0;
+        for (int i = 0; i < iterations; i++)
+            sum += layout.CreateMaterialDefaults()[16];
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Material defaults] {iterations} blocks, {fields} fields, {ms:F2} ms, {bytes} B");
+        Check(sum == iterations * 2, "material value at reflected offset");
+        var data = layout.CreateMaterialDefaults();
+        var storage = new byte[data.Length + 2];
+        storage.AsSpan().Fill(0xff);
+        layout.WriteMaterialDefaults(storage.AsSpan(1, data.Length));
+        Check(storage[0] == 0xff && storage[^1] == 0xff && storage.AsSpan(1, data.Length).SequenceEqual(data),
+            "only the selected material slice is cleared and filled");
+        Reject<ArgumentException>(() => layout.WriteMaterialDefaults(storage), "oversized material destination");
+        Reject<ArgumentException>(() => layout.WriteMaterialDefaults(storage.AsSpan(2, data.Length - 1)), "short material destination");
+        before = GC.GetAllocatedBytesForCurrentThread();
+        start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < iterations; i++) layout.WriteMaterialDefaults(data);
+        ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[Material reuse] {iterations} blocks, {fields} fields, {ms:F2} ms, {bytes} B");
+        Check(bytes == 0, "no allocations in repeated material uploads");
+        for (int i = 0; i < fields; i++)
+        {
+            Check((i % 2 == 0 ? BitConverter.ToInt32(data, i * 8) : BitConverter.ToSingle(data, i * 8)) == i,
+                "integer and float defaults");
+            Check(BitConverter.ToInt32(data, i * 8 + 4) == 0, "uniform padding");
+        }
+        void Invalid(ShaderField[] altered) => Reject(() =>
+            new ShaderInterface(definition, vertex, fragment with { Bindings = [material with { Fields = altered }] }),
+            "invalid material reflection");
+        Invalid([.. reflected, reflected[0]]);
+        Invalid([.. reflected, new("other", "float", reflected[0].Offset, 4)]);
+        Invalid([.. reflected[1..], reflected[0] with { Offset = 5 }]);
+        Invalid([.. reflected[1..], reflected[0] with { Offset = uint.MaxValue - 3 }]);
+        Invalid([.. reflected[1..], reflected[0] with { Size = 8 }]);
+        var range = properties[0] with { Kind = PropertyKind.Range, Minimum = -1, Maximum = double.PositiveInfinity };
+        Reject(() => (definition with { Properties = [range] }).Validate(), "non-finite slider limit");
     }
 
     private static void Layouts()

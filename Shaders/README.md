@@ -111,6 +111,8 @@ var layout = variant.Interface;
 var defaults = layout.CreateMaterialDefaults();
 ```
 
+同一布局反复初始化材质时，可以复用缓冲区并调用 `layout.WriteMaterialDefaults(destination)`。`destination` 是长度恰好等于 `layout.Material?.BlockSize ?? 0` 的 `Span<byte>`。写入只影响该切片，填充字节和未公开字段会清零。切换宏组合后应重新核对布局和缓冲区长度。
+
 [TriangleRenderer](../Runtime/TriangleRenderer.cs) 可直接调用 `renderer.SelectVariant(variant)`。它支持位置、颜色、一个材质 UBO 和三个 `vec2` 的绘制常量，这些输入可以按组合省略。其他资源由使用该着色器的宿主提供。[VulkanShaderLayout](../Runtime/Vulkan/VulkanShaderLayout.cs) 按所选组合创建描述符集布局和管线布局，支持稀疏 set、静态数组及按阶段划分的推送常量。
 
 ## 存储、内存和校验

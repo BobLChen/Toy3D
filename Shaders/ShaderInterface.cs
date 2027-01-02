@@ -13,9 +13,10 @@ public sealed record ShaderProperty(string Name, string Label, PropertyKind Kind
     {
         var count = Kind is PropertyKind.Color or PropertyKind.Vector ? 4 : 1;
         if (string.IsNullOrWhiteSpace(Name) || string.IsNullOrWhiteSpace(Label) || !Enum.IsDefined(Kind) ||
-            Default.Length != count || !Default.All(n => float.IsFinite((float)n)) ||
+            Default == null || Default.Length != count || !Default.All(n => float.IsFinite((float)n)) ||
             Kind == PropertyKind.Int && (Default[0] != Math.Truncate(Default[0]) || Default[0] is < int.MinValue or > int.MaxValue) ||
-            Kind == PropertyKind.Range && !(Minimum < Maximum && Default[0] >= Minimum && Default[0] <= Maximum))
+            Kind == PropertyKind.Range && !(Minimum is { } min && Maximum is { } max &&
+                float.IsFinite((float)min) && float.IsFinite((float)max) && min < max && Default[0] >= min && Default[0] <= max))
             throw new InvalidDataException($"Invalid {Kind} property '{Name}', default or range.");
     }
 }
@@ -195,6 +196,8 @@ public sealed class ShaderInterface
     public ShaderPushRange[] PushConstants { get; }
     public uint SetCount => Bindings.Length == 0 ? 0 : Bindings[^1].Set + 1;
     public ShaderBinding? Material { get; }
+    private readonly record struct DefaultValue(ShaderProperty Property, int Offset);
+    private readonly DefaultValue[] _defaults = [];
 
     public ShaderInterface(ShaderDefinition definition, ShaderStageInfo vertex, ShaderStageInfo fragment)
     {
@@ -212,33 +215,59 @@ public sealed class ShaderInterface
         PushConstants = MergePushConstants(vertex.PushConstants, fragment.PushConstants);
 
         if (definition.Properties.Length == 0) return;
-        var materials = Bindings.Where(b => b.Name == "material").ToArray();
-        if (materials is not [{ Type: DescriptorType.UniformBuffer, Count: 1, BlockSize: > 0 and <= 65536 }])
-            throw new InvalidDataException("Properties require one uniform block instance named 'material'.");
-        Material = materials[0];
-        foreach (var property in definition.Properties)
+        foreach (var binding in Bindings)
         {
+            if (binding.Name != "material") continue;
+            if (Material != null) throw new InvalidDataException("Duplicate material binding.");
+            Material = binding;
+        }
+        if (Material is not { Type: DescriptorType.UniformBuffer, Count: 1, BlockSize: > 0 and <= 65536 })
+            throw new InvalidDataException("Properties require one uniform block instance named 'material'.");
+
+        _defaults = new DefaultValue[definition.Properties.Length];
+        for (int i = 0; i < _defaults.Length; i++)
+        {
+            var property = definition.Properties[i];
             var type = property.Kind switch
             {
                 PropertyKind.Color or PropertyKind.Vector => "vec4",
                 PropertyKind.Int => "int",
                 _ => "float",
             };
-            if (!Material.Fields.Any(f => f.Name == property.Name && f.Type == type &&
-                f.Size == property.Default.Length * sizeof(float) && (ulong)f.Offset + f.Size <= Material.BlockSize))
+            ShaderField? field = null;
+            foreach (var candidate in Material.Fields)
+            {
+                if (candidate.Name != property.Name) continue;
+                if (field != null) throw new InvalidDataException($"Duplicate field material.{property.Name}.");
+                field = candidate;
+            }
+            if (field == null || field.Type != type || field.Size != property.Default.Length * sizeof(float) ||
+                field.Offset % sizeof(float) != 0 || (ulong)field.Offset + field.Size > Material.BlockSize)
                 throw new InvalidDataException($"Expected {type} material.{property.Name} in compiled layout.");
+            foreach (var other in Material.Fields)
+                if (!ReferenceEquals(other, field) && other.Offset < field.Offset + field.Size && (ulong)other.Offset + other.Size > field.Offset)
+                    throw new InvalidDataException($"Overlapping field material.{property.Name}.");
+            _defaults[i] = new(property, (int)field.Offset);
         }
     }
 
-    // Copy by reflected offset. Padding and non-exposed fields stay zero.
     public byte[] CreateMaterialDefaults()
     {
         if (Material == null) return [];
         var data = new byte[Material.BlockSize];
-        foreach (var property in Definition.Properties)
+        WriteMaterialDefaults(data);
+        return data;
+    }
+
+    /// <summary>Initialize exactly one reflected uniform block, including zero padding and unexposed fields.</summary>
+    public void WriteMaterialDefaults(Span<byte> data)
+    {
+        if (data.Length != (Material?.BlockSize ?? 0))
+            throw new ArgumentException("Expected one exact-sized material buffer.", nameof(data));
+        data.Clear();
+        foreach (var (property, offset) in _defaults)
         {
-            var field = Material.Fields.Single(f => f.Name == property.Name);
-            var target = data.AsSpan((int)field.Offset, (int)field.Size);
+            var target = data.Slice(offset, property.Default.Length * sizeof(float));
             if (property.Kind == PropertyKind.Int)
                 MemoryMarshal.Write(target, checked((int)property.Default[0]));
             else
@@ -247,7 +276,6 @@ public sealed class ShaderInterface
                 for (int i = 0; i < components.Length; i++) components[i] = (float)property.Default[i];
             }
         }
-        return data;
     }
 
     private static bool HasOutput(ShaderVariable[] outputs, ShaderVariable input)
