@@ -14,6 +14,7 @@ internal static class BatchCases
     internal static void Run()
     {
         MaterialKeywords();
+        SharedMeshes();
         ParticleMaterials();
         using var assets = new AssetManager();
         using var frame = new SceneFrame(assets);
@@ -132,6 +133,56 @@ internal static class BatchCases
         Build();
         Check(frame.TransparentBatches is [{ Count: count }] && frame.Instances.IsEmpty);
         Verify();
+    }
+
+    private static void SharedMeshes()
+    {
+        using var world = new SceneWorld();
+        using var assets = new AssetManager();
+        using var frame = new SceneFrame(assets);
+        world.Add<Coast>(world.Create("Realtime"));
+        var camera = new CameraView(Matrix4x4.Identity, 1, .1f, 200, 1);
+        var material = world.CreateMaterial("Shared");
+        material.Exposure = 1.2f;
+        var cube = Primitives.Get(Primitive.Cube);
+        var image = new TextureData(1, 1, 1, false, [32, 128, 16, 255]);
+        var sampling = new Sampling(WrapMode.Clamp, WrapMode.Mirror);
+        var mesh = new MeshData(cube.Vertices, cube.Indices,
+            [new(0, 18, new(.7f), Embedded: 0, Sampler: sampling), new(18, 18, new(.4f))], [image]);
+        var renderers = new MeshRenderer[48];
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            var node = world.CreateMesh(Primitive.Cube, material);
+            node.Get<MeshFilter>()!.Deformed = mesh;
+            node.Transform.Position = new(0, 0, -4 - i);
+            var renderer = renderers[i] = node.Get<MeshRenderer>()!;
+            renderer.TintOverride = new(i * .01f, 1, .3f, 1);
+            renderer.TextureOverride = i % 8 is 2 or 3 ? Guid.Empty : null;
+            renderer.UseModelMaterials = i % 8 is not (4 or 5);
+        }
+        frame.Build(world, 1, camera);
+        for (int i = 0; i < renderers.Length; i++)
+            renderers[i].Node.Transform.Position += Vector3.UnitX * .1f;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            material.Transparent = pass == 1;
+            frame.Build(world, 1, camera);
+            var draws = material.Transparent ? frame.TransparentBatches : frame.Batches;
+            Check(draws.Count == 3 && frame.UploadInstances.Length == renderers.Length * 2);
+            foreach (var draw in draws)
+            for (int j = draw.FirstInstance; j < draw.FirstInstance + draw.Count; j++)
+            {
+                ref readonly var row = ref frame.UploadInstances[j];
+                var renderer = renderers[-4 - (int)row.Model.M43];
+                var color = renderer.TintOverride!.Value;
+                if (renderer.UseModelMaterials) color *= mesh.Parts[draw.Part].Tint;
+                Check(row.Tint == color * new Vector4(new Vector3(material.Exposure), 1));
+                bool embedded = draw.Part == 0 && renderer.UseModelMaterials && renderer.TextureOverride == null;
+                Check((draw.Texture == image) == embedded && draw.Sampler == (embedded ? sampling : default));
+                Check(row.Model == renderer.Node.World && row.Previous.M41 == (pass == 0 ? 0 : .1f));
+            }
+            Check(frame.Pick(new Vector2(.5f)) == renderers[0].Node.Id);
+        }
     }
 
     private static void MaterialKeywords()

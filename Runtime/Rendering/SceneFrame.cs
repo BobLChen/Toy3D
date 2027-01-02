@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Toy3D.Assets;
 using Toy3D.Core;
@@ -225,6 +226,7 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
             direction = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitZ, light.Node.World));
             radiance = light.Color * light.Intensity;
         }
+        RecentGroups recent = default;
         foreach (var filter in world.Components<MeshFilter>())
         {
             var node = filter.Node;
@@ -278,8 +280,8 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
                 continue;
             }
             if (Coast != null) _transforms[node.Id] = transform;
-            if (filter.Submesh >= 0) Add(node.Id, renderer, transform, mesh, filter.Submesh);
-            else for (int part = 0; part < mesh.Parts.Length; part++) Add(node.Id, renderer, transform, mesh, part);
+            if (filter.Submesh >= 0) Add(node.Id, renderer, transform, mesh, filter.Submesh, recent: recent);
+            else for (int part = 0; part < mesh.Parts.Length; part++) Add(node.Id, renderer, transform, mesh, part, recent: recent);
         }
         if (_prototypes.Count > 0 && world.EntityCount > 0)
             world.Entities.Run(world.Entities.Query.With<EntityVisual>(), new GatherEntities(this), workers: 1);
@@ -437,20 +439,21 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
     private bool IsVisible(Bounds bounds) => Coast == null ? Camera.Frustum.Intersects(bounds) :
         !Coast.On(RenderFeature.FrustumCulling) || _relativeFrustum.Intersects(new(bounds.Min - _eye, bounds.Max - _eye));
 
-    private void Add(Guid node, MeshRenderer renderer, Matrix4x4 model, MeshData mesh, int index,
-        Vector4? instanceTint = null, Matrix4x4? previousPose = null, string? shaderKeywords = null,
-        ParticleStream? particles = null, EntityId entity = default, bool reusable = false)
+    // Only the current camera build can reuse these draw groups. Per-node tint,
+    // temporal transforms, bounds and pick identity are still evaluated for each row.
+    private readonly record struct MeshGroup(MeshData Mesh, int Part, Material? Material,
+        bool Imported, Guid? Texture, int Group);
+
+    [InlineArray(4)]
+    private struct RecentGroups
     {
-        var bounds = mesh.Bounds[index].Transform(model);
-        // A single emitter marker stands in for the whole indirect draw. Its bounds do not enclose the particles.
-        bool visible = particles != null || IsVisible(bounds);
-        bool caster = !visible && Coast != null && InShadowRange(bounds);
-        if (!visible) Culled++;
-        if (!visible && !caster && Trace == null && Coast?.Rays != true) return;
+        private MeshGroup _first;
+    }
+
+    private Key ResolveKey(MeshRenderer renderer, MeshData mesh, int index, bool transparent, string? shaderKeywords)
+    {
         ref readonly var part = ref mesh.Parts[index];
         var material = renderer.Material;
-        bool transparent = Coast != null && material?.Transparent == true;
-        if (transparent && !visible) return;
         var shaderId = material?.Shader ?? default;
         bool graph = shaderId != Guid.Empty && assets.Catalog[shaderId].Path.EndsWith(".shadergraph", StringComparison.OrdinalIgnoreCase);
         string names = shaderKeywords ?? KeywordNames(material);
@@ -472,9 +475,37 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         var texture = id != Guid.Empty
             ? _textures.Get(id, _generation, assets, static (a, id) => a.AcquireTexture(id))
             : useModelTexture && part.Embedded >= 0 ? mesh.Images[part.Embedded] : White;
-        var key = new Key(shader, texture, useModelTexture ? part.Sampler : default, mesh, index);
+        return new(shader, texture, useModelTexture ? part.Sampler : default, mesh, index);
+    }
+
+    private void Add(Guid node, MeshRenderer renderer, Matrix4x4 model, MeshData mesh, int index,
+        Vector4? instanceTint = null, Matrix4x4? previousPose = null, string? shaderKeywords = null,
+        ParticleStream? particles = null, EntityId entity = default, bool reusable = false, Span<MeshGroup> recent = default)
+    {
+        var bounds = mesh.Bounds[index].Transform(model);
+        // A single emitter marker stands in for the whole indirect draw. Its bounds do not enclose the particles.
+        bool visible = particles != null || IsVisible(bounds);
+        bool caster = !visible && Coast != null && InShadowRange(bounds);
+        if (!visible) Culled++;
+        if (!visible && !caster && Trace == null && Coast?.Rays != true) return;
+        ref readonly var part = ref mesh.Parts[index];
+        var material = renderer.Material;
+        bool transparent = Coast != null && material?.Transparent == true;
+        if (transparent && !visible) return;
+        int group = -1;
+        foreach (ref readonly var entry in recent)
+        {
+            if (entry.Mesh == null) break;
+            if (entry.Mesh == mesh && entry.Part == index && entry.Material == material &&
+                entry.Imported == renderer.UseModelMaterials && entry.Texture == renderer.TextureOverride)
+            {
+                group = entry.Group;
+                break;
+            }
+        }
+        var key = group < 0 ? ResolveKey(renderer, mesh, index, transparent, shaderKeywords) : _keys[group];
         var color = renderer.TintOverride ?? material?.Tint ?? Vector4.One;
-        if (imported) color *= part.Tint;
+        if (renderer.UseModelMaterials) color *= part.Tint;
         var baseTint = color;
         if (instanceTint != null && !reusable) color *= instanceTint.Value;
         float exposure = material?.Exposure ?? 1;
@@ -490,19 +521,27 @@ public sealed partial class SceneFrame(AssetManager assets, RenderPipelineAsset?
         {
             // Mirrors, secondary rays and shadows all need geometry outside the primary frustum.
             TraceObjects.Add(new(mesh, index, data, material?.Surface ?? SurfaceModel.Diffuse,
-                material?.Roughness ?? 0, material?.Ior ?? 1.5f, material?.Emission ?? default, texture, key.Sampler,
+                material?.Roughness ?? 0, material?.Ior ?? 1.5f, material?.Emission ?? default, key.Texture, key.Sampler,
                 Map(material?.HeightMap), material?.BumpScale ?? 0, Map(material?.OpacityMap), Map(material?.NormalMap)));
             if (!visible && !caster) return;
         }
         if (Coast != null) data = data with { Previous = previousPose ?? _lastTransforms.GetValueOrDefault(node, model) };
         if (Coast?.World.DebugFeature is RenderFeature.WorldStreaming or RenderFeature.WorldPartition)
             data = data with { Tint = new(_stream.Diagnostic(model.Translation, renderer.StreamWithWorld), data.Tint.W) };
-        if (!_groups.TryGetValue(key, out var group))
+        if (group < 0)
         {
-            _groups.Add(key, group = _keys.Count);
-            _keys.Add(key);
-            _programs.TryAdd(shader, _programs.Count);
-            _images.TryAdd(texture, _images.Count);
+            if (!_groups.TryGetValue(key, out group))
+            {
+                _groups.Add(key, group = _keys.Count);
+                _keys.Add(key);
+                _programs.TryAdd(key.Shader, _programs.Count);
+                _images.TryAdd(key.Texture, _images.Count);
+            }
+            if (!recent.IsEmpty)
+            {
+                recent[..^1].CopyTo(recent[1..]);
+                recent[0] = new(mesh, index, material, renderer.UseModelMaterials, renderer.TextureOverride, group);
+            }
         }
         if (reusable)
         {
