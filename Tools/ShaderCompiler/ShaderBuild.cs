@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -18,7 +19,7 @@ internal static class ShaderBuild
         byte[] toolchain = SHA256.HashData(Encoding.UTF8.GetBytes(revision + "|" + Digest(executable)));
         var compiler = new ShaderCompiler(executable);
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        int built = 0;
+        var jobs = new List<(string Path, string Name, string Stage)>();
         while (input.ReadLine() is { } path)
         {
             string name = Path.GetFileNameWithoutExtension(path);
@@ -27,6 +28,39 @@ internal static class ShaderBuild
             if (!Path.IsPathFullyQualified(path) || !path.EndsWith(extension, StringComparison.OrdinalIgnoreCase) ||
                 name.Length <= stage.Length || (kernels && stage is not (".comp" or ".mesh")) || !names.Add(name))
                 throw new InvalidDataException($"Invalid or duplicate shader path '{path}'.");
+            jobs.Add((path, name, stage));
+        }
+
+        // No two jobs may publish the same stem. Check the whole manifest first,
+        // then limit concurrent glslc processes and per-shader stage caches.
+        var results = new (string? Report, ExceptionDispatchInfo? Failure)[jobs.Count];
+        var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Environment.ProcessorCount) };
+        Parallel.For(0, jobs.Count, options, (i, loop) =>
+        {
+            try { results[i].Report = Build(jobs[i]); }
+            catch (Exception failure)
+            {
+                results[i].Failure = ExceptionDispatchInfo.Capture(failure);
+                loop.Break();
+            }
+        });
+
+        // All writers have finished before the directory lock can be released.
+        // Preserve manifest order and the original error type for callers.
+        int built = 0;
+        foreach (var result in results)
+        {
+            result.Failure?.Throw();
+            if (result.Report == null) continue;
+            Console.WriteLine(result.Report);
+            built++;
+        }
+        Console.WriteLine($"Toy3D {(kernels ? "kernels" : "shaders")} built {built} of {names.Count}");
+        return built;
+
+        string? Build((string Path, string Name, string Stage) job)
+        {
+            var (path, name, stage) = job;
             string stem = Path.Combine(directory, name);
             string stamp = stem + ".inputs";
             string[] outputs = kernels ? [stem + ".spv"] : [stem + ".vert.spv", stem + ".frag.spv", stem + ".variants"];
@@ -36,24 +70,23 @@ internal static class ShaderBuild
             hash.AppendData(Encoding.ASCII.GetBytes(stage));
             hash.AppendData(Encoding.UTF8.GetBytes(source));
             string key = Convert.ToHexString(hash.GetHashAndReset());
-            if (Current(outputs, stamp, key)) continue;
+            if (Current(outputs, stamp, key)) return null;
+            string report;
 
             // Compile exactly the expanded text we measured, even if an include changes during a build.
             if (kernels)
             {
                 var code = compiler.CompileKernel(path, source, stage[1..]);
                 Publish(outputs[0], code);
-                Console.WriteLine($"{Path.GetFileName(path)}: {code.Length} bytes.");
+                report = $"{Path.GetFileName(path)}: {code.Length} bytes.";
             }
             else
             {
-                Report(path, compiler.CompileExpanded(path, source, directory));
+                report = Summary(path, compiler.CompileExpanded(path, source, directory));
             }
             Publish(stamp, Encoding.ASCII.GetBytes(Fingerprint(outputs, key)));
-            built++;
+            return report;
         }
-        Console.WriteLine($"Toy3D {(kernels ? "kernels" : "shaders")} built {built} of {names.Count}");
-        return built;
     }
 
     private static void Publish(string path, byte[] data)
@@ -97,8 +130,10 @@ internal static class ShaderBuild
         throw new FileNotFoundException($"Cannot find shader compiler '{tool}' in PATH.");
     }
 
-    internal static void Report(string path, ShaderVariantStats stats) =>
-        Console.WriteLine($"{Path.GetFileName(path)}: {stats.Variants} variants, " +
+    internal static void Report(string path, ShaderVariantStats stats) => Console.WriteLine(Summary(path, stats));
+
+    private static string Summary(string path, ShaderVariantStats stats) =>
+        $"{Path.GetFileName(path)}: {stats.Variants} variants, " +
             $"{stats.UniqueStages}/{stats.Variants * 2} unique stages, " +
-            $"{stats.PropertySets} property sets, {stats.StageLayouts} stage layouts, SPIR-V {stats.TotalBytes} -> {stats.UniqueBytes} bytes.");
+            $"{stats.PropertySets} property sets, {stats.StageLayouts} stage layouts, SPIR-V {stats.TotalBytes} -> {stats.UniqueBytes} bytes.";
 }

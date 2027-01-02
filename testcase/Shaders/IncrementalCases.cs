@@ -67,6 +67,10 @@ internal static class IncrementalCases
             }
             File.WriteAllLines(list, ["revision-b", first, second]);
             Check(Build() == 2 && Build() == 0, "toolchain change invalidates every shader once");
+            File.WriteAllLines(list, ["revision-c", first, second, first]);
+            Reject(() => Build(), "validate every output name before publishing");
+            File.WriteAllLines(list, ["revision-b", first, second]);
+            Check(Build() == 0, "duplicate output leaves every earlier stamp intact");
             Kernels(dir, validate);
             Check(!File.Exists(PathOf(".shaderbuild.lock")), "build lock released");
         }
@@ -125,6 +129,23 @@ internal static class IncrementalCases
         Check(Build() == 0, "restore kernel input");
         File.WriteAllLines(list, ["revision-b", compute, mesh]);
         Check(Build() == 2 && Build() == 0, "kernel toolchain change");
+        var siblings = Enumerable.Range(0, 8).Select(i => PathOf($"sibling-{i}.comp.glsl")).ToArray();
+        foreach (var path in siblings) File.WriteAllText(path, File.ReadAllText(compute));
+        File.WriteAllLines(list, ["revision-b", compute, mesh, .. siblings]);
+        Check(Build() == siblings.Length && Build() == 0, "shared includes in a larger batch");
+        for (int i = 0; i < siblings.Length; i++)
+            Check(good.SequenceEqual(File.ReadAllBytes(PathOf($"sibling-{i}.comp.spv"))), "identical independent outputs");
+
+        File.WriteAllText(siblings[1], "#version 460\n#error invalid\n");
+        File.Delete(siblings[6]);
+        Reject<InvalidDataException>(() => Build(), "first failure in manifest order");
+        File.WriteAllLines(list, ["revision-b", .. siblings.Reverse()]);
+        Reject<FileNotFoundException>(() => Build(), "first failure after reversing the manifest");
+        Check(!File.Exists(PathOf(".shaderbuild.lock")) && Directory.GetFiles(dir, "*.tmp").Length == 0,
+            "failed batch releases writers");
+        File.WriteAllText(siblings[1], File.ReadAllText(compute));
+        File.WriteAllText(siblings[6], File.ReadAllText(compute));
+        Check(Build() == 0, "failed parallel jobs preserve previously verified results");
         File.WriteAllLines(list, ["revision-b", PathOf("sample.frag.glsl")]);
         Reject(() => Build(), "unknown kernel stage");
     }
