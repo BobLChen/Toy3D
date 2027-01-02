@@ -337,6 +337,15 @@ API void pxContactEvent(World* world, int index, Contact& contact) noexcept
     if (index >= 0 && static_cast<size_t>(index) < world->events.size()) contact = world->events[index];
 }
 
+// Copy one complete page before returning to managed code. Nothing borrows the event vector.
+API int pxContactEvents(World* world, int first, Contact* contacts, int count) noexcept
+{
+    if (!world || !contacts || first < 0 || count <= 0 || count > 64 ||
+        static_cast<size_t>(first) + count > world->events.size()) return 0;
+    std::copy_n(world->events.data() + first, count, contacts);
+    return count;
+}
+
 API int pxRaycast(World* world, const PxVec3& origin, const PxVec3& direction, float distance, uint32_t mask, Hit& hit) noexcept
 {
     PxRaycastBuffer result;

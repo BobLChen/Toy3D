@@ -36,7 +36,7 @@ public sealed partial class PhysicsWorld
     private Vector3 _gravity;
     private uint _sequence;
     private int _thread;
-    private bool _sort;
+    private bool _sort, _legacyContacts;
     public int ActorCount => _actors.Count;
     public bool Loaded => _native != null;
     public long Steps { get; private set; }
@@ -209,11 +209,7 @@ public sealed partial class PhysicsWorld
             }
             ParentFrame frame = default;
             foreach (var actor in _dynamic) ReadBack(actor, ref frame);
-            for (int i = 0; i < count; i++)
-            {
-                pxContactEvent(_native, i, out var contact);
-                Collect(contact);
-            }
+            if (count != 0) CollectContacts(_native, count);
         }
         ReadJoints();
         // User code may delete nodes or change components. No native enumeration is live at this point.
@@ -227,7 +223,19 @@ public sealed partial class PhysicsWorld
 
     private static bool Available(Collider c) => c.IsAlive && c.Enabled && c.Node.ActiveInHierarchy;
 
-    private void Collect(Contact contact)
+    private void CollectContacts(World world, int count)
+    {
+        Span<Contact> page = stackalloc Contact[Math.Min(ContactPageSize, count)];
+        for (int first = 0; first < count;)
+        {
+            var contacts = page[..Math.Min(page.Length, count - first)];
+            ReadContacts(world, first, contacts, ref _legacyContacts);
+            foreach (ref readonly var contact in contacts) Collect(contact);
+            first += contacts.Length;
+        }
+    }
+
+    private void Collect(in Contact contact)
     {
         if (!_byId.TryGetValue(contact.First, out var a) || !_byId.TryGetValue(contact.Second, out var b)) return;
         var key = a.Id < b.Id ? (a.Id, b.Id) : (b.Id, a.Id);

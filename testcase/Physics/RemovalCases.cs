@@ -11,6 +11,7 @@ internal static class RemovalCases
     public static void Run()
     {
         Registry();
+        ContactPages();
         Contacts();
         ExitOrder();
     }
@@ -52,6 +53,56 @@ internal static class RemovalCases
         }
         engine.Tick(Step);
         Check(world.Physics.ActorCount == 0 && !world.Physics.Loaded);
+    }
+
+    private static void ContactPages()
+    {
+        const int count = 1025, passes = 512;
+        using var world = PhysX.pxCreate(Vector3.Zero);
+        Check(!world.IsInvalid);
+        var body = new PhysX.Definition(default, new(0.4f), 0, 0, 0, 1, 0, 0, ColliderShape.Box,
+            PhysX.Motion.Dynamic, PhysX.Options.None, 1, -1);
+        var trigger = body with { Motion = PhysX.Motion.Static, Flags = PhysX.Options.Trigger, Dimensions = new(80) };
+        Add(1, trigger, Vector3.Zero);
+        for (int i = 0; i < count; i++) Add((uint)i + 2, body, new(i % 32 * 2, 0, i / 32 * 2));
+        Check(PhysX.pxStep(world, (float)Step) == count);
+        var reference = new PhysX.Contact[count];
+        var batch = new PhysX.Contact[count];
+        Read(reference, true, 1);
+        Read(batch, false, 1);
+        Check(batch.AsSpan().SequenceEqual(reference));
+        Check(batch.All(e => e.First == 1 && e.Flags == (PhysX.Notification.Trigger | PhysX.Notification.Enter)) &&
+            batch.Select(e => e.Second).Order().SequenceEqual(Enumerable.Range(2, count).Select(i => (uint)i)));
+
+        Read(reference, true, passes);
+        Read(batch, false, passes);
+        Check(batch.AsSpan().SequenceEqual(reference));
+        bool legacy = false;
+        PhysX.ReadContacts(world, count, [], ref legacy);
+        bool rejected = false;
+        try { PhysX.ReadContacts(world, count - 1, batch.AsSpan(0, 2), ref legacy); }
+        catch (InvalidOperationException) { rejected = true; }
+        Check(rejected && batch.AsSpan().SequenceEqual(reference));
+
+        void Add(uint id, PhysX.Definition definition, Vector3 position)
+        {
+            var state = new PhysX.State(new(position, Quaternion.Identity), default, default);
+            Check(PhysX.pxAdd(world, id, definition, state, 0, out _) != 0);
+        }
+
+        void Read(PhysX.Contact[] destination, bool scalar, int iterations)
+        {
+            bool fallback = scalar;
+            long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+            for (int pass = 0; pass < iterations; pass++)
+                for (int i = 0; i < count; i += PhysX.ContactPageSize)
+                    PhysX.ReadContacts(world, i, destination.AsSpan(i, Math.Min(PhysX.ContactPageSize, count - i)), ref fallback);
+            double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Check(fallback == scalar);
+            if (iterations == 1) return;
+            Console.WriteLine($"[Contacts] {(scalar ? "single" : "paged")}, {iterations * count} events, {ms:F2} ms, {bytes} B");
+        }
     }
 
     private static void ExitOrder()

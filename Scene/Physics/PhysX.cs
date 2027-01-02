@@ -40,6 +40,7 @@ internal static class PhysX
     [StructLayout(LayoutKind.Sequential)]
     internal readonly record struct Hit(uint Id, float Distance, Vector3 Point, Vector3 Normal);
 
+    internal const int ContactPageSize = 64;
     internal const int RayBatchSize = 32;
     internal const int LocalHits = 3;
 
@@ -69,6 +70,26 @@ internal static class PhysX
         }
     }
 
+    // Always copy into a bounded caller-owned span. Older bridges only export the scalar call.
+    internal static void ReadContacts(World world, int first, Span<Contact> contacts, ref bool legacy)
+    {
+        if (first < 0 || first > int.MaxValue - contacts.Length) throw new ArgumentOutOfRangeException(nameof(first));
+        if (contacts.Length > ContactPageSize) throw new ArgumentOutOfRangeException(nameof(contacts));
+        if (contacts.IsEmpty) return;
+        if (!legacy)
+        {
+            try
+            {
+                if (pxContactEvents(world, first, ref contacts[0], contacts.Length) != contacts.Length)
+                    throw new InvalidOperationException("Incomplete PhysX contact page.");
+                return;
+            }
+            catch (EntryPointNotFoundException) { legacy = true; }
+        }
+        for (int i = 0; i < contacts.Length; i++)
+            pxContactEvent(world, first + i, out contacts[i]);
+    }
+
     [DllImport(Library)] internal static extern uint pxVersion();
     [DllImport(Library)] internal static extern World pxCreate(in Vector3 gravity);
     [DllImport(Library)] private static extern void pxDestroy(nint world);
@@ -85,7 +106,8 @@ internal static class PhysX
     [DllImport(Library)] internal static extern void pxApply(nint actor, in Forces forces);
     [DllImport(Library)] internal static extern int pxStep(World world, float seconds);
     [DllImport(Library)] internal static extern int pxRead(nint actor, out State state);
-    [DllImport(Library)] internal static extern void pxContactEvent(World world, int index, out Contact contact);
+    [DllImport(Library)] private static extern void pxContactEvent(World world, int index, out Contact contact);
+    [DllImport(Library)] private static extern int pxContactEvents(World world, int first, ref Contact contacts, int count);
     [DllImport(Library)] internal static extern nint pxConnect(World world, nint a, nint b, in JointData data);
     [DllImport(Library)] internal static extern int pxBroken(nint joint);
     [DllImport(Library)] internal static extern void pxDisconnect(World world, nint joint);
