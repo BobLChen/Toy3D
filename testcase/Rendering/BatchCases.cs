@@ -13,6 +13,7 @@ internal static class BatchCases
 {
     internal static void Run()
     {
+        ShaderLeases();
         MaterialKeywords();
         SharedMeshes();
         MixedQueues();
@@ -227,6 +228,46 @@ internal static class BatchCases
             }
             Check(frame.Pick(new Vector2(.5f)) == renderers[0].Node.Id);
         }
+    }
+
+    private static void ShaderLeases()
+    {
+        using var assets = new AssetManager();
+        const int count = 16384;
+        string[] pair = ["UNLIT", "BGR"], single = ["BGR"];
+        foreach (var keywords in new string[]?[] { null, [], single, pair })
+        {
+            using var first = assets.BuiltInShader("mesh", keywords);
+            for (int i = 0; i < 64; i++) assets.BuiltInShader("mesh", keywords).Dispose();
+            long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+            int hits = 0;
+            for (int i = 0; i < count; ++i)
+            {
+                using var lease = assets.BuiltInShader("mesh", keywords);
+                if (lease.Value == first.Value) ++hits;
+            }
+            double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Console.WriteLine($"[Shader leases] {keywords?.Length ?? -1} keywords, {hits} hits, {ms:F2} ms, {bytes / count} B/hit");
+            Check(hits == count && assets.ResidentCount == 1);
+        }
+        Check(assets.ResidentCount == 0);
+        using var primary = assets.BuiltInShader("mesh", pair);
+        Check(pair[0] == "UNLIT");
+        Array.Reverse(pair);
+        using var reordered = assets.BuiltInShader("mesh", pair.ToList());
+        Check(reordered.Value == primary.Value);
+        pair[0] = "GRAYSCALE";
+        using var changed = assets.BuiltInShader("mesh", pair);
+        Check(changed.Value != primary.Value);
+        using var zero = assets.BuiltInShader("mesh", Array.Empty<string>());
+        using var fallback = assets.BuiltInShader("mesh");
+        Check(fallback.Value != zero.Value);
+        foreach (string invalid in new[] { "BGR UNLIT", "", ":", "UNLIT:BGR", null! })
+            Reject<InvalidDataException>(() => assets.BuiltInShader("mesh", new[] { invalid }));
+        Reject<InvalidDataException>(() => assets.BuiltInShader("mesh:BGR UNLIT"));
+        Reject<InvalidDataException>(() => assets.BuiltInShader("../mesh"));
+        Reject<InvalidDataException>(() => assets.BuiltInShader("mesh", new[] { "BGR", "BGR" }));
     }
 
     private static void MaterialKeywords()

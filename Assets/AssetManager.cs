@@ -1,6 +1,5 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using Toy3D.Shaders;
 
@@ -185,27 +184,49 @@ public sealed partial class AssetManager : IDisposable
         var record = Catalog[id];
         if (record.Kind != AssetKind.Shader) throw new InvalidDataException("Expected a shader.");
         if (_paths == null) throw new NotSupportedException("Shader variants require a project shader location.");
-        string stem = ProjectPaths.Resolve(_paths.Library, record.Blob + "/program");
-        return LoadShader(record, stem, keywords);
+        return LoadShader(record, null, keywords);
     }
 
-    public AssetLease<ShaderVariant> BuiltInShader(string name, IReadOnlyCollection<string>? keywords = null)
-    {
-        string stem = ProjectPaths.Resolve(Path.Combine(AppContext.BaseDirectory, "resources"), name);
-        return LoadShader(null, stem, keywords);
-    }
+    public AssetLease<ShaderVariant> BuiltInShader(string name, IReadOnlyCollection<string>? keywords = null) =>
+        LoadShader(null, ProjectPaths.Normalize(name), keywords);
 
-    private AssetLease<ShaderVariant> LoadShader(AssetRecord? record, string stem, IReadOnlyCollection<string>? keywords)
+    private AssetLease<ShaderVariant> LoadShader(AssetRecord? record, string? builtin, IReadOnlyCollection<string>? keywords)
     {
-        var names = keywords?.Order(StringComparer.Ordinal).ToArray();
-        string option = JsonSerializer.Serialize(names);
-        var key = new ResourceKey(record, record == null ? stem + ":" + option : option);
-        return _cache.Acquire(key, (stem, names), static s =>
+        // Null selects the archived default, whereas an empty set explicitly turns off optional macros.
+        // Neither a normalized resource path nor a macro name can contain the ':' separator.
+        string? flags = keywords == null ? null : KeywordKey(keywords);
+        string name = builtin == null ? flags ?? ":" : flags == null ? builtin : builtin + ":" + flags;
+        return _cache.Acquire(new(record, name), (paths: _paths, record, builtin, flags), static s =>
         {
-            var variant = ShaderVariant.Load(s.stem, s.names);
+            // Resolve and check every path segment only when opening an archive.
+            var stem = s.record == null
+                ? ProjectPaths.Resolve(Path.Combine(AppContext.BaseDirectory, "resources"), s.builtin!)
+                : ProjectPaths.Resolve(s.paths!.Library, s.record.Blob + "/program");
+            string[]? names = s.flags == null ? null : s.flags.Length == 0 ? [] : s.flags.Split(' ');
+            var variant = ShaderVariant.Load(stem, names);
             // Conservative cache weight. No SPIR-V is read until the caller creates the pipeline.
             return (variant, (long)variant.VertexBytes + variant.FragmentBytes);
         });
+    }
+
+    private static string KeywordKey(IReadOnlyCollection<string> keywords)
+    {
+        // Never sort the caller's array or retain it as a cache key.
+        if (keywords is string[] array && array.Length <= 2)
+        {
+            if (array.Length == 0) return "";
+            var first = Checked(array[0]);
+            if (array.Length == 1) return first;
+            var second = Checked(array[1]);
+            return string.CompareOrdinal(first, second) <= 0 ? first + " " + second : second + " " + first;
+        }
+        var names = keywords.ToArray();
+        foreach (var name in names) Checked(name);
+        Array.Sort(names, StringComparer.Ordinal);
+        return string.Join(' ', names);
+
+        static string Checked(string name) => !string.IsNullOrEmpty(name) && name.AsSpan().IndexOfAny(' ', ':') < 0
+            ? name : throw new InvalidDataException("Expected one shader keyword per entry.");
     }
 
     private byte[] Read(AssetRecord record)

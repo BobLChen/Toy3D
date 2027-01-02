@@ -860,6 +860,15 @@ static void Shader()
     using var same = assets.Shader(id, ["UNCLAMPED", "GRAYSCALE"]);
     Check(first.Value == same.Value && first.Value.Interface.Material!.Binding == 1);
     Reject<InvalidDataException>(() => assets.Shader(id, ["UNDECLARED"]));
+    Reject<InvalidDataException>(() => assets.Shader(id, ["GRAYSCALE UNCLAMPED"]));
+    using (var preset = assets.Shader(id))
+    using (var empty = assets.Shader(id, []))
+    {
+        Check(preset.Value.IsDefault && empty.Value != preset.Value);
+        Reject<InvalidDataException>(() => assets.Shader(id, [":"]));
+        Reject<InvalidDataException>(() => assets.Shader(id, [""]));
+        Reject<InvalidOperationException>(() => assets.Acquire(id, _ => (preset.Value, 0L)));
+    }
     File.WriteAllText(include, "#define WEIGHTS vec3(1.0, 0.0, 0.0)");
     Check(builder.Build().Built == 2);
     assets.Reload();
