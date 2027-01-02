@@ -27,27 +27,66 @@ internal sealed unsafe partial class CoastRenderer
     private ulong CommandOffset => InputOffset + 2 * StreamSize + ScanBytes((uint)_meshCount);
     internal int IndirectInstances => _meshCount;
 
-    private void ReserveMeshes(int count, Action waitForSlots)
+    private uint _objectCapacity;
+    private int _sparseFrames;
+
+    // Both indices and indirect mesh commands share binding 3. Resize once before binding the
+    // descriptor set, even when a terrain stream and a new mesh batch arrive in the same frame.
+    private bool ReserveDraws(int count, Action waitForSlots)
     {
-        // Keep a bounded working set. On an oversized frame the same batches are still drawn by the CPU.
-        // Streaming can change the terrain count later in this submission.
-        uint terrainGroups = _terrain ? (CoastTerrain.MaxObjects + 63u) / 64 : 0;
-        ulong available = _drawLimit - _meshStart;
+        uint objects = (uint)_world.Items.Count;
+        uint minimum = _terrain ? 512u : 1u;
+        if (objects > (_terrain ? CoastTerrain.MaxObjects : minimum))
+            throw new InvalidDataException("Too many terrain objects.");
+        _sparseFrames = _objectCapacity > minimum && objects <= _objectCapacity / 4 ? _sparseFrames + 1 : 0;
+        bool resize = _objectCapacity == 0 || objects > _objectCapacity || _sparseFrames >= 120;
+        uint capacity = resize ? Math.Max(minimum, BitOperations.RoundUpToPowerOf2(objects)) : _objectCapacity;
+        uint words = _terrain ? CoastVisibility.IndexWords(capacity) : _beacon.Length == 0 ? 0u : 2u;
+        ulong start = (_objectStart + 4UL * words + 15) & ~15UL;
+        ulong bytes = capacity * (ulong)sizeof(CoastTerrain.Item);
+        if (start + MeshBytes(InitialMeshCapacity) > _drawLimit || bytes > _drawLimit)
+            throw new NotSupportedException("Terrain storage exceeds device limits.");
+
+        // Oversized mesh batches still draw on the CPU. Reserve the current terrain dispatch first.
+        uint terrainGroups = (objects + 63) / 64;
+        ulong available = _drawLimit - start;
         // The scan consumes a quarter byte per instance, rounded up to a complete pair of words.
         uint maximum = (uint)Math.Min((65535UL - terrainGroups) * 64, 4 * available / (4 * BytesPerMesh + 1));
         if (MeshBytes(maximum) > available) maximum--;
+        maximum = Math.Max(maximum, InitialMeshCapacity);
         _meshCount = count <= maximum ? count : 0;
         bool underused = _bounds.Length > InitialMeshCapacity && _meshCount <= _bounds.Length / 4;
         _smallFrames = underused ? _smallFrames + 1 : 0;
-        if (_meshCount <= _bounds.Length && _smallFrames < 120) return;
-        _smallFrames = 0;
-        uint capacity = Math.Clamp(BitOperations.RoundUpToPowerOf2((uint)_meshCount), InitialMeshCapacity, maximum);
-        var bounds = new MeshBounds[capacity];
-        var commands = new DrawIndexedIndirectCommand[capacity * 2];
-        waitForSlots();
-        ResizeBuffer(3, _meshStart + MeshBytes(capacity));
+        bool meshes = _meshCount > _bounds.Length || _smallFrames >= 120 || _bounds.Length > maximum;
+        if (!resize && !meshes) return false;
+
+        uint size = meshes ? Math.Clamp(BitOperations.RoundUpToPowerOf2((uint)_meshCount), InitialMeshCapacity, maximum)
+            : (uint)_bounds.Length;
+        var bounds = meshes ? new MeshBounds[size] : _bounds;
+        var commands = meshes ? new DrawIndexedIndirectCommand[size * 2] : _commands;
+        if (_objectCapacity != 0) waitForSlots();
+        // Allocate both slices before publishing either descriptor. A failed allocation
+        // must not leave the old instance data paired with a shorter command buffer.
+        var draws = _pool.Allocate(start + MeshBytes(size), 16);
+        if (resize)
+        {
+            BufferSlice items;
+            try { items = _pool.Allocate(bytes, 16); }
+            catch
+            {
+                _pool.Retire(draws, 0);
+                throw;
+            }
+            ReplaceBuffer(1, items);
+            _sparseFrames = 0;
+        }
+        ReplaceBuffer(3, draws);
+        if (meshes) _smallFrames = 0;
+        _objectCapacity = capacity;
+        _meshStart = start;
         _bounds = bounds;
         _commands = commands;
+        return resize;
     }
 
     private void UploadMeshes(RenderSlot slot, SceneFrame frame, StageData stage)

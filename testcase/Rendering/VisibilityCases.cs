@@ -32,7 +32,7 @@ internal static class VisibilityCases
         for (int i = pages; i < count; i++) inputs[i] = Item((CoastTerrain.Kind)(1 + i % 5));
         CoastVisibility.Layout(inputs, offsets, 1024);
         Check(offsets[1] - offsets[0] == pages / 2 && offsets[13] - offsets[12] == pages / 2 &&
-            offsets[7] - offsets[6] == 3 * pages && offsets[^1] <= 1024 + CoastVisibility.MaxIndexWords);
+            offsets[7] - offsets[6] == 3 * pages && offsets[^1] <= 1024 + CoastVisibility.IndexWords(count));
         var visibility = new CoastVisibility();
         foreach (bool impostors in new[] { false, true })
         {
@@ -161,7 +161,7 @@ internal static class VisibilityCases
             var initial = capture.Verify();
             if (w != 513) continue;
             ulong normal = device.Statistics.ImageBytes;
-            Console.WriteLine($"[Views] terrain commands {device.Landscape!.DrawCommands.Size} B, renderer {device.Landscape.BufferBytes} B");
+            Console.WriteLine($"[Views] terrain commands {device.Landscape!.DrawCommands.Size} B, objects {device.Landscape.TerrainObjectBytes} B, renderer {device.Landscape.BufferBytes} B");
             Check(device.Landscape.DrawCommands.Size < 3 * 1024 * 1024);
             Check(device.OccludedInstances > 0);
             Console.WriteLine($"[Visibility] {device.OccludedInstances} hidden, {device.Statistics.Instances} visible, " +
@@ -280,6 +280,28 @@ internal static class VisibilityCases
             c.DebugFeature = F.None;
             Check(Difference(first, Draw()) < 0.0001);
             if (directory != null) Save(directory, "Beauty", first, w, h);
+
+            var landscape = device.Landscape;
+            ulong objects = landscape.TerrainObjectBytes, draws = landscape.DrawCommands.Size;
+            Check(objects < CoastTerrain.MaxObjects * 48);
+            c.SetFeature(F.Foliage, false);
+            c.SetFeature(F.Grass, false);
+            var sparse = Draw();
+            Check(landscape.TerrainObjectBytes == objects && landscape.DrawCommands.Size == draws);
+            var sparseGround = capture.Ground();
+            for (int i = 1; i < 119; ++i) target.DrawScene(frame);
+            Check(landscape.TerrainObjectBytes == objects && landscape.DrawCommands.Size == draws);
+            target.DrawScene(frame);
+            Check(device.Landscape == landscape && landscape.TerrainObjectBytes < objects && landscape.DrawCommands.Size < draws,
+                $"Sparse terrain storage {objects} -> {landscape.TerrainObjectBytes}, commands {draws} -> {landscape.DrawCommands.Size}");
+            Check(Difference(sparse, Draw()) < 0.0001, "Stationary terrain after shrink");
+            Check(capture.Ground().SequenceEqual(sparseGround));
+            Console.WriteLine($"[Views] sparse terrain commands {landscape.DrawCommands.Size} B, objects {landscape.TerrainObjectBytes} B");
+            c.SetFeature(F.Foliage, true);
+            c.SetFeature(F.Grass, true);
+            Check(Difference(first, Draw()) < 0.0001, "Terrain after growth");
+            Check(device.Landscape == landscape && landscape.TerrainObjectBytes == objects && landscape.DrawCommands.Size == draws);
+            Check(capture.Ground().SequenceEqual(gpuGround));
 
             Vector4[] Draw()
             {

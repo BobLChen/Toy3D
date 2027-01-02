@@ -11,7 +11,7 @@ internal sealed class CoastVisibility
 
     // Only trees can cross-fade between two primary groups and use either shadow group.
     // Terrain cascades index distinct lists with a fixed Capacity stride.
-    internal const int MaxIndexWords = 4 * MaxObjects + 3 * Capacity;
+    internal static uint IndexWords(uint instances) => checked(4 * instances + 3 * Capacity);
 
     internal static void Layout(ReadOnlySpan<Item> items, Span<uint> offsets, uint first)
     {

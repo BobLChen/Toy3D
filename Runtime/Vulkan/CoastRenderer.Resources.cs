@@ -31,6 +31,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
     internal BufferSlice WaveBuffer => _buffers[6];
     internal int FoamIndex => WaveSide * WaveSide * (1 + (int)((_frame - 1) & 1));
     internal BufferSlice DepthChain => _buffers[5];
+    internal ulong TerrainObjectBytes => _buffers[1].Size;
     internal BufferSlice DrawCommands => _buffers[3];
     internal ReadOnlySpan<uint> TerrainDrawOffsets => _objectOffsets;
     internal ImageTarget SceneDepth => _targets[12];
@@ -177,14 +178,11 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
             limits.MaxPerStageDescriptorStorageImages < BindingCount - FirstStorage)
             throw new NotSupportedException("Coast exceeds the per-stage storage buffer or image limit.");
         Buffer(0, (ulong)sizeof(Uniforms) + 64 * 16);
-        Buffer(1, (ulong)((_terrain ? CoastTerrain.MaxObjects : 1) * sizeof(CoastTerrain.Item)));
+        // Bindings 1 and 3 are sized and written together after the first terrain update.
         Buffer(2, _terrain ? (TreeBase + TreeTexels) * 16UL : 16);
         _drawLimit = limits.MaxStorageBufferRange;
         _objectStart = (ParticleBinsStart + Math.Max(4UL * CoastTerrain.MaxObjects,
             CoastParticles.TileWords * 4UL * ((_size.Width + 15) / 16) * ((_size.Height + 15) / 16)) + 15) & ~15UL;
-        int words = _terrain ? CoastVisibility.MaxIndexWords : _beacon.Length == 0 ? 0 : 2;
-        _meshStart = (_objectStart + 4UL * (uint)words + 15) & ~15UL;
-        Buffer(3, _meshStart + MeshBytes(InitialMeshCapacity));
         Buffer(4, (ulong)(Math.Max(1, _beacon.Length) * sizeof(BeaconMesh.Point)));
         Buffer(5, _pyramid[^1].End * 4UL);
         Buffer(6, 3 * WaveSide * WaveSide * 16);
@@ -224,10 +222,9 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
     private bool _latticeReady;
     private static ulong MeteringBytes(CompiledCameraGraph graph) => 4096UL + (graph.Features.Lattice ? 128 * 256 * 16UL : 0);
 
-    private void ResizeBuffer(uint binding, ulong size, ulong submission = 0)
+    private void ReplaceBuffer(uint binding, BufferSlice slice, ulong submission = 0)
     {
         var previous = _buffers[binding];
-        var slice = _pool.Allocate(size, 16);
         var descriptor = new DescriptorBufferInfo(slice.Buffer, slice.Offset, slice.Size);
         var write = new WriteDescriptorSet
         {
@@ -242,7 +239,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
             var copy = new BufferCopy(previous.Offset, slice.Offset, 4096);
             _vk.CmdCopyBuffer(_cmd, previous.Buffer, slice.Buffer, 1, &copy);
         }
-        _pool.Retire(previous, submission);
+        if (previous.Size != 0) _pool.Retire(previous, submission);
     }
 
     private static Extent2D MomentSize(CompiledCameraGraph graph) =>
@@ -259,7 +256,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
             waitForSlots();
             if (lattice)
             {
-                ResizeBuffer(9, MeteringBytes(graph), serial);
+                ReplaceBuffer(9, _pool.Allocate(MeteringBytes(graph), 16), serial);
                 _latticeReady = false;
             }
             if (moments) Replace(19, new(_context, MomentSize(graph), Format.R32G32Sfloat, 1, false, StorageUsage));
@@ -358,6 +355,7 @@ internal sealed unsafe partial class CoastRenderer : IDisposable
             DescriptorImageInfo image;
             if (i < FirstTexture)
             {
+                if (i is 1 or 3) continue;
                 var slice = _buffers[i];
                 buffer = new(slice.Buffer, slice.Offset, slice.Size);
                 write.PBufferInfo = &buffer;

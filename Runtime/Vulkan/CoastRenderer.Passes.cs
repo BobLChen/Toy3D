@@ -60,9 +60,8 @@ internal sealed unsafe partial class CoastRenderer
         _lastPose = frame.Camera.World;
         _lastProjection = frame.Camera.Projection;
         if (_graph != c.Graph) Configure(c.Graph, c.WaitForSlots, c.Serial);
-        ReserveMeshes(_graph.Features.GpuDriven ? frame.OpaqueCount : 0, c.WaitForSlots);
         if (!_initialized) Initialize();
-        Stream(frame, coast, c.Stage);
+        Stream(frame, coast, c.Stage, c.WaitForSlots);
         if (_meshCount > 0) UploadMeshes(c.Slot, frame, c.Stage);
     }
 

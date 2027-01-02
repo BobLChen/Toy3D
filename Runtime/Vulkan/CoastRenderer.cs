@@ -188,7 +188,7 @@ internal sealed unsafe partial class CoastRenderer
         _vk.CmdPipelineBarrier2(_cmd, &dep);
     }
 
-    private void Stream(SceneFrame frame, CoastFrame coast, StageData stage)
+    private void Stream(SceneFrame frame, CoastFrame coast, StageData stage, Action waitForSlots)
     {
         var world = coast.World;
         var sky = coast.Sky;
@@ -198,15 +198,16 @@ internal sealed unsafe partial class CoastRenderer
         var eye = pose.Translation;
         bool changed = _world.Update(eye, world, frame.Assets, settingsOverride: coast.Settings);
         _worldChanged = _world.GeometryChanged;
+        bool resized = ReserveDraws(_graph.Features.GpuDriven ? frame.OpaqueCount : 0, waitForSlots);
+        if (resized || _world.InstancesChanged)
+        {
+            var items = CollectionsMarshal.AsSpan(_world.Items);
+            CoastVisibility.Layout(items, _objectOffsets, checked((uint)(_objectStart / 4)));
+            if (_objectOffsets[^1] > _meshStart / 4) throw new InvalidDataException("Terrain draw indices exceed capacity.");
+            if (!items.IsEmpty) Upload(1, MemoryMarshal.AsBytes(items), stage);
+        }
         if (changed)
         {
-            if (_world.InstancesChanged)
-            {
-                var items = CollectionsMarshal.AsSpan(_world.Items);
-                CoastVisibility.Layout(items, _objectOffsets, checked((uint)(_objectStart / 4)));
-                if (_objectOffsets[^1] > _meshStart / 4) throw new InvalidDataException("Terrain draw indices exceed capacity.");
-                if (!items.IsEmpty) Upload(1, MemoryMarshal.AsBytes(items), stage);
-            }
             if (_world.Changes.Count > 0) Upload(2, MemoryMarshal.AsBytes(_world.Table.AsSpan()), stage, CoastTerrain.TableOffset * 16);
             if (_world.DirtyCount > 0)
                 Upload(2, MemoryMarshal.AsBytes(_world.Dirty.AsSpan(0, _world.DirtyCount)), stage, CoastTerrain.DirtyOffset * 16);
