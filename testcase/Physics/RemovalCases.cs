@@ -52,7 +52,7 @@ internal static class RemovalCases
             world.Remove(item);
         }
         engine.Tick(Step);
-        Check(world.Physics.ActorCount == 0 && !world.Physics.Loaded);
+        Check(world.Physics.ActorCount == 0 && !world.Physics.Loaded && world.Physics.LastStep == default);
     }
 
     private static void ContactPages()
@@ -201,6 +201,11 @@ internal static class RemovalCases
         engine.Start();
         engine.Tick(Step);
         Check(entrants.Count == count && world.Physics.JointCount == count / 4);
+        var first = world.Physics.LastStep;
+        Check(first.Step == 1 && first.Actors == count + 1 && first.DynamicBodies == count && first.SleepingBodies == 0 &&
+            first.Joints == count / 4 && first.TouchingPairs == count && first.PairChanges == count);
+        Check(first.SyncMilliseconds >= 0 && first.SimulationMilliseconds > 0 && first.ReadBackMilliseconds > 0 &&
+            first.DispatchMilliseconds > 0 && double.IsFinite(first.TotalMilliseconds));
         for (int i = 0; i < count; ++i) nodes[i].Active = i % 8 == 0;
         long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
         engine.Tick(Step);
@@ -209,8 +214,11 @@ internal static class RemovalCases
         Console.WriteLine($"[Colliders] Retire {exits} bodies, {count} pairs, {count / 4} joints, {ms:F2} ms, {bytes} B");
         Check(exits == count * 7 / 8 && entrants.Count == count / 8 && world.Physics.JointCount == count / 8);
         Check(world.Physics.ActorCount == 1 + count / 8);
+        var second = world.Physics.LastStep;
+        Check(second.Step == 2 && second.Actors == count / 8 + 1 && second.DynamicBodies == count / 8 &&
+            second.TouchingPairs == count / 8 && second.PairChanges == exits && second.Joints == count / 8);
         engine.Tick(Step);
-        Check(exits == count * 7 / 8);
+        Check(exits == count * 7 / 8 && world.Physics.LastStep is { Step: 3, PairChanges: 0 });
         for (int i = 0; i < count; ++i) nodes[i].Active = true;
         engine.Tick(Step);
         Check(entrants.Count == count && world.Physics.JointCount == count / 4 && world.Physics.ActorCount == count + 1);
@@ -218,5 +226,7 @@ internal static class RemovalCases
         engine.Tick(Step);
         Check(entrants.Count == 0 && exits == count + count * 7 / 8 && world.Physics.ActorCount == 1 &&
             world.Physics.JointCount == 0);
+        engine.Dispose();
+        Check(world.Physics.LastStep == default && first.PairChanges == count);
     }
 }

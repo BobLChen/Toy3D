@@ -148,6 +148,8 @@ internal static class DynamicColliderCases
         long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
         Console.WriteLine($"[Dynamic PhysX] {count} sleeping descendants, {steps} steps, {ms:F2} ms, {bytes} B");
         Check(bytes == 0 && driver.IsSleeping);
+        var sample = scene.Physics.LastStep;
+        Check(sample.Step == 96 + steps && sample.SleepingBodies == count + 1 && sample.DynamicBodies == count + 1);
         for (int i = 0; i < count; i++)
             Check(children[i].IsSleeping && children[i].Node.Transform.Local == poses[i]);
 
@@ -162,6 +164,7 @@ internal static class DynamicColliderCases
         driver.AngularVelocity = Vector3.UnitY;
         for (int i = 0; i < 8; ++i) engine.Tick(Step);
         Check(chosen.IsSleeping && Vector3.Distance(chosen.Node.World.Translation, origin) < .001f);
+        Check(scene.Physics.LastStep.SleepingBodies == count && sample.SleepingBodies == count + 1);
         // Updating an unused sphere setting on a box dirties the descriptor, not its pose.
         chosen.Node.Get<Collider>()!.Radius += .25f;
         scene.Physics.RefreshQueries(default);

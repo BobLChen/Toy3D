@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Toy3D.Core;
@@ -5,6 +6,16 @@ using Toy3D.Core.Geometry;
 using static Toy3D.Scenes.PhysX;
 
 namespace Toy3D.Scenes;
+
+/// <summary>Last completed PhysX step, including scene synchronization and event delivery.
+/// Timings are wall-clock milliseconds. Pair changes count queued enter/exit notices once per pair,
+/// including synthetic exits. Dispatch includes joint checks and managed callbacks.</summary>
+public readonly record struct PhysicsStepStatistics(long Step, int Actors, int DynamicBodies, int SleepingBodies,
+    int Joints, int TouchingPairs, int PairChanges, double SyncMilliseconds, double SimulationMilliseconds,
+    double ReadBackMilliseconds, double DispatchMilliseconds)
+{
+    public double TotalMilliseconds => SyncMilliseconds + SimulationMilliseconds + ReadBackMilliseconds + DispatchMilliseconds;
+}
 
 /// <summary>One fixed-step simulation per playing scene. Queries see the last completed step.</summary>
 public sealed partial class PhysicsWorld
@@ -41,6 +52,8 @@ public sealed partial class PhysicsWorld
     public int ActorCount => _actors.Count;
     public bool Loaded => _native != null;
     public long Steps { get; private set; }
+    /// <summary>Step zero means no simulation sample. Rendering multiple times can observe the same step.</summary>
+    public PhysicsStepStatistics LastStep { get; private set; }
 
     internal PhysicsWorld() { }
     internal void Register(Collider collider)
@@ -137,6 +150,7 @@ public sealed partial class PhysicsWorld
         _native = null;
         _engine = null;
         _sequence = 0;
+        LastStep = default;
     }
 
     private void CheckThread()
@@ -190,11 +204,15 @@ public sealed partial class PhysicsWorld
         CheckThread();
         float dt = (float)seconds;
         if (!(dt > 0 && float.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(seconds));
+        long start = Stopwatch.GetTimestamp();
         Synchronize(gravity, true);
+        long synced = Stopwatch.GetTimestamp(), simulated = synced;
+        int sleeping = 0;
         if (_native != null)
         {
             int count = pxStep(_native, dt);
             if (count < 0) throw new InvalidOperationException("PhysX simulation or event collection failed.");
+            simulated = Stopwatch.GetTimestamp();
             Steps++;
             if (_sort)
             {
@@ -209,9 +227,11 @@ public sealed partial class PhysicsWorld
                 _sort = false;
             }
             ParentFrame frame = default;
-            foreach (var actor in _dynamic) ReadBack(actor, ref frame);
+            foreach (var actor in _dynamic)
+                if (ReadBack(actor, ref frame)) sleeping++;
             if (count != 0) CollectContacts(_native, count);
         }
+        long read = Stopwatch.GetTimestamp();
         ReadJoints();
         // User code may delete nodes or change components. No native enumeration is live at this point.
         foreach (var e in _notices)
@@ -219,7 +239,12 @@ public sealed partial class PhysicsWorld
             if (Available(e.A)) e.A.Notify(e.Enter, new(e.B, e.Trigger, e.Point, e.Normal, e.Impulse));
             if (Available(e.B)) e.B.Notify(e.Enter, new(e.A, e.Trigger, e.Point, -e.Normal, -e.Impulse));
         }
+        int changes = _notices.Count;
         _notices.Clear();
+        LastStep = _native == null ? default : new(Steps, _actors.Count, _dynamic.Count, sleeping,
+            JointCount, _touching.Count, changes, Stopwatch.GetElapsedTime(start, synced).TotalMilliseconds,
+            Stopwatch.GetElapsedTime(synced, simulated).TotalMilliseconds,
+            Stopwatch.GetElapsedTime(simulated, read).TotalMilliseconds, Stopwatch.GetElapsedTime(read).TotalMilliseconds);
     }
 
     private static bool Available(Collider c) => c.IsAlive && c.Enabled && c.Node.ActiveInHierarchy;
@@ -517,13 +542,13 @@ public sealed partial class PhysicsWorld
         }
     }
 
-    private static void ReadBack(Actor actor, ref ParentFrame frame)
+    private static bool ReadBack(Actor actor, ref ParentFrame frame)
     {
         var body = actor.Body!;
         bool sleeping = pxRead(actor.Handle, out var state) != 0;
         // A moving parent can change a sleeping child's local pose during this same pass.
         if (sleeping && body.IsSleeping && actor.ReadBackAt != 0 && actor.Last == state &&
-            (actor.Depth == 0 || !body.Node.WorldChangedSince(actor.ReadBackAt))) return;
+            (actor.Depth == 0 || !body.Node.WorldChangedSince(actor.ReadBackAt))) return true;
         body.IsSleeping = sleeping;
         if (!float.IsFinite(state.Pose.Position.LengthSquared() + state.Pose.Rotation.LengthSquared() +
             state.Linear.LengthSquared() + state.Angular.LengthSquared()) || state.Pose.Rotation.LengthSquared() < 1e-12f)
@@ -540,5 +565,6 @@ public sealed partial class PhysicsWorld
         _ = node.World;
         actor.ReadBackAt = actor.Collider.SyncedAt = node.Scene.TransformRevision;
         body.NeedsSync = false;
+        return sleeping;
     }
 }
