@@ -8,6 +8,8 @@ internal static class GraphCases
     internal static void Run()
     {
         CompareFirstFit();
+        SharedInputs();
+        Pipeline();
         Wide(16, 64);
         Wide(2048, 4);
         var graph = new RenderGraph();
@@ -39,6 +41,73 @@ internal static class GraphCases
         Check(plan[3].Dependencies.SequenceEqual([2]) && plan[3].Transitions.Count == 0);
         Check(plan[4].Dependencies.SequenceEqual([2, 3]));
         Check(plan[4].Transitions.Single().Slot == -1);
+    }
+
+    private static void SharedInputs()
+    {
+        var graph = new RenderGraph();
+        const int width = 1024;
+        var targets = Enumerable.Range(0, width).Select(i => new ResourceUse($"target{i}", State.Color)).ToArray();
+        foreach (var target in targets) graph.Temporary(target.Name, "RGBA");
+        var reads = targets.Reverse().Select(t => t with { State = State.Sampled }).ToArray();
+        foreach (int count in new[] { 2, 8, 9, width })
+        {
+            var repeated = reads[..count];
+            repeated[^1] = repeated[0];
+            Reject<ArgumentException>(() => graph.Add("Invalid", repeated));
+        }
+        graph.Add("Write", targets);
+        graph.Add("Sample", reads);
+        graph.Add("Read", reads);
+        graph.Add("Copy", reads.Select(r => r with { State = State.TransferSource }).ToArray());
+        graph.Temporary("Output", "RGBA");
+        graph.Add("Compose", new ResourceUse("Output", State.Color));
+        Array.Clear(targets);
+        Array.Clear(reads);
+        var first = graph.Compile();
+        Check(first[1].Dependencies.SequenceEqual([0]) && first[2].Dependencies.SequenceEqual([0]));
+        Check(first[3].Dependencies.SequenceEqual([0, 1, 2]) && first[4].Dependencies.SequenceEqual([3]));
+        Check(first[1].Transitions.Count == width && first[2].Transitions.Count == 0);
+        var parallel = new bool[16];
+        Parallel.For(0, parallel.Length, i =>
+        {
+            var subset = (i & 1) == 0 ? graph.CompileFor("Output") : graph.Compile();
+            parallel[i] = subset.Count == ((i & 1) == 0 ? 1 : 5) &&
+                subset[^1].Transitions.Single().Slot == 0 &&
+                (subset.Count == 1 ? subset[0].Dependencies.Count == 0 : subset[3].Dependencies.SequenceEqual([0, 1, 2]));
+        });
+        Check(parallel.All(ok => ok) && first[1].Transitions[0].Name == "target1023" &&
+            first[3].Dependencies.SequenceEqual([0, 1, 2]));
+    }
+
+    private static void Pipeline()
+    {
+        const int count = 192, repeats = 128;
+        var resources = Enumerable.Range(0, count).Select(i => $"Pass{i}").ToArray();
+        var inputs = resources.Select((r, i) => new ResourceUse[]
+        {
+            new(i == 0 ? "external" : resources[i - 1], State.Sampled), new(r, State.Color),
+        }).ToArray();
+        Build();
+        long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+        int total = 0;
+        for (int i = 0; i < repeats; ++i) total += Build();
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Console.WriteLine($"[graph] {count} passes recorded and compiled x{repeats}, {ms:F3} ms, {bytes} B");
+        Check(total == repeats * count);
+
+        int Build()
+        {
+            var graph = new RenderGraph();
+            graph.Import("external", State.Sampled);
+            for (int i = 0; i < count; i++)
+            {
+                graph.Temporary(resources[i], "HDR");
+                graph.Add(resources[i], inputs[i]);
+            }
+            return graph.CompileFor(resources[^1]).Count;
+        }
     }
 
     private static void CompareFirstFit()
@@ -109,12 +178,18 @@ internal static class GraphCases
             }
             graph.Add($"Resolve {wave}", resources);
         }
-        graph.Compile();
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        long start = Stopwatch.GetTimestamp();
         var plan = graph.Compile();
-        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        // A generation collection can dominate one build of the wide graph.
+        Span<double> times = stackalloc double[9];
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < times.Length; i++)
+        {
+            long start = Stopwatch.GetTimestamp();
+            plan = graph.Compile();
+            times[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+        long bytes = (GC.GetAllocatedBytesForCurrentThread() - before) / times.Length;
+        times.Sort();
         for (int wave = 0; wave < waves; wave++)
         {
             int offset = wave * (width + 1);
@@ -126,6 +201,6 @@ internal static class GraphCases
             }
             Check(plan[offset + width].Dependencies.Count == width);
         }
-        Console.WriteLine($"[graph] {width} slots, {plan.Count} passes, {ms:F3} ms, {bytes} B");
+        Console.WriteLine($"[graph] {width} slots, {plan.Count} passes, median {times[times.Length / 2]:F3} ms, {bytes} B/build");
     }
 }

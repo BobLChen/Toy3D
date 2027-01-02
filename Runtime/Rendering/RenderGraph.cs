@@ -56,11 +56,17 @@ public sealed class RenderGraph
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(uses);
-        HashSet<string> seen = [];
-        foreach (var use in uses)
+        HashSet<string>? seen = uses.Length > 8 ? new(uses.Length, StringComparer.Ordinal) : null;
+        for (int i = 0; i < uses.Length; i++)
         {
+            var use = uses[i];
+            bool duplicate = false;
+            if (seen != null) duplicate = !seen.Add(use.Name);
+            else
+                for (int j = 0; j < i; j++)
+                    if (uses[j].Name == use.Name) { duplicate = true; break; }
             if (string.IsNullOrWhiteSpace(use.Name) || !_resources.ContainsKey(use.Name) ||
-                use.State == ResourceState.Undefined || !Enum.IsDefined(use.State) || !seen.Add(use.Name))
+                use.State == ResourceState.Undefined || !Enum.IsDefined(use.State) || duplicate)
                 throw new ArgumentException($"Invalid or repeated use of '{use.Name}' in '{name}'.", nameof(uses));
         }
         if (uses.Length == 0 || !_names.Add(name)) throw new ArgumentException($"Empty or duplicate pass '{name}'.");
@@ -89,7 +95,7 @@ public sealed class RenderGraph
         private int _firstReader = -1, _transition = -1;
         private List<int>? _others;
 
-        public void Read(int pass, ResourceState state, HashSet<int> dependencies)
+        public void Read(int pass, ResourceState state, Dependencies dependencies)
         {
             if (_firstReader >= 0 && (State != state || state == ResourceState.ColorLoad))
             {
@@ -103,10 +109,36 @@ public sealed class RenderGraph
             else (_others ??= []).Add(pass);
         }
 
-        public void WaitForUsers(HashSet<int> dependencies)
+        public void WaitForUsers(Dependencies dependencies)
         {
             dependencies.Add(_firstReader < 0 ? Last : _firstReader);
-            if (_others != null) dependencies.UnionWith(_others);
+            if (_others != null) foreach (int pass in _others) dependencies.Add(pass);
+        }
+    }
+
+    // A source pass can contribute multiple reads and recycled attachments. Stamp its index
+    // once per destination instead of allocating a hash table per pass or clearing a wide one.
+    private sealed class Dependencies(int passCount)
+    {
+        private readonly int[] _seen = new int[passCount];
+        private readonly List<int> _sources = [];
+        private int _stamp = 1;
+
+        public void Add(int source)
+        {
+            if (_seen[source] == _stamp) return;
+            _seen[source] = _stamp;
+            _sources.Add(source);
+        }
+
+        public IReadOnlyList<int> FinishPass()
+        {
+            _stamp++;
+            if (_sources.Count == 0) return [];
+            var values = _sources.ToArray();
+            _sources.Clear();
+            if (values.Length > 1) Array.Sort(values);
+            return Array.AsReadOnly(values);
         }
     }
 
@@ -128,7 +160,7 @@ public sealed class RenderGraph
             }
         }
 
-        public void Assign(Lifetime item, HashSet<int> dependencies)
+        public void Assign(Lifetime item, Dependencies dependencies)
         {
             if (_free.TryGetValue(item.Type!, out var slots) && slots.TryDequeue(out var previous, out int index))
             {
@@ -186,12 +218,13 @@ public sealed class RenderGraph
         foreach (var output in outputs) resources[output].Last = order.Count;
         var slots = new TransientSlots(order.Count);
         var plans = new List<RenderPassPlan>(order.Count);
+        var dependencies = new Dependencies(order.Count);
+        List<Transition> barriers = [];
         for (int i = 0; i < order.Count; i++)
         {
             slots.BeginPass(i);
             var pass = _passes[order[i]];
-            List<Transition> barriers = [];
-            HashSet<int> dependencies = [];
+            barriers.Clear();
             foreach (var use in pass.Uses)
             {
                 var item = resources[use.Name];
@@ -206,11 +239,9 @@ public sealed class RenderGraph
                     barriers.Add(new(use.Name, item.State, use.State, item.Slot));
                 item.State = use.State;
             }
-            var sorted = dependencies.ToArray();
-            Array.Sort(sorted);
-            plans.Add(new(pass.Name, barriers.AsReadOnly())
+            plans.Add(new(pass.Name, barriers.Count == 0 ? [] : Array.AsReadOnly(barriers.ToArray()))
             {
-                Uses = Array.AsReadOnly(pass.Uses), Dependencies = Array.AsReadOnly(sorted),
+                Uses = Array.AsReadOnly(pass.Uses), Dependencies = dependencies.FinishPass(),
             });
         }
         return plans.AsReadOnly();
