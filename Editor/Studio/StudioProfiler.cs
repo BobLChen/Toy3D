@@ -286,8 +286,11 @@ internal sealed class StudioProfiler : WorkspaceView
             VerticalAlignment = VerticalAlignment.Top;
             Children.Add(Group("Memory", Highlight,
                 "Thread alloc\nCached assets\nGPU resources\nVMA used\nVMA reserved", _memory));
-            Children.Add(Group("Scene", Amber,
-                "Draw calls\nTriangles\nPhysics bodies\nSkin dispatches\nSkinned vertices", _scene));
+            var scene = Group("Scene", Amber,
+                "Draw calls\nTriangles\nCPU draw queue\nPhysics bodies\nSkin calls/vtx", _scene);
+            ToolTip.SetTip(scene, "CPU bytes reserved for instance data, picking metadata and sorting across all views. " +
+                "Skin counts compute dispatches and skinned vertices.");
+            Children.Add(scene);
             var mixer = Group("Audio mixer", Green,
                 "Voices/streams\nShared PCM\nStream pages\nReverb/HRTF\nStarved frames", _audio);
             ToolTip.SetTip(mixer, "PCM arrays count once. Missed frames accumulate per voice since playback started.");
@@ -336,8 +339,8 @@ internal sealed class StudioProfiler : WorkspaceView
         {
             _memory.Text = $"{Size(sample.Allocated)}\n{Size(sample.Assets)}\n{Size(sample.Graphics)}\n" +
                 $"{Size(sample.Allocator.AllocationBytes)}\n{Size(sample.Allocator.BlockBytes)}";
-            _scene.Text = $"{sample.Draws:N0}\n{sample.Triangles:N0}\n{sample.Bodies:N0}\n" +
-                $"{sample.Skinning.Dispatches:N0}\n{sample.Skinning.Vertices:N0}";
+            _scene.Text = $"{sample.Draws:N0}\n{sample.Triangles:N0}\n{Size(sample.InstanceQueueBytes)}\n" +
+                $"{sample.Bodies:N0}\n{sample.Skinning.Dispatches:N0}/{sample.Skinning.Vertices:N0}";
             var audio = sample.Audio;
             _audio.Text = $"{audio.Voices} / {audio.Streams}\n{Size(audio.ResidentSampleBytes)}\n{Size(audio.StreamBufferBytes)}\n" +
                 $"{Size(audio.ReverbBufferBytes)}/{Size(audio.BinauralBufferBytes)}\n{audio.StarvedVoiceFrames:N0}";

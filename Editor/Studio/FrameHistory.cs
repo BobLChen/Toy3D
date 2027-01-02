@@ -14,7 +14,7 @@ internal sealed class FrameHistory
         public double Tick, Build, Submit;
         public double Cpu => Tick + Build + Submit;
         public double? Gpu;
-        public long Allocated, Assets;
+        public long Allocated, Assets, InstanceQueueBytes;
         public ulong Graphics;
         public VmaUsage Allocator;
         public int Draws, Triangles, Bodies;
@@ -106,6 +106,7 @@ internal sealed class FrameHistory
         frame.Gpu = null;
         frame.Allocated = allocated;
         frame.Assets = session.Assets.ResidentBytes;
+        frame.InstanceQueueBytes = session.Frame.InstanceQueueBytes;
         frame.Graphics = stats.BufferCapacity + stats.ImageBytes;
         frame.Allocator = renderer.GetAllocatorUsage();
         frame.Draws = stats.DrawCalls;

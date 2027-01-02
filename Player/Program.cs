@@ -353,6 +353,8 @@ static void Run(CaptureRun? capture, FrameProfiler frames, AllocationStrategy st
         }
         if (capture is { RenderDocPath: null } && (game?.World ?? world) is { } active)
         {
+            if (frame != null)
+                Console.WriteLine($"[Instances] {frame.InstanceQueueBytes} B CPU queue reserved across {frame.ViewCount} view(s)");
             CaptureRun.ReportAudio(active.Audio.Statistics);
             CaptureRun.ReportParticles(active.GetCpuParticleStatistics(), scene?.LastParticles ?? default);
         }

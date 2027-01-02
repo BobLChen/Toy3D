@@ -1320,6 +1320,8 @@ internal sealed partial class SceneSmokeTest(MainWindow window, Workspace host)
         Check(capture.RootElement.GetArrayLength() == count &&
             capture.RootElement[history.Display].GetProperty("passes").GetArrayLength() == sample.PassCount, "JSON export");
         var row = capture.RootElement[history.Display];
+        Check(sample.InstanceQueueBytes > 0 && row.GetProperty("instanceQueueBytes").GetInt64() == sample.InstanceQueueBytes,
+            "Frozen draw queue capacity");
         var audio = row.GetProperty("audio");
         Check(row.GetProperty("voices").GetInt32() == sample.Audio.Voices &&
             audio.GetProperty("Voices").GetInt32() == sample.Audio.Voices &&
