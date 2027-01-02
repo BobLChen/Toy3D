@@ -69,26 +69,10 @@ internal sealed unsafe partial class CoastRenderer
             return;
         }
 
-        // The tile bins are unused before particle simulation. Temporarily store offsets for the compute expansion.
-        // Distant hills use secondary cascades. Tiny grass blades and view-dependent tree cards stay in raster.
-        var offsets = new uint[_world.Items.Count];
-        uint vertexCount = 0;
-        for (int i = 0; i < offsets.Length; i++)
-        {
-            var shape = _world.Items[i].Shape;
-            uint count = (CoastTerrain.Kind)shape.W switch
-            {
-                CoastTerrain.Kind.Ground when shape.Y <= 1 => 32 * 32 * 6,
-                CoastTerrain.Kind.Boulder => 8 * 4 * 6,
-                CoastTerrain.Kind.Pine => 7 * 8 * 6,
-                CoastTerrain.Kind.Building => (uint)_beacon.Length,
-                _ => 0,
-            };
-            offsets[i] = count > 0 ? vertexCount : uint.MaxValue;
-            vertexCount = checked(vertexCount + count);
-        }
-        if (offsets.Length != 0) Upload(3, MemoryMarshal.AsBytes(offsets.AsSpan()), stage, ParticleBinsStart);
-        int sceneVertices = frame.TraceObjects.Sum(o => o.Mesh.Parts[o.Part].IndexCount);
+        uint vertexCount = UploadRayOffsets(stage);
+        int sceneVertices = 0;
+        foreach (ref readonly var obj in CollectionsMarshal.AsSpan(frame.TraceObjects))
+            sceneVertices = checked(sceneVertices + obj.Mesh.Parts[obj.Part].IndexCount);
         int triangles = checked((int)vertexCount + sceneVertices) / 3;
         _rays = CreateAcceleration(frame, stage, triangles);
         if (sceneVertices > 0)
@@ -118,10 +102,10 @@ internal sealed unsafe partial class CoastRenderer
         _vk.UpdateDescriptorSets(_device, 2, writes, 0, null);
         Bind();
         Barrier();
-        if (offsets.Length != 0)
+        if (_world.Items.Count != 0)
         {
             Push((uint)_beacon.Length);
-            Dispatch("expand", Math.Min(32768, (uint)offsets.Length), 1);
+            Dispatch("expand", Math.Min(32768, (uint)_world.Items.Count), 1);
         }
         _rays.Build(_cmd, serial);
         AccelerationBuilds++;
@@ -171,6 +155,42 @@ internal sealed unsafe partial class CoastRenderer
         }
 
         void Write(BufferSlice target, ReadOnlySpan<byte> data, ulong offset) => WriteRays(target, data, offset, stage);
+    }
+
+    // The expansion pass shares tile storage with later particle jobs. StageUpload copies
+    // the exact range before returning, so the scratch can be returned immediately.
+    private uint UploadRayOffsets(StageData stage)
+    {
+        var items = CollectionsMarshal.AsSpan(_world.Items);
+        if (items.IsEmpty) return 0;
+        uint[]? rented = null;
+        Span<uint> offsets = items.Length <= 256 ? stackalloc uint[items.Length] :
+            (rented = ArrayPool<uint>.Shared.Rent(items.Length)).AsSpan(0, items.Length);
+        try
+        {
+            // Distant hills use secondary cascades. Grass and view-dependent cards stay in raster.
+            uint vertexCount = 0;
+            for (int i = 0; i < offsets.Length; i++)
+            {
+                var shape = items[i].Shape;
+                uint count = (CoastTerrain.Kind)shape.W switch
+                {
+                    CoastTerrain.Kind.Ground when shape.Y <= 1 => 32 * 32 * 6,
+                    CoastTerrain.Kind.Boulder => 8 * 4 * 6,
+                    CoastTerrain.Kind.Pine => 7 * 8 * 6,
+                    CoastTerrain.Kind.Building => (uint)_beacon.Length,
+                    _ => 0,
+                };
+                offsets[i] = count > 0 ? vertexCount : uint.MaxValue;
+                vertexCount = checked(vertexCount + count);
+            }
+            Upload(3, MemoryMarshal.AsBytes(offsets), stage, ParticleBinsStart);
+            return vertexCount;
+        }
+        finally
+        {
+            if (rented != null) ArrayPool<uint>.Shared.Return(rented);
+        }
     }
 
     private TraceScene CreateAcceleration(SceneFrame frame, StageData stage, int triangles) =>
